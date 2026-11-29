@@ -1,7 +1,7 @@
 //! 桌面端浮层窗口与上下文菜单（3D 视口短右键菜单、未保存关闭确认弹窗、关于软件说明）
 
-use crate::{PendingCloseAction, PendingDeleteAction, PvStudioApp};
 use crate::dialogs::ActiveDialog;
+use crate::{PendingCloseAction, PendingDeleteAction, PvStudioApp};
 use eframe::egui;
 use pv_engine::EngineCommand;
 use pv_ui_kit::theme;
@@ -35,12 +35,14 @@ impl PvStudioApp {
                             .current()
                             .map(|tab| {
                                 if let Some(mc) = tab.doc.find_main(id) {
-                                    let loc = tab.doc.assemblies.iter().enumerate().find_map(|(ai, ap)| {
-                                        ap.main_chain
-                                            .iter()
-                                            .position(|m| m.id == id)
-                                            .map(|mi| (ai, mi, mc.kind.end_diameter_mm()))
-                                    });
+                                    let loc = tab.doc.assemblies.iter().enumerate().find_map(
+                                        |(ai, ap)| {
+                                            ap.main_chain
+                                                .iter()
+                                                .position(|m| m.id == id)
+                                                .map(|mi| (ai, mi, mc.kind.end_diameter_mm()))
+                                        },
+                                    );
                                     let flip = if matches!(
                                         mc.kind,
                                         pv_model::MainComponentKind::EllipticalHead { .. }
@@ -65,7 +67,12 @@ impl PvStudioApp {
                             })
                             .unwrap_or_else(|| ("选中构件".to_string(), None, None));
 
-                        ui.label(egui::RichText::new(title).size(11.5).strong().color(theme::ACCENT_DARK));
+                        ui.label(
+                            egui::RichText::new(title)
+                                .size(11.5)
+                                .strong()
+                                .color(theme::ACCENT_DARK),
+                        );
                         ui.separator();
                         if self.review_mode_active && ui.button("添加审图批注...").clicked() {
                             open_review_note = true;
@@ -78,9 +85,11 @@ impl PvStudioApp {
                         if let Some((_, _, di)) = main_pos {
                             let mc_di = di.max(300.0);
                             ui.menu_button("在此构件上添加附属件", |ui| {
-                                if let Some(dlg) = crate::ribbon::menu_bar::render_shared_attachment_submenu(
-                                    self, ui, mc_di,
-                                ) {
+                                if let Some(dlg) =
+                                    crate::ribbon::menu_bar::render_shared_attachment_submenu(
+                                        self, ui, mc_di,
+                                    )
+                                {
                                     open_attach = Some((id, dlg));
                                     close_menu = true;
                                     ui.close();
@@ -171,7 +180,8 @@ impl PvStudioApp {
         if open_review_note {
             self.show_inspector_panel = true;
             self.inspector_tab = crate::inspector_panel::InspectorTab::NotesCheckpoints;
-            self.engine.status_message = "请在右侧「审图批注与快照」输入针对该构件的审图意见".to_string();
+            self.engine.status_message =
+                "请在右侧「审图批注与快照」输入针对该构件的审图意见".to_string();
         }
         if let Some(cmd) = pending_cmd {
             let is_mut = matches!(
@@ -184,7 +194,9 @@ impl PvStudioApp {
                 self.engine.dispatch(cmd);
             }
         }
-        if let Some(del_id) = pending_delete_id && self.can_mutate_geometry("删除构件") {
+        if let Some(del_id) = pending_delete_id
+            && self.can_mutate_geometry("删除构件")
+        {
             self.request_delete_node(del_id);
         }
         if fit_selected {
@@ -203,7 +215,6 @@ impl PvStudioApp {
             self.open_edit_dialog_for_selected();
         }
     }
-
 
     /// 渲染未保存修改关闭标签/退出软件的二次确认保护弹窗
     pub(crate) fn show_pending_close_modal(&mut self, ctx: &egui::Context) {
@@ -263,15 +274,17 @@ impl PvStudioApp {
                             .size(12.5),
                     );
                     ui.add_space(4.0);
-                    egui::ScrollArea::vertical().max_height(78.0).show(ui, |ui| {
-                        for line in &dirty_titles {
-                            ui.label(
-                                egui::RichText::new(line)
-                                    .size(11.5)
-                                    .color(theme::ACCENT_DARK),
-                            );
-                        }
-                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(78.0)
+                        .show(ui, |ui| {
+                            for line in &dirty_titles {
+                                ui.label(
+                                    egui::RichText::new(line)
+                                        .size(11.5)
+                                        .color(theme::ACCENT_DARK),
+                                );
+                            }
+                        });
                 }
             },
             |ui| {
@@ -293,8 +306,10 @@ impl PvStudioApp {
                     };
                     if ui
                         .add(
-                            egui::Button::new(egui::RichText::new(save_lbl).color(egui::Color32::WHITE))
-                                .fill(theme::ACCENT_BLUE),
+                            egui::Button::new(
+                                egui::RichText::new(save_lbl).color(egui::Color32::WHITE),
+                            )
+                            .fill(theme::ACCENT_BLUE),
                         )
                         .clicked()
                     {
@@ -377,13 +392,20 @@ impl PvStudioApp {
                     );
                 });
                 ui.label(
-                    egui::RichText::new("版权所有 © 2026 PVStudio Software. 保留所有权利。（专有商业许可）")
-                        .size(11.0)
-                        .color(theme::TEXT_MUTED),
+                    egui::RichText::new(
+                        "版权所有 © 2026 PVStudio Software. 保留所有权利。（专有商业许可）",
+                    )
+                    .size(11.0)
+                    .color(theme::TEXT_MUTED),
                 );
                 ui.separator();
 
-                ui.label(egui::RichText::new("一、核心功能模块").size(12.5).strong().color(theme::ACCENT_DARK));
+                ui.label(
+                    egui::RichText::new("一、核心功能模块")
+                        .size(12.5)
+                        .strong()
+                        .color(theme::ACCENT_DARK),
+                );
                 for line in [
                     "• 三维参数化建模：筒体、封头、锥壳、设备法兰、接管人孔、鞍座/裙座/支腿、换热器管束（2 万管 GPU 实例化渲染）与梯子平台",
                     "• 2D 工程图、独立部件图与制造排板：自动图幅/比例、主视图、17 类节点放大图、4 类独立部件图集（管板/支座裙座/法兰人孔/筒节封头）、环纵焊缝错缝排板与马鞍开孔展开实时矢量预览，支持 DXF 及原生二进制 AutoCAD 2018 (.dwg) 导出",
@@ -394,7 +416,12 @@ impl PvStudioApp {
                 }
 
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new("二、常用操作与快捷键").size(12.5).strong().color(theme::ACCENT_DARK));
+                ui.label(
+                    egui::RichText::new("二、常用操作与快捷键")
+                        .size(12.5)
+                        .strong()
+                        .color(theme::ACCENT_DARK),
+                );
                 ui.label(
                     egui::RichText::new(
                         "鼠标：左键旋转 | 右键上下拖/滚轮缩放 | 中键或 Shift+左键平移 | 单击拾取 | 双击编辑参数\n触摸板：双指捏合缩放 | 双指滑旋转（或 Option+双指）| Shift+双指平移 | Cmd/Ctrl+双指缩放\n快捷键：S 命令面板 | F 适配全机 | X 透视 | W 车间模式 | Ctrl+Z/Y 撤销重做 | Ctrl+S/Shift+S/O 原生保存打开",
@@ -423,15 +450,19 @@ impl PvStudioApp {
                 let mut closed = false;
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new(format!("构建版本 v{version} · 纯 Rust 原生 CAD 渲染引擎"))
-                            .size(10.8)
-                            .color(theme::TEXT_MUTED),
+                        egui::RichText::new(format!(
+                            "构建版本 v{version} · 纯 Rust 原生 CAD 渲染引擎"
+                        ))
+                        .size(10.8)
+                        .color(theme::TEXT_MUTED),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add(
-                                egui::Button::new(egui::RichText::new("关闭").color(egui::Color32::WHITE))
-                                    .fill(theme::ACCENT_BLUE),
+                                egui::Button::new(
+                                    egui::RichText::new("关闭").color(egui::Color32::WHITE),
+                                )
+                                .fill(theme::ACCENT_BLUE),
                             )
                             .clicked()
                         {

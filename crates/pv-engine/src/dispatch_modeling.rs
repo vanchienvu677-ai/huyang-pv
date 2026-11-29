@@ -10,19 +10,26 @@ use pv_model::{
 };
 
 impl PvEngine {
-    pub(crate) fn handle_batch_add_tower_platforms(&mut self, parent_main_id: pv_model::NodeId, levels: u32, start_elevation_mm: f64, spacing_mm: f64, width_mm: f64, standard_code: &str) {
+    pub(crate) fn handle_batch_add_tower_platforms(
+        &mut self,
+        parent_main_id: pv_model::NodeId,
+        levels: u32,
+        start_elevation_mm: f64,
+        spacing_mm: f64,
+        width_mm: f64,
+        standard_code: &str,
+    ) {
         if let Some(tab) = self.current_mut() {
             tab.push_undo();
-            let plan = LadderPlatformPlanner::batch_generate_tower_platforms(
-                &TowerPlatformBatchConfig {
+            let plan =
+                LadderPlatformPlanner::batch_generate_tower_platforms(&TowerPlatformBatchConfig {
                     levels,
                     start_elevation_mm,
                     level_spacing_mm: spacing_mm,
                     platform_width_mm: width_mm,
                     standard_code: standard_code.to_string(),
                     ..Default::default()
-                },
-            );
+                });
             let mut new_atts = Vec::with_capacity(plan.platforms.len() + plan.ladders.len());
             for p in plan.platforms {
                 let id = tab.doc.alloc_id();
@@ -115,19 +122,45 @@ impl PvEngine {
                     cloned.id = new_id;
                     cloned.name = next_unique_node_name(&tab.doc, &cloned.name);
                     match &mut cloned.kind {
-                        AttachmentKind::Nozzle { axial_offset_mm, .. }
-                        | AttachmentKind::Saddle { axial_offset_mm, .. }
-                        | AttachmentKind::SupportLug { axial_offset_mm, .. }
-                        | AttachmentKind::StiffeningRing { axial_offset_mm, .. }
-                        | AttachmentKind::NameplateAndGround { axial_offset_mm, .. }
-                        | AttachmentKind::LevelGauge { axial_offset_mm, .. }
-                        | AttachmentKind::Handhole { axial_offset_mm, .. }
-                        | AttachmentKind::InternalBaffleOrPipe { axial_offset_mm, .. }
-                        | AttachmentKind::BracketSupport { axial_offset_mm, .. }
-                        | AttachmentKind::SafetyReliefDevice { axial_offset_mm, .. }
-                        | AttachmentKind::BreatherAndArrestor { axial_offset_mm, .. }
-                        | AttachmentKind::DrainAndVentSet { axial_offset_mm, .. }
-                        | AttachmentKind::CustomPart { axial_offset_mm, .. } => {
+                        AttachmentKind::Nozzle {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::Saddle {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::SupportLug {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::StiffeningRing {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::NameplateAndGround {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::LevelGauge {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::Handhole {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::InternalBaffleOrPipe {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::BracketSupport {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::SafetyReliefDevice {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::BreatherAndArrestor {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::DrainAndVentSet {
+                            axial_offset_mm, ..
+                        }
+                        | AttachmentKind::CustomPart {
+                            axial_offset_mm, ..
+                        } => {
                             *axial_offset_mm += 300.0;
                         }
                         AttachmentKind::InsulationSupportRing { axial_start_mm, .. }
@@ -158,7 +191,11 @@ impl PvEngine {
         }
     }
 
-    pub(crate) fn handle_batch_attach_nozzles(&mut self, parent_main_id: pv_model::NodeId, nozzles: Vec<crate::BatchNozzleSpec>) {
+    pub(crate) fn handle_batch_attach_nozzles(
+        &mut self,
+        parent_main_id: pv_model::NodeId,
+        nozzles: Vec<crate::BatchNozzleSpec>,
+    ) {
         if let Some(tab) = self.current_mut() {
             if nozzles.is_empty() {
                 self.status_message = "批量管口列表为空，未添加管口".to_string();
@@ -212,7 +249,10 @@ impl PvEngine {
         }
     }
 
-    pub(crate) fn handle_apply_nozzle_schedule(&mut self, rows: Vec<nozzle_schedule::NozzleScheduleRow>) {
+    pub(crate) fn handle_apply_nozzle_schedule(
+        &mut self,
+        rows: Vec<nozzle_schedule::NozzleScheduleRow>,
+    ) {
         if let Some(tab) = self.current_mut() {
             if rows.is_empty() {
                 self.status_message = "管口表为空，未执行回写".to_string();
@@ -221,8 +261,7 @@ impl PvEngine {
                 // 才对真文档应用并推撤销栈。
                 // （push_undo 快照的是调用时的文档，若先改后推，撤销将退化为空操作）
                 let mut probe = tab.doc.clone();
-                let outcome =
-                    nozzle_schedule::apply_nozzle_schedule(&mut probe, &rows);
+                let outcome = nozzle_schedule::apply_nozzle_schedule(&mut probe, &rows);
                 if !outcome.rejected.is_empty() || !outcome.unmatched.is_empty() {
                     // 真文档未被触碰，不推撤销栈
                     self.status_message = outcome.summary();
@@ -231,13 +270,8 @@ impl PvEngine {
                         "管口表回写完成：所有指定参数与模型一致，无变更".to_string();
                 } else {
                     tab.push_undo();
-                    let applied =
-                        nozzle_schedule::apply_nozzle_schedule(&mut tab.doc, &rows);
-                    debug_assert_eq!(
-                        applied.updated,
-                        outcome.updated,
-                        "试算与实盘结果必须一致"
-                    );
+                    let applied = nozzle_schedule::apply_nozzle_schedule(&mut tab.doc, &rows);
+                    debug_assert_eq!(applied.updated, outcome.updated, "试算与实盘结果必须一致");
                     tab.rebuild_scene();
                     self.status_message = applied.summary();
                 }
@@ -245,7 +279,11 @@ impl PvEngine {
         }
     }
 
-    pub(crate) fn handle_insert_reusable_component(&mut self, item: pv_model::ReusableComponentItem, parent_main_id: Option<pv_model::NodeId>) {
+    pub(crate) fn handle_insert_reusable_component(
+        &mut self,
+        item: pv_model::ReusableComponentItem,
+        parent_main_id: Option<pv_model::NodeId>,
+    ) {
         if let Some(tab) = self.current_mut() {
             match item.payload {
                 pv_model::ReusableComponentPayload::Main {
@@ -281,8 +319,7 @@ impl PvEngine {
                         .and_then(|sel| {
                             tab.doc.assemblies.iter().position(|ap| {
                                 ap.main_chain.iter().any(|m| {
-                                    m.id == sel
-                                        || m.attachments.iter().any(|a| a.id == sel)
+                                    m.id == sel || m.attachments.iter().any(|a| a.id == sel)
                                 })
                             })
                         })
@@ -308,10 +345,8 @@ impl PvEngine {
                     tab.doc.dirty = true;
                     tab.selected_node = Some(id);
                     tab.rebuild_scene();
-                    self.status_message = format!(
-                        "已从企业复用库插入主构件「{name}」（编码 {}）",
-                        item.code
-                    );
+                    self.status_message =
+                        format!("已从企业复用库插入主构件「{name}」（编码 {}）", item.code);
                 }
                 pv_model::ReusableComponentPayload::Attachment {
                     name,
@@ -331,12 +366,7 @@ impl PvEngine {
                             tab.doc.assemblies.first().and_then(|a| {
                                 a.main_chain
                                     .iter()
-                                    .find(|m| {
-                                        matches!(
-                                            m.kind,
-                                            MainComponentKind::Cylinder { .. }
-                                        )
-                                    })
+                                    .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
                                     .or_else(|| a.main_chain.first())
                                     .map(|m| m.id)
                             })
@@ -366,10 +396,8 @@ impl PvEngine {
                         tab.doc.dirty = true;
                         tab.selected_node = Some(id);
                         tab.rebuild_scene();
-                        self.status_message = format!(
-                            "已从企业复用库挂载附属件「{name}」（编码 {}）",
-                            item.code
-                        );
+                        self.status_message =
+                            format!("已从企业复用库挂载附属件「{name}」（编码 {}）", item.code);
                     } else {
                         self.status_message =
                             "当前设备无可用主构件，请先添加筒体后再插入附属件".to_string();
@@ -461,7 +489,11 @@ impl PvEngine {
         }
     }
 
-    pub(crate) fn handle_apply_material_to_all_shells(&mut self, material: String, density_kg_m3: f64) {
+    pub(crate) fn handle_apply_material_to_all_shells(
+        &mut self,
+        material: String,
+        density_kg_m3: f64,
+    ) {
         if let Some(tab) = self.current_mut() {
             tab.push_undo();
             let mut count = 0_usize;
@@ -484,7 +516,9 @@ impl PvEngine {
             }
             tab.doc.dirty = true;
             tab.rebuild_scene();
-            self.status_message = format!("已将全机 {count} 件主承压壳体统一换材为 {material}（ρ={density_kg_m3:.0}）");
+            self.status_message = format!(
+                "已将全机 {count} 件主承压壳体统一换材为 {material}（ρ={density_kg_m3:.0}）"
+            );
         }
     }
 
@@ -559,5 +593,3 @@ fn next_unique_node_name(doc: &PvDocument, current: &str) -> String {
         idx += 1;
     }
 }
-
-

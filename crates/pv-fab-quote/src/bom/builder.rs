@@ -71,12 +71,23 @@ impl BomBuilder {
                         };
                         let src = if let Some(rec) = std_rec {
                             WeightSource::StandardTable {
-                                standard: format!("{} {}{dn}", rec.full_standard(), head_kind.code()),
+                                standard: format!(
+                                    "{} {}{dn}",
+                                    rec.full_standard(),
+                                    head_kind.code()
+                                ),
                             }
                         } else {
                             WeightSource::GeometricFallback
                         };
-                        (BomCategory::Head, false, geom_props.weight_kg, src, None, None)
+                        (
+                            BomCategory::Head,
+                            false,
+                            geom_props.weight_kg,
+                            src,
+                            None,
+                            None,
+                        )
                     }
                     MainComponentKind::ExpansionJoint {
                         inner_diameter_mm,
@@ -86,12 +97,24 @@ impl BomBuilder {
                         let dn = inner_diameter_mm.round().max(0.0) as u32;
                         let src = if let Some(rec) = StandardsCatalog::find_expansion_joint(dn) {
                             WeightSource::StandardTable {
-                                standard: format!("{} DN{} ({}波)", rec.full_standard(), rec.dn_mm, wave_count),
+                                standard: format!(
+                                    "{} DN{} ({}波)",
+                                    rec.full_standard(),
+                                    rec.dn_mm,
+                                    wave_count
+                                ),
                             }
                         } else {
                             WeightSource::GeometricFallback
                         };
-                        (BomCategory::SupportAndRing, true, geom_props.weight_kg, src, None, None)
+                        (
+                            BomCategory::SupportAndRing,
+                            true,
+                            geom_props.weight_kg,
+                            src,
+                            None,
+                            None,
+                        )
                     }
                     MainComponentKind::EllipticalHead {
                         inner_diameter_mm,
@@ -100,7 +123,8 @@ impl BomBuilder {
                         ..
                     } => {
                         let dn = inner_diameter_mm.round().max(0.0) as u32;
-                        let wt_ratio = if *thickness_mm > 0.0 && *blank_thickness_mm > *thickness_mm {
+                        let wt_ratio = if *thickness_mm > 0.0 && *blank_thickness_mm > *thickness_mm
+                        {
                             blank_thickness_mm / thickness_mm
                         } else {
                             1.0
@@ -108,7 +132,11 @@ impl BomBuilder {
                         let wt = geom_props.weight_kg * wt_ratio;
                         let src = if let Some(rec) = StandardsCatalog::find_head_eha(dn) {
                             WeightSource::StandardTable {
-                                standard: format!("{} EHA{dn} (曲面内高 {:.0}mm)", rec.full_standard(), rec.inner_depth_hi),
+                                standard: format!(
+                                    "{} EHA{dn} (曲面内高 {:.0}mm)",
+                                    rec.full_standard(),
+                                    rec.inner_depth_hi
+                                ),
                             }
                         } else {
                             WeightSource::GeometricFallback
@@ -248,7 +276,10 @@ impl BomBuilder {
                     material: mc_material,
                     material_group: mc_group,
                     spec: mc_spec,
-                    cutting_size: main_component_cutting_size(&mc.kind, geom_props.unfold_length_mm),
+                    cutting_size: main_component_cutting_size(
+                        &mc.kind,
+                        geom_props.unfold_length_mm,
+                    ),
                     quantity: 1,
                     spare_quantity: 0,
                     unit_weight_kg: unit_wt,
@@ -293,8 +324,11 @@ impl BomBuilder {
                         .unwrap_or(36.0)
                         .clamp(16.0, 72.0);
                     let bolt_len_m = (bolt_d_mm * 20.0).max(800.0) / 1000.0;
-                    let unit_bolt_wt =
-                        std::f64::consts::PI * (bolt_d_mm / 2000.0).powi(2) * bolt_len_m * 7850.0 * 1.15;
+                    let unit_bolt_wt = std::f64::consts::PI
+                        * (bolt_d_mm / 2000.0).powi(2)
+                        * bolt_len_m
+                        * 7850.0
+                        * 1.15;
                     let tot_bolt_wt = unit_bolt_wt * f64::from(*anchor_bolt_count);
                     total_bolts = total_bolts.saturating_add(*anchor_bolt_count);
                     items.push(BomItem {
@@ -356,16 +390,22 @@ impl BomBuilder {
                         // 垫板边长按地脚螺栓直径估算，不是 NB/T 47041 的查表尺寸
                         // TODO(溯源): 待录入标准螺栓座尺寸表后以查表值替换
                         let pad_w = (bolt_d_mm * 2.4).max(75.0);
-                        let pad_volume_m3 = f64::from(chair.bolt_count) * pad_w * pad_w * pad_t / 1.0e9;
+                        let pad_volume_m3 =
+                            f64::from(chair.bolt_count) * pad_w * pad_w * pad_t / 1.0e9;
                         let chair_steel_wt = chair.total_volume_m3() * kernel_rho;
                         let pad_wt = pad_volume_m3 * kernel_rho;
                         let chair_total_wt = chair_steel_wt + pad_wt;
                         if let Some(skirt_row) = items.get_mut(main_item_idx) {
                             let deduct = chair_steel_wt.min(skirt_row.total_weight_kg);
-                            skirt_row.total_weight_kg = (skirt_row.total_weight_kg - deduct).max(0.0);
+                            skirt_row.total_weight_kg =
+                                (skirt_row.total_weight_kg - deduct).max(0.0);
                             skirt_row.unit_weight_kg = skirt_row.total_weight_kg;
                         }
-                        let chair_qty = if chair_kind == "圈座" { 1 } else { *anchor_bolt_count };
+                        let chair_qty = if chair_kind == "圈座" {
+                            1
+                        } else {
+                            *anchor_bolt_count
+                        };
                         let unit_chair_wt = chair_total_wt / f64::from(chair_qty.max(1));
                         let remarks = format!(
                             "筋板盖板 {chair_steel_wt:.1}kg 与 3D 内核同源；含垫板估算 {pad_wt:.1}kg（{pad_w:.0}×{pad_w:.0}×δ{pad_t:.0}，3D 未建垫板，非查表尺寸）"
@@ -504,7 +544,9 @@ impl BomBuilder {
                     standard_parts_weight_kg += item.total_weight_kg;
                 } else {
                     match item.material_group {
-                        MaterialGroup::CarbonSteel => carbon_steel_weight_kg += item.total_weight_kg,
+                        MaterialGroup::CarbonSteel => {
+                            carbon_steel_weight_kg += item.total_weight_kg
+                        }
                         MaterialGroup::StainlessSteel => {
                             stainless_steel_weight_kg += item.total_weight_kg;
                         }
@@ -551,4 +593,3 @@ impl BomBuilder {
         })
     }
 }
-

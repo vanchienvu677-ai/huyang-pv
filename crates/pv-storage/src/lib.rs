@@ -7,30 +7,32 @@
 
 pub mod correction_store;
 pub mod docx_text;
-pub mod template_store;
 pub mod error;
 pub mod ghpv;
 pub mod pvdoc;
 pub mod repository;
 pub mod safe_zip;
+pub mod template_store;
 pub mod xlsx_text;
 
 pub use docx_text::{extract_docx_plain_text, extract_docx_text_from_bytes};
-pub use xlsx_text::{
-    XlsxSheetRows, extract_xlsx_plain_text, extract_xlsx_sheets, extract_xlsx_sheets_from_bytes,
-    format_xlsx_sheets_as_text,
-};
 pub use error::StorageError;
 pub use ghpv::{
-    export_ghpv_bytes, export_ghpv_bytes_with_preview, is_ghpv_file, load_ghpv,
-    load_ghpv_with_preview, load_ghpv_with_report, parse_ghpv_archive, parse_ghpv_bytes,
-    parse_ghpv_bytes_with_report, save_ghpv, save_ghpv_with_preview, GhpvImportReport,
-    GhpvImportStats, GhpvImportWarning, GhpvImportWarningKind,
+    GhpvImportReport, GhpvImportStats, GhpvImportWarning, GhpvImportWarningKind, export_ghpv_bytes,
+    export_ghpv_bytes_with_preview, is_ghpv_file, load_ghpv, load_ghpv_with_preview,
+    load_ghpv_with_report, parse_ghpv_archive, parse_ghpv_bytes, parse_ghpv_bytes_with_report,
+    save_ghpv, save_ghpv_with_preview,
 };
-pub use pvdoc::{MAX_SUPPORTED_SCHEMA_VERSION, load_document, load_pvdoc, save_document, save_pvdoc};
+pub use pvdoc::{
+    MAX_SUPPORTED_SCHEMA_VERSION, load_document, load_pvdoc, save_document, save_pvdoc,
+};
 pub use repository::{
     ProjectRepository, StoredPricingProfile, StoredProjectSummary, WorkshopProgressLog,
     WorkspaceStore,
+};
+pub use xlsx_text::{
+    XlsxSheetRows, extract_xlsx_plain_text, extract_xlsx_sheets, extract_xlsx_sheets_from_bytes,
+    format_xlsx_sheets_as_text,
 };
 
 #[cfg(test)]
@@ -104,7 +106,10 @@ mod tests {
         }
 
         let (doc, preview) = load_ghpv_with_preview(&attachment_path)?;
-        assert_eq!(doc.meta.equipment_tag, "414db266-d7d6-476a-af36-6e96ab653116-17e9c67c-4c07-46de-9e24-85bd1dc74756-ghpv");
+        assert_eq!(
+            doc.meta.equipment_tag,
+            "414db266-d7d6-476a-af36-6e96ab653116-17e9c67c-4c07-46de-9e24-85bd1dc74756-ghpv"
+        );
         assert_eq!(doc.assemblies.len(), 1);
         let ap = &doc.assemblies[0];
         assert_eq!(ap.main_chain.len(), 17);
@@ -151,7 +156,10 @@ mod tests {
         assert!(written > 100);
         assert!((written as i64 - bytes.len() as i64).abs() < 50);
         let loaded = load_document(&file_path)?;
-        assert_eq!(loaded.assemblies[0].main_chain.len(), doc.assemblies[0].main_chain.len());
+        assert_eq!(
+            loaded.assemblies[0].main_chain.len(),
+            doc.assemblies[0].main_chain.len()
+        );
         let _ = std::fs::remove_dir_all(&root);
         Ok(())
     }
@@ -219,7 +227,10 @@ mod tests {
 
             // 底部封头1：向外凸出（flipped = true），直径 1000mm，壁厚 6mm，直边 25mm
             assert!(
-                matches!(&ap.main_chain[0].kind, MainComponentKind::EllipticalHead { .. }),
+                matches!(
+                    &ap.main_chain[0].kind,
+                    MainComponentKind::EllipticalHead { .. }
+                ),
                 "第一个构件必须为椭圆封头"
             );
             if let MainComponentKind::EllipticalHead {
@@ -233,7 +244,10 @@ mod tests {
                 assert_eq!(*inner_diameter_mm, 1000.0);
                 assert_eq!(*thickness_mm, 6.0);
                 assert_eq!(*straight_flange_mm, 25.0);
-                assert!(*flipped, "下封头方向必须翻转朝下(flipped=true)，严禁倒插入筒体");
+                assert!(
+                    *flipped,
+                    "下封头方向必须翻转朝下(flipped=true)，严禁倒插入筒体"
+                );
             }
 
             // 中间筒体1：内径 1000mm，壁厚 6mm，长度 2200mm
@@ -254,7 +268,10 @@ mod tests {
 
             // 顶部封头2：向上凸出（flipped = false），直径 1000mm，直边 25mm
             assert!(
-                matches!(&ap.main_chain[2].kind, MainComponentKind::EllipticalHead { .. }),
+                matches!(
+                    &ap.main_chain[2].kind,
+                    MainComponentKind::EllipticalHead { .. }
+                ),
                 "第三个构件必须为椭圆封头"
             );
             if let MainComponentKind::EllipticalHead {
@@ -275,7 +292,9 @@ mod tests {
             let offsets: Vec<f64> = cyl_att
                 .iter()
                 .filter_map(|att| match &att.kind {
-                    AttachmentKind::Nozzle { axial_offset_mm, .. } => Some(*axial_offset_mm),
+                    AttachmentKind::Nozzle {
+                        axial_offset_mm, ..
+                    } => Some(*axial_offset_mm),
                     _ => None,
                 })
                 .collect();
@@ -315,7 +334,9 @@ mod tests {
             let saddle_offsets: Vec<f64> = cyl_att
                 .iter()
                 .filter_map(|att| match &att.kind {
-                    AttachmentKind::Saddle { axial_offset_mm, .. } => Some(*axial_offset_mm),
+                    AttachmentKind::Saddle {
+                        axial_offset_mm, ..
+                    } => Some(*axial_offset_mm),
                     _ => None,
                 })
                 .collect();
@@ -336,7 +357,9 @@ mod tests {
             let saddle_offsets: Vec<f64> = cyl_att
                 .iter()
                 .filter_map(|att| match &att.kind {
-                    AttachmentKind::Saddle { axial_offset_mm, .. } => Some(*axial_offset_mm),
+                    AttachmentKind::Saddle {
+                        axial_offset_mm, ..
+                    } => Some(*axial_offset_mm),
                     _ => None,
                 })
                 .collect();
@@ -355,7 +378,8 @@ mod tests {
                 assert!(*flipped, "立式容器下封头必须向外翻转(flipped=true)");
             }
             let last_idx = ap.main_chain.len() - 1;
-            if let MainComponentKind::EllipticalHead { flipped, .. } = &ap.main_chain[last_idx].kind {
+            if let MainComponentKind::EllipticalHead { flipped, .. } = &ap.main_chain[last_idx].kind
+            {
                 assert!(!*flipped, "立式容器顶封头必须朝上(flipped=false)");
             }
         }
@@ -494,7 +518,8 @@ mod tests {
                 .map_err(|e| StorageError::Ghpv(e.to_string()))?;
             std::io::Write::write_all(&mut zip, native_json.to_string().as_bytes())
                 .map_err(|e| StorageError::Io(e.to_string()))?;
-            zip.finish().map_err(|e| StorageError::Ghpv(e.to_string()))?;
+            zip.finish()
+                .map_err(|e| StorageError::Ghpv(e.to_string()))?;
         }
         let (native_doc, _) = parse_ghpv_bytes(&native_zip_cursor.into_inner(), "NATIVE")?;
         if let AttachmentKind::Nozzle { projection_mm, .. } =

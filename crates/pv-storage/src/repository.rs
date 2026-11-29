@@ -86,9 +86,16 @@ impl WorkspaceStore {
     }
 
     /// 保存设备项目文档 `.pvdoc`
-    pub fn save_project(&self, project_id: &str, doc: &PvDocument) -> Result<PathBuf, StorageError> {
+    pub fn save_project(
+        &self,
+        project_id: &str,
+        doc: &PvDocument,
+    ) -> Result<PathBuf, StorageError> {
         validate_safe_id(project_id)?;
-        let path = self.root_dir.join("projects").join(format!("{project_id}.pvdoc"));
+        let path = self
+            .root_dir
+            .join("projects")
+            .join(format!("{project_id}.pvdoc"));
         let _ = save_pvdoc(&path, doc)?;
         Ok(path)
     }
@@ -96,15 +103,18 @@ impl WorkspaceStore {
     /// 加载设备项目文档 `.pvdoc`
     pub fn load_project(&self, project_id: &str) -> Result<PvDocument, StorageError> {
         validate_safe_id(project_id)?;
-        let path = self.root_dir.join("projects").join(format!("{project_id}.pvdoc"));
+        let path = self
+            .root_dir
+            .join("projects")
+            .join(format!("{project_id}.pvdoc"));
         load_pvdoc(&path)
     }
 
     /// 列出项目库中所有已保存的 `.pvdoc` 项目摘要
     pub fn list_projects(&self) -> Result<Vec<StoredProjectSummary>, StorageError> {
         let dir = self.root_dir.join("projects");
-        let entries = fs::read_dir(&dir)
-            .map_err(|e| StorageError::Io(format!("遍历项目目录失败: {e}")))?;
+        let entries =
+            fs::read_dir(&dir).map_err(|e| StorageError::Io(format!("遍历项目目录失败: {e}")))?;
         let mut list = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|e| StorageError::Io(format!("读取目录项失败: {e}")))?;
@@ -169,8 +179,8 @@ impl WorkspaceStore {
     /// 列出全部已保存的报价单价表 ID 与名称
     pub fn list_pricing_profiles(&self) -> Result<Vec<StoredPricingProfile>, StorageError> {
         let dir = self.root_dir.join("pricing_profiles");
-        let entries = fs::read_dir(&dir)
-            .map_err(|e| StorageError::Io(format!("遍历单价表目录失败: {e}")))?;
+        let entries =
+            fs::read_dir(&dir).map_err(|e| StorageError::Io(format!("遍历单价表目录失败: {e}")))?;
         let mut out = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|e| StorageError::Io(format!("读取目录项失败: {e}")))?;
@@ -206,8 +216,8 @@ impl WorkspaceStore {
             .join("workshop_logs")
             .join(format!("{safe_tag}.json"));
         let mut logs = if path.exists() {
-            let bytes = fs::read(&path)
-                .map_err(|e| StorageError::Io(format!("读取报工流水失败: {e}")))?;
+            let bytes =
+                fs::read(&path).map_err(|e| StorageError::Io(format!("读取报工流水失败: {e}")))?;
             // 审核 P0-3：报工流水是制造追溯记录，解析失败（含非 UTF-8 字节）绝不能按空列表继续追加后原子覆盖
             // （否则整台设备的历史报工被静默清空）。先原样备份损坏文件（同内容去重），再拒绝本次写入。
             match std::str::from_utf8(&bytes)
@@ -266,7 +276,6 @@ impl WorkspaceStore {
     }
 }
 
-
 /// 项目与车间报工统一存储后端抽象（当前由 `WorkspaceStore` JSON 目录库实现，预留 `sqlite` 后端热插拔）
 pub trait ProjectRepository: Send + Sync {
     /// 保存设备项目文档 `.pvdoc`
@@ -299,7 +308,10 @@ pub trait ProjectRepository: Send + Sync {
         remark: &str,
     ) -> Result<WorkshopProgressLog, StorageError>;
     /// 查询指定设备的车间报工流水列表
-    fn list_workshop_logs(&self, equipment_tag: &str) -> Result<Vec<WorkshopProgressLog>, StorageError>;
+    fn list_workshop_logs(
+        &self,
+        equipment_tag: &str,
+    ) -> Result<Vec<WorkshopProgressLog>, StorageError>;
 }
 
 impl ProjectRepository for WorkspaceStore {
@@ -347,7 +359,10 @@ impl ProjectRepository for WorkspaceStore {
             remark,
         )
     }
-    fn list_workshop_logs(&self, equipment_tag: &str) -> Result<Vec<WorkshopProgressLog>, StorageError> {
+    fn list_workshop_logs(
+        &self,
+        equipment_tag: &str,
+    ) -> Result<Vec<WorkshopProgressLog>, StorageError> {
         WorkspaceStore::list_workshop_logs(self, equipment_tag)
     }
 }
@@ -477,8 +492,10 @@ mod tests {
     fn workshop_log_append_increments_seq() -> Result<(), StorageError> {
         let root = unique_dir("log_ok");
         let store = WorkspaceStore::open(&root)?;
-        let a = store.append_workshop_log("E-101", 1, "筒体", MfgStage::Blanked, "张三", "H001", "")?;
-        let b = store.append_workshop_log("E-101", 2, "封头", MfgStage::Welded, "李四", "H002", "")?;
+        let a =
+            store.append_workshop_log("E-101", 1, "筒体", MfgStage::Blanked, "张三", "H001", "")?;
+        let b =
+            store.append_workshop_log("E-101", 2, "封头", MfgStage::Welded, "李四", "H002", "")?;
         assert_eq!((a.seq, b.seq), (1, 2));
         assert_eq!(store.list_workshop_logs("E-101")?.len(), 2);
         let _ = fs::remove_dir_all(&root);
@@ -520,11 +537,22 @@ mod tests {
         fs::write(&log_path, "{bad json").map_err(io)?;
 
         for _ in 0..2 {
-            let res =
-                store.append_workshop_log("E-101", 1, "筒体", MfgStage::Blanked, "张三", "H001", "");
+            let res = store.append_workshop_log(
+                "E-101",
+                1,
+                "筒体",
+                MfgStage::Blanked,
+                "张三",
+                "H001",
+                "",
+            );
             assert!(matches!(res, Err(StorageError::Deserialize(_))));
         }
-        assert_eq!(count_corrupt_backups(&root)?, 1, "同内容连续重试不得重复备份");
+        assert_eq!(
+            count_corrupt_backups(&root)?,
+            1,
+            "同内容连续重试不得重复备份"
+        );
 
         let _ = fs::remove_dir_all(&root);
         Ok(())
@@ -545,8 +573,16 @@ mod tests {
             matches!(res, Err(StorageError::Deserialize(_))),
             "非 UTF-8 报工流水必须返回反序列化错误并拒绝追加: {res:?}"
         );
-        assert_eq!(fs::read(&log_path).map_err(io)?, raw_bad, "原文件字节不得被改动");
-        assert_eq!(count_corrupt_backups(&root)?, 1, "必须生成 1 份损坏文件备份");
+        assert_eq!(
+            fs::read(&log_path).map_err(io)?,
+            raw_bad,
+            "原文件字节不得被改动"
+        );
+        assert_eq!(
+            count_corrupt_backups(&root)?,
+            1,
+            "必须生成 1 份损坏文件备份"
+        );
 
         let _ = fs::remove_dir_all(&root);
         Ok(())

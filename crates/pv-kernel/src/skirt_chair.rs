@@ -2,8 +2,8 @@
 
 #[cfg(test)]
 mod tests {
-    use pv_model::{MainComponentKind, SkirtChairSteel};
     use pv_model::presets::preset_y101_spray_tower;
+    use pv_model::{MainComponentKind, SkirtChairSteel};
 
     #[test]
     fn kernel_skirt_weight_includes_exactly_this_chair_steel() {
@@ -39,8 +39,10 @@ mod tests {
                 chair_spec,
                 ..
             } = &skirt.kind
-            && let (Some(p_full), Some(p_bare)) =
-                (with_chair.props_by_id.get(&skirt.id), bare.props_by_id.get(&skirt.id))
+            && let (Some(p_full), Some(p_bare)) = (
+                with_chair.props_by_id.get(&skirt.id),
+                bare.props_by_id.get(&skirt.id),
+            )
         {
             checked = true;
             let steel = pv_model::skirt_chair_steel(
@@ -52,7 +54,10 @@ mod tests {
                 *anchor_bolt_circle_mm,
                 chair_spec,
             );
-            assert!(steel.is_some_and(|s| s.total_volume_m3() > 0.0), "Y-101 预设裙座应带筋板盖板");
+            assert!(
+                steel.is_some_and(|s| s.total_volume_m3() > 0.0),
+                "Y-101 预设裙座应带筋板盖板"
+            );
             let expected_vol = steel.map_or(0.0, SkirtChairSteel::total_volume_m3);
             let rho = p_bare.weight_kg / p_bare.solid_volume_m3;
             let vol_diff = p_full.solid_volume_m3 - p_bare.solid_volume_m3;

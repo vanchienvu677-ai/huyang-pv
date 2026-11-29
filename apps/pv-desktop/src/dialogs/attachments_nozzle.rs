@@ -3,7 +3,6 @@
 use super::*;
 use std::sync::Mutex;
 
-
 /// 高惠 PV「沿用上次数据」记忆结构（跨弹窗打开保留最近一次提交的管口工艺与分材配置）
 #[derive(Debug, Clone)]
 struct LastNozzleRecall {
@@ -97,14 +96,16 @@ pub(super) fn try_show_nozzle_dialog(
             elbow_radius_kind,
             elbow_orient_deg,
             manhole_open_dir,
+            manhole_open_angle_deg,
             manhole_standard,
             manhole_facing,
             generate_part_drawing,
         } => {
             #[allow(deprecated)]
             let noz_ui_id = egui::Id::new("pv_nozzle_4tab_gh_ui");
-            let mut noz_ui: NozzleDialogUiState =
-                ctx.data_mut(|d| d.get_temp::<NozzleDialogUiState>(noz_ui_id)).unwrap_or_default();
+            let mut noz_ui: NozzleDialogUiState = ctx
+                .data_mut(|d| d.get_temp::<NozzleDialogUiState>(noz_ui_id))
+                .unwrap_or_default();
             let title = if *is_manhole {
                 "法兰人孔与开孔 (HG/T 21515~21526 / 21596)"
             } else {
@@ -145,7 +146,8 @@ pub(super) fn try_show_nozzle_dialog(
                     p.parent_di_mm * 0.5 + thk
                 })
                 .unwrap_or(0.0);
-            let is_class_std = is_class_flange_standard_code(flange_standard_code, *flange_standard);
+            let is_class_std =
+                is_class_flange_standard_code(flange_standard_code, *flange_standard);
             let query_pressure = if is_class_std {
                 *class_rating as f64
             } else {
@@ -192,7 +194,11 @@ pub(super) fn try_show_nozzle_dialog(
             );
 
             let is_edit = edit_id.is_some();
-            let btn_lbl = if is_edit { "保存修改" } else { "确定挂载" };
+            let btn_lbl = if is_edit {
+                "保存修改"
+            } else {
+                "确定挂载"
+            };
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_nozzle",
@@ -876,6 +882,26 @@ pub(super) fn try_show_nozzle_dialog(
                                                 }
                                             });
                                             ui.end_row();
+                                            ui.label("开盖动态预览 (°):");
+                                            ui.horizontal(|ui| {
+                                                ui.add(
+                                                    egui::Slider::new(manhole_open_angle_deg, 0.0..=120.0)
+                                                        .fixed_decimals(0)
+                                                        .suffix("°"),
+                                                );
+                                                for deg in [0.0_f64, 45.0, 90.0, 120.0] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            (*manhole_open_angle_deg - deg).abs() < 0.5,
+                                                            format!("{deg:.0}°"),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        *manhole_open_angle_deg = deg;
+                                                    }
+                                                }
+                                            });
+                                            ui.end_row();
                                         });
                                         if let Some(mh) = matched_mh {
                                             ui.add_space(4.0);
@@ -1000,6 +1026,18 @@ pub(super) fn try_show_nozzle_dialog(
                                             },
                                         );
                                     }
+                                        if manhole_standard.contains("21526") {
+                                            let requested_dn = (*dn_mm).round().max(0.0) as u32;
+                                            let exact_size = (*dn_mm - f64::from(requested_dn)).abs() < 1e-6
+                                                && pv_standards::oblong_manhole_short_axis_mm(requested_dn)
+                                                    .is_some();
+                                            if !exact_size {
+                                                ui.colored_label(
+                                                    Color32::from_rgb(176, 82, 20),
+                                                    "HG/T 21526 当前仅收录 DN450×350 与 DN500×400，未收录规格不生成长圆形标准几何。",
+                                                );
+                                            }
+                                        }
                                 }
                                 3 => {
                                     let mh_std_str = matched_mh
@@ -1029,6 +1067,7 @@ pub(super) fn try_show_nozzle_dialog(
                                             bolt_count: mh_bolts,
                                             open_dir: manhole_open_dir,
                                             has_repad: *has_repad,
+                                            open_angle_deg: *manhole_open_angle_deg,
                                         },
                                     );
                                 }
@@ -1321,6 +1360,7 @@ pub(super) fn try_show_nozzle_dialog(
                         elbow_radius_kind,
                         *elbow_orient_deg,
                         manhole_open_dir,
+                        *manhole_open_angle_deg,
                         manhole_standard,
                         manhole_facing,
                         is_manhole.then_some(noz_ui.manhole_h1_mm),
@@ -1334,7 +1374,11 @@ pub(super) fn try_show_nozzle_dialog(
                         material: material.clone(),
                         kind,
                     });
-                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                } else if let Some(pid) = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app))
+                {
                     submit_cmd = Some(EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: name.clone(),
@@ -1378,8 +1422,12 @@ fn recommended_center_projection_with_drc(dn_mm: f64, pn_mpa: f64, shell_r_out: 
         let pn_u = pn_bar.round().clamp(2.0, 420.0) as u32;
         let dn_u = dn_mm.round().max(0.0) as u32;
         StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, pn_u, dn_u)
-            .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeBFlatWeld, pn_u, dn_u))
-            .or_else(|| StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, pn_u, dn_u))
+            .or_else(|| {
+                StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeBFlatWeld, pn_u, dn_u)
+            })
+            .or_else(|| {
+                StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, pn_u, dn_u)
+            })
     } else {
         None
     };

@@ -22,8 +22,8 @@ use pv_lining::{LiningFabricationCard, VesselLiningAreaSummary};
 use pv_model::{MainComponentKind, NodeId, PvDocument};
 use pv_viewport::ViewportState;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_DOCUMENT_TAB_UID: AtomicU64 = AtomicU64::new(1);
 
@@ -457,7 +457,9 @@ impl DocumentTab {
             e
         };
         for (idx, layer) in self.reference_meshes.iter().enumerate() {
-            let mesh = layer.raw_mesh.scaled_translated(layer.scale, layer.offset_mm);
+            let mesh = layer
+                .raw_mesh
+                .scaled_translated(layer.scale, layer.offset_mm);
             let part = pv_kernel::build_reference_render_part(
                 idx,
                 layer.name.clone(),
@@ -731,7 +733,12 @@ impl DocumentTab {
     #[must_use]
     pub fn build_part_drawing_preview_entries(
         &self,
-    ) -> Vec<(String, String, pv_export::PartDrawingKind, Arc<DrawingSheet>)> {
+    ) -> Vec<(
+        String,
+        String,
+        pv_export::PartDrawingKind,
+        Arc<DrawingSheet>,
+    )> {
         pv_export::collect_part_drawings(&self.doc, &self.scene)
             .into_iter()
             .map(|e| (e.part_no, e.title, e.kind, Arc::new(e.sheet)))
@@ -743,5 +750,4 @@ impl DocumentTab {
     pub fn analyze_shell_weld_seams(&self, options: &FabricationDxfOptions) -> ShellWeldSeamReport {
         analyze_shell_weld_seams(&self.doc, &self.scene, options)
     }
-
 }

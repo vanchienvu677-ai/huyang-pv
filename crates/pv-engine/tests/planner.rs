@@ -1,22 +1,25 @@
 //! 确定性模板规划器契约：同义词/数值抽取/CSV 两区协议/TBD 语义/歧义报错。
 use pv_engine::planner::{Planner, PlannerError, PlannerInput, TemplatePlanner};
 use pv_engine::selfcheck::SelfcheckReport;
-use pv_model::spec::{NozzleSpec, Sourced};
 use pv_model::spec::{EquipmentKind, Provenance};
+use pv_model::spec::{NozzleSpec, Sourced};
 
 fn plan_nl(nl: &str) -> Result<pv_model::spec::DesignSpec, String> {
-    TemplatePlanner.plan(&PlannerInput {
-        nl: Some(nl.to_string()),
-        csv: None,
-        templates: Vec::new(),
-    })
-    .map_err(|e| format!("{e:?}"))
+    TemplatePlanner
+        .plan(&PlannerInput {
+            nl: Some(nl.to_string()),
+            csv: None,
+            templates: Vec::new(),
+        })
+        .map_err(|e| format!("{e:?}"))
 }
 
 /// 型式同义词 + 关键工程数值抽取（全部 UserGiven 来源）
 #[test]
 fn nl_horizonal_vessel_with_numbers() -> Result<(), String> {
-    let spec = plan_nl("帮我建一台卧式储罐 V-201，内径1600，长4000，壁厚14，设计压力1.0MPa，设计温度120℃，材质Q345R，介质为水")?;
+    let spec = plan_nl(
+        "帮我建一台卧式储罐 V-201，内径1600，长4000，壁厚14，设计压力1.0MPa，设计温度120℃，材质Q345R，介质为水",
+    )?;
     assert_eq!(spec.kind, EquipmentKind::HorizontalVessel);
     assert_eq!(spec.identity.equipment_tag, "V-201");
     assert!((spec.shell.di_mm.value - 1600.0).abs() < 1e-9);
@@ -32,11 +35,26 @@ fn nl_horizonal_vessel_with_numbers() -> Result<(), String> {
 /// 型式词典覆盖：换热器两型/塔/立式/常压储罐/喷淋塔
 #[test]
 fn nl_kind_synonyms() -> Result<(), String> {
-    assert_eq!(plan_nl("U形管换热器 E-202")?.kind, EquipmentKind::UTubeHeatExchanger);
-    assert_eq!(plan_nl("固定管板换热器")?.kind, EquipmentKind::FixedHeatExchanger);
-    assert_eq!(plan_nl("立式容器 V-1102")?.kind, EquipmentKind::VerticalVessel);
-    assert_eq!(plan_nl("常压储罐 T-301，内径9000")?.kind, EquipmentKind::AtmosphericStorageTank);
-    assert_eq!(plan_nl("喷淋塔 T-101，常压")?.kind, EquipmentKind::SprayTower);
+    assert_eq!(
+        plan_nl("U形管换热器 E-202")?.kind,
+        EquipmentKind::UTubeHeatExchanger
+    );
+    assert_eq!(
+        plan_nl("固定管板换热器")?.kind,
+        EquipmentKind::FixedHeatExchanger
+    );
+    assert_eq!(
+        plan_nl("立式容器 V-1102")?.kind,
+        EquipmentKind::VerticalVessel
+    );
+    assert_eq!(
+        plan_nl("常压储罐 T-301，内径9000")?.kind,
+        EquipmentKind::AtmosphericStorageTank
+    );
+    assert_eq!(
+        plan_nl("喷淋塔 T-101，常压")?.kind,
+        EquipmentKind::SprayTower
+    );
     Ok(())
 }
 
@@ -93,7 +111,10 @@ N2,80,150,4,3500,180,0,1.6,20#
     assert_eq!(spec.nozzles.len(), 2);
     assert!((spec.nozzles[0].dn_mm.value - 150.0).abs() < 1e-9);
     assert!(spec.nozzles[0].has_repad);
-    assert_eq!(spec.nozzles[1].material.as_ref().map(|m| m.value.clone()), Some("20#".to_string()));
+    assert_eq!(
+        spec.nozzles[1].material.as_ref().map(|m| m.value.clone()),
+        Some("20#".to_string())
+    );
     Ok(())
 }
 
@@ -130,7 +151,10 @@ fn template_inheritance_by_closeness() -> Result<(), String> {
     // 用户给了 Di=1400 → UserGiven；未给的壁厚从最接近底模(1400)继承
     assert!((spec.shell.di_mm.value - 1400.0).abs() < 1e-9);
     assert!(
-        matches!(spec.shell.thickness_mm.provenance, Provenance::TemplateInherited { .. }),
+        matches!(
+            spec.shell.thickness_mm.provenance,
+            Provenance::TemplateInherited { .. }
+        ),
         "壁厚应从底模继承: {:?}",
         spec.shell.thickness_mm.provenance
     );
@@ -143,17 +167,19 @@ fn template_inheritance_by_closeness() -> Result<(), String> {
 /// 改动一律标 EngineeringDefault 待确认，其余 DRC 提示转为待澄清；无可修项返回 None 交回宿主。
 #[test]
 fn refine_adopts_only_drc_backed_fixes() -> Result<(), String> {
-    let drc_issue = |severity, tag: &str, title: &str, message: &str| pv_calc::validation::ValidationIssue {
-        severity,
-        node_id: None,
-        component_tag: tag.to_string(),
-        title: title.to_string(),
-        message: message.to_string(),
-    };
+    let drc_issue =
+        |severity, tag: &str, title: &str, message: &str| pv_calc::validation::ValidationIssue {
+            severity,
+            node_id: None,
+            component_tag: tag.to_string(),
+            title: title.to_string(),
+            message: message.to_string(),
+        };
     use pv_calc::validation::IssueSeverity as Sev;
 
     // ① 负外伸（Error）→ 引擎默认 150
-    let mut spec = plan_nl("卧式容器 V-920，内径1600，长4000，壁厚14，设计压力1.0MPa，设计温度100℃")?;
+    let mut spec =
+        plan_nl("卧式容器 V-920，内径1600，长4000，壁厚14，设计压力1.0MPa，设计温度100℃")?;
     spec.nozzles.push(NozzleSpec {
         name: "N1".to_string(),
         dn_mm: Sourced::user(100.0),
@@ -172,30 +198,65 @@ fn refine_adopts_only_drc_backed_fixes() -> Result<(), String> {
         converged: false,
         tab_index: 0,
     };
-    let refined = TemplatePlanner.refine(spec.clone(), &report).ok_or("应给出修正")?;
-    let n1 = refined.nozzles.iter().find(|n| n.name == "N1").ok_or("N1 应保留")?;
+    let refined = TemplatePlanner
+        .refine(spec.clone(), &report)
+        .ok_or("应给出修正")?;
+    let n1 = refined
+        .nozzles
+        .iter()
+        .find(|n| n.name == "N1")
+        .ok_or("N1 应保留")?;
     assert!((n1.projection_mm.as_ref().map(|p| p.value).unwrap_or(0.0) - 150.0).abs() < 1e-9);
 
     // ② DRC 建议值（Warning）→ 采纳并标待确认；同批其余提示转待澄清
     let mut with_two = spec.clone();
     with_two.nozzles[0].projection_mm = Some(Sourced::user(150.0));
-    with_two.nozzles.push(NozzleSpec { name: "N2".to_string(), dn_mm: Sourced::user(50.0), ..Default::default() });
+    with_two.nozzles.push(NozzleSpec {
+        name: "N2".to_string(),
+        dn_mm: Sourced::user(50.0),
+        ..Default::default()
+    });
     let report = SelfcheckReport {
         diffs: vec![],
         drc: vec![
-            drc_issue(Sev::Warning, "N1", "[DRC] 接管操作净空", "可用净空 -684mm < 动态需求 125mm。建议外伸增至 ≥959mm"),
-            drc_issue(Sev::Warning, "N2", "[DRC] 接管操作净空", "可用净空 10mm < 动态需求 125mm。"),
+            drc_issue(
+                Sev::Warning,
+                "N1",
+                "[DRC] 接管操作净空",
+                "可用净空 -684mm < 动态需求 125mm。建议外伸增至 ≥959mm",
+            ),
+            drc_issue(
+                Sev::Warning,
+                "N2",
+                "[DRC] 接管操作净空",
+                "可用净空 10mm < 动态需求 125mm。",
+            ),
         ],
         invariant_failures: vec![],
         converged: true,
         tab_index: 0,
     };
-    let refined = TemplatePlanner.refine(with_two, &report).ok_or("应给出修正")?;
-    let n1 = refined.nozzles.iter().find(|n| n.name == "N1").ok_or("N1 应保留")?;
+    let refined = TemplatePlanner
+        .refine(with_two, &report)
+        .ok_or("应给出修正")?;
+    let n1 = refined
+        .nozzles
+        .iter()
+        .find(|n| n.name == "N1")
+        .ok_or("N1 应保留")?;
     let proj = n1.projection_mm.as_ref().ok_or("N1 应有外伸")?;
-    assert!((proj.value - 959.0).abs() < 1e-9, "应采纳 DRC 建议值 959，实际 {}", proj.value);
     assert!(
-        matches!(proj.provenance, Provenance::EngineeringDefault { needs_confirm: true }),
+        (proj.value - 959.0).abs() < 1e-9,
+        "应采纳 DRC 建议值 959，实际 {}",
+        proj.value
+    );
+    assert!(
+        matches!(
+            proj.provenance,
+            Provenance::EngineeringDefault {
+                needs_confirm: true
+            }
+        ),
         "采纳值须标工程默认待确认"
     );
     assert!(
@@ -212,7 +273,11 @@ fn refine_adopts_only_drc_backed_fixes() -> Result<(), String> {
         converged: true,
         tab_index: 0,
     };
-    assert!(TemplatePlanner.refine(plan_nl("卧式容器 V-921")?, &clean).is_none());
+    assert!(
+        TemplatePlanner
+            .refine(plan_nl("卧式容器 V-921")?, &clean)
+            .is_none()
+    );
     Ok(())
 }
 
@@ -248,18 +313,28 @@ impl pv_engine::planner::RemoteTransport for FakeTransport {
 /// 提示词携带 Schema；远端文本按 DesignSpec 解析（容忍代码围栏）；配置校验与日志脱敏
 #[test]
 fn byok_contract_with_fake_key_and_fake_transport() -> Result<(), String> {
-    use pv_engine::planner::{ByokConfig, ByoRemotePlanner};
+    use pv_engine::planner::{ByoRemotePlanner, ByokConfig};
     let fake_key = "sk-FAKE-not-a-real-key-0000";
     let config = ByokConfig {
         base_url: "https://example.invalid/v1".to_string(),
         api_key: fake_key.to_string(),
         model: "fake-model".to_string(),
     };
-    config.validate().map_err(|e| format!("合法配置不应报错: {e:?}"))?;
+    config
+        .validate()
+        .map_err(|e| format!("合法配置不应报错: {e:?}"))?;
     assert!(!config.redacted().contains(fake_key), "脱敏输出不得含 key");
     for bad in [
-        ByokConfig { base_url: "http://example.invalid/v1".into(), api_key: "k".into(), model: "m".into() },
-        ByokConfig { base_url: "https://example.invalid/v1".into(), api_key: String::new(), model: "m".into() },
+        ByokConfig {
+            base_url: "http://example.invalid/v1".into(),
+            api_key: "k".into(),
+            model: "m".into(),
+        },
+        ByokConfig {
+            base_url: "https://example.invalid/v1".into(),
+            api_key: String::new(),
+            model: "m".into(),
+        },
     ] {
         assert!(bad.validate().is_err(), "非 https 或空 key 必须拒绝");
     }
@@ -267,11 +342,16 @@ fn byok_contract_with_fake_key_and_fake_transport() -> Result<(), String> {
     // 远端返回的规格文本：用模板规划器的真实产物套上代码围栏，模拟模型输出
     let canned = plan_nl("卧式容器 V-901，内径1600，长4000，壁厚14，设计压力1.0MPa，设计温度100℃")?;
     let transport = FakeTransport {
-        response: format!("```json\n{}\n```", serde_json::to_string(&canned).unwrap_or_default()),
+        response: format!(
+            "```json\n{}\n```",
+            serde_json::to_string(&canned).unwrap_or_default()
+        ),
         ..Default::default()
     };
     let input = PlannerInput {
-        nl: Some("卧式容器 V-901，内径1600，长4000，壁厚14，设计压力1.0MPa，设计温度100℃".to_string()),
+        nl: Some(
+            "卧式容器 V-901，内径1600，长4000，壁厚14，设计压力1.0MPa，设计温度100℃".to_string(),
+        ),
         csv: None,
         templates: Vec::new(),
     };
@@ -283,19 +363,38 @@ fn byok_contract_with_fake_key_and_fake_transport() -> Result<(), String> {
 
     let sent = transport.requests.borrow();
     assert_eq!(sent.len(), 1, "恰一次请求");
-    assert!(sent[0].url.starts_with("https://example.invalid/v1"), "URL {}", sent[0].url);
-    assert_eq!(sent[0].authorization, format!("Bearer {fake_key}"), "凭证只应出现在 Authorization 头");
+    assert!(
+        sent[0].url.starts_with("https://example.invalid/v1"),
+        "URL {}",
+        sent[0].url
+    );
+    assert_eq!(
+        sent[0].authorization,
+        format!("Bearer {fake_key}"),
+        "凭证只应出现在 Authorization 头"
+    );
     assert!(sent[0].body.contains("DesignSpec"), "提示词应携带 Schema");
     assert!(!sent[0].body.contains(fake_key), "凭证不得出现在提示词正文");
-    assert!(!serde_json::to_string(&spec).unwrap_or_default().contains(fake_key), "凭证不得进入规格产物");
+    assert!(
+        !serde_json::to_string(&spec)
+            .unwrap_or_default()
+            .contains(fake_key),
+        "凭证不得进入规格产物"
+    );
 
     // 远端故障 → 结构化错误，且错误文本不带凭证
-    let failing = FakeTransport { error: Some("503 upstream".to_string()), ..Default::default() };
+    let failing = FakeTransport {
+        error: Some("503 upstream".to_string()),
+        ..Default::default()
+    };
     let err = ByoRemotePlanner::new(config, &failing)
         .plan_remote(&input, "{}")
         .err()
         .ok_or("远端故障应报错")?;
-    assert!(matches!(err, PlannerError::Remote(_)), "应映射为 Remote：{err:?}");
+    assert!(
+        matches!(err, PlannerError::Remote(_)),
+        "应映射为 Remote：{err:?}"
+    );
     assert!(!format!("{err:?}").contains(fake_key));
     Ok(())
 }
@@ -307,20 +406,46 @@ fn nl_nozzle_and_head_semantics() -> Result<(), String> {
     let spec = plan_nl(
         "立式容器 V-401，内径1000，长3000，壁厚8，设计压力0.8MPa，设计温度100℃，两端标准椭圆封头，顶部DN100接管，底部DN50排净带补强",
     )?;
-    assert_eq!(spec.nozzles.len(), 2, "应解析出两条管口：{:?}", spec.nozzles);
-    let top = spec.nozzles.iter().find(|n| (n.dn_mm.value - 100.0).abs() < 1e-9).ok_or("缺 DN100")?;
-    assert!((top.angle_deg.as_ref().map(|a| a.value).unwrap_or(-1.0) - 0.0).abs() < 1e-9, "顶部→0°");
+    assert_eq!(
+        spec.nozzles.len(),
+        2,
+        "应解析出两条管口：{:?}",
+        spec.nozzles
+    );
+    let top = spec
+        .nozzles
+        .iter()
+        .find(|n| (n.dn_mm.value - 100.0).abs() < 1e-9)
+        .ok_or("缺 DN100")?;
+    assert!(
+        (top.angle_deg.as_ref().map(|a| a.value).unwrap_or(-1.0) - 0.0).abs() < 1e-9,
+        "顶部→0°"
+    );
     assert!(!top.is_manhole);
-    let bottom = spec.nozzles.iter().find(|n| (n.dn_mm.value - 50.0).abs() < 1e-9).ok_or("缺 DN50")?;
-    assert!((bottom.angle_deg.as_ref().map(|a| a.value).unwrap_or(-1.0) - 180.0).abs() < 1e-9, "底部→180°");
+    let bottom = spec
+        .nozzles
+        .iter()
+        .find(|n| (n.dn_mm.value - 50.0).abs() < 1e-9)
+        .ok_or("缺 DN50")?;
+    assert!(
+        (bottom.angle_deg.as_ref().map(|a| a.value).unwrap_or(-1.0) - 180.0).abs() < 1e-9,
+        "底部→180°"
+    );
     assert!(bottom.has_repad, "带补强应解析");
     assert_eq!(spec.nozzles[0].name, "N1");
     assert_eq!(spec.nozzles[1].name, "N2");
     assert_eq!(spec.heads.len(), 2, "两端椭圆封头→2封头");
-    assert!(spec.heads.iter().all(|h| h.kind == pv_model::spec::HeadKind::Elliptical));
+    assert!(
+        spec.heads
+            .iter()
+            .all(|h| h.kind == pv_model::spec::HeadKind::Elliptical)
+    );
     // 推导值必须标待确认，不得冒充用户给定
     assert!(
-        matches!(bottom.angle_deg.as_ref().map(|a| &a.provenance), Some(Provenance::EngineeringDefault { .. })),
+        matches!(
+            bottom.angle_deg.as_ref().map(|a| &a.provenance),
+            Some(Provenance::EngineeringDefault { .. })
+        ),
         "方位→角度是推导映射，应标 EngineeringDefault"
     );
     Ok(())
@@ -329,20 +454,38 @@ fn nl_nozzle_and_head_semantics() -> Result<(), String> {
 /// 人孔缺省 DN450 标待确认（HG/T 21516 常规规格，表原文未录前不作标准宣称）；位号用 M 序
 #[test]
 fn manhole_defaults_to_dn450_with_confirm() -> Result<(), String> {
-    let spec = plan_nl("卧式容器 V-402，内径1800，长5000，壁厚12，设计压力1.0MPa，设计温度100℃，顶部人孔，侧面DN80接管")?;
+    let spec = plan_nl(
+        "卧式容器 V-402，内径1800，长5000，壁厚12，设计压力1.0MPa，设计温度100℃，顶部人孔，侧面DN80接管",
+    )?;
     assert_eq!(spec.nozzles.len(), 2);
-    let m = spec.nozzles.iter().find(|n| n.is_manhole).ok_or("人孔未识别")?;
+    let m = spec
+        .nozzles
+        .iter()
+        .find(|n| n.is_manhole)
+        .ok_or("人孔未识别")?;
     assert_eq!(m.name, "M1", "人孔位号应为 M 序");
     assert!((m.dn_mm.value - 450.0).abs() < 1e-9);
     assert!(
-        matches!(m.dn_mm.provenance, Provenance::EngineeringDefault { needs_confirm: true }),
+        matches!(
+            m.dn_mm.provenance,
+            Provenance::EngineeringDefault {
+                needs_confirm: true
+            }
+        ),
         "缺省 DN450 须标待确认"
     );
-    let n = spec.nozzles.iter().find(|n| !n.is_manhole).ok_or("接管未识别")?;
+    let n = spec
+        .nozzles
+        .iter()
+        .find(|n| !n.is_manhole)
+        .ok_or("接管未识别")?;
     assert_eq!(n.name, "N1");
     assert!((n.dn_mm.value - 80.0).abs() < 1e-9);
     assert!(
-        matches!(n.angle_deg.as_ref().map(|a| &a.provenance), Some(Provenance::EngineeringDefault { .. })),
+        matches!(
+            n.angle_deg.as_ref().map(|a| &a.provenance),
+            Some(Provenance::EngineeringDefault { .. })
+        ),
         "侧面→90° 应标待确认"
     );
     Ok(())
@@ -351,9 +494,13 @@ fn manhole_defaults_to_dn450_with_confirm() -> Result<(), String> {
 /// 材料别名归一与 handbook 同口径（304→S30408），归一不改来源（用户说的仍是用户给的）
 #[test]
 fn material_alias_matches_handbook() -> Result<(), String> {
-    let spec = plan_nl("立式容器 V-403，内径1200，长3200，壁厚10，设计压力1.6MPa，设计温度200℃，材质304")?;
+    let spec =
+        plan_nl("立式容器 V-403，内径1200，长3200，壁厚10，设计压力1.6MPa，设计温度200℃，材质304")?;
     assert_eq!(spec.shell.material.value, "S30408");
-    assert!(matches!(spec.shell.material.provenance, Provenance::UserGiven));
+    assert!(matches!(
+        spec.shell.material.provenance,
+        Provenance::UserGiven
+    ));
     let l = plan_nl("卧式容器 V-405，内径1600，长4000，壁厚14，材质316L")?;
     assert_eq!(l.shell.material.value, "S31603");
     Ok(())
@@ -364,7 +511,11 @@ fn material_alias_matches_handbook() -> Result<(), String> {
 fn csv_parses_flange_columns() -> Result<(), String> {
     let csv = "型式 = 卧式容器\n位号 = V-404\n内径 = 1600\n直段长 = 4000\n壁厚 = 14\n设计压力 = 1.6\n设计温度 = 120\n\n位号,DN,外伸,壁厚,轴向,方位角,补强,PN,材料,法兰标准,型式,密封面\nN1,100,150,4,1200,0,0,1.6,20#,HG/T 20592-2009,PL,FF\n";
     let spec = TemplatePlanner
-        .plan(&PlannerInput { nl: None, csv: Some(csv.to_string()), templates: Vec::new() })
+        .plan(&PlannerInput {
+            nl: None,
+            csv: Some(csv.to_string()),
+            templates: Vec::new(),
+        })
         .map_err(|e| format!("{e:?}"))?;
     let n1 = spec.nozzles.first().ok_or("缺管口")?;
     let fl = n1.flange.as_ref().ok_or("缺法兰选型")?;

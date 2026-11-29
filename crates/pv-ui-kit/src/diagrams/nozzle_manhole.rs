@@ -1,8 +1,8 @@
 //! VCAD 风格工艺接管与人孔/手孔详图（壳壁弧度、斜插、偏心、补强角焊缝、回转/吊盖开盖轨迹双视图）
 
 use super::primitives::{
-    draw_axis_centerline, draw_cad_canvas, draw_dim_h_labeled,
-    draw_dim_v_labeled, draw_section_hatch_rect, draw_weld_fillet,
+    draw_axis_centerline, draw_cad_canvas, draw_dim_h_labeled, draw_dim_v_labeled,
+    draw_section_hatch_rect, draw_weld_fillet,
 };
 use egui::{Align2, FontId, Painter, Rect, Shape, Stroke, pos2};
 
@@ -25,11 +25,7 @@ pub struct NozzleDetailInput<'a> {
 }
 
 /// 绘制工艺接管工程装配剖面详图（区分宿主曲率 + 斜插 + 偏心 + 内伸 + 补强圈焊缝 + 90° 弯头）
-pub fn draw_nozzle_detail_diagram(
-    painter: &Painter,
-    rect: Rect,
-    inp: &NozzleDetailInput<'_>,
-) {
+pub fn draw_nozzle_detail_diagram(painter: &Painter, rect: Rect, inp: &NozzleDetailInput<'_>) {
     let pal = draw_cad_canvas(painter, rect);
     let cx = rect.center().x - 8.0;
     let shell_y = rect.bottom() - 44.0;
@@ -39,7 +35,8 @@ pub fn draw_nozzle_detail_diagram(
     let flg_hw = neck_hw + 12.0;
     let flg_h = 7.5_f32;
     let ecc_px = ((inp.eccentricity_mm / 300.0) as f32 * 16.0).clamp(-16.0, 16.0);
-    let tilt_shift = ((90.0 - inp.tilt_angle_deg).to_radians().tan() as f32 * 22.0).clamp(-18.0, 18.0);
+    let tilt_shift =
+        ((90.0 - inp.tilt_angle_deg).to_radians().tan() as f32 * 22.0).clamp(-18.0, 18.0);
     let top_cx = cx + ecc_px + tilt_shift;
     let root_cx = cx + ecc_px;
 
@@ -66,13 +63,20 @@ pub fn draw_nozzle_detail_diagram(
     }
 
     // 2. 接管管壁双线 + 内伸段 L2 + 45° 剖面斜线
-    let in_ext_px = if inp.internal_proj_mm > 1.0 { 14.0_f32 } else { 0.0 };
+    let in_ext_px = if inp.internal_proj_mm > 1.0 {
+        14.0_f32
+    } else {
+        0.0
+    };
     let noz_wall = 3.5_f32;
     for side in [-1.0_f32, 1.0_f32] {
         let p_top_o = pos2(top_cx + side * neck_hw, flg_y + flg_h);
         let p_top_i = pos2(top_cx + side * (neck_hw - noz_wall), flg_y + flg_h);
         let p_bot_o = pos2(root_cx + side * neck_hw, shell_y + wall_t + in_ext_px);
-        let p_bot_i = pos2(root_cx + side * (neck_hw - noz_wall), shell_y + wall_t + in_ext_px);
+        let p_bot_i = pos2(
+            root_cx + side * (neck_hw - noz_wall),
+            shell_y + wall_t + in_ext_px,
+        );
         let wall_poly = if side < 0.0 {
             vec![p_top_o, p_top_i, p_bot_i, p_bot_o]
         } else {
@@ -91,31 +95,63 @@ pub fn draw_nozzle_detail_diagram(
         );
         draw_section_hatch_rect(painter, rp_r, 4.5, true, &pal);
         painter.rect_stroke(rp_r, 0.0, blue_st, egui::StrokeKind::Inside);
-        draw_weld_fillet(painter, pos2(root_cx - neck_hw, shell_y - 5.0), -4.5, -4.5, &pal);
-        draw_weld_fillet(painter, pos2(root_cx + neck_hw, shell_y - 5.0), 4.5, -4.5, &pal);
+        draw_weld_fillet(
+            painter,
+            pos2(root_cx - neck_hw, shell_y - 5.0),
+            -4.5,
+            -4.5,
+            &pal,
+        );
+        draw_weld_fillet(
+            painter,
+            pos2(root_cx + neck_hw, shell_y - 5.0),
+            4.5,
+            -4.5,
+            &pal,
+        );
     } else {
         draw_weld_fillet(painter, pos2(root_cx - neck_hw, shell_y), -4.5, -4.5, &pal);
         draw_weld_fillet(painter, pos2(root_cx + neck_hw, shell_y), 4.5, -4.5, &pal);
     }
 
     // 4. 端部管法兰与可选盲板 / 90° 弯头
-    let flg_r = Rect::from_min_max(pos2(top_cx - flg_hw, flg_y), pos2(top_cx + flg_hw, flg_y + flg_h));
+    let flg_r = Rect::from_min_max(
+        pos2(top_cx - flg_hw, flg_y),
+        pos2(top_cx + flg_hw, flg_y + flg_h),
+    );
     draw_section_hatch_rect(painter, flg_r, 5.0, false, &pal);
     painter.rect_stroke(flg_r, 0.5, teal_st, egui::StrokeKind::Inside);
     if inp.has_blind {
-        let bl = Rect::from_min_max(pos2(top_cx - flg_hw, flg_y - 5.5), pos2(top_cx + flg_hw, flg_y));
+        let bl = Rect::from_min_max(
+            pos2(top_cx - flg_hw, flg_y - 5.5),
+            pos2(top_cx + flg_hw, flg_y),
+        );
         draw_section_hatch_rect(painter, bl, 4.5, true, &pal);
         painter.rect_stroke(bl, 0.5, blue_st, egui::StrokeKind::Inside);
     }
     if inp.has_elbow {
         // 右拐 90° 弯头示意
         let el_y = flg_y - 16.0;
-        painter.line_segment([pos2(top_cx - neck_hw, flg_y), pos2(top_cx + 16.0, el_y)], blue_st);
-        painter.line_segment([pos2(top_cx + neck_hw, flg_y), pos2(top_cx + 26.0, el_y + 12.0)], blue_st);
+        painter.line_segment(
+            [pos2(top_cx - neck_hw, flg_y), pos2(top_cx + 16.0, el_y)],
+            blue_st,
+        );
+        painter.line_segment(
+            [
+                pos2(top_cx + neck_hw, flg_y),
+                pos2(top_cx + 26.0, el_y + 12.0),
+            ],
+            blue_st,
+        );
     }
 
     // 5. 中心轴线与 VCAD 代号标注（L1 / L2 / e / α / DN）
-    draw_axis_centerline(painter, pos2(cx, flg_y - 16.0), pos2(cx, shell_y + wall_t + 22.0), pal.centerline);
+    draw_axis_centerline(
+        painter,
+        pos2(cx, flg_y - 16.0),
+        pos2(cx, shell_y + wall_t + 22.0),
+        pal.centerline,
+    );
     if inp.eccentricity_mm.abs() > 1.0 || (inp.tilt_angle_deg - 90.0).abs() > 0.5 {
         draw_axis_centerline(
             painter,
@@ -196,6 +232,8 @@ pub struct ManholeDiagramInput<'a> {
     pub bolt_count: u32,
     pub open_dir: &'a str,
     pub has_repad: bool,
+    /// 开盖预览角度（度，0° 为闭合，> 0.5° 时在右俯视图叠加开盖扫掠轨迹与虚影盖板）
+    pub open_angle_deg: f64,
 }
 
 /// 人孔 / 手孔双视图（兼容旧调用入口，委托至 `draw_manhole_handhole_detail`）
@@ -215,12 +253,23 @@ pub fn draw_manhole_handhole_diagram(
 ) {
     let mech = if standard.contains("21515") {
         "常压盲盖"
-    } else if standard.contains("21519") || standard.contains("21520") || standard.contains("21521") || standard.contains("21531") || standard.contains("21599") {
+    } else if standard.contains("21519")
+        || standard.contains("21520")
+        || standard.contains("21521")
+        || standard.contains("21531")
+        || standard.contains("21599")
+    {
         "垂直吊盖"
-    } else if standard.contains("21522") || standard.contains("21523") || standard.contains("21524") || open_dir.contains("水平") {
+    } else if standard.contains("21522")
+        || standard.contains("21523")
+        || standard.contains("21524")
+        || open_dir.contains("水平")
+    {
         "水平吊盖"
     } else if standard.contains("21525") || standard.contains("21535") {
         "快开"
+    } else if standard.contains("21526") {
+        "长圆"
     } else {
         "回转盖"
     };
@@ -241,16 +290,13 @@ pub fn draw_manhole_handhole_diagram(
             bolt_count: if is_handhole { 8 } else { 16 },
             open_dir,
             has_repad,
+            open_angle_deg: 0.0,
         },
     );
 }
 
-/// 人孔 / 手孔 1:1 工程蓝图双视图（左剖面：带颈锥颈/突面台阶/90°弯管吊臂/铰链/手轮 + 右俯视：螺孔与开盖轨迹）
-pub fn draw_manhole_handhole_detail(
-    painter: &Painter,
-    rect: Rect,
-    inp: &ManholeDiagramInput<'_>,
-) {
+/// 人孔 / 手孔 1:1 工程蓝图双视图（左剖面：带颈锥颈/突面台阶/90°弯管吊臂/铰链/手轮 + 右俯视：圆形/长圆形螺孔与开盖轨迹）
+pub fn draw_manhole_handhole_detail(painter: &Painter, rect: Rect, inp: &ManholeDiagramInput<'_>) {
     let pal = draw_cad_canvas(painter, rect);
     let left_cx = rect.left() + rect.width() * 0.34;
     let right_cx = rect.left() + rect.width() * 0.77;
@@ -278,10 +324,15 @@ pub fn draw_manhole_handhole_detail(
         || inp.standard.contains("21596")
         || inp.standard.contains("21599");
     let has_rf = !inp.facing.eq_ignore_ascii_case("FF");
+    let is_oblong = inp.standard.contains("21526") || inp.open_mechanism.contains("长圆");
     let is_davit = inp.open_mechanism.contains("吊盖") || inp.open_dir.contains("水平");
     let is_quick = inp.open_mechanism.contains("快开");
     let is_atm = inp.open_mechanism.contains("常压盲盖");
-    let hinge_side = if inp.open_dir.contains("左") { -1.0_f32 } else { 1.0_f32 };
+    let hinge_side = if inp.open_dir.contains("左") {
+        -1.0_f32
+    } else {
+        1.0_f32
+    };
 
     // 1. 左半部：壳壁剖面 + 可选补强圈 + 筒节 + 带颈锥颈 + 法兰 + 密封面台阶 + 盲盖
     let arc_w = (rect.width() * 0.24).clamp(36.0, 54.0);
@@ -307,7 +358,6 @@ pub fn draw_manhole_handhole_detail(
     let cover_h = 5.5_f32;
     let rf_gap = if has_rf { 2.0_f32 } else { 0.0_f32 };
 
-    // 筒节左右管壁（带颈法兰时在法兰下方接锥颈）
     for side in [-1.0_f32, 1.0_f32] {
         let x_in = left_cx + side * (neck_hw - 3.5);
         let x_out = left_cx + side * neck_hw;
@@ -329,13 +379,18 @@ pub fn draw_manhole_handhole_detail(
         }
     }
 
-    // 法兰盘 + RF 密封面台阶 + 盲盖
-    let flg_r = Rect::from_min_max(pos2(left_cx - flg_hw, flg_y), pos2(left_cx + flg_hw, flg_y + flg_h));
+    let flg_r = Rect::from_min_max(
+        pos2(left_cx - flg_hw, flg_y),
+        pos2(left_cx + flg_hw, flg_y + flg_h),
+    );
     draw_section_hatch_rect(painter, flg_r, 4.5, false, &pal);
     painter.rect_stroke(flg_r, 0.5, prim_st, egui::StrokeKind::Inside);
     if has_rf {
         let rf_hw = neck_hw + 6.0;
-        let rf_r = Rect::from_min_max(pos2(left_cx - rf_hw, flg_y - rf_gap), pos2(left_cx + rf_hw, flg_y));
+        let rf_r = Rect::from_min_max(
+            pos2(left_cx - rf_hw, flg_y - rf_gap),
+            pos2(left_cx + rf_hw, flg_y),
+        );
         painter.rect_filled(rf_r, 0.0, pal.weld_fill);
         painter.rect_stroke(rf_r, 0.0, sec_st, egui::StrokeKind::Inside);
     }
@@ -349,7 +404,6 @@ pub fn draw_manhole_handhole_detail(
 
     // 2. 按人孔机构类型绘制 1:1 启闭机构剖面
     if is_davit {
-        // 支撑板 + 无缝钢管套筒 + 90° 圆弧弯管转臂 + 盖心吊钩螺母 + U 形吊环（对标高惠 PV 弹窗图示）
         let sleeve_x = left_cx + hinge_side * (flg_hw + 5.5);
         let sleeve_r = Rect::from_min_max(
             pos2(sleeve_x - 3.0, flg_y - 2.0),
@@ -357,12 +411,13 @@ pub fn draw_manhole_handhole_detail(
         );
         painter.rect_filled(sleeve_r, 0.5, pal.weld_fill);
         painter.rect_stroke(sleeve_r, 0.5, prim_st, egui::StrokeKind::Inside);
-        // 支撑板连筋
         painter.line_segment(
-            [pos2(left_cx + hinge_side * neck_hw, flg_y + flg_h + 10.0), pos2(sleeve_x - hinge_side * 3.0, flg_y + flg_h + 10.0)],
+            [
+                pos2(left_cx + hinge_side * neck_hw, flg_y + flg_h + 10.0),
+                pos2(sleeve_x - hinge_side * 3.0, flg_y + flg_h + 10.0),
+            ],
             sec_st,
         );
-        // 90° 圆弧弯管转臂（从套筒升起经圆弧弯至盲盖正中心）
         let arm_y = cover_top_y - 16.0;
         let bend_r = 10.0_f32;
         let bend_cx = sleeve_x - hinge_side * bend_r;
@@ -380,8 +435,10 @@ pub fn draw_manhole_handhole_detail(
         }
         arm_pts.push(pos2(left_cx - hinge_side * 3.0, arm_y));
         painter.add(Shape::line(arm_pts, hi_st));
-        // 中心吊钩螺杆 + 顶部双螺母 + 盖心 U 形吊环
-        painter.line_segment([pos2(left_cx, arm_y - 6.0), pos2(left_cx, cover_top_y)], prim_st);
+        painter.line_segment(
+            [pos2(left_cx, arm_y - 6.0), pos2(left_cx, cover_top_y)],
+            prim_st,
+        );
         painter.rect_stroke(
             Rect::from_center_size(pos2(left_cx, arm_y - 3.5), egui::vec2(6.5, 4.0)),
             0.5,
@@ -390,7 +447,6 @@ pub fn draw_manhole_handhole_detail(
         );
         painter.circle_stroke(pos2(left_cx, cover_top_y - 3.0), 3.0, sec_st);
     } else if is_quick {
-        // 快开手轮人孔：侧铰链 + 中心丝杆 + 圆环手轮剖面
         let hinge_x = left_cx + hinge_side * (flg_hw + 3.0);
         painter.rect_filled(
             Rect::from_center_size(pos2(hinge_x, flg_y - 2.0), egui::vec2(5.5, 11.0)),
@@ -404,12 +460,17 @@ pub fn draw_manhole_handhole_detail(
             egui::StrokeKind::Inside,
         );
         let wheel_y = cover_top_y - 12.0;
-        painter.line_segment([pos2(left_cx, cover_top_y), pos2(left_cx, wheel_y)], prim_st);
-        painter.line_segment([pos2(left_cx - 14.0, wheel_y), pos2(left_cx + 14.0, wheel_y)], hi_st);
+        painter.line_segment(
+            [pos2(left_cx, cover_top_y), pos2(left_cx, wheel_y)],
+            prim_st,
+        );
+        painter.line_segment(
+            [pos2(left_cx - 14.0, wheel_y), pos2(left_cx + 14.0, wheel_y)],
+            hi_st,
+        );
         painter.circle_filled(pos2(left_cx - 14.0, wheel_y), 2.0, pal.highlight_line);
         painter.circle_filled(pos2(left_cx + 14.0, wheel_y), 2.0, pal.highlight_line);
     } else if is_atm {
-        // 常压人孔：双侧 U 形提手
         for sx in [-1.0_f32, 1.0_f32] {
             let hx = left_cx + sx * (flg_hw * 0.48);
             painter.add(Shape::line(
@@ -423,7 +484,6 @@ pub fn draw_manhole_handhole_detail(
             ));
         }
     } else {
-        // 回转盖：侧双耳铰链 + 销轴 + 对侧 U 形拉手
         let hinge_x = left_cx + hinge_side * (flg_hw + 3.5);
         let hbox = Rect::from_center_size(pos2(hinge_x, flg_y - 2.0), egui::vec2(6.5, 12.0));
         painter.rect_filled(hbox, 1.0, pal.weld_fill);
@@ -470,51 +530,146 @@ pub fn draw_manhole_handhole_detail(
         &pal,
     );
 
-    // 3. 右半部：俯视投影 + 真实螺栓孔数 + 吊臂/铰链开盖轨迹
+    // 3. 右半部：俯视投影（圆形或 HG/T 21526 长圆跑道型 + 螺栓孔 + 开盖轨迹与虚影）
     let plan_cy = (flg_y + shell_y) * 0.5;
     let plan_r = (rect.width() * 0.135).clamp(23.0, 33.0);
-    let bore_r = plan_r * 0.62;
-    painter.circle_stroke(pos2(right_cx, plan_cy), plan_r, prim_st);
-    painter.circle_stroke(pos2(right_cx, plan_cy), bore_r, sec_st);
     let bolts = inp.bolt_count.clamp(6, 24);
-    for i in 0..bolts {
-        let a = (i as f32 + 0.5) * std::f32::consts::TAU / bolts as f32;
-        painter.circle_filled(
-            pos2(right_cx + plan_r * 0.82 * a.cos(), plan_cy + plan_r * 0.82 * a.sin()),
-            1.2,
-            pal.secondary_line,
-        );
-    }
+    let (pivot_rx, half_flat_px) = if is_oblong {
+        let hf = (plan_r * 0.24).clamp(5.0, 9.0);
+        let rx_o = plan_r * 0.82;
+        let rx_i = rx_o * 0.62;
+        let draw_rt = |r: f32, st: Stroke| {
+            let mut pts = Vec::with_capacity(34);
+            for i in 0..=16 {
+                let a = (i as f32) * std::f32::consts::PI / 16.0;
+                pts.push(pos2(right_cx + r * a.cos(), plan_cy - hf - r * a.sin()));
+            }
+            for i in 0..=16 {
+                let a = std::f32::consts::PI + (i as f32) * std::f32::consts::PI / 16.0;
+                pts.push(pos2(right_cx + r * a.cos(), plan_cy + hf - r * a.sin()));
+            }
+            painter.add(Shape::closed_line(pts, st));
+        };
+        draw_rt(rx_o, prim_st);
+        draw_rt(rx_i, sec_st);
+        let rb = rx_o * 0.82;
+        let s_len = 2.0 * hf;
+        let a_len = std::f32::consts::PI * rb;
+        let perim = 2.0 * s_len + 2.0 * a_len;
+        let step = perim / (bolts as f32);
+        for i in 0..bolts {
+            let mut s = ((i as f32 + 0.5) * step) % perim;
+            let (bx, by) = if s < s_len {
+                (rb, -hf + s)
+            } else {
+                s -= s_len;
+                if s < a_len {
+                    let a = (s / a_len) * std::f32::consts::PI;
+                    (rb * a.cos(), hf + rb * a.sin())
+                } else {
+                    s -= a_len;
+                    if s < s_len {
+                        (-rb, hf - s)
+                    } else {
+                        s -= s_len;
+                        let a = std::f32::consts::PI + (s / a_len) * std::f32::consts::PI;
+                        (rb * a.cos(), -hf + rb * a.sin())
+                    }
+                }
+            };
+            painter.circle_filled(pos2(right_cx + bx, plan_cy + by), 1.2, pal.secondary_line);
+        }
+        (rx_o, hf)
+    } else {
+        let bore_r = plan_r * 0.62;
+        painter.circle_stroke(pos2(right_cx, plan_cy), plan_r, prim_st);
+        painter.circle_stroke(pos2(right_cx, plan_cy), bore_r, sec_st);
+        for i in 0..bolts {
+            let a = (i as f32 + 0.5) * std::f32::consts::TAU / bolts as f32;
+            painter.circle_filled(
+                pos2(
+                    right_cx + plan_r * 0.82 * a.cos(),
+                    plan_cy + plan_r * 0.82 * a.sin(),
+                ),
+                1.2,
+                pal.secondary_line,
+            );
+        }
+        (plan_r, 0.0_f32)
+    };
     draw_axis_centerline(
         painter,
-        pos2(right_cx - plan_r - 8.0, plan_cy),
-        pos2(right_cx + plan_r + 8.0, plan_cy),
+        pos2(right_cx - pivot_rx - 8.0, plan_cy),
+        pos2(right_cx + pivot_rx + 8.0, plan_cy),
         pal.centerline,
     );
     draw_axis_centerline(
         painter,
-        pos2(right_cx, plan_cy - plan_r - 8.0),
-        pos2(right_cx, plan_cy + plan_r + 8.0),
+        pos2(right_cx, plan_cy - pivot_rx - half_flat_px - 8.0),
+        pos2(right_cx, plan_cy + pivot_rx + half_flat_px + 8.0),
         pal.centerline,
     );
 
-    let pivot = pos2(right_cx + hinge_side * (plan_r + 4.5), plan_cy);
+    let pivot = pos2(right_cx + hinge_side * (pivot_rx + 4.5), plan_cy);
     if is_davit {
-        // 俯视吊臂投影杆 + 套筒圆 + 盖心吊钩圆（对标高惠 PV 俯视图）
         painter.circle_stroke(pivot, 3.2, hi_st);
         painter.line_segment([pivot, pos2(right_cx, plan_cy)], hi_st);
         painter.circle_filled(pos2(right_cx, plan_cy), 2.8, pal.highlight_line);
     } else if !is_atm {
         painter.circle_filled(pivot, 2.5, pal.highlight_line);
     }
-    painter.text(
-        pos2(right_cx, plan_cy + plan_r + 13.0),
-        Align2::CENTER_CENTER,
-        if inp.open_dir.trim().is_empty() {
-            inp.open_mechanism
+
+    // 开盖角度动态扫掠轨迹与虚影盖板（> 0.5° 时叠加显示）
+    let open_deg = (inp.open_angle_deg as f32).clamp(0.0, 120.0);
+    if open_deg > 0.5 && !is_atm {
+        let sweep_r = (pivot.x - right_cx).abs();
+        let start_ang = if hinge_side > 0.0 {
+            std::f32::consts::PI
         } else {
-            inp.open_dir
-        },
+            0.0_f32
+        };
+        let end_ang = start_ang + hinge_side * open_deg.to_radians();
+        let ghost_st = Stroke::new(1.1, pal.highlight_line);
+        let steps = 14usize;
+        for k in 0..steps {
+            if k % 2 == 1 {
+                continue;
+            }
+            let a0 = start_ang + (end_ang - start_ang) * (k as f32 / steps as f32);
+            let a1 = start_ang + (end_ang - start_ang) * ((k + 1) as f32 / steps as f32);
+            painter.line_segment(
+                [
+                    pos2(pivot.x + sweep_r * a0.cos(), pivot.y - sweep_r * a0.sin()),
+                    pos2(pivot.x + sweep_r * a1.cos(), pivot.y - sweep_r * a1.sin()),
+                ],
+                ghost_st,
+            );
+        }
+        let g_cx = pivot.x + sweep_r * end_ang.cos();
+        let g_cy = pivot.y - sweep_r * end_ang.sin();
+        painter.line_segment([pivot, pos2(g_cx, g_cy)], ghost_st);
+        painter.circle_stroke(pos2(g_cx, g_cy), pivot_rx * 0.42, ghost_st);
+    }
+
+    let dir_label = if open_deg > 0.5 {
+        format!(
+            "{} · 开盖 {:.0}°",
+            if inp.open_dir.trim().is_empty() {
+                inp.open_mechanism
+            } else {
+                inp.open_dir
+            },
+            open_deg
+        )
+    } else if inp.open_dir.trim().is_empty() {
+        inp.open_mechanism.to_string()
+    } else {
+        inp.open_dir.to_string()
+    };
+    painter.text(
+        pos2(right_cx, plan_cy + pivot_rx + half_flat_px + 13.0),
+        Align2::CENTER_CENTER,
+        dir_label,
         FontId::proportional(9.2),
         pal.text_accent,
     );
@@ -524,20 +679,33 @@ pub fn draw_manhole_handhole_detail(
     } else {
         format!("PN{:.1}", inp.pn_mpa)
     };
+    let dn_lbl = if is_oblong {
+        if (inp.dn_mm - 450.0).abs() < 15.0 {
+            "450×350".to_string()
+        } else if (inp.dn_mm - 500.0).abs() < 15.0 {
+            "500×400".to_string()
+        } else {
+            format!("DN{:.0}", inp.dn_mm)
+        }
+    } else {
+        format!("DN{:.0}", inp.dn_mm)
+    };
     painter.text(
         pos2(rect.left() + 8.0, rect.top() + 11.0),
         Align2::LEFT_CENTER,
         format!(
-            "{} DN{:.0} {pn_str} · {}",
+            "{} {dn_lbl} {pn_str} · {}",
             if inp.is_handhole { "手孔" } else { "人孔" },
-            inp.dn_mm,
             inp.facing
         ),
         FontId::proportional(9.8),
         pal.text_accent,
     );
     let footer = if inp.h3_arm_mm > 0.0 && inp.h4_face_mm > 0.0 {
-        format!("{} · H3={:.0} H4={:.0}", inp.standard, inp.h3_arm_mm, inp.h4_face_mm)
+        format!(
+            "{} · H3={:.0} H4={:.0}",
+            inp.standard, inp.h3_arm_mm, inp.h4_face_mm
+        )
     } else {
         format!("{} · {}", inp.standard, inp.open_mechanism)
     };

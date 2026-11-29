@@ -65,10 +65,8 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
     content_ui.spacing_mut().item_spacing.y = 0.0;
 
     // 顶部 22px 紧凑标题栏：属性页签渲染经典 Property | Value 双列表头，其它页签显示功能标题
-    let (hdr_rect, _) = content_ui.allocate_exact_size(
-        egui::vec2(panel_w, 22.0),
-        egui::Sense::hover(),
-    );
+    let (hdr_rect, _) =
+        content_ui.allocate_exact_size(egui::vec2(panel_w, 22.0), egui::Sense::hover());
     content_ui
         .painter()
         .rect_filled(hdr_rect, 0.0, theme::SURFACE_SUBHEADER);
@@ -202,21 +200,19 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
                         bottom: 8,
                     }
                 };
-                Frame::new()
-                    .inner_margin(margin)
-                    .show(ui, |ui| {
-                        let inner_w = (panel_w - f32::from(margin.left + margin.right)).max(80.0);
-                        ui.set_max_width(inner_w);
-                        match app.inspector_tab {
-                            InspectorTab::Properties => properties::render_properties_tab(app, ui),
-                            InspectorTab::AiModeling => {}
-                            InspectorTab::LiningQuote => tabs::render_lining_quote_tab(app, ui),
-                            InspectorTab::WorkshopMfg => tabs::render_workshop_tab(app, ui),
-                            InspectorTab::NotesCheckpoints => {
-                                tabs::render_notes_checkpoints_tab(app, ui)
-                            }
+                Frame::new().inner_margin(margin).show(ui, |ui| {
+                    let inner_w = (panel_w - f32::from(margin.left + margin.right)).max(80.0);
+                    ui.set_max_width(inner_w);
+                    match app.inspector_tab {
+                        InspectorTab::Properties => properties::render_properties_tab(app, ui),
+                        InspectorTab::AiModeling => {}
+                        InspectorTab::LiningQuote => tabs::render_lining_quote_tab(app, ui),
+                        InspectorTab::WorkshopMfg => tabs::render_workshop_tab(app, ui),
+                        InspectorTab::NotesCheckpoints => {
+                            tabs::render_notes_checkpoints_tab(app, ui)
                         }
-                    });
+                    }
+                });
             });
     }
 
@@ -224,7 +220,10 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
     let bottom_top_y = content_ui.cursor().top();
     let bottom_rect = egui::Rect::from_min_max(
         egui::pos2(body_rect.left(), bottom_top_y),
-        egui::pos2(body_rect.left() + panel_w, body_rect.bottom().max(bottom_top_y)),
+        egui::pos2(
+            body_rect.left() + panel_w,
+            body_rect.bottom().max(bottom_top_y),
+        ),
     );
     let mut bottom_ui = content_ui.new_child(
         egui::UiBuilder::new()
@@ -285,8 +284,7 @@ fn show_inspector_bottom_tab_bar(app: &mut PvStudioApp, ui: &mut Ui, panel_w: f3
             .on_hover_text(*tip);
         let active = app.inspector_tab == *tab;
         if active {
-            ui.painter()
-                .rect_filled(rect, 0.0, theme::SURFACE_WHITE);
+            ui.painter().rect_filled(rect, 0.0, theme::SURFACE_WHITE);
             ui.painter().line_segment(
                 [rect.left_top(), rect.left_bottom()],
                 Stroke::new(1.0, theme::BORDER_LIGHT),
@@ -300,8 +298,7 @@ fn show_inspector_bottom_tab_bar(app: &mut PvStudioApp, ui: &mut Ui, panel_w: f3
                 Stroke::new(2.0, theme::ACCENT_BLUE),
             );
         } else if resp.hovered() {
-            ui.painter()
-                .rect_filled(rect, 0.0, theme::HOVER_FILL);
+            ui.painter().rect_filled(rect, 0.0, theme::HOVER_FILL);
         }
         ui.painter().text(
             rect.center(),
@@ -349,12 +346,17 @@ const fn estimate_bottom_stack_height(tab: InspectorTab, dock_open: bool, dock_t
 
 /// 渲染属性面板底部的工程属性国标/行标释义条
 fn show_field_glossary_strip(app: &PvStudioApp, ui: &mut Ui, panel_w: f32) {
-    let sub_fallback = app.selected_sub_part.as_ref().and_then(|(pid, name, spec)| {
-        app.engine
-            .current()
-            .and_then(|tab| field_glossary::describe_selected_sub_part(&tab.doc, *pid, name, spec))
-            .map(|d| (d.sub_name, format!("[{}] {}", d.standard, d.description)))
-    });
+    let sub_fallback = app
+        .selected_sub_part
+        .as_ref()
+        .and_then(|(pid, name, spec)| {
+            app.engine
+                .current()
+                .and_then(|tab| {
+                    field_glossary::describe_selected_sub_part(&tab.doc, *pid, name, spec)
+                })
+                .map(|d| (d.sub_name, format!("[{}] {}", d.standard, d.description)))
+        });
 
     let strip = Frame::new()
         .fill(Color32::from_rgb(246, 249, 253))
@@ -489,10 +491,7 @@ fn show_docked_tools_panel(
         .ctx()
         .data_mut(|d| d.get_temp::<bool>(open_id))
         .unwrap_or(false);
-    let mut dock_tab = ui
-        .ctx()
-        .data_mut(|d| d.get_temp::<u8>(tab_id))
-        .unwrap_or(0);
+    let mut dock_tab = ui.ctx().data_mut(|d| d.get_temp::<u8>(tab_id)).unwrap_or(0);
     let Some(tab) = app.engine.current_mut() else {
         return;
     };
@@ -592,12 +591,15 @@ fn show_docked_tools_panel(
                         if ui.small_button("复位").clicked() {
                             tab.viewport.explode_factor = 0.0;
                             tab.viewport.bundle_pull_factor = 0.0;
-                            tab.viewport.assembly_anim.mode =
-                                pv_viewport::AssemblyAnimMode::Off;
+                            tab.viewport.assembly_anim.mode = pv_viewport::AssemblyAnimMode::Off;
                             tab.viewport.assembly_anim.playing = false;
                         }
                     } else if dock_tab == 1 {
-                        if ui.small_button("精确弹窗").on_hover_text("打开三向独立剖切模态设置窗").clicked() {
+                        if ui
+                            .small_button("精确弹窗")
+                            .on_hover_text("打开三向独立剖切模态设置窗")
+                            .clicked()
+                        {
                             open_tri_dialog = true;
                         }
                         if active_clip_cnt > 0 && ui.small_button("重置").clicked() {
@@ -632,11 +634,13 @@ fn show_docked_tools_panel(
                     let mut explode_on = tab.viewport.explode_factor > 0.005;
                     ui.horizontal(|ui| {
                         if ui
-                            .checkbox(&mut explode_on, RichText::new("三维爆炸").size(10.8).strong())
+                            .checkbox(
+                                &mut explode_on,
+                                RichText::new("三维爆炸").size(10.8).strong(),
+                            )
                             .changed()
                         {
-                            tab.viewport.assembly_anim.mode =
-                                pv_viewport::AssemblyAnimMode::Off;
+                            tab.viewport.assembly_anim.mode = pv_viewport::AssemblyAnimMode::Off;
                             tab.viewport.assembly_anim.playing = false;
                             tab.viewport.explode_factor = if explode_on { 0.55 } else { 0.0 };
                         }
@@ -667,20 +671,23 @@ fn show_docked_tools_panel(
 
                     ui.add_space(3.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("管束抽芯").size(10.6).color(theme::TEXT_SECONDARY));
+                        ui.label(
+                            RichText::new("管束抽芯")
+                                .size(10.6)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!("{pull_pct}%"))
-                                    .size(10.5)
-                                    .color(if pull_pct > 0 {
-                                        theme::ACCENT_BLUE
-                                    } else {
-                                        theme::TEXT_MUTED
-                                    }),
-                            );
+                            ui.label(RichText::new(format!("{pull_pct}%")).size(10.5).color(
+                                if pull_pct > 0 {
+                                    theme::ACCENT_BLUE
+                                } else {
+                                    theme::TEXT_MUTED
+                                },
+                            ));
                         });
                     });
-                    let mut pull_pct_f = (tab.viewport.bundle_pull_factor * 100.0).clamp(0.0, 100.0);
+                    let mut pull_pct_f =
+                        (tab.viewport.bundle_pull_factor * 100.0).clamp(0.0, 100.0);
                     if ui
                         .add(egui::Slider::new(&mut pull_pct_f, 0.0..=100.0).show_value(false))
                         .changed()
@@ -691,10 +698,16 @@ fn show_docked_tools_panel(
 
                     ui.add_space(3.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("0% 装配态").size(9.8).color(theme::TEXT_MUTED));
+                        ui.label(
+                            RichText::new("0% 装配态")
+                                .size(9.8)
+                                .color(theme::TEXT_MUTED),
+                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
-                                RichText::new("100% 展开").size(9.8).color(theme::TEXT_MUTED),
+                                RichText::new("100% 展开")
+                                    .size(9.8)
+                                    .color(theme::TEXT_MUTED),
                             );
                             if ui.small_button("全部复位").clicked() {
                                 tab.viewport.explode_factor = 0.0;
@@ -721,28 +734,35 @@ fn show_docked_tools_panel(
                             {
                                 tab.viewport.clip_axis = pv_viewport::ClipAxis::Off;
                             }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .add_enabled(
-                                        plane.enabled,
-                                        egui::Button::new(
-                                            RichText::new(if plane.invert { "反" } else { "正" })
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .add_enabled(
+                                            plane.enabled,
+                                            egui::Button::new(
+                                                RichText::new(if plane.invert {
+                                                    "反"
+                                                } else {
+                                                    "正"
+                                                })
                                                 .size(10.0),
-                                        ),
-                                    )
-                                    .on_hover_text("翻转剖切保留侧")
-                                    .clicked()
-                                {
-                                    plane.invert = !plane.invert;
-                                }
-                                ui.add_enabled(
-                                    plane.enabled,
-                                    egui::DragValue::new(&mut plane.ratio)
-                                        .range(0.02..=0.98)
-                                        .speed(0.01)
-                                        .fixed_decimals(2),
-                                );
-                            });
+                                            ),
+                                        )
+                                        .on_hover_text("翻转剖切保留侧")
+                                        .clicked()
+                                    {
+                                        plane.invert = !plane.invert;
+                                    }
+                                    ui.add_enabled(
+                                        plane.enabled,
+                                        egui::DragValue::new(&mut plane.ratio)
+                                            .range(0.02..=0.98)
+                                            .speed(0.01)
+                                            .fixed_decimals(2),
+                                    );
+                                },
+                            );
                         });
                         let prev_sw = ui.spacing().slider_width;
                         ui.spacing_mut().slider_width = (ui.available_width() - 6.0).max(80.0);
@@ -779,16 +799,20 @@ fn show_docked_tools_panel(
                     } else {
                         11_500.0
                     };
-                    let mut zoom_pct =
-                        ((base_fit_dist / tab.viewport.camera.distance.max(50.0)) * 100.0)
-                            .clamp(40.0, 250.0);
+                    let mut zoom_pct = ((base_fit_dist / tab.viewport.camera.distance.max(50.0))
+                        * 100.0)
+                        .clamp(40.0, 250.0);
 
                     let prev_sw = ui.spacing().slider_width;
                     ui.spacing_mut().slider_width = (ui.available_width() - 118.0).max(60.0);
 
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.label(RichText::new("水平角").size(10.6).color(theme::TEXT_SECONDARY));
+                        ui.label(
+                            RichText::new("水平角")
+                                .size(10.6)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                         if ui
                             .add(
                                 egui::Slider::new(&mut yaw_deg, -180.0..=180.0)
@@ -807,7 +831,11 @@ fn show_docked_tools_panel(
 
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.label(RichText::new("俯仰角").size(10.6).color(theme::TEXT_SECONDARY));
+                        ui.label(
+                            RichText::new("俯仰角")
+                                .size(10.6)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                         if ui
                             .add(
                                 egui::Slider::new(&mut pitch_deg, -85.0..=85.0)
@@ -826,7 +854,11 @@ fn show_docked_tools_panel(
 
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.label(RichText::new("缩放比").size(10.6).color(theme::TEXT_SECONDARY));
+                        ui.label(
+                            RichText::new("缩放比")
+                                .size(10.6)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                         if ui
                             .add(
                                 egui::Slider::new(&mut zoom_pct, 40.0..=250.0)
@@ -847,7 +879,11 @@ fn show_docked_tools_panel(
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.label(RichText::new("导航器").size(10.5).color(theme::TEXT_SECONDARY));
+                        ui.label(
+                            RichText::new("导航器")
+                                .size(10.5)
+                                .color(theme::TEXT_SECONDARY),
+                        );
                         egui::ComboBox::from_id_salt("pv_viewcube_style_combo")
                             .width((ui.available_width() - 44.0).max(110.0))
                             .selected_text(tab.viewport.view_cube_style.label())
@@ -925,19 +961,22 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                             if has_hidden && ui.small_button("全显").clicked() {
                                 show_all_req = true;
                             }
-                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                let ap_hdr = format!("装配点 · {}", ap.name);
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&ap_hdr)
-                                            .size(11.5)
-                                            .family(theme::semibold_family())
-                                            .color(theme::ACCENT_DARK),
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let ap_hdr = format!("装配点 · {}", ap.name);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&ap_hdr)
+                                                .size(11.5)
+                                                .family(theme::semibold_family())
+                                                .color(theme::ACCENT_DARK),
+                                        )
+                                        .truncate(),
                                     )
-                                    .truncate(),
-                                )
-                                .on_hover_text(ap_hdr);
-                            });
+                                    .on_hover_text(ap_hdr);
+                                },
+                            );
                         });
                     });
                     return;
@@ -1053,9 +1092,7 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                             )
                             .frame(false),
                         )
-                        .on_hover_text(format!(
-                            "规格: {spec}\n点击展开/收起执行标准、颜色与透明度"
-                        ))
+                        .on_hover_text(format!("规格: {spec}\n点击展开/收起执行标准、颜色与透明度"))
                         .clicked()
                 {
                     appear_open = !appear_open;
@@ -1112,7 +1149,11 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                 let orig = vis;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.5;
-                    ui.label(RichText::new("颜色").size(10.8).color(theme::TEXT_SECONDARY));
+                    ui.label(
+                        RichText::new("颜色")
+                            .size(10.8)
+                            .color(theme::TEXT_SECONDARY),
+                    );
                     let mut rgb = [vis.r, vis.g, vis.b];
                     if ui.color_edit_button_srgb(&mut rgb).changed() {
                         vis.r = rgb[0];
@@ -1145,11 +1186,18 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                             vis.b = swatch[2];
                         }
                     }
-                    if ui.small_button("吸").on_hover_text("吸取当前外观颜色").clicked() {
+                    if ui
+                        .small_button("吸")
+                        .on_hover_text("吸取当前外观颜色")
+                        .clicked()
+                    {
                         copy_req = Some(vis);
                     }
                     if has_copied
-                        && ui.small_button("贴").on_hover_text("应用已吸取的外观颜色").clicked()
+                        && ui
+                            .small_button("贴")
+                            .on_hover_text("应用已吸取的外观颜色")
+                            .clicked()
                     {
                         paste_req = Some(sel_id);
                     }
@@ -1167,7 +1215,8 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                         .round()
                         .clamp(0.0, 85.0) as u8;
                     let prev_slider = ui.spacing().slider_width;
-                    ui.spacing_mut().slider_width = (ui.available_width() - 56.0).clamp(76.0, 175.0);
+                    ui.spacing_mut().slider_width =
+                        (ui.available_width() - 56.0).clamp(76.0, 175.0);
                     if ui
                         .add(
                             egui::Slider::new(&mut transparency_pct, 0..=85)
@@ -1211,7 +1260,8 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
         });
     }
     if let Some(id) = isolate_req {
-        app.engine.dispatch(EngineCommand::IsolatePart { node_id: id });
+        app.engine
+            .dispatch(EngineCommand::IsolatePart { node_id: id });
     }
     if show_all_req {
         app.engine.dispatch(EngineCommand::ShowAllParts);
@@ -1231,7 +1281,10 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
     if open_edit {
         app.open_edit_dialog_for_selected();
     } else if let Some(ap_idx) = open_ap_dialog
-        && let Some(ap) = app.engine.current().and_then(|t| t.doc.assemblies.get(ap_idx))
+        && let Some(ap) = app
+            .engine
+            .current()
+            .and_then(|t| t.doc.assemblies.get(ap_idx))
     {
         app.active_dialog = Some(crate::dialogs::ActiveDialog::AssemblyPointEditor {
             assembly_index: ap_idx,
@@ -1333,7 +1386,8 @@ mod tests {
             .and_then(|a| a.main_chain.first())
             .map(|m| m.id)
         {
-            app.engine.dispatch(EngineCommand::IsolatePart { node_id: id });
+            app.engine
+                .dispatch(EngineCommand::IsolatePart { node_id: id });
         }
 
         let ctx = egui::Context::default();
@@ -1375,14 +1429,18 @@ mod tests {
         }
         let tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
         app.selected_assembly_idx = Some(1);
-        app.inspector_assembly_draft =
-            Some((tab_uid, 1, "草稿名".to_string(), [0.0, 2600.0, 0.0], Orientation::Horizontal));
+        app.inspector_assembly_draft = Some((
+            tab_uid,
+            1,
+            "草稿名".to_string(),
+            [0.0, 2600.0, 0.0],
+            Orientation::Horizontal,
+        ));
         assert_eq!(crate::dialogs::resolve_active_assembly_index(&app), 1);
 
         // 删除第 2 个装配点后，reconcile 自动清理越界索引与失效草稿
-        app.engine.dispatch(EngineCommand::DeleteAssemblyPoint {
-            assembly_index: 1,
-        });
+        app.engine
+            .dispatch(EngineCommand::DeleteAssemblyPoint { assembly_index: 1 });
         app.reconcile_ui_selection_state();
         assert_eq!(app.selected_assembly_idx, None);
         assert!(app.inspector_assembly_draft.is_none());
@@ -1419,8 +1477,13 @@ mod tests {
         app.selected_assembly_idx = Some(0);
         app.active_field_hint = Some(("设备位号".to_string(), "旧标签提示".to_string()));
         app.inspector_meta_draft = Some((tab0_uid, app.engine.tabs[0].doc.meta.clone()));
-        app.inspector_assembly_draft =
-            Some((tab0_uid, 0, "旧装配点".to_string(), [0.0; 3], Orientation::Horizontal));
+        app.inspector_assembly_draft = Some((
+            tab0_uid,
+            0,
+            "旧装配点".to_string(),
+            [0.0; 3],
+            Orientation::Horizontal,
+        ));
 
         app.engine.tabs.remove(0);
         app.engine.active_tab = 0;

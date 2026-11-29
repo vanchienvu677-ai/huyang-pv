@@ -223,7 +223,8 @@ pub fn extract_foundation_load_summary(
                 } = &att.kind
                     && !spec.is_transport_saddle
                 {
-                    let std_rec = lookup_saddle_standard(&spec.saddle_type, *wrap_angle_deg, parent_d);
+                    let std_rec =
+                        lookup_saddle_standard(&spec.saddle_type, *wrap_angle_deg, parent_d);
                     let (base_w, base_len, bolt_span, bolts_per, hole_dia, slot_l, bolt_size) =
                         if let Some(rec) = std_rec {
                             let (cnt, sz) = parse_saddle_bolt_spec(rec.bolt_spec);
@@ -268,7 +269,8 @@ pub fn extract_foundation_load_summary(
     if !saddles.is_empty() {
         saddles.sort_by(|a, b| a.axial_x_mm.total_cmp(&b.axial_x_mm));
         // 若全部未显式指定滑动端，默认最后一个鞍座为滑动端（NB/T 47065.1 常规配置）
-        if saddles.len() >= 2 && saddles.iter().all(|s| !s.is_sliding)
+        if saddles.len() >= 2
+            && saddles.iter().all(|s| !s.is_sliding)
             && let Some(last) = saddles.last_mut()
         {
             last.is_sliding = true;
@@ -424,12 +426,19 @@ pub fn export_foundation_load_csv(doc: &PvDocument, scene: &EvaluatedScene) -> S
     }
     if s.saddles.len() >= 2 {
         let span = (s.saddles[s.saddles.len() - 1].axial_x_mm - s.saddles[0].axial_x_mm).abs();
-        out.push_str(&format!("鞍座中心距,{span:.1},mm,共 {} 副鞍座\r\n", s.saddles.len()));
+        out.push_str(&format!(
+            "鞍座中心距,{span:.1},mm,共 {} 副鞍座\r\n",
+            s.saddles.len()
+        ));
         for sad in &s.saddles {
             let label = format!("鞍座定位({})", sad.name);
             let note = format!(
                 "{} | 底板 {:.0}×{:.0} | 孔距 {:.0} | {}-{}",
-                if sad.is_sliding { "滑动端(长圆孔)" } else { "固定端(圆孔)" },
+                if sad.is_sliding {
+                    "滑动端(长圆孔)"
+                } else {
+                    "固定端(圆孔)"
+                },
                 sad.base_length_mm,
                 sad.width_mm,
                 sad.bolt_spacing_l_mm,
@@ -444,7 +453,10 @@ pub fn export_foundation_load_csv(doc: &PvDocument, scene: &EvaluatedScene) -> S
             ));
         }
     }
-    out.push_str(&format!("设备净重,{:.1},kg,{:.2} kN\r\n", s.dry_weight_kg, s.dry_load_kn));
+    out.push_str(&format!(
+        "设备净重,{:.1},kg,{:.2} kN\r\n",
+        s.dry_weight_kg, s.dry_load_kn
+    ));
     out.push_str(&format!(
         "正常操作总重,{:.1},kg,{:.2} kN (单支座 {:.2} kN)\r\n",
         s.operating_weight_kg, s.operating_load_kn, s.per_support_operating_kn
@@ -486,8 +498,20 @@ pub fn build_foundation_layout_sheet(
             sheet.add_circle("PV_OUTLINE", cx, cy, r_outer);
             sheet.add_circle("PV_OUTLINE", cx, cy, r_inner);
             sheet.add_circle("PV_CENTER", cx, cy, r_bcd);
-            sheet.add_line("PV_CENTER", cx - r_outer * 1.18, cy, cx + r_outer * 1.18, cy);
-            sheet.add_line("PV_CENTER", cx, cy - r_outer * 1.18, cx, cy + r_outer * 1.18);
+            sheet.add_line(
+                "PV_CENTER",
+                cx - r_outer * 1.18,
+                cy,
+                cx + r_outer * 1.18,
+                cy,
+            );
+            sheet.add_line(
+                "PV_CENTER",
+                cx,
+                cy - r_outer * 1.18,
+                cx,
+                cy + r_outer * 1.18,
+            );
 
             let n = summary.anchor_bolt_count.max(4);
             // 优先查 GB/T 799-2020 地脚螺栓表取标准基础孔径
@@ -508,7 +532,10 @@ pub fn build_foundation_layout_sheet(
                 cy - r_outer,
                 cy - r_outer - 180.0,
                 text_h,
-                format!("BCD Φ{:.0} ({n}-{})", summary.bcd_mm, summary.anchor_bolt_size),
+                format!(
+                    "BCD Φ{:.0} ({n}-{})",
+                    summary.bcd_mm, summary.anchor_bolt_size
+                ),
             );
             sheet.add_text(
                 "PV_TEXT",
@@ -523,7 +550,13 @@ pub fn build_foundation_layout_sheet(
                     summary.support_kind.label()
                 ),
             );
-            draw_foundation_load_note(&mut sheet, &summary, cx + r_outer + 260.0, cy + r_outer * 0.6, text_h);
+            draw_foundation_load_note(
+                &mut sheet,
+                &summary,
+                cx + r_outer + 260.0,
+                cy + r_outer * 0.6,
+                text_h,
+            );
         }
         FoundationSupportKind::Saddle => {
             let x0 = summary.saddles.first().map_or(0.0, |s| s.axial_x_mm);
@@ -538,9 +571,17 @@ pub fn build_foundation_layout_sheet(
                 sheet.add_rect("PV_OUTLINE", cx - hw, -hl, sad.width_mm, sad.base_length_mm);
                 sheet.add_line("PV_CENTER", cx, -hl - 80.0, cx, hl + 80.0);
                 let hb = sad.bolt_spacing_l_mm * 0.5;
-                let hole_d = if sad.bolt_hole_dia_mm > 1.0 { sad.bolt_hole_dia_mm } else { 32.0 };
+                let hole_d = if sad.bolt_hole_dia_mm > 1.0 {
+                    sad.bolt_hole_dia_mm
+                } else {
+                    32.0
+                };
                 let hole_r = hole_d * 0.5;
-                let slot_l = if sad.slot_length_mm > 1.0 { sad.slot_length_mm } else { 60.0 };
+                let slot_l = if sad.slot_length_mm > 1.0 {
+                    sad.slot_length_mm
+                } else {
+                    60.0
+                };
                 // 按 NB/T 47065.1-2018 实际孔数绘制（2 孔居中单排，4 孔轴向双排，确保图与提资表一致）
                 let dx_list: &[f64] = if sad.bolts_per_saddle >= 4 {
                     &[-hw * 0.45, hw * 0.45]
@@ -580,7 +621,11 @@ pub fn build_foundation_layout_sheet(
                     format!(
                         "{} ({})",
                         sad.name,
-                        if sad.is_sliding { "滑动端" } else { "固定端" }
+                        if sad.is_sliding {
+                            "滑动端"
+                        } else {
+                            "固定端"
+                        }
                     ),
                 );
             }
@@ -605,7 +650,13 @@ pub fn build_foundation_layout_sheet(
                 TextAlign::Center,
                 format!("{} 卧式鞍座地脚螺栓定位条件图", summary.equipment_tag),
             );
-            draw_foundation_load_note(&mut sheet, &summary, max_x + 300.0, max_half_y * 0.6, text_h);
+            draw_foundation_load_note(
+                &mut sheet,
+                &summary,
+                max_x + 300.0,
+                max_half_y * 0.6,
+                text_h,
+            );
         }
         FoundationSupportKind::Unspecified => {
             sheet.add_text(
@@ -615,7 +666,10 @@ pub fn build_foundation_layout_sheet(
                 text_h * 1.2,
                 0.0,
                 TextAlign::Left,
-                format!("{} 土建基础载荷参考（尚未配置标准支座）", summary.equipment_tag),
+                format!(
+                    "{} 土建基础载荷参考（尚未配置标准支座）",
+                    summary.equipment_tag
+                ),
             );
             draw_foundation_load_note(&mut sheet, &summary, 0.0, 80.0, text_h);
         }
@@ -635,7 +689,10 @@ fn draw_foundation_load_note(
         format!("土建基础载荷提资表 ({})", s.equipment_tag),
         format!("支承型式: {}", s.support_kind.label()),
         format!("地脚螺栓: {} × {}", s.anchor_bolt_count, s.anchor_bolt_size),
-        format!("设备净重: {:.1} kg ({:.2} kN)", s.dry_weight_kg, s.dry_load_kn),
+        format!(
+            "设备净重: {:.1} kg ({:.2} kN)",
+            s.dry_weight_kg, s.dry_load_kn
+        ),
         format!(
             "操作总重: {:.1} kg ({:.2} kN, 单支座 {:.2} kN)",
             s.operating_weight_kg, s.operating_load_kn, s.per_support_operating_kn

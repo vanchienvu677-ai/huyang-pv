@@ -67,10 +67,14 @@ fn ingest_model_as_reference(app: &mut PvStudioApp, path: &str) {
                     spec.shell.material.value,
                     spec.nozzles.len()
                 ));
-                review.push("可直接输入差量修改指令（如：把筒体壁厚改为 18；N1 方位角改为 90）".to_string());
+                review.push(
+                    "可直接输入差量修改指令（如：把筒体壁厚改为 18；N1 方位角改为 90）".to_string(),
+                );
             }
             Err(e) => {
-                review.push(format!("该设备暂不支持完整规格反提（{e:?}），仍可直接执行局部修改指令"));
+                review.push(format!(
+                    "该设备暂不支持完整规格反提（{e:?}），仍可直接执行局部修改指令"
+                ));
             }
         }
     }
@@ -119,10 +123,15 @@ fn ingest_json_file(app: &mut PvStudioApp, path: &str) {
         summary: if outcome.ok {
             "已按 SW6 强度校核文件完成双向核对。".to_string()
         } else {
-            format!("JSON 未匹配 DesignSpec，尝试 SW6 核对返回：{}", outcome.message)
+            format!(
+                "JSON 未匹配 DesignSpec，尝试 SW6 核对返回：{}",
+                outcome.message
+            )
         },
         executed_steps: vec![outcome.message],
-        review_items: vec!["如需从零构建整机，请传入符合 export_designspec_schema 的 DesignSpec JSON".to_string()],
+        review_items: vec![
+            "如需从零构建整机，请传入符合 export_designspec_schema 的 DesignSpec JSON".to_string(),
+        ],
     });
 }
 
@@ -169,8 +178,8 @@ fn ingest_csv_or_spec_csv(app: &mut PvStudioApp, path: &str) {
         }
     }
 
-    let default_mat = crate::dialog_helpers::primary_shell_material(app)
-        .unwrap_or_else(|| "Q345R".to_string());
+    let default_mat =
+        crate::dialog_helpers::primary_shell_material(app).unwrap_or_else(|| "Q345R".to_string());
     let default_proj = app.suggested_diameter_mm() * 0.5
         + pv_engine::recommend_nozzle_projection_mm(100.0, 1.6, 0.0);
     let specs = pv_engine::parse_nozzle_csv_text(&raw, &default_mat, default_proj);
@@ -179,7 +188,10 @@ fn ingest_csv_or_spec_csv(app: &mut PvStudioApp, path: &str) {
             is_user: false,
             summary: "未从文件中解析出有效管口行。".to_string(),
             executed_steps: Vec::new(),
-            review_items: vec!["请至少提供「位号, DN」两列（或提供含「型式=」「内径=」的两区设计数据表）".to_string()],
+            review_items: vec![
+                "请至少提供「位号, DN」两列（或提供含「型式=」「内径=」的两区设计数据表）"
+                    .to_string(),
+            ],
         });
         return;
     }
@@ -200,7 +212,9 @@ fn ingest_csv_or_spec_csv(app: &mut PvStudioApp, path: &str) {
     app.ai_modeling.messages.push(AiChatMessage {
         is_user: false,
         summary: format!("已从条件表批量挂载 {count} 个管口至当前主壳体。"),
-        executed_steps: vec![format!("BatchAttachNozzles × {count}（支持 Ctrl+Z 整批撤销）")],
+        executed_steps: vec![format!(
+            "BatchAttachNozzles × {count}（支持 Ctrl+Z 整批撤销）"
+        )],
         review_items: vec!["建议执行「全机门禁自检」核对管口与环焊缝/盘管净距".to_string()],
     });
 }
@@ -220,7 +234,9 @@ fn ingest_dxf_text_file(app: &mut PvStudioApp, path: &str) {
             is_user: false,
             summary: "未从 DXF 文件中提取到有效 TEXT/MTEXT 文本实体。".to_string(),
             executed_steps: Vec::new(),
-            review_items: vec!["请确认文件为 ASCII 编码 DXF 且包含设计特性表/管口表文字".to_string()],
+            review_items: vec![
+                "请确认文件为 ASCII 编码 DXF 且包含设计特性表/管口表文字".to_string(),
+            ],
         });
         return;
     }
@@ -242,9 +258,13 @@ fn ingest_dxf_text_file(app: &mut PvStudioApp, path: &str) {
             let preview: Vec<String> = texts.into_iter().take(8).collect();
             app.ai_modeling.messages.push(AiChatMessage {
                 is_user: false,
-                summary: "已提取 DXF 文字片段，但未识别出完整设备型式，请补充说明后建模。".to_string(),
+                summary: "已提取 DXF 文字片段，但未识别出完整设备型式，请补充说明后建模。"
+                    .to_string(),
                 executed_steps: vec![format!("提取文本示例：{}", preview.join(" | "))],
-                review_items: vec!["请在对话框指明设备型式（如：立式容器 / 卧式储罐 / 固定管板换热器）与主尺寸".to_string()],
+                review_items: vec![
+                    "请在对话框指明设备型式（如：立式容器 / 卧式储罐 / 固定管板换热器）与主尺寸"
+                        .to_string(),
+                ],
             });
         }
     }
@@ -264,7 +284,9 @@ fn ingest_docx_condition_file(app: &mut PvStudioApp, path: &str) {
             is_user: false,
             summary: "未从 Word (.docx) 文档中提取到有效文字内容。".to_string(),
             executed_steps: Vec::new(),
-            review_items: vec!["请确认文档内为可编辑文本/表格（纯图片扫描件需先转为文字）".to_string()],
+            review_items: vec![
+                "请确认文档内为可编辑文本/表格（纯图片扫描件需先转为文字）".to_string(),
+            ],
         });
         return;
     }
@@ -282,7 +304,9 @@ fn ingest_docx_condition_file(app: &mut PvStudioApp, path: &str) {
                 is_user: false,
                 summary: format!("已提取 Word 条件书文本，但未识别出完整设备规格：{e:?}"),
                 executed_steps: vec![format!("提取片段：{}", preview.join(" | "))],
-                review_items: vec!["请在对话框补充设备型式（立式/卧式/塔器/换热器）与内径、直段长".to_string()],
+                review_items: vec![
+                    "请在对话框补充设备型式（立式/卧式/塔器/换热器）与内径、直段长".to_string(),
+                ],
             });
         }
     }
@@ -338,7 +362,9 @@ fn ingest_xlsx_condition_file(app: &mut PvStudioApp, path: &str) {
                 let Some(pid) = crate::dialogs::resolve_target_main_id(app) else {
                     app.ai_modeling.messages.push(AiChatMessage {
                         is_user: false,
-                        summary: format!("已从 Excel 解析出 {count} 个管口，但当前文档尚无主构件。"),
+                        summary: format!(
+                            "已从 Excel 解析出 {count} 个管口，但当前文档尚无主构件。"
+                        ),
                         executed_steps: Vec::new(),
                         review_items: vec!["请先建立筒体或封头后再导入纯管口表 Excel".to_string()],
                     });
@@ -351,8 +377,12 @@ fn ingest_xlsx_condition_file(app: &mut PvStudioApp, path: &str) {
                 app.ai_modeling.messages.push(AiChatMessage {
                     is_user: false,
                     summary: format!("已从 Excel (.xlsx) 批量挂载 {count} 个管口至当前主壳体。"),
-                    executed_steps: vec![format!("BatchAttachNozzles × {count}（支持 Ctrl+Z 整批撤销）")],
-                    review_items: vec!["建议执行「全机门禁自检」核对管口与环焊缝/盘管净距".to_string()],
+                    executed_steps: vec![format!(
+                        "BatchAttachNozzles × {count}（支持 Ctrl+Z 整批撤销）"
+                    )],
+                    review_items: vec![
+                        "建议执行「全机门禁自检」核对管口与环焊缝/盘管净距".to_string(),
+                    ],
                 });
                 return;
             }
@@ -389,7 +419,9 @@ fn ingest_text_condition_file(app: &mut PvStudioApp, path: &str) {
                 is_user: false,
                 summary: format!("未从文本中解析出完整设备规格：{e:?}"),
                 executed_steps: Vec::new(),
-                review_items: vec!["请在文本中至少指明设备型式（立式/卧式/塔器/换热器）与内径、直段长".to_string()],
+                review_items: vec![
+                    "请在文本中至少指明设备型式（立式/卧式/塔器/换热器）与内径、直段长".to_string(),
+                ],
             });
         }
     }
@@ -404,17 +436,27 @@ fn run_spec_build_and_report(
     match pv_engine::selfcheck::build_from_spec(&mut app.engine, spec) {
         Ok(report) => {
             let mut steps = vec![
-                format!("来源：{source_label} → 已新建设备标签页 #{}", report.tab_index + 1),
+                format!(
+                    "来源：{source_label} → 已新建设备标签页 #{}",
+                    report.tab_index + 1
+                ),
                 format!(
                     "自检收敛：{} | 差异 {} 项 | DRC 提示 {} 项 | 不变量失败 {} 项",
-                    if report.converged { "通过" } else { "待修正" },
+                    if report.converged {
+                        "通过"
+                    } else {
+                        "待修正"
+                    },
                     report.diffs.len(),
                     report.drc.len(),
                     report.invariant_failures.len()
                 ),
             ];
             for d in report.diffs.iter().take(4) {
-                steps.push(format!("差异 {}：期望 {} / 实际 {}", d.field_path, d.expected, d.actual));
+                steps.push(format!(
+                    "差异 {}：期望 {} / 实际 {}",
+                    d.field_path, d.expected, d.actual
+                ));
             }
             let mut review = spec.open_questions.clone();
             for drc in report.drc_summaries().into_iter().take(5) {
@@ -476,10 +518,17 @@ pub(crate) fn run_batch_build_and_report(
                 item.kind_label,
                 item.dry_weight_kg,
                 item.tsg21_category,
-                if item.converged { "自检通过" } else { "待复核" }
+                if item.converged {
+                    "自检通过"
+                } else {
+                    "待复核"
+                }
             ));
         } else {
-            steps.push(format!("✗ {} ({})：{}", item.equipment_tag, item.source_label, item.message));
+            steps.push(format!(
+                "✗ {} ({})：{}",
+                item.equipment_tag, item.source_label, item.message
+            ));
         }
     }
     if report.items.len() > 12 {
@@ -490,7 +539,10 @@ pub(crate) fn run_batch_build_and_report(
     }
     let mut review = Vec::new();
     if report.failed > 0 {
-        review.push(format!("有 {} 台设备未通过前置校验，请检查对应行的内径/直段长/型式", report.failed));
+        review.push(format!(
+            "有 {} 台设备未通过前置校验，请检查对应行的内径/直段长/型式",
+            report.failed
+        ));
     }
     app.ai_modeling.messages.push(AiChatMessage {
         is_user: false,
@@ -547,7 +599,10 @@ pub(crate) fn is_ai_condition_file(path: &Path) -> bool {
         .and_then(|s| s.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    matches!(ext.as_str(), "xlsx" | "docx" | "csv" | "tsv" | "json" | "dxf" | "txt" | "md")
+    matches!(
+        ext.as_str(),
+        "xlsx" | "docx" | "csv" | "tsv" | "json" | "dxf" | "txt" | "md"
+    )
 }
 
 /// 追加脱敏 AI 建模失败/偏差轨迹至本地 `output/ai_failures.jsonl`（供后续复盘与转正 `ai-bench`）

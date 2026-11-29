@@ -5,8 +5,8 @@ use crate::material::{MaterialGroup, parse_material};
 use pv_kernel::EvaluatedScene;
 use pv_lining::compute_extended_bolt_length;
 use pv_model::{
-    Attachment, AttachmentKind, LegType, LiftingLugKind, NodeId, PvDocument,
-    SafetyReliefKind, SightGlassKind, TowerInternalKind,
+    Attachment, AttachmentKind, LegType, LiftingLugKind, NodeId, PvDocument, SafetyReliefKind,
+    SightGlassKind, TowerInternalKind,
 };
 use pv_standards::{EAR_LUG_SUPPORT_STANDARDS, FlangeStandard, FlangeType, StandardsCatalog};
 use std::collections::BTreeSet;
@@ -75,54 +75,44 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 } else {
                     format!(" ({})", flange_spec.manhole_open_dir.trim())
                 };
-                let (wt, wt_src, n_bolts, ext_len, cut_desc, remark_desc) =
-                    if let Some(rec) = StandardsCatalog::find_manhole_handhole_exact(
-                        false,
-                        std_f,
-                        face_f,
-                        dn_u,
-                        *pn_mpa,
+                let (wt, wt_src, n_bolts, ext_len, cut_desc, remark_desc) = if let Some(rec) =
+                    StandardsCatalog::find_manhole_handhole_exact(
+                        false, std_f, face_f, dn_u, *pn_mpa,
                     ) {
-                        *ctx.total_bolts = ctx.total_bolts.saturating_add(rec.bolt_count);
-                        let ext = extend_bolts.then(|| {
-                            compute_extended_bolt_length(
-                                rec.bolt_length_mm,
-                                doc.lining.thickness_mm,
-                                2,
-                            )
+                    *ctx.total_bolts = ctx.total_bolts.saturating_add(rec.bolt_count);
+                    let ext = extend_bolts.then(|| {
+                        compute_extended_bolt_length(rec.bolt_length_mm, doc.lining.thickness_mm, 2)
                             .recommended_bolt_length_mm
-                        });
-                        (
-                            rec.mass_kg,
-                            WeightSource::StandardTable {
-                                standard: format!(
-                                    "{} 《{}》 DN{} {}",
-                                    rec.standard, rec.kind_label, rec.dn_mm, rec.facing
-                                ),
-                            },
-                            Some(rec.bolt_count),
-                            ext,
-                            format!(
-                                "{} DN{dn_mm:.0} {p_disp} {} {} L={projection_mm:.0}{open_note} 外购成套",
-                                rec.standard, rec.facing, rec.open_mechanism
+                    });
+                    (
+                        rec.mass_kg,
+                        WeightSource::StandardTable {
+                            standard: format!(
+                                "{} 《{}》 DN{} {}",
+                                rec.standard, rec.kind_label, rec.dn_mm, rec.facing
                             ),
-                            format!(
-                                "{} 螺栓{} 垫片{}",
-                                rec.open_mechanism, rec.bolt_spec, rec.gasket_std
-                            ),
-                        )
-                    } else {
-                        (
-                            att_props.weight_kg,
-                            WeightSource::GeometricFallback,
-                            None,
-                            None,
-                            format!(
-                                "DN{dn_mm:.0} {p_disp} L={projection_mm:.0}{open_note} 人孔组件"
-                            ),
-                            String::new(),
-                        )
-                    };
+                        },
+                        Some(rec.bolt_count),
+                        ext,
+                        format!(
+                            "{} DN{dn_mm:.0} {p_disp} {} {} L={projection_mm:.0}{open_note} 外购成套",
+                            rec.standard, rec.facing, rec.open_mechanism
+                        ),
+                        format!(
+                            "{} 螺栓{} 垫片{}",
+                            rec.open_mechanism, rec.bolt_spec, rec.gasket_std
+                        ),
+                    )
+                } else {
+                    (
+                        att_props.weight_kg,
+                        WeightSource::GeometricFallback,
+                        None,
+                        None,
+                        format!("DN{dn_mm:.0} {p_disp} L={projection_mm:.0}{open_note} 人孔组件"),
+                        String::new(),
+                    )
+                };
                 ctx.items.push(BomItem {
                     node_id: att.id,
                     name: att.name.clone(),
@@ -209,7 +199,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 let elbow_meta = if flange_spec.has_elbow {
                     let is_sr = flange_spec.elbow_radius_kind.eq_ignore_ascii_case("SR");
                     let elbow_code = if is_sr { "90°E(S)" } else { "90°E(L)" };
-                    let elbow_desc = if is_sr { "90°短半径弯头" } else { "90°长半径弯头" };
+                    let elbow_desc = if is_sr {
+                        "90°短半径弯头"
+                    } else {
+                        "90°长半径弯头"
+                    };
                     let orient_note = if flange_spec.elbow_orient_deg.abs() > 0.5 {
                         format!(" U={:.0}°", flange_spec.elbow_orient_deg)
                     } else {
@@ -217,12 +211,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     };
                     // 弯曲半径取 pv-standards 单一真源（GB/T 12459 标准表），与 3D 内核、
                     // 管口弹窗共用，保证扣减量与几何实际计入量一致，杜绝双计/漏计。
-                    let elbow_r_mm = pv_standards::elbow_bend_radius_mm(
-                        *dn_mm,
-                        &flange_spec.elbow_radius_kind,
-                    );
-                    let elbow_arc_m =
-                        std::f64::consts::FRAC_PI_2 * (elbow_r_mm / 1000.0);
+                    let elbow_r_mm =
+                        pv_standards::elbow_bend_radius_mm(*dn_mm, &flange_spec.elbow_radius_kind);
+                    let elbow_arc_m = std::f64::consts::FRAC_PI_2 * (elbow_r_mm / 1000.0);
                     let wt = (std::f64::consts::PI
                         * ((*dn_mm + *wall_thickness_mm) / 1000.0)
                         * (*wall_thickness_mm / 1000.0)
@@ -241,9 +232,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     flange_spec.flange_type, flange_spec.facing
                 );
                 let (flange_wt, src, n_bolts, ext_len) = if let Some(frec) =
-                    StandardsCatalog::find_flange(flg_std, flg_type, query_p, *dn_mm)
-                        .or_else(|| StandardsCatalog::find_flange_20592_wn((pn_mpa * 10.0).round(), *dn_mm))
-                {
+                    StandardsCatalog::find_flange(flg_std, flg_type, query_p, *dn_mm).or_else(
+                        || StandardsCatalog::find_flange_20592_wn((pn_mpa * 10.0).round(), *dn_mm),
+                    ) {
                     let n_b = frec.bolt_count;
                     *ctx.total_bolts = ctx.total_bolts.saturating_add(n_b);
                     let ext = extend_bolts.then(|| {
@@ -279,12 +270,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         )
                     }
                 } else {
-                    (
-                        base_nozzle_wt,
-                        WeightSource::GeometricFallback,
-                        None,
-                        None,
-                    )
+                    (base_nozzle_wt, WeightSource::GeometricFallback, None, None)
                 };
 
                 // 法兰独立锻件材料分类（高惠 PV 风格：接管与法兰支持独立分材）
@@ -302,13 +288,17 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 };
                 let mut pipe_cut_extra = String::new();
                 if flange_spec.internal_projection_mm > 1.0 {
-                    pipe_cut_extra.push_str(&format!(" +内伸L2={:.0}", flange_spec.internal_projection_mm));
+                    pipe_cut_extra.push_str(&format!(
+                        " +内伸L2={:.0}",
+                        flange_spec.internal_projection_mm
+                    ));
                 }
                 if flange_spec.eccentricity_mm.abs() > 1.0 {
                     pipe_cut_extra.push_str(&format!(" 偏心E={:.0}", flange_spec.eccentricity_mm));
                 }
                 if !flange_spec.reinforce_type.trim().is_empty() {
-                    pipe_cut_extra.push_str(&format!(" 补强:{}", flange_spec.reinforce_type.trim()));
+                    pipe_cut_extra
+                        .push_str(&format!(" 补强:{}", flange_spec.reinforce_type.trim()));
                 }
                 if (flange_spec.tilt_angle_deg - 90.0).abs() > 0.5 {
                     pipe_cut_extra.push_str(&format!(" α={:.0}°", flange_spec.tilt_angle_deg));
@@ -318,9 +308,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 }
 
                 // 若官标查到法兰重且小于扣除弯头后的接管+法兰基重，则分别拆分接管与外购法兰
-                if matches!(src, WeightSource::StandardTable { .. })
-                    && base_nozzle_wt > flange_wt
-                {
+                if matches!(src, WeightSource::StandardTable { .. }) && base_nozzle_wt > flange_wt {
                     let pipe_wt = (base_nozzle_wt - flange_wt).max(0.0);
                     ctx.items.push(BomItem {
                         node_id: att.id,
@@ -376,7 +364,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         material: flg_cls.normalized_grade.clone(),
                         material_group: flg_cls.group.clone(),
                         spec: att.kind.spec_description(),
-                        cutting_size: format!("{flg_spec_line} L={projection_mm:.0}{pipe_cut_extra}"),
+                        cutting_size: format!(
+                            "{flg_spec_line} L={projection_mm:.0}{pipe_cut_extra}"
+                        ),
                         quantity: 1,
                         spare_quantity: 0,
                         unit_weight_kg: flange_wt,
@@ -432,7 +422,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         unit_weight_kg: gasket_wt,
                         total_weight_kg: gasket_wt,
                         weight_source: WeightSource::Estimated {
-                            basis: format!("{gasket_std_str}（标准规定结构型式，未给单重，按 DN 经验公式估算）"),
+                            basis: format!(
+                                "{gasket_std_str}（标准规定结构型式，未给单重，按 DN 经验公式估算）"
+                            ),
                         },
                         outer_area_m2: 0.0,
                         inner_area_m2: 0.0,
@@ -444,7 +436,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         extended_bolt_length_mm: None,
                         remarks: String::new(),
                     });
-                    if let Some(nb) = n_bolts && nb > 0 {
+                    if let Some(nb) = n_bolts
+                        && nb > 0
+                    {
                         let stud_mat = if doc.meta.material_preset.fastener_bolt.trim().is_empty() {
                             "35CrMoA".to_string()
                         } else {
@@ -467,7 +461,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                             unit_weight_kg: stud_unit_wt,
                             total_weight_kg: stud_unit_wt * f64::from(nb),
                             weight_source: WeightSource::Estimated {
-                                basis: format!("{fastener_std_str}（成套标准，未给单重，按 DN 经验公式估算）"),
+                                basis: format!(
+                                    "{fastener_std_str}（成套标准，未给单重，按 DN 经验公式估算）"
+                                ),
                             },
                             outer_area_m2: 0.0,
                             inner_area_m2: 0.0,
@@ -483,13 +479,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 }
                 // 配对盲板法兰盖 (BL) 独立 BOM 行
                 if has_blind {
-                    let bl_rec = StandardsCatalog::find_flange(
-                        flg_std,
-                        FlangeType::Blind,
-                        query_p,
-                        *dn_mm,
-                    );
-                    let bl_wt = bl_rec.and_then(|r| r.mass_kg).unwrap_or((flange_wt * 0.95).max(1.0));
+                    let bl_rec =
+                        StandardsCatalog::find_flange(flg_std, FlangeType::Blind, query_p, *dn_mm);
+                    let bl_wt = bl_rec
+                        .and_then(|r| r.mass_kg)
+                        .unwrap_or((flange_wt * 0.95).max(1.0));
                     ctx.items.push(BomItem {
                         node_id: att.id,
                         name: format!("{} 法兰盖(BL)", att.name),
@@ -497,14 +491,20 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         material: flg_cls.normalized_grade.clone(),
                         material_group: flg_cls.group.clone(),
                         spec: format!("DN{dn_mm:.0} {p_disp} BL {}", flange_spec.facing),
-                        cutting_size: format!("{} BL 外购标准件", flange_spec.short_standard_label()),
+                        cutting_size: format!(
+                            "{} BL 外购标准件",
+                            flange_spec.short_standard_label()
+                        ),
                         quantity: 1,
                         spare_quantity: 0,
                         unit_weight_kg: bl_wt,
                         total_weight_kg: bl_wt,
                         weight_source: if bl_rec.is_some() {
                             WeightSource::StandardTable {
-                                standard: format!("{} BL DN{dn_mm:.0}", flange_spec.full_standard_citation()),
+                                standard: format!(
+                                    "{} BL DN{dn_mm:.0}",
+                                    flange_spec.full_standard_citation()
+                                ),
                             }
                         } else {
                             WeightSource::GeometricFallback
@@ -517,7 +517,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         is_standard_purchased: true,
                         bolt_count: None,
                         extended_bolt_length_mm: None,
-                remarks: String::new(),
+                        remarks: String::new(),
                     });
                 }
                 // 配对 90° 弯头 (GB/T 12459-2017，区分 LR=1.5D 长半径 / SR=1.0D 短半径) 独立 BOM 行
@@ -576,7 +576,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             } else {
                 (att_props.weight_kg, WeightSource::GeometricFallback)
             };
-            let end_lbl = if spec.is_sliding { "S滑动端" } else { "F固定端" };
+            let end_lbl = if spec.is_sliding {
+                "S滑动端"
+            } else {
+                "F固定端"
+            };
             let pad_note = if spec.repad_material.trim().is_empty() {
                 String::new()
             } else {
@@ -620,10 +624,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             ..
         } => {
             ctx.internal_node_ids.insert(att.id);
-            let wt = pv_model::effective_tube_wall_thickness_mm(
-                *tube_od_mm,
-                *tube_wall_thickness_mm,
-            );
+            let wt =
+                pv_model::effective_tube_wall_thickness_mm(*tube_od_mm, *tube_wall_thickness_mm);
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -703,16 +705,22 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 LegType::TypeA => "A",
                 LegType::TypeC => "C",
             };
-            let (wt, src) = if let Some(rec) = StandardsCatalog::find_leg_support(grp, *section_size_mm) {
-                (
-                    rec.unit_weight_kg * f64::from(*count),
-                    WeightSource::StandardTable {
-                        standard: format!("{} {} ({})", rec.full_standard(), rec.model_code, rec.section_spec),
-                    },
-                )
-            } else {
-                (att_props.weight_kg, WeightSource::GeometricFallback)
-            };
+            let (wt, src) =
+                if let Some(rec) = StandardsCatalog::find_leg_support(grp, *section_size_mm) {
+                    (
+                        rec.unit_weight_kg * f64::from(*count),
+                        WeightSource::StandardTable {
+                            standard: format!(
+                                "{} {} ({})",
+                                rec.full_standard(),
+                                rec.model_code,
+                                rec.section_spec
+                            ),
+                        },
+                    )
+                } else {
+                    (att_props.weight_kg, WeightSource::GeometricFallback)
+                };
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -750,16 +758,22 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 LiftingLugKind::TopPlate => "TP",
                 LiftingLugKind::TailLug => "TL",
             };
-            let (wt, src) = if let Some(rec) = StandardsCatalog::find_lifting_lug(code, *rated_load_ton) {
-                (
-                    rec.unit_weight_kg * f64::from(*count),
-                    WeightSource::StandardTable {
-                        standard: format!("{} {}-{:.0}t", rec.full_standard(), rec.lug_code, rec.rated_load_ton),
-                    },
-                )
-            } else {
-                (att_props.weight_kg, WeightSource::GeometricFallback)
-            };
+            let (wt, src) =
+                if let Some(rec) = StandardsCatalog::find_lifting_lug(code, *rated_load_ton) {
+                    (
+                        rec.unit_weight_kg * f64::from(*count),
+                        WeightSource::StandardTable {
+                            standard: format!(
+                                "{} {}-{:.0}t",
+                                rec.full_standard(),
+                                rec.lug_code,
+                                rec.rated_load_ton
+                            ),
+                        },
+                    )
+                } else {
+                    (att_props.weight_kg, WeightSource::GeometricFallback)
+                };
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -784,23 +798,34 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 remarks: String::new(),
             });
         }
-        AttachmentKind::SightGlass { glass_kind, dn_mm, pn_mpa, .. } => {
+        AttachmentKind::SightGlass {
+            glass_kind,
+            dn_mm,
+            pn_mpa,
+            ..
+        } => {
             // 视镜属独立标准件分类，不与管法兰混列
             let is_oblong = *glass_kind == SightGlassKind::Oblong;
             let dn = dn_mm.round().max(50.0) as u32;
             let pn_bar = (pn_mpa * 10.0).round().max(6.0) as u32;
-            let (wt, src, n_bolts) = if let Some(rec) = StandardsCatalog::find_sight_glass(is_oblong, dn, pn_bar) {
-                *ctx.total_bolts = ctx.total_bolts.saturating_add(rec.bolt_count);
-                (
-                    rec.unit_weight_kg,
-                    WeightSource::StandardTable {
-                        standard: format!("{} DN{} PN{}", rec.full_standard(), rec.dn_mm, rec.pn_bar),
-                    },
-                    Some(rec.bolt_count),
-                )
-            } else {
-                (att_props.weight_kg, WeightSource::GeometricFallback, None)
-            };
+            let (wt, src, n_bolts) =
+                if let Some(rec) = StandardsCatalog::find_sight_glass(is_oblong, dn, pn_bar) {
+                    *ctx.total_bolts = ctx.total_bolts.saturating_add(rec.bolt_count);
+                    (
+                        rec.unit_weight_kg,
+                        WeightSource::StandardTable {
+                            standard: format!(
+                                "{} DN{} PN{}",
+                                rec.full_standard(),
+                                rec.dn_mm,
+                                rec.pn_bar
+                            ),
+                        },
+                        Some(rec.bolt_count),
+                    )
+                } else {
+                    (att_props.weight_kg, WeightSource::GeometricFallback, None)
+                };
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -988,7 +1013,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
                 weight_source: WeightSource::StandardTable {
-                    standard: "TSG 21-2016 《固定式压力容器安全技术监察规程》 铭牌与静电接地".to_string(),
+                    standard: "TSG 21-2016 《固定式压力容器安全技术监察规程》 铭牌与静电接地"
+                        .to_string(),
                 },
                 outer_area_m2: att_props.outer_area_m2,
                 inner_area_m2: 0.0,
@@ -1011,16 +1037,21 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             let n_bolts = 8_u32;
             *ctx.total_bolts = ctx.total_bolts.saturating_add(n_bolts);
             let pn_bar = (pn_mpa * 10.0).round().max(10.0) as u32;
-            let (wt, wt_src) = if let Some(rec) = StandardsCatalog::find_level_gauge(
-                *is_magnetic,
-                pn_bar,
-                *center_distance_mm,
-            ) {
-                let title = if *is_magnetic { "磁性浮子液位计" } else { "玻璃板液位计" };
+            let (wt, wt_src) = if let Some(rec) =
+                StandardsCatalog::find_level_gauge(*is_magnetic, pn_bar, *center_distance_mm)
+            {
+                let title = if *is_magnetic {
+                    "磁性浮子液位计"
+                } else {
+                    "玻璃板液位计"
+                };
                 (
                     rec.assembly_weight_kg,
                     WeightSource::StandardTable {
-                        standard: format!("{} 《{title}》 C={:.0}mm", rec.standard, rec.center_distance_mm),
+                        standard: format!(
+                            "{} 《{title}》 C={:.0}mm",
+                            rec.standard, rec.center_distance_mm
+                        ),
                     },
                 )
             } else {
@@ -1047,7 +1078,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 material: att_cls.normalized_grade,
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
-                cutting_size: format!("DN{dn_mm:.0} L={center_distance_mm:.0} PN{pn_mpa:.1} 外购成套"),
+                cutting_size: format!(
+                    "DN{dn_mm:.0} L={center_distance_mm:.0} PN{pn_mpa:.1} 外购成套"
+                ),
                 quantity: 1,
                 spare_quantity: 0,
                 unit_weight_kg: wt,
@@ -1073,26 +1106,30 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             let n_bolts = if *dn_mm >= 250.0 { 12 } else { 8 };
             *ctx.total_bolts = ctx.total_bolts.saturating_add(n_bolts);
             let dn_u = dn_mm.round().max(100.0) as u32;
-            let (wt, wt_src) = if let Some(rec) = StandardsCatalog::find_manhole_handhole(true, dn_u, *pn_mpa) {
-                (
-                    rec.mass_kg,
-                    WeightSource::StandardTable {
-                        standard: format!("{} 《{}》 DN{}", rec.standard, rec.kind_label, rec.dn_mm),
-                    },
-                )
-            } else {
-                let fallback_std = if *is_quick_open {
-                    "HG/T 21531-2014 《垂直吊盖带颈平焊法兰手孔》"
+            let (wt, wt_src) =
+                if let Some(rec) = StandardsCatalog::find_manhole_handhole(true, dn_u, *pn_mpa) {
+                    (
+                        rec.mass_kg,
+                        WeightSource::StandardTable {
+                            standard: format!(
+                                "{} 《{}》 DN{}",
+                                rec.standard, rec.kind_label, rec.dn_mm
+                            ),
+                        },
+                    )
                 } else {
-                    "HG/T 21528-2014 《板式平焊法兰手孔》"
+                    let fallback_std = if *is_quick_open {
+                        "HG/T 21531-2014 《垂直吊盖带颈平焊法兰手孔》"
+                    } else {
+                        "HG/T 21528-2014 《板式平焊法兰手孔》"
+                    };
+                    (
+                        att_props.weight_kg,
+                        WeightSource::Estimated {
+                            basis: format!("{fallback_std}（超标准表范围，按3D几何估算重）"),
+                        },
+                    )
                 };
-                (
-                    att_props.weight_kg,
-                    WeightSource::Estimated {
-                        basis: format!("{fallback_std}（超标准表范围，按3D几何估算重）"),
-                    },
-                )
-            };
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -1130,7 +1167,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 material: att_cls.normalized_grade,
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
-                cutting_size: format!("扁钢 {ring_width_mm:.0}×{ring_thickness_mm:.0} ×{ring_count}圈"),
+                cutting_size: format!(
+                    "扁钢 {ring_width_mm:.0}×{ring_thickness_mm:.0} ×{ring_count}圈"
+                ),
                 quantity: *ring_count,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg / f64::from((*ring_count).max(1)),
@@ -1204,7 +1243,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
                 weight_source: WeightSource::StandardTable {
-                    standard: "HG/T 20583-2020 《钢制化工容器结构设计规范》 内部防冲/导流件".to_string(),
+                    standard: "HG/T 20583-2020 《钢制化工容器结构设计规范》 内部防冲/导流件"
+                        .to_string(),
                 },
                 outer_area_m2: 0.0,
                 inner_area_m2: 0.0,
@@ -1230,7 +1270,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 material: att_cls.normalized_grade,
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
-                cutting_size: format!("支承式支座 H={support_height_mm:.0} 宽{base_width_mm:.0} ×{count}"),
+                cutting_size: format!(
+                    "支承式支座 H={support_height_mm:.0} 宽{base_width_mm:.0} ×{count}"
+                ),
                 quantity: *count,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg / f64::from((*count).max(1)),
@@ -1265,7 +1307,10 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         (
                             sv.unit_weight_kg,
                             WeightSource::StandardTable {
-                                standard: format!("{} 《弹簧直接载荷式安全阀》 DN{}×{}", sv.standard, sv.inlet_dn_mm, sv.outlet_dn_mm),
+                                standard: format!(
+                                    "{} 《弹簧直接载荷式安全阀》 DN{}×{}",
+                                    sv.standard, sv.inlet_dn_mm, sv.outlet_dn_mm
+                                ),
                             },
                         )
                     } else {
@@ -1286,7 +1331,10 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         (
                             rd.assembly_weight_kg,
                             WeightSource::StandardTable {
-                                standard: format!("{} 《爆破片安全装置 第1部分：基本要求》 DN{}", rd.standard, rd.dn_mm),
+                                standard: format!(
+                                    "{} 《爆破片安全装置 第1部分：基本要求》 DN{}",
+                                    rd.standard, rd.dn_mm
+                                ),
                             },
                         )
                     } else {
@@ -1303,8 +1351,10 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     }
                 }
                 SafetyReliefKind::ValveAndDisc => {
-                    let sv_wt = StandardsCatalog::find_safety_valve(dn_u, pn_bar).map(|r| r.unit_weight_kg);
-                    let rd_wt = StandardsCatalog::find_rupture_disc(dn_u, pn_bar).map(|r| r.assembly_weight_kg);
+                    let sv_wt =
+                        StandardsCatalog::find_safety_valve(dn_u, pn_bar).map(|r| r.unit_weight_kg);
+                    let rd_wt = StandardsCatalog::find_rupture_disc(dn_u, pn_bar)
+                        .map(|r| r.assembly_weight_kg);
                     match (sv_wt, rd_wt) {
                         (Some(a), Some(b)) => (
                             a + b,
@@ -1334,7 +1384,10 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 material: att_cls.normalized_grade,
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
-                cutting_size: format!("{} DN{dn_mm:.0} Pset={set_pressure_mpa:.2}MPa 外购成套", device_kind.label()),
+                cutting_size: format!(
+                    "{} DN{dn_mm:.0} Pset={set_pressure_mpa:.2}MPa 外购成套",
+                    device_kind.label()
+                ),
                 quantity: 1,
                 spare_quantity: 0,
                 unit_weight_kg: wt,
@@ -1365,13 +1418,17 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 material: att_cls.normalized_grade,
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
-                cutting_size: format!("{} L={jacket_length_mm:.0} 规格{gap_or_pipe_dn_mm:.0}×{wall_thickness_mm:.0}", jacket_kind.label()),
+                cutting_size: format!(
+                    "{} L={jacket_length_mm:.0} 规格{gap_or_pipe_dn_mm:.0}×{wall_thickness_mm:.0}",
+                    jacket_kind.label()
+                ),
                 quantity: 1,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
                 weight_source: WeightSource::StandardTable {
-                    standard: "NB/T 47003.1-2022 《常压容器》 / HG/T 20583-2020 夹套与半管".to_string(),
+                    standard: "NB/T 47003.1-2022 《常压容器》 / HG/T 20583-2020 夹套与半管"
+                        .to_string(),
                 },
                 outer_area_m2: att_props.outer_area_m2,
                 inner_area_m2: 0.0,
@@ -1426,8 +1483,14 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             let n_bolts = 8_u32;
             *ctx.total_bolts = ctx.total_bolts.saturating_add(n_bolts);
             let dn_u = dn_mm.round().max(50.0) as u32;
-            let kind_key = if *has_flame_arrestor { "COMBINED" } else { "BREATHER" };
-            let (wt, wt_src) = if let Some(rec) = StandardsCatalog::find_breather_arrestor(kind_key, dn_u) {
+            let kind_key = if *has_flame_arrestor {
+                "COMBINED"
+            } else {
+                "BREATHER"
+            };
+            let (wt, wt_src) = if let Some(rec) =
+                StandardsCatalog::find_breather_arrestor(kind_key, dn_u)
+            {
                 (
                     rec.unit_weight_kg,
                     WeightSource::StandardTable {
@@ -1438,7 +1501,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 (
                     att_props.weight_kg,
                     WeightSource::Estimated {
-                        basis: "GB/T 13347-2010 / SY/T 0511.1-2010（超标准表范围，按3D几何估算重）".to_string(),
+                        basis: "GB/T 13347-2010 / SY/T 0511.1-2010（超标准表范围，按3D几何估算重）"
+                            .to_string(),
                     },
                 )
             };
@@ -1451,7 +1515,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: format!(
                     "DN{dn_mm:.0} {} 外购成套",
-                    if *has_flame_arrestor { "呼吸阀+阻火器" } else { "呼吸阀" }
+                    if *has_flame_arrestor {
+                        "呼吸阀+阻火器"
+                    } else {
+                        "呼吸阀"
+                    }
                 ),
                 quantity: 1,
                 spare_quantity: 0,
@@ -1518,14 +1586,19 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: format!(
                     "DN{dn_mm:.0} PN{pn_mpa:.1}{}",
-                    if *has_siphon_or_elbow { " 含90°弯管" } else { "" }
+                    if *has_siphon_or_elbow {
+                        " 含90°弯管"
+                    } else {
+                        ""
+                    }
                 ),
                 quantity: 1,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
                 weight_source: WeightSource::StandardTable {
-                    standard: "HG/T 20583-2020 《钢制化工容器结构设计规范》 排净/放空组件".to_string(),
+                    standard: "HG/T 20583-2020 《钢制化工容器结构设计规范》 排净/放空组件"
+                        .to_string(),
                 },
                 outer_area_m2: att_props.outer_area_m2,
                 inner_area_m2: att_props.inner_area_m2,
@@ -1539,10 +1612,17 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             });
         }
         AttachmentKind::CustomPart {
-            part_no, shape, override_weight_kg, is_purchased, remark, ..
+            part_no,
+            shape,
+            override_weight_kg,
+            is_purchased,
+            remark,
+            ..
         } => {
             let wt_src = if override_weight_kg.is_some() {
-                WeightSource::Estimated { basis: "自定义件手填净重".to_string() }
+                WeightSource::Estimated {
+                    basis: "自定义件手填净重".to_string(),
+                }
             } else {
                 WeightSource::GeometricFallback
             };
@@ -1553,7 +1633,15 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 material: att_cls.normalized_grade,
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
-                cutting_size: format!("{} {}", if part_no.trim().is_empty() { "非标件" } else { part_no.trim() }, shape.spec_summary()),
+                cutting_size: format!(
+                    "{} {}",
+                    if part_no.trim().is_empty() {
+                        "非标件"
+                    } else {
+                        part_no.trim()
+                    },
+                    shape.spec_summary()
+                ),
                 quantity: 1,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
@@ -1562,7 +1650,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 outer_area_m2: att_props.outer_area_m2,
                 inner_area_m2: 0.0,
                 internal_volume_m3: 0.0,
-                process_route: if *is_purchased { "外购验收→定位装配".to_string() } else { "非标下料成型→组对焊接".to_string() },
+                process_route: if *is_purchased {
+                    "外购验收→定位装配".to_string()
+                } else {
+                    "非标下料成型→组对焊接".to_string()
+                },
                 nozzle_group: None,
                 is_standard_purchased: *is_purchased,
                 bolt_count: None,

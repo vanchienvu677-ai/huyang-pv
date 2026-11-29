@@ -22,13 +22,13 @@ use std::sync::atomic::Ordering;
 pub(super) struct FrameUniforms {
     pub(super) view_proj: [[f32; 4]; 4],
     pub(super) camera_pos: [f32; 4], // xyz = eye, w = 1 透视 / 0 正交
-    pub(super) look_dir: [f32; 4],   // xyz = 相机正前方视线单位向量（供正交投影与轮廓边）, w = ortho_span
+    pub(super) look_dir: [f32; 4], // xyz = 相机正前方视线单位向量（供正交投影与轮廓边）, w = ortho_span
     pub(super) clip_planes: [[f32; 4]; 6],
     pub(super) plane_hatch: [[f32; 4]; 6],
     pub(super) hatch_tints: [[f32; 4]; 4],
     pub(super) bg_top: [f32; 4],
     pub(super) bg_bottom: [f32; 4],
-    pub(super) flags: [f32; 4],       // x = clip_count, y = cap_enable, z = hatch_enable, w = silhouette_enable
+    pub(super) flags: [f32; 4], // x = clip_count, y = cap_enable, z = hatch_enable, w = silhouette_enable
     pub(super) viewport_px: [f32; 4], // x = width_px, y = height_px, z = pixels_per_point, w = unused
     pub(super) section_bounds: [f32; 4], // xyz = 场景中心, w = 剖切 Quad 半包络半径
 }
@@ -292,7 +292,8 @@ impl GpuCadResources {
                 old.visible = part.visual.visible;
                 old.draw_edges = true;
                 old.is_shell = part.is_shell;
-                old.assembly_stage = pv_viewport::part_assembly_stage(&part.type_label, part.is_shell);
+                old.assembly_stage =
+                    pv_viewport::part_assembly_stage(&part.type_label, part.is_shell);
                 old.local_aabb = part.aabb;
                 old.base_rgba = part.visual.to_f32_rgba();
                 old.mfg_stage = part.mfg_stage;
@@ -406,12 +407,20 @@ impl GpuCadResources {
 
             reused_all_buffers = false;
             let part_ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(if is_fastener { "fastener_ubuf" } else { "inst_ubuf" }),
+                label: Some(if is_fastener {
+                    "fastener_ubuf"
+                } else {
+                    "inst_ubuf"
+                }),
                 contents: bytemuck::bytes_of(&default_uni),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
             let part_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(if is_fastener { "fastener_bg" } else { "inst_bg" }),
+                label: Some(if is_fastener {
+                    "fastener_bg"
+                } else {
+                    "inst_bg"
+                }),
                 layout: &self.part_bgl,
                 entries: &[wgpu::BindGroupEntry {
                     binding: 0,
@@ -419,12 +428,20 @@ impl GpuCadResources {
                 }],
             });
             let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(if is_fastener { "fastener_vbuf" } else { "inst_vbuf" }),
+                label: Some(if is_fastener {
+                    "fastener_vbuf"
+                } else {
+                    "inst_vbuf"
+                }),
                 contents: bytemuck::cast_slice(&unit_mesh.vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
             let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(if is_fastener { "fastener_ibuf" } else { "inst_ibuf" }),
+                label: Some(if is_fastener {
+                    "fastener_ibuf"
+                } else {
+                    "inst_ibuf"
+                }),
                 contents: bytemuck::cast_slice(&unit_mesh.indices),
                 usage: wgpu::BufferUsages::INDEX,
             });
@@ -566,9 +583,7 @@ pub(super) fn draw_instanced_range(
     } else {
         (&batch.vbuf, &batch.ibuf, batch.index_count)
     };
-    let inst_buf = if use_section_buf
-        && let Some(sb) = &batch.section_inst_buf
-    {
+    let inst_buf = if use_section_buf && let Some(sb) = &batch.section_inst_buf {
         sb
     } else {
         &batch.inst_buf

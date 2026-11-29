@@ -109,8 +109,9 @@ pub struct ExternalDwgSummary {
 /// 检查用户自有外部 `.dwg` 节点图或企业图框的可读性与图元数
 pub fn inspect_external_dwg(path: impl AsRef<Path>) -> Result<ExternalDwgSummary, ExportError> {
     let path_ref = path.as_ref();
-    let meta = std::fs::metadata(path_ref)
-        .map_err(|e| ExportError::Io(format!("无法访问外部 DWG 文件 {}: {e}", path_ref.display())))?;
+    let meta = std::fs::metadata(path_ref).map_err(|e| {
+        ExportError::Io(format!("无法访问外部 DWG 文件 {}: {e}", path_ref.display()))
+    })?;
     let mut reader = acadrust::DwgReader::from_file(path_ref)
         .map_err(|e| ExportError::Io(format!("打开外部 DWG 文件失败: {e}")))?;
     let cad_doc = reader
@@ -249,10 +250,8 @@ mod tests {
     fn native_dwg_export_roundtrips_and_inspects_cleanly() -> Result<(), ExportError> {
         let doc = presets::preset_v1101_vertical_ptfe_tank();
         let scene = evaluate_document(&doc);
-        let out_path = std::env::temp_dir().join(format!(
-            "huyang_pv_test_{}.dwg",
-            std::process::id()
-        ));
+        let out_path =
+            std::env::temp_dir().join(format!("huyang_pv_test_{}.dwg", std::process::id()));
 
         let rep = export_dwg_to_file(
             &out_path,

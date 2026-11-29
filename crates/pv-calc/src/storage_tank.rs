@@ -170,7 +170,8 @@ impl StorageTankEngine {
             let req = t_d.max(t_t).max(min_shell_thk);
             let nom = StrengthEstimator::round_up_plate_thickness(req);
 
-            let wt = PI * ((d_mm + nom) / 1000.0) * (course_h / 1000.0) * (nom / 1000.0) * steel_rho;
+            let wt =
+                PI * ((d_mm + nom) / 1000.0) * (course_h / 1000.0) * (nom / 1000.0) * steel_rho;
             courses.push(TankShellCourseCalc {
                 course_no: idx + 1,
                 height_mm: course_h,
@@ -186,7 +187,10 @@ impl StorageTankEngine {
         // 罐底排版：外径加 100mm 边缘伸出余量
         let bot_od = d_mm + 100.0;
         let center_nom_thk = StrengthEstimator::round_up_plate_thickness((6.0 + corr).max(6.0));
-        let first_course_thk = courses.first().map(|c| c.nominal_thickness_mm).unwrap_or(6.0);
+        let first_course_thk = courses
+            .first()
+            .map(|c| c.nominal_thickness_mm)
+            .unwrap_or(6.0);
         let annular_thk =
             StrengthEstimator::round_up_plate_thickness(first_course_thk.max(center_nom_thk));
         let annular_w = if d_m >= 12.5 { 1000.0 } else { 600.0 };

@@ -100,7 +100,8 @@ impl WeldingPqrRecord {
         if self.valid_status.trim() != "有效" {
             return false;
         }
-        if thickness_mm < self.thickness_min_mm - 1e-6 || thickness_mm > self.thickness_max_mm + 1e-6
+        if thickness_mm < self.thickness_min_mm - 1e-6
+            || thickness_mm > self.thickness_max_mm + 1e-6
         {
             return false;
         }
@@ -116,7 +117,10 @@ impl WeldingPqrRecord {
         let side_has_grade = |side: &str, grade: &str| -> bool {
             side.split(|c: char| {
                 c.is_whitespace()
-                    || matches!(c, '(' | ')' | '（' | '）' | '/' | ',' | '，' | '、' | ';' | '；' | '+')
+                    || matches!(
+                        c,
+                        '(' | ')' | '（' | '）' | '/' | ',' | '，' | '、' | ';' | '；' | '+'
+                    )
             })
             .any(|tok| !tok.is_empty() && tok == grade)
         };
@@ -257,7 +261,12 @@ impl PersonnelCertRecord {
 
     /// 判断该持证焊工在指定日期下是否可承接单个焊接方法与壁厚
     #[must_use]
-    pub fn matches_single_process(&self, single_proc: &str, thickness_mm: f64, today_ymd: &str) -> bool {
+    pub fn matches_single_process(
+        &self,
+        single_proc: &str,
+        thickness_mm: f64,
+        today_ymd: &str,
+    ) -> bool {
         if !self.is_active_on(today_ymd) || !self.cert_role.contains("焊工") {
             return false;
         }
@@ -507,7 +516,11 @@ impl ReusableComponentItem {
                 reference_parent_di_mm,
                 attachments,
             } => {
-                let names: Vec<&str> = attachments.iter().take(4).map(|a| a.name.as_str()).collect();
+                let names: Vec<&str> = attachments
+                    .iter()
+                    .take(4)
+                    .map(|a| a.name.as_str())
+                    .collect();
                 let suffix = if attachments.len() > 4 { "…" } else { "" };
                 format!(
                     "组合模块 ×{} 件 (基准Di={reference_parent_di_mm:.0}mm) | {}{suffix}",
@@ -754,7 +767,11 @@ impl EnterpriseDatabase {
                     name: "标准 Ø1600×12×2000 筒节".to_string(),
                     category: "主构件".to_string(),
                     enterprise_drawing_no: "HY-SH1600-12".to_string(),
-                    tags: vec!["筒体".to_string(), "Q345R".to_string(), "DN1600".to_string()],
+                    tags: vec![
+                        "筒体".to_string(),
+                        "Q345R".to_string(),
+                        "DN1600".to_string(),
+                    ],
                     notes: "常备 2000mm 幅宽钢板单幅卷制标准筒节".to_string(),
                     payload: ReusableComponentPayload::Main {
                         name: "标准筒节".to_string(),
@@ -775,7 +792,11 @@ impl EnterpriseDatabase {
                     name: "重型 120° 卧式双筋鞍座 (DN1600)".to_string(),
                     category: "支座结构".to_string(),
                     enterprise_drawing_no: "HY-SD1600-BII".to_string(),
-                    tags: vec!["鞍座".to_string(), "NB/T 47065".to_string(), "Q235B".to_string()],
+                    tags: vec![
+                        "鞍座".to_string(),
+                        "NB/T 47065".to_string(),
+                        "Q235B".to_string(),
+                    ],
                     notes: "NB/T 47065.1 BII 型双筋带垫板卧式鞍座".to_string(),
                     payload: ReusableComponentPayload::Attachment {
                         name: "鞍座S1".to_string(),
@@ -854,8 +875,8 @@ impl EnterpriseDatabase {
     /// 从磁盘读取 `.pvedb` 文件
     pub fn load_from_file(path: impl AsRef<Path>) -> Result<Self, String> {
         let p = path.as_ref();
-        let raw = std::fs::read_to_string(p)
-            .map_err(|e| format!("读取 {} 失败: {e}", p.display()))?;
+        let raw =
+            std::fs::read_to_string(p).map_err(|e| format!("读取 {} 失败: {e}", p.display()))?;
         Self::from_pvedb_str(&raw)
     }
 
@@ -929,9 +950,11 @@ impl EnterpriseDatabase {
                         let mut covered_welders: Vec<String> = Vec::new();
                         let mut missing: Vec<String> = Vec::new();
                         for proc_tok in &req_procs {
-                            if let Some(w) = self.cert_library.iter().find(|c| {
-                                c.matches_single_process(proc_tok, thickness_mm, &today)
-                            }) {
+                            if let Some(w) = self
+                                .cert_library
+                                .iter()
+                                .find(|c| c.matches_single_process(proc_tok, thickness_mm, &today))
+                            {
                                 let label = format!("{}({})", w.holder_name, w.stamp_code);
                                 if !covered_welders.contains(&label) {
                                     covered_welders.push(label);
@@ -1047,7 +1070,7 @@ mod tests {
             return Err("非法魔数不应通过 .pvedb 校验".to_string());
         }
         let bad_ver = EnterpriseDatabase::from_pvedb_str(
-            r#"{"format_magic":"PVSTUDIO_ENTERPRISE_DB","schema_version":0}"#, 
+            r#"{"format_magic":"PVSTUDIO_ENTERPRISE_DB","schema_version":0}"#,
         );
         if bad_ver.is_ok() {
             return Err("schema_version=0 不应通过 .pvedb 校验".to_string());
@@ -1126,12 +1149,24 @@ mod tests {
         };
         assert!(!cert.is_active_on("2026-11-23"), "空有效期必须按失效拦截");
         cert.expiry_date = "2027/01/01".to_string();
-        assert!(!cert.is_active_on("2026-11-23"), "非法日期格式必须按失效拦截");
+        assert!(
+            !cert.is_active_on("2026-11-23"),
+            "非法日期格式必须按失效拦截"
+        );
         cert.expiry_date = "2026-02-29".to_string();
-        assert!(!cert.is_active_on("2026-02-28"), "非闰年 2 月 29 日必须按非法日期拦截");
+        assert!(
+            !cert.is_active_on("2026-02-28"),
+            "非闰年 2 月 29 日必须按非法日期拦截"
+        );
         cert.expiry_date = "2026-04-31".to_string();
-        assert!(!cert.is_active_on("2026-04-30"), "小月 31 日必须按非法日期拦截");
-        assert!(PersonnelCertRecord::is_valid_ymd("2028-02-29"), "闰年 2 月 29 日应判定合法");
+        assert!(
+            !cert.is_active_on("2026-04-30"),
+            "小月 31 日必须按非法日期拦截"
+        );
+        assert!(
+            PersonnelCertRecord::is_valid_ymd("2028-02-29"),
+            "闰年 2 月 29 日应判定合法"
+        );
         cert.expiry_date = "2026-11-22".to_string();
         assert!(!cert.is_active_on("2026-11-23"), "已过期证书必须拦截");
         cert.expiry_date = "2026-11-23".to_string();

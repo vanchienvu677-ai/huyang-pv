@@ -16,9 +16,7 @@ struct TriPrim {
 
 impl TriPrim {
     fn from_positions(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3]) -> Option<Self> {
-        let valid = [p0, p1, p2]
-            .iter()
-            .all(|p| p.iter().all(|c| c.is_finite()));
+        let valid = [p0, p1, p2].iter().all(|p| p.iter().all(|c| c.is_finite()));
         if !valid {
             return None;
         }
@@ -154,7 +152,10 @@ fn collect_candidate_triangles(
         let Some(prim) = TriPrim::from_positions(v0.position, v1.position, v2.position) else {
             continue;
         };
-        if prim.aabb.intersects_with_clearance(other_aabb, clearance_mm) {
+        if prim
+            .aabb
+            .intersects_with_clearance(other_aabb, clearance_mm)
+        {
             out.push(prim);
         }
     }
@@ -405,7 +406,10 @@ mod tests {
             assert!(d.is_some(), "相距 30mm 应在 50mm 阈值内命中");
             return;
         };
-        assert!((val - 30.0).abs() < 1e-2, "实测最小净距应为 30mm，实际 {val}");
+        assert!(
+            (val - 30.0).abs() < 1e-2,
+            "实测最小净距应为 30mm，实际 {val}"
+        );
     }
 
     #[test]
@@ -437,6 +441,9 @@ mod tests {
             "前置条件：两者整体 AABB 必须重叠"
         );
         let d = mesh_pair_clearance_mm(&ring, &ring_aabb, &center_nozzle, &noz_aabb, 50.0);
-        assert_eq!(d, None, "整体 AABB 重叠但实际实体相距 >= 350mm，绝不可误报碰撞");
+        assert_eq!(
+            d, None,
+            "整体 AABB 重叠但实际实体相距 >= 350mm，绝不可误报碰撞"
+        );
     }
 }

@@ -39,17 +39,25 @@ fn test_stress_report_states_ratio_coverage_and_conditional_check() -> Result<()
         return Err("计算书应说明试验压力比值按注 2 取各元件最小值".to_string());
     }
     if !md.contains("仅当采用高于") || !md.contains("0.9") {
-        return Err("计算书应说明 4.7.3 应力校核的前提条件（仅当采用高于规定最低值的试验压力）".to_string());
+        return Err(
+            "计算书应说明 4.7.3 应力校核的前提条件（仅当采用高于规定最低值的试验压力）".to_string(),
+        );
     }
     if md.contains("交付前须人工补核") {
         return Err(format!(
             "不得对按最低值试压的设备无条件声称应力校核未完成：{}",
-            md.lines().filter(|l| l.contains("应力校核")).collect::<Vec<_>>().join(" | ")
+            md.lines()
+                .filter(|l| l.contains("应力校核"))
+                .collect::<Vec<_>>()
+                .join(" | ")
         ));
     }
     // 覆盖情况如实披露：紧固件材料不在许用应力表内，必须点名未覆盖，而不是假称已取"各元件"最小值
     if rep.test_ratio.uncovered.is_empty() || !md.contains("未计入") {
-        return Err(format!("应披露未计入比值的元件：{:?}", rep.test_ratio.uncovered));
+        return Err(format!(
+            "应披露未计入比值的元件：{:?}",
+            rep.test_ratio.uncovered
+        ));
     }
     Ok(())
 }
@@ -60,16 +68,22 @@ fn test_stress_report_states_ratio_coverage_and_conditional_check() -> Result<()
 #[test]
 fn pressure_test_ratio_covers_heads_and_nozzles() -> Result<(), String> {
     use pv_model::{
-        Attachment, AttachmentKind, MainComponent, MainComponentKind,
-        MfgStatus, NozzleFlangeSpec, PartVisual, presets,
+        Attachment, AttachmentKind, MainComponent, MainComponentKind, MfgStatus, NozzleFlangeSpec,
+        PartVisual, presets,
     };
     let ratio = |m: &str, t: f64| {
         let q = lookup_gb150_material(m, t, 300.0);
         q.sigma_20_mpa / q.sigma_t_mpa
     };
-    let (r_shell, r_head, r_noz) = (ratio("Q245R", 14.0), ratio("Q345R", 14.0), ratio("20#", 4.0));
+    let (r_shell, r_head, r_noz) = (
+        ratio("Q245R", 14.0),
+        ratio("Q345R", 14.0),
+        ratio("20#", 4.0),
+    );
     if !(r_head < r_noz && r_noz < r_shell) {
-        return Err(format!("夹具前提不成立：封头 {r_head:.4} < 接管 {r_noz:.4} < 筒体 {r_shell:.4}"));
+        return Err(format!(
+            "夹具前提不成立：封头 {r_head:.4} < 接管 {r_noz:.4} < 筒体 {r_shell:.4}"
+        ));
     }
 
     let mut doc = presets::empty_document(1);
@@ -79,7 +93,12 @@ fn pressure_test_ratio_covers_heads_and_nozzles() -> Result<(), String> {
     doc.meta.weld_joint_efficiency = 0.85;
     let density = |m: &str| lookup_gb150_material(m, 14.0, 20.0).density_kg_m3;
     // 先分配全部节点 ID，再组装（避免闭包可变借用 doc）
-    let ids = [doc.alloc_id(), doc.alloc_id(), doc.alloc_id(), doc.alloc_id()];
+    let ids = [
+        doc.alloc_id(),
+        doc.alloc_id(),
+        doc.alloc_id(),
+        doc.alloc_id(),
+    ];
     let head = |id: pv_model::NodeId, name: &str, flipped: bool| MainComponent {
         id,
         name: name.to_string(),
@@ -198,11 +217,11 @@ fn vacuum_vessel_gets_external_design_test_pressure() -> Result<(), String> {
     if r.is_atmospheric {
         return Err("真空容器不得判为常压充水试漏（4.7.1.6）".to_string());
     }
-    if (r.hydraulic_mpa - 0.13).abs() > 5e-3 || (r.pneumatic_mpa.unwrap_or(0.0) - 0.11).abs() > 5e-3 {
+    if (r.hydraulic_mpa - 0.13).abs() > 5e-3 || (r.pneumatic_mpa.unwrap_or(0.0) - 0.11).abs() > 5e-3
+    {
         return Err(format!(
             "外压试验压力应 1.25×0.1=0.125 / 1.10×0.1=0.11 MPa，实际液压 {} 气压 {:?}",
-            r.hydraulic_mpa,
-            r.pneumatic_mpa
+            r.hydraulic_mpa, r.pneumatic_mpa
         ));
     }
     if (r.stress_ratio - 1.0).abs() > 1e-9 {

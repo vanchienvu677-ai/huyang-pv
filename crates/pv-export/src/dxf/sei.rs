@@ -54,7 +54,12 @@ pub fn draw_signature_column(
             "PV_TEXT",
             x + col_role * 0.5,
             cy,
-            text_h * if lang == DrawingLanguage::Bilingual { 0.64 } else { 0.82 },
+            text_h
+                * if lang == DrawingLanguage::Bilingual {
+                    0.64
+                } else {
+                    0.82
+                },
             0.0,
             TextAlign::Center,
             role_lbl,
@@ -67,12 +72,10 @@ pub fn draw_signature_column(
             .rev()
             .find(|e| e.role == role && e.is_valid());
         let signer_txt = entry.map_or_else(
-            || {
-                match lang {
-                    DrawingLanguage::Chinese => "（待签）".to_string(),
-                    DrawingLanguage::English => "(pending)".to_string(),
-                    DrawingLanguage::Bilingual => "（待签）".to_string(),
-                }
+            || match lang {
+                DrawingLanguage::Chinese => "（待签）".to_string(),
+                DrawingLanguage::English => "(pending)".to_string(),
+                DrawingLanguage::Bilingual => "（待签）".to_string(),
             },
             |e| e.signer.trim().to_string(),
         );

@@ -377,7 +377,8 @@ pub fn nozzle_clearance_demand(
         .unwrap_or_else(|| estimate_bolt_dia_mm(dn_mm, pn_mpa));
 
     // NB/T 47027-2012 等长双头螺柱标准长度（垫片按 3mm 常规金属包垫片，无附加衬里裕量）
-    let stud = StandardsCatalog::calc_nbt47027_stud(f64::from(bolt_dia_mm), flange_thickness_mm, 3.0, 0.0);
+    let stud =
+        StandardsCatalog::calc_nbt47027_stud(f64::from(bolt_dia_mm), flange_thickness_mm, 3.0, 0.0);
     // NB/T 47027 线程表下限为 M16，小规格螺栓会被就近归入上一档；
     // 后续工具选型与螺母对边宽一律以**实际归入后的规格**为准，避免口径不一致。
     let effective_bolt_dia_mm = stud.bolt_dia_mm;
@@ -500,7 +501,9 @@ pub fn check_coil_nozzle_avoidance(
     // 外半管盘管：计入接管方位角 θ 的 3D 螺旋相位偏移 z_k(θ) = z_0 + (k + θ/360) · P
     let pipe_half_w = (pipe_dn_mm * 0.55).max(20.0);
     let phase_offset_mm = (nozzle_angle_deg.rem_euclid(360.0) / 360.0) * coil_pitch_mm;
-    let turns = ((coil_length_mm / coil_pitch_mm).floor() as u32).saturating_add(1).min(500);
+    let turns = ((coil_length_mm / coil_pitch_mm).floor() as u32)
+        .saturating_add(1)
+        .min(500);
     let mut worst: Option<CoilNozzleConflict> = None;
 
     for idx in 0..turns {
@@ -611,7 +614,13 @@ mod tests {
 
         // ---- 需求必须随规格单调递增，绝不能是常数 ----
         let mut prev = 0.0;
-        for (dn, pn) in [(25.0, 1.0), (100.0, 1.0), (300.0, 1.0), (400.0, 1.0), (1000.0, 1.0)] {
+        for (dn, pn) in [
+            (25.0, 1.0),
+            (100.0, 1.0),
+            (300.0, 1.0),
+            (400.0, 1.0),
+            (1000.0, 1.0),
+        ] {
             let d = nozzle_clearance_demand(dn, pn, 2000.0, 100.0);
             assert!(
                 d.required_clearance_mm() > prev,
@@ -625,7 +634,13 @@ mod tests {
     /// SEC-15：需求必须同时满足两条约束中的较大者。
     #[test]
     fn sec15_required_clearance_is_max_of_both_constraints() {
-        for (dn, pn) in [(25.0, 1.6), (50.0, 2.5), (100.0, 4.0), (400.0, 10.0), (800.0, 10.0)] {
+        for (dn, pn) in [
+            (25.0, 1.6),
+            (50.0, 2.5),
+            (100.0, 4.0),
+            (400.0, 10.0),
+            (800.0, 10.0),
+        ] {
             let d = nozzle_clearance_demand(dn, pn, 400.0, 150.0);
             let expected = d.insertion_stroke_mm.max(d.tool_envelope_mm);
             assert!(
@@ -679,7 +694,9 @@ mod tests {
     /// 即 M44 以上薄开口扳手的包络反而超过液压头架。该交点属真实物理，此处固化以免误配。
     #[test]
     fn sec15_tool_envelope_ordering_is_physically_consistent() {
-        for d in [12.0_f64, 16.0, 20.0, 24.0, 27.0, 30.0, 36.0, 42.0, 48.0, 52.0] {
+        for d in [
+            12.0_f64, 16.0, 20.0, 24.0, 27.0, 30.0, 36.0, 42.0, 48.0, 52.0,
+        ] {
             let s = HEAVY_HEX_NUT_AF_FACTOR * d;
             let spanner = SPANNER_SWEEP_FACTOR * s;
             let socket = SOCKET_LENGTH_FACTOR * s + SOCKET_WRENCH_EXTRA_MM;
@@ -695,9 +712,15 @@ mod tests {
             );
             // 交点：d < 44.4 时扳手最省空间；d > 44.4 时液压扳手反超
             if d < 44.0 {
-                assert!(spanner < hydraulic, "d={d} 扳手 {spanner:.1} 应小于液压 {hydraulic:.1}");
+                assert!(
+                    spanner < hydraulic,
+                    "d={d} 扳手 {spanner:.1} 应小于液压 {hydraulic:.1}"
+                );
             } else {
-                assert!(spanner > hydraulic, "d={d} 扳手 {spanner:.1} 应大于液压 {hydraulic:.1}");
+                assert!(
+                    spanner > hydraulic,
+                    "d={d} 扳手 {spanner:.1} 应大于液压 {hydraulic:.1}"
+                );
             }
             // 手动扳手不得低于 1.5×S（否则无法覆盖 30° 棘轮摆角扫掠）
             assert!(spanner >= 1.5 * s, "d={d} 扳手包络 {spanner:.1} 过小");
@@ -788,13 +811,35 @@ mod tests {
         // 在 θ=0° 处第 1 圈中心在 400mm，第 2 圈在 700mm，两圈正中在 550mm：
         // - L=550mm, θ=0° 距上下圈各 150mm，净距 = 150 - 27.5 - 27.5 = 95mm ≥ 25mm → 无冲突
         let ok_zero = check_coil_nozzle_avoidance(
-            "N1", 550.0, 0.0, 50.0, false, "半管盘管1", 400.0, 1800.0, 50.0, 300.0, true, 25.0,
+            "N1",
+            550.0,
+            0.0,
+            50.0,
+            false,
+            "半管盘管1",
+            400.0,
+            1800.0,
+            50.0,
+            300.0,
+            true,
+            25.0,
         );
         assert!(ok_zero.is_none(), "θ=0° 落于两圈正中 550mm 不应报错");
 
         // - 同一轴向 L=550mm，但方位角改为 θ=180°：螺旋相位偏移 +0.5*300 = +150mm → 第 1 圈正好位于 550mm！
         let hit_180 = check_coil_nozzle_avoidance(
-            "N1", 550.0, 180.0, 50.0, false, "半管盘管1", 400.0, 1800.0, 50.0, 300.0, true, 25.0,
+            "N1",
+            550.0,
+            180.0,
+            50.0,
+            false,
+            "半管盘管1",
+            400.0,
+            1800.0,
+            50.0,
+            300.0,
+            true,
+            25.0,
         )
         .ok_or("θ=180° 在 L=550mm 应命中第 1 圈螺旋盘管中心")?;
         assert_eq!(hit_180.turn_index, 1);
@@ -803,7 +848,18 @@ mod tests {
 
         // - 整体夹套（is_half_pipe_coil=false）：落入 [400, 2200] 区间应报告 turn_index=0
         let jacket_hit = check_coil_nozzle_avoidance(
-            "N2", 1000.0, 90.0, 100.0, false, "整体夹套1", 400.0, 1800.0, 50.0, 0.0, false, 25.0,
+            "N2",
+            1000.0,
+            90.0,
+            100.0,
+            false,
+            "整体夹套1",
+            400.0,
+            1800.0,
+            50.0,
+            0.0,
+            false,
+            25.0,
         )
         .ok_or("整体夹套覆罩段内接管应报告冲突")?;
         assert_eq!(jacket_hit.turn_index, 0);

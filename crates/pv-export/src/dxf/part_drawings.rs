@@ -16,7 +16,7 @@ use crate::dxf::{DxfTextEncoding, PaperSize, atomic_write_bytes};
 use crate::error::ExportError;
 use pv_kernel::EvaluatedScene;
 use pv_model::{AttachmentKind, MainComponentKind, PvDocument, TubeLayoutPattern};
-use pv_standards::{FlangeType, StandardsCatalog};
+use pv_standards::{FlangeType, StandardsCatalog, oblong_manhole_short_axis_mm};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
@@ -368,7 +368,9 @@ pub fn collect_part_drawings(doc: &PvDocument, _scene: &EvaluatedScene) -> Vec<P
                             sheet,
                         });
                     }
-                    AttachmentKind::SupportLug { count: lug_count, .. } if !vert_support_done => {
+                    AttachmentKind::SupportLug {
+                        count: lug_count, ..
+                    } if !vert_support_done => {
                         vert_support_done = true;
                         let part_no = format!("{tag}-{seq:02}");
                         seq += 1;
@@ -434,7 +436,12 @@ pub fn collect_part_drawings(doc: &PvDocument, _scene: &EvaluatedScene) -> Vec<P
                             } else {
                                 *pn_mpa * 10.0
                             };
-                            let flg_type = match flange_spec.flange_type.trim().to_ascii_uppercase().as_str() {
+                            let flg_type = match flange_spec
+                                .flange_type
+                                .trim()
+                                .to_ascii_uppercase()
+                                .as_str()
+                            {
                                 "SO" => FlangeType::SlipOn,
                                 "PL" => FlangeType::PlateWeld,
                                 "BL" => FlangeType::Blind,
@@ -449,7 +456,8 @@ pub fn collect_part_drawings(doc: &PvDocument, _scene: &EvaluatedScene) -> Vec<P
                             )
                             .map(|x| x.record);
                             let od = std_rec.map_or(dn_mm + 120.0, |r| r.flange_od);
-                            let thk = std_rec.map_or((dn_mm * 0.08).clamp(18.0, 48.0), |r| r.flange_thickness);
+                            let thk = std_rec
+                                .map_or((dn_mm * 0.08).clamp(18.0, 48.0), |r| r.flange_thickness);
                             let std_ref = if flange_spec.standard.trim().is_empty() {
                                 "HG/T 20592-2009"
                             } else {
@@ -463,14 +471,20 @@ pub fn collect_part_drawings(doc: &PvDocument, _scene: &EvaluatedScene) -> Vec<P
                                 *dn_mm,
                                 od,
                                 thk,
-                                if flange_spec.facing.is_empty() { "RF" } else { &flange_spec.facing },
+                                if flange_spec.facing.is_empty() {
+                                    "RF"
+                                } else {
+                                    &flange_spec.facing
+                                },
                                 std_ref,
                             );
                             entries.push(PartDrawingEntry {
                                 part_no,
                                 title: format!("{}（接管法兰部件图）", att.name),
                                 kind: PartDrawingKind::FlangeOrManhole,
-                                material: flange_spec.effective_flange_material(&att.material).to_string(),
+                                material: flange_spec
+                                    .effective_flange_material(&att.material)
+                                    .to_string(),
                                 quantity: 1,
                                 paper_size: PaperSize::A3,
                                 sheet,
@@ -685,7 +699,13 @@ fn setup_part_sheet_frame(
         let ry = ty0 + (r as f64) * (tb_h / 4.0);
         sheet.add_line("PV_TABLE", tx0, ry, ix1, ry);
     }
-    sheet.add_line("PV_TABLE", tx0 + 75.0 * scale, ty0, tx0 + 75.0 * scale, ty0 + tb_h);
+    sheet.add_line(
+        "PV_TABLE",
+        tx0 + 75.0 * scale,
+        ty0,
+        tx0 + 75.0 * scale,
+        ty0 + tb_h,
+    );
 
     let row_h = tb_h / 4.0;
     sheet.add_text(
@@ -731,7 +751,10 @@ fn setup_part_sheet_frame(
         th * 0.85,
         0.0,
         TextAlign::Left,
-        format!("所属设备: {} {}", doc.meta.equipment_tag, doc.meta.equipment_name),
+        format!(
+            "所属设备: {} {}",
+            doc.meta.equipment_tag, doc.meta.equipment_name
+        ),
     );
     sheet.add_text(
         "PV_TEXT",
@@ -764,16 +787,18 @@ fn setup_part_sheet_frame(
     (sheet, (ix0, iy0, ix1, iy1))
 }
 
-fn draw_part_notes(
-    sheet: &mut DrawingSheet,
-    x: f64,
-    y_top: f64,
-    scale: f64,
-    notes: &[String],
-) {
+fn draw_part_notes(sheet: &mut DrawingSheet, x: f64, y_top: f64, scale: f64, notes: &[String]) {
     let th = 3.0 * scale;
     let line_gap = 5.4 * scale;
-    sheet.add_text("PV_TEXT", x, y_top, th * 1.15, 0.0, TextAlign::Left, "技术要求:");
+    sheet.add_text(
+        "PV_TEXT",
+        x,
+        y_top,
+        th * 1.15,
+        0.0,
+        TextAlign::Left,
+        "技术要求:",
+    );
     for (idx, line) in notes.iter().enumerate() {
         sheet.add_text(
             "PV_TEXT",
@@ -868,8 +893,20 @@ fn build_tubesheet_part_sheet(
 
     // 水平分程隔板槽轮廓线
     let groove_half = (pitch * 0.32).max(6.0);
-    sheet.add_line("PV_HIDDEN", cx - r_otl, cy + groove_half, cx + r_otl, cy + groove_half);
-    sheet.add_line("PV_HIDDEN", cx - r_otl, cy - groove_half, cx + r_otl, cy - groove_half);
+    sheet.add_line(
+        "PV_HIDDEN",
+        cx - r_otl,
+        cy + groove_half,
+        cx + r_otl,
+        cy + groove_half,
+    );
+    sheet.add_line(
+        "PV_HIDDEN",
+        cx - r_otl,
+        cy - groove_half,
+        cx + r_otl,
+        cy - groove_half,
+    );
 
     sheet.add_horizontal_dim(
         cx - r_out,
@@ -902,11 +939,29 @@ fn build_tubesheet_part_sheet(
     let sy_bot = cy - r_out;
     let vis_thk = thickness_mm.max(30.0);
     sheet.add_rect("PV_OUTLINE", sx, sy_bot, vis_thk, od_mm);
-    sheet.add_line("PV_CENTER", sx - 12.0 * scale, cy, sx + vis_thk + 12.0 * scale, cy);
+    sheet.add_line(
+        "PV_CENTER",
+        sx - 12.0 * scale,
+        cy,
+        sx + vis_thk + 12.0 * scale,
+        cy,
+    );
     // 两侧密封面台阶与中心分程槽示意
     let step_d = (vis_thk * 0.14).clamp(4.0, 12.0);
-    sheet.add_line("PV_OUTLINE", sx + step_d, sy_bot, sx + step_d, sy_bot + od_mm * 0.08);
-    sheet.add_line("PV_OUTLINE", sx + step_d, sy_bot + od_mm * 0.92, sx + step_d, sy_bot + od_mm);
+    sheet.add_line(
+        "PV_OUTLINE",
+        sx + step_d,
+        sy_bot,
+        sx + step_d,
+        sy_bot + od_mm * 0.08,
+    );
+    sheet.add_line(
+        "PV_OUTLINE",
+        sx + step_d,
+        sy_bot + od_mm * 0.92,
+        sx + step_d,
+        sy_bot + od_mm,
+    );
     sheet.add_rect("PV_HIDDEN", sx, cy - groove_half, step_d, groove_half * 2.0);
     sheet.add_horizontal_dim(
         sx,
@@ -931,13 +986,18 @@ fn build_tubesheet_part_sheet(
             "换热管孔径 Φ{:.1} H12（GB/T 151-2014 表 21），孔内壁表面粗糙度 Ra≤12.5μm，胀接区严禁有纵向划痕。",
             tube_od + 0.3
         ),
-        format!(
-            "管中心距 t={pitch:.1}mm，管孔中心距允许偏差 ±0.5mm，任意两孔中心距偏差 ≤1.0mm。"
-        ),
+        format!("管中心距 t={pitch:.1}mm，管孔中心距允许偏差 ±0.5mm，任意两孔中心距偏差 ≤1.0mm。"),
         "密封面及分程隔板槽底面表面粗糙度 Ra3.2，槽深 5mm，倒角 2×45°。".to_string(),
-        "管板锻件按 NB/T 47008-2017 III级供货，100% UT 检测按 NB/T 47013.3-2023 I级合格。".to_string(),
+        "管板锻件按 NB/T 47008-2017 III级供货，100% UT 检测按 NB/T 47013.3-2023 I级合格。"
+            .to_string(),
     ];
-    draw_part_notes(&mut sheet, ix0 + 8.0 * scale, iy0 + 38.0 * scale, scale, &notes);
+    draw_part_notes(
+        &mut sheet,
+        ix0 + 8.0 * scale,
+        iy0 + 38.0 * scale,
+        scale,
+        &notes,
+    );
     sheet
 }
 
@@ -974,7 +1034,14 @@ fn build_saddle_support_part_sheet(
     let cx = ix0 + (ix1 - ix0) * 0.28;
     let cy_shell = base_y + center_height_mm;
     let half_ang = (saddle_angle_deg.clamp(120.0, 150.0)) * 0.5;
-    sheet.add_arc("PV_OUTLINE", cx, cy_shell, r, 270.0 - half_ang, 270.0 + half_ang);
+    sheet.add_arc(
+        "PV_OUTLINE",
+        cx,
+        cy_shell,
+        r,
+        270.0 - half_ang,
+        270.0 + half_ang,
+    );
     sheet.add_arc(
         "PV_OUTLINE",
         cx,
@@ -985,9 +1052,27 @@ fn build_saddle_support_part_sheet(
     );
     let leg_top_y = cy_shell - r * half_ang.to_radians().cos();
     sheet.add_rect("PV_OUTLINE", cx - base_w * 0.5, base_y, base_w, 20.0);
-    sheet.add_line("PV_OUTLINE", cx - base_w * 0.46, base_y + 20.0, cx - base_w * 0.46, leg_top_y);
-    sheet.add_line("PV_OUTLINE", cx + base_w * 0.46, base_y + 20.0, cx + base_w * 0.46, leg_top_y);
-    sheet.add_line("PV_CENTER", cx, base_y - 20.0 * scale, cx, cy_shell + 10.0 * scale);
+    sheet.add_line(
+        "PV_OUTLINE",
+        cx - base_w * 0.46,
+        base_y + 20.0,
+        cx - base_w * 0.46,
+        leg_top_y,
+    );
+    sheet.add_line(
+        "PV_OUTLINE",
+        cx + base_w * 0.46,
+        base_y + 20.0,
+        cx + base_w * 0.46,
+        leg_top_y,
+    );
+    sheet.add_line(
+        "PV_CENTER",
+        cx,
+        base_y - 20.0 * scale,
+        cx,
+        cy_shell + 10.0 * scale,
+    );
     sheet.add_horizontal_dim(
         cx - base_w * 0.5,
         cx + base_w * 0.5,
@@ -1004,15 +1089,35 @@ fn build_saddle_support_part_sheet(
         th,
         format!("H={center_height_mm:.0}"),
     );
-    sheet.add_text("PV_TEXT", cx, base_y - 24.0 * scale, th * 1.05, 0.0, TextAlign::Center, "鞍座主视图");
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        base_y - 24.0 * scale,
+        th * 1.05,
+        0.0,
+        TextAlign::Center,
+        "鞍座主视图",
+    );
 
     // 右上：鞍座侧视图（宽 W + 腹板 + 垫板）
     let sx = ix0 + (ix1 - ix0) * 0.72;
     let w_eff = width_mm.max(180.0);
     let h_side = (center_height_mm - r).max(160.0);
     sheet.add_rect("PV_OUTLINE", sx - w_eff * 0.5, base_y, w_eff, 20.0);
-    sheet.add_rect("PV_OUTLINE", sx - w_eff * 0.42, base_y + 20.0, w_eff * 0.84, h_side);
-    sheet.add_rect("PV_OUTLINE", sx - w_eff * 0.55, base_y + 20.0 + h_side, w_eff * 1.1, 12.0);
+    sheet.add_rect(
+        "PV_OUTLINE",
+        sx - w_eff * 0.42,
+        base_y + 20.0,
+        w_eff * 0.84,
+        h_side,
+    );
+    sheet.add_rect(
+        "PV_OUTLINE",
+        sx - w_eff * 0.55,
+        base_y + 20.0 + h_side,
+        w_eff * 1.1,
+        12.0,
+    );
     sheet.add_horizontal_dim(
         sx - w_eff * 0.5,
         sx + w_eff * 0.5,
@@ -1021,14 +1126,28 @@ fn build_saddle_support_part_sheet(
         th,
         format!("W={w_eff:.0}"),
     );
-    sheet.add_text("PV_TEXT", sx, base_y - 24.0 * scale, th * 1.05, 0.0, TextAlign::Center, "鞍座侧视图");
+    sheet.add_text(
+        "PV_TEXT",
+        sx,
+        base_y - 24.0 * scale,
+        th * 1.05,
+        0.0,
+        TextAlign::Center,
+        "鞍座侧视图",
+    );
 
     // 左下：底板地脚螺栓孔投影（左固定圆孔 + 右滑动长圆孔）
     let py = iy0 + 48.0 * scale;
     let ph = w_eff.min(base_w * 0.32);
     sheet.add_rect("PV_OUTLINE", cx - base_w * 0.5, py, base_w, ph);
     let mid_py = py + ph * 0.5;
-    sheet.add_line("PV_CENTER", cx - base_w * 0.55, mid_py, cx + base_w * 0.55, mid_py);
+    sheet.add_line(
+        "PV_CENTER",
+        cx - base_w * 0.55,
+        mid_py,
+        cx + base_w * 0.55,
+        mid_py,
+    );
     let bolt_r = (ph * 0.14).clamp(14.0, 26.0);
     // 固定端圆孔
     sheet.add_circle("PV_OUTLINE", cx - base_w * 0.36, mid_py, bolt_r);
@@ -1037,8 +1156,20 @@ fn build_saddle_support_part_sheet(
     let slot_half = bolt_r * 1.5;
     sheet.add_arc("PV_OUTLINE", slx - slot_half, mid_py, bolt_r, 90.0, 270.0);
     sheet.add_arc("PV_OUTLINE", slx + slot_half, mid_py, bolt_r, 270.0, 90.0);
-    sheet.add_line("PV_OUTLINE", slx - slot_half, mid_py + bolt_r, slx + slot_half, mid_py + bolt_r);
-    sheet.add_line("PV_OUTLINE", slx - slot_half, mid_py - bolt_r, slx + slot_half, mid_py - bolt_r);
+    sheet.add_line(
+        "PV_OUTLINE",
+        slx - slot_half,
+        mid_py + bolt_r,
+        slx + slot_half,
+        mid_py + bolt_r,
+    );
+    sheet.add_line(
+        "PV_OUTLINE",
+        slx - slot_half,
+        mid_py - bolt_r,
+        slx + slot_half,
+        mid_py - bolt_r,
+    );
     sheet.add_text(
         "PV_TEXT",
         cx,
@@ -1050,12 +1181,21 @@ fn build_saddle_support_part_sheet(
     );
 
     let notes = vec![
-        format!("鞍座包角 {saddle_angle_deg:.0}°，弧形垫板与筒体贴合间隙 ≤2mm，周边连续角焊 K=0.7δp。"),
+        format!(
+            "鞍座包角 {saddle_angle_deg:.0}°，弧形垫板与筒体贴合间隙 ≤2mm，周边连续角焊 K=0.7δp。"
+        ),
         "弧形垫板最低处开 M10×1 检漏信号孔，水压试验合格后以耐候腻子封堵。".to_string(),
-        "一端为固定支座（圆孔），另一端为滑动支座（长圆孔），安装时滑动端地脚螺母留 2~3mm 间隙。".to_string(),
+        "一端为固定支座（圆孔），另一端为滑动支座（长圆孔），安装时滑动端地脚螺母留 2~3mm 间隙。"
+            .to_string(),
         "垫板与筒体焊缝 100% MT/PT 检测，按 NB/T 47013.4/.5-2023 I级合格。".to_string(),
     ];
-    draw_part_notes(&mut sheet, ix0 + 8.0 * scale, iy0 + 34.0 * scale, scale, &notes);
+    draw_part_notes(
+        &mut sheet,
+        ix0 + 8.0 * scale,
+        iy0 + 34.0 * scale,
+        scale,
+        &notes,
+    );
     sheet
 }
 
@@ -1092,11 +1232,45 @@ fn build_vertical_support_part_sheet(
     // 主视图（支腿/耳座本体 + 底板 + 补强垫板）
     sheet.add_rect("PV_OUTLINE", cx - w * 0.5, base_y + 18.0, w, h - 18.0);
     sheet.add_rect("PV_OUTLINE", cx - w * 0.8, base_y, w * 1.6, 18.0);
-    sheet.add_rect("PV_HIDDEN", cx - w * 0.7, base_y + h * 0.55, w * 1.4, h * 0.45);
-    sheet.add_line("PV_CENTER", cx, base_y - 12.0 * scale, cx, base_y + h + 12.0 * scale);
-    sheet.add_vertical_dim(base_y, base_y + h, cx - w * 0.8, cx - w * 0.8 - 14.0 * scale, th, format!("H={h:.0}"));
-    sheet.add_horizontal_dim(cx - w * 0.8, cx + w * 0.8, base_y, base_y - 12.0 * scale, th, format!("B={:.0}", w * 1.6));
-    sheet.add_text("PV_TEXT", cx, base_y - 22.0 * scale, th, 0.0, TextAlign::Center, "支座主视图");
+    sheet.add_rect(
+        "PV_HIDDEN",
+        cx - w * 0.7,
+        base_y + h * 0.55,
+        w * 1.4,
+        h * 0.45,
+    );
+    sheet.add_line(
+        "PV_CENTER",
+        cx,
+        base_y - 12.0 * scale,
+        cx,
+        base_y + h + 12.0 * scale,
+    );
+    sheet.add_vertical_dim(
+        base_y,
+        base_y + h,
+        cx - w * 0.8,
+        cx - w * 0.8 - 14.0 * scale,
+        th,
+        format!("H={h:.0}"),
+    );
+    sheet.add_horizontal_dim(
+        cx - w * 0.8,
+        cx + w * 0.8,
+        base_y,
+        base_y - 12.0 * scale,
+        th,
+        format!("B={:.0}", w * 1.6),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        base_y - 22.0 * scale,
+        th,
+        0.0,
+        TextAlign::Center,
+        "支座主视图",
+    );
 
     // 右侧：底板俯视图 + 螺栓孔
     let rx = ix0 + (ix1 - ix0) * 0.68;
@@ -1104,17 +1278,48 @@ fn build_vertical_support_part_sheet(
     let bp_w = w * 1.6;
     let bp_h = w * 1.2;
     sheet.add_rect("PV_OUTLINE", rx - bp_w * 0.5, ry, bp_w, bp_h);
-    sheet.add_circle("PV_OUTLINE", rx, ry + bp_h * 0.5, (w * 0.14).clamp(12.0, 22.0));
-    sheet.add_line("PV_CENTER", rx - bp_w * 0.6, ry + bp_h * 0.5, rx + bp_w * 0.6, ry + bp_h * 0.5);
-    sheet.add_line("PV_CENTER", rx, ry - 10.0 * scale, rx, ry + bp_h + 10.0 * scale);
-    sheet.add_text("PV_TEXT", rx, ry - 14.0 * scale, th, 0.0, TextAlign::Center, "底板螺栓孔视图");
+    sheet.add_circle(
+        "PV_OUTLINE",
+        rx,
+        ry + bp_h * 0.5,
+        (w * 0.14).clamp(12.0, 22.0),
+    );
+    sheet.add_line(
+        "PV_CENTER",
+        rx - bp_w * 0.6,
+        ry + bp_h * 0.5,
+        rx + bp_w * 0.6,
+        ry + bp_h * 0.5,
+    );
+    sheet.add_line(
+        "PV_CENTER",
+        rx,
+        ry - 10.0 * scale,
+        rx,
+        ry + bp_h + 10.0 * scale,
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        rx,
+        ry - 14.0 * scale,
+        th,
+        0.0,
+        TextAlign::Center,
+        "底板螺栓孔视图",
+    );
 
     let notes = vec![
         format!("共 {count} 件均布安装，底板水平度偏差 ≤2mm，安装高度偏差 ±3mm。"),
         "补强垫板与壳体连续角焊 K=0.7δp，垫板下部开 M10×1 试漏孔。".to_string(),
         "支座与壳体角焊缝 100% MT/PT 检测，按 NB/T 47013 I级合格。".to_string(),
     ];
-    draw_part_notes(&mut sheet, ix0 + 8.0 * scale, iy0 + 36.0 * scale, scale, &notes);
+    draw_part_notes(
+        &mut sheet,
+        ix0 + 8.0 * scale,
+        iy0 + 36.0 * scale,
+        scale,
+        &notes,
+    );
     sheet
 }
 
@@ -1167,11 +1372,42 @@ fn build_flange_part_sheet(
     sheet.add_line("PV_CENTER", cx, cy - r_out * 1.1, cx, cy + r_out * 1.1);
     for k in 0..bolt_count {
         let ang = ((k as f64) + 0.5) * (2.0 * PI / (bolt_count as f64));
-        sheet.add_circle("PV_OUTLINE", cx + r_bcd * ang.cos(), cy + r_bcd * ang.sin(), bolt_r);
+        sheet.add_circle(
+            "PV_OUTLINE",
+            cx + r_bcd * ang.cos(),
+            cy + r_bcd * ang.sin(),
+            bolt_r,
+        );
     }
-    sheet.add_horizontal_dim(cx - r_out, cx + r_out, cy - r_out, cy - r_out - 12.0 * scale, th, format!("D=Φ{od_mm:.0}"));
-    sheet.add_horizontal_dim(cx - r_bcd, cx + r_bcd, cy + r_out, cy + r_out + 10.0 * scale, th * 0.9, format!("BCD=Φ{:.0} ({bolt_count}×Φ{:.0})", r_bcd * 2.0, bolt_r * 2.0));
-    sheet.add_text("PV_TEXT", cx, cy - r_out - 22.0 * scale, th, 0.0, TextAlign::Center, "法兰正视图");
+    sheet.add_horizontal_dim(
+        cx - r_out,
+        cx + r_out,
+        cy - r_out,
+        cy - r_out - 12.0 * scale,
+        th,
+        format!("D=Φ{od_mm:.0}"),
+    );
+    sheet.add_horizontal_dim(
+        cx - r_bcd,
+        cx + r_bcd,
+        cy + r_out,
+        cy + r_out + 10.0 * scale,
+        th * 0.9,
+        format!(
+            "BCD=Φ{:.0} ({bolt_count}×Φ{:.0})",
+            r_bcd * 2.0,
+            bolt_r * 2.0
+        ),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy - r_out - 22.0 * scale,
+        th,
+        0.0,
+        TextAlign::Center,
+        "法兰正视图",
+    );
 
     // 右侧全剖截面图
     let sx = ix0 + (ix1 - ix0) * 0.70;
@@ -1183,16 +1419,43 @@ fn build_flange_part_sheet(
     // 突面密封台
     sheet.add_rect("PV_OUTLINE", sx - rf_h, cy + r_in, rf_h, r_rf - r_in);
     sheet.add_rect("PV_OUTLINE", sx - rf_h, cy - r_rf, rf_h, r_rf - r_in);
-    sheet.add_line("PV_CENTER", sx - 14.0 * scale, cy, sx + flg_t + 14.0 * scale, cy);
-    sheet.add_horizontal_dim(sx, sx + flg_t, cy - r_out, cy - r_out - 12.0 * scale, th, format!("C={flg_t:.0}"));
-    sheet.add_text("PV_TEXT", sx + flg_t * 0.5, cy - r_out - 22.0 * scale, th, 0.0, TextAlign::Center, format!("剖视图 ({facing} 密封面)"));
+    sheet.add_line(
+        "PV_CENTER",
+        sx - 14.0 * scale,
+        cy,
+        sx + flg_t + 14.0 * scale,
+        cy,
+    );
+    sheet.add_horizontal_dim(
+        sx,
+        sx + flg_t,
+        cy - r_out,
+        cy - r_out - 12.0 * scale,
+        th,
+        format!("C={flg_t:.0}"),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        sx + flg_t * 0.5,
+        cy - r_out - 22.0 * scale,
+        th,
+        0.0,
+        TextAlign::Center,
+        format!("剖视图 ({facing} 密封面)"),
+    );
 
     let notes = vec![
         format!("密封面型式 {facing}，表面粗糙度 Ra3.2~6.3μm，严禁存在径向沟槽或划痕。"),
         format!("螺栓孔均布跨主轴中心线对称布置，共 {bolt_count} 孔，位置度 Φ1.0mm。"),
         "锻件按 NB/T 47008-2017 II/III级供货，100% UT 检验合格。".to_string(),
     ];
-    draw_part_notes(&mut sheet, ix0 + 8.0 * scale, iy0 + 36.0 * scale, scale, &notes);
+    draw_part_notes(
+        &mut sheet,
+        ix0 + 8.0 * scale,
+        iy0 + 36.0 * scale,
+        scale,
+        &notes,
+    );
     sheet
 }
 
@@ -1263,7 +1526,11 @@ fn build_manhole_part_sheet(
             TextAlign::Center,
             format!(
                 "未收录标准尺寸：{} DN{} PN{:.3}MPa",
-                if mh_std_hint.trim().is_empty() { "未指定标准" } else { mh_std_hint.trim() },
+                if mh_std_hint.trim().is_empty() {
+                    "未指定标准"
+                } else {
+                    mh_std_hint.trim()
+                },
                 requested_dn,
                 pn_mpa
             ),
@@ -1313,7 +1580,11 @@ fn build_manhole_part_sheet(
         .max(h3_total_mm.max(h1_mm + cover_thk + 120.0))
         .max(420.0);
     let scale = (span / 150.0).clamp(2.0, 15.0).ceil();
-    let kind_lbl = if is_handhole { "手孔部件详图" } else { "人孔部件详图" };
+    let kind_lbl = if is_handhole {
+        "手孔部件详图"
+    } else {
+        "人孔部件详图"
+    };
     let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
         PaperSize::A3,
         scale,
@@ -1335,9 +1606,20 @@ fn build_manhole_part_sheet(
     let cx = ix0 + (ix1 - ix0) * 0.28;
     let base_y = iy0 + (iy1 - iy0) * 0.34;
     let shell_span = r_out * 1.25;
-    sheet.add_line("PV_OUTLINE", cx - shell_span, base_y, cx + shell_span, base_y);
+    sheet.add_line(
+        "PV_OUTLINE",
+        cx - shell_span,
+        base_y,
+        cx + shell_span,
+        base_y,
+    );
     if has_repad || repad_od > 1.0 {
-        let rp_r = (if repad_od > 1.0 { repad_od * 0.5 } else { r_out * 1.05 }).min(shell_span * 0.95);
+        let rp_r = (if repad_od > 1.0 {
+            repad_od * 0.5
+        } else {
+            r_out * 1.05
+        })
+        .min(shell_span * 0.95);
         let rp_t = rec.repad_thk_mm.max(8.0);
         sheet.add_rect("PV_OUTLINE", cx - rp_r, base_y, rp_r - r_neck_o, rp_t);
         sheet.add_rect("PV_OUTLINE", cx + r_neck_o, base_y, rp_r - r_neck_o, rp_t);
@@ -1349,17 +1631,45 @@ fn build_manhole_part_sheet(
     let hub_bot_y = flg_bot_y - hub_h;
     let r_hub_top = (r_neck_o + hub_h * 0.28).min(r_bcd - 12.0);
 
-    sheet.add_line("PV_OUTLINE", cx - r_neck_o, base_y, cx - r_neck_o, hub_bot_y);
-    sheet.add_line("PV_OUTLINE", cx + r_neck_o, base_y, cx + r_neck_o, hub_bot_y);
+    sheet.add_line(
+        "PV_OUTLINE",
+        cx - r_neck_o,
+        base_y,
+        cx - r_neck_o,
+        hub_bot_y,
+    );
+    sheet.add_line(
+        "PV_OUTLINE",
+        cx + r_neck_o,
+        base_y,
+        cx + r_neck_o,
+        hub_bot_y,
+    );
     if hub_h > 2.0 {
-        sheet.add_line("PV_OUTLINE", cx - r_neck_o, hub_bot_y, cx - r_hub_top, flg_bot_y);
-        sheet.add_line("PV_OUTLINE", cx + r_neck_o, hub_bot_y, cx + r_hub_top, flg_bot_y);
+        sheet.add_line(
+            "PV_OUTLINE",
+            cx - r_neck_o,
+            hub_bot_y,
+            cx - r_hub_top,
+            flg_bot_y,
+        );
+        sheet.add_line(
+            "PV_OUTLINE",
+            cx + r_neck_o,
+            hub_bot_y,
+            cx + r_hub_top,
+            flg_bot_y,
+        );
     }
     sheet.add_line("PV_HIDDEN", cx - r_in, base_y, cx - r_in, flg_top_y);
     sheet.add_line("PV_HIDDEN", cx + r_in, base_y, cx + r_in, flg_top_y);
 
     sheet.add_rect("PV_OUTLINE", cx - r_out, flg_bot_y, od_mm, flg_thk);
-    let rf_h = if facing.eq_ignore_ascii_case("FF") { 0.0 } else { 4.0 };
+    let rf_h = if facing.eq_ignore_ascii_case("FF") {
+        0.0
+    } else {
+        4.0
+    };
     if rf_h > 0.0 {
         sheet.add_rect("PV_WELD", cx - r_rf, flg_top_y, r_rf * 2.0, rf_h);
     }
@@ -1371,7 +1681,11 @@ fn build_manhole_part_sheet(
         let bx = cx + s * r_bcd;
         sheet.add_line("PV_CENTER", bx, flg_bot_y - 18.0, bx, cover_top_y + 22.0);
     }
-    let dir_sign = if open_dir.contains("左") { -1.0_f64 } else { 1.0_f64 };
+    let dir_sign = if open_dir.contains("左") {
+        -1.0_f64
+    } else {
+        1.0_f64
+    };
     let is_davit = mech.contains("吊盖") || mech.contains("吊柱");
     let is_handwheel = mech.contains("快开") || mech.contains("手轮");
     let is_atm_blind = mech.contains("常压") && !is_handwheel;
@@ -1387,7 +1701,13 @@ fn build_manhole_part_sheet(
     } else {
         cover_top_y + 52.0
     };
-    sheet.add_line("PV_CENTER", cx, base_y - 18.0 * scale, cx, center_top_y + 14.0 * scale);
+    sheet.add_line(
+        "PV_CENTER",
+        cx,
+        base_y - 18.0 * scale,
+        cx,
+        center_top_y + 14.0 * scale,
+    );
 
     if is_davit {
         let sleeve_x = cx + dir_sign * (r_out + 24.0);
@@ -1431,7 +1751,13 @@ fn build_manhole_part_sheet(
         sheet.add_rect("PV_OUTLINE", cx - 10.0, cover_top_y, 20.0, 85.0);
         sheet.add_rect("PV_WELD", cx - r_in * 0.55, hw_y, r_in * 1.1, 16.0);
         let hx = cx + dir_sign * (r_out + 18.0);
-        sheet.add_rect("PV_OUTLINE", hx - 12.0, flg_bot_y, 24.0, flg_thk + rf_h + cover_thk);
+        sheet.add_rect(
+            "PV_OUTLINE",
+            hx - 12.0,
+            flg_bot_y,
+            24.0,
+            flg_thk + rf_h + cover_thk,
+        );
     } else if is_atm_blind {
         for s in [-1.0_f64, 1.0_f64] {
             let hx = cx + s * (r_in * 0.55);
@@ -1448,8 +1774,20 @@ fn build_manhole_part_sheet(
         }
     } else {
         let hx = cx + dir_sign * (r_out + 22.0);
-        sheet.add_rect("PV_OUTLINE", hx - 14.0, flg_bot_y - 8.0, 28.0, flg_thk + rf_h + cover_thk + 16.0);
-        sheet.add_line("PV_WELD", cx + dir_sign * r_out, cover_bot_y + cover_thk * 0.5, hx, cover_bot_y + cover_thk * 0.5);
+        sheet.add_rect(
+            "PV_OUTLINE",
+            hx - 14.0,
+            flg_bot_y - 8.0,
+            28.0,
+            flg_thk + rf_h + cover_thk + 16.0,
+        );
+        sheet.add_line(
+            "PV_WELD",
+            cx + dir_sign * r_out,
+            cover_bot_y + cover_thk * 0.5,
+            hx,
+            cover_bot_y + cover_thk * 0.5,
+        );
         sheet.add_line("PV_CENTER", hx, flg_bot_y - 22.0, hx, cover_top_y + 26.0);
         let ux = cx - dir_sign * (r_in * 0.62);
         sheet.add_polyline(
@@ -1464,13 +1802,36 @@ fn build_manhole_part_sheet(
         );
     }
 
+    let requests_oblong = std_ref.contains("21526") || mech.contains("长圆");
+    let requested_dn = dn_mm.round().max(0.0) as u32;
+    let oblong_b_in = if requests_oblong && (dn_mm - f64::from(requested_dn)).abs() < 1e-6 {
+        oblong_manhole_short_axis_mm(requested_dn).map(f64::from)
+    } else {
+        None
+    };
+    let is_oblong = oblong_b_in.is_some();
+    let oblong_b_in = oblong_b_in.unwrap_or(dn_mm);
+    let oblong_half_flat = if is_oblong {
+        ((dn_mm - oblong_b_in) * 0.5).max(30.0)
+    } else {
+        0.0
+    };
+    let dim_d_lbl = if is_oblong {
+        format!(
+            "A×B={od_mm:.0}×{:.0} ({dn_mm:.0}×{oblong_b_in:.0})",
+            (od_mm - 2.0 * oblong_half_flat).max(oblong_b_in + 60.0)
+        )
+    } else {
+        format!("D=Φ{od_mm:.0} (DN{dn_mm:.0})")
+    };
+
     sheet.add_horizontal_dim(
         cx - r_out,
         cx + r_out,
         base_y,
         base_y - 14.0 * scale,
         th,
-        format!("D=Φ{od_mm:.0} (DN{dn_mm:.0})"),
+        dim_d_lbl,
     );
     sheet.add_vertical_dim(
         base_y,
@@ -1500,41 +1861,120 @@ fn build_manhole_part_sheet(
         format!("主视图 ({mech} · {facing} · H4={h4_face_mm:.0})"),
     );
 
-    // 右侧：俯视图（法兰外圆 + BCD 真实螺栓孔均布 + 吊臂/转轴投影）
+    // 右侧：俯视图（圆形或 HG/T 21526 长圆跑道型外廓 + BCD 均布螺栓孔 + 吊臂/转轴投影）
     let rx = ix0 + (ix1 - ix0) * 0.72;
     let ry = iy0 + (iy1 - iy0) * 0.56;
-    sheet.add_circle("PV_OUTLINE", rx, ry, r_out);
-    sheet.add_circle("PV_CENTER", rx, ry, r_bcd);
-    sheet.add_circle("PV_OUTLINE", rx, ry, r_rf);
-    sheet.add_circle("PV_HIDDEN", rx, ry, r_in);
-    sheet.add_line("PV_CENTER", rx - r_out * 1.12, ry, rx + r_out * 1.12, ry);
-    sheet.add_line("PV_CENTER", rx, ry - r_out * 1.12, rx, ry + r_out * 1.12);
     let bolt_r = (bolt_hole_mm * 0.5).clamp(7.0, 18.0);
-    for k in 0..bolt_count {
-        let ang = ((k as f64) + 0.5) * (2.0 * PI / f64::from(bolt_count));
-        sheet.add_circle("PV_OUTLINE", rx + r_bcd * ang.cos(), ry + r_bcd * ang.sin(), bolt_r);
-    }
-    if is_davit {
-        let px = rx + dir_sign * (r_out + 24.0);
-        sheet.add_circle("PV_OUTLINE", px, ry, 20.0);
-        sheet.add_line("PV_WELD", px, ry, rx, ry);
-        sheet.add_circle("PV_WELD", rx, ry, 18.0);
-    } else if is_handwheel {
-        sheet.add_circle("PV_WELD", rx, ry, r_in * 0.52);
-        sheet.add_line("PV_WELD", rx - r_in * 0.52, ry, rx + r_in * 0.52, ry);
-        sheet.add_line("PV_WELD", rx, ry - r_in * 0.52, rx, ry + r_in * 0.52);
-    } else if !is_atm_blind {
-        let px = rx + dir_sign * (r_out + 22.0);
+    if is_oblong {
+        let hf = oblong_half_flat;
+        let ob_r_out = (r_out - hf).max(oblong_b_in * 0.5 + 24.0);
+        let ob_r_in = oblong_b_in * 0.5;
+        let ob_r_bcd = (r_bcd - hf).clamp(ob_r_in + 14.0, ob_r_out - 14.0);
+        let ob_r_rf = (ob_r_in + (ob_r_bcd - ob_r_in) * 0.62).max(ob_r_in + 10.0);
+
+        let add_racetrack = |s: &mut DrawingSheet, layer: &'static str, r: f64| {
+            s.add_arc(layer, rx, ry + hf, r, 0.0, 180.0);
+            s.add_arc(layer, rx, ry - hf, r, 180.0, 360.0);
+            s.add_line(layer, rx - r, ry - hf, rx - r, ry + hf);
+            s.add_line(layer, rx + r, ry - hf, rx + r, ry + hf);
+        };
+        add_racetrack(&mut sheet, "PV_OUTLINE", ob_r_out);
+        add_racetrack(&mut sheet, "PV_CENTER", ob_r_bcd);
+        add_racetrack(&mut sheet, "PV_OUTLINE", ob_r_rf);
+        add_racetrack(&mut sheet, "PV_HIDDEN", ob_r_in);
+        sheet.add_line(
+            "PV_CENTER",
+            rx - ob_r_out * 1.15,
+            ry,
+            rx + ob_r_out * 1.15,
+            ry,
+        );
+        sheet.add_line(
+            "PV_CENTER",
+            rx,
+            ry - (ob_r_out + hf) * 1.12,
+            rx,
+            ry + (ob_r_out + hf) * 1.12,
+        );
+
+        let straight_len = 2.0 * hf;
+        let arc_len = PI * ob_r_bcd;
+        let perim = 2.0 * straight_len + 2.0 * arc_len;
+        let step = perim / f64::from(bolt_count);
+        for k in 0..bolt_count {
+            let mut s = ((f64::from(k) + 0.5) * step) % perim;
+            let (bx, by) = if s < straight_len {
+                (ob_r_bcd, -hf + s)
+            } else {
+                s -= straight_len;
+                if s < arc_len {
+                    let a = (s / arc_len) * PI;
+                    (ob_r_bcd * a.cos(), hf + ob_r_bcd * a.sin())
+                } else {
+                    s -= arc_len;
+                    if s < straight_len {
+                        (-ob_r_bcd, hf - s)
+                    } else {
+                        s -= straight_len;
+                        let a = PI + (s / arc_len) * PI;
+                        (ob_r_bcd * a.cos(), -hf + ob_r_bcd * a.sin())
+                    }
+                }
+            };
+            sheet.add_circle("PV_OUTLINE", rx + bx, ry + by, bolt_r);
+        }
+        let px = rx + dir_sign * (ob_r_out + 22.0);
         sheet.add_circle("PV_WELD", px, ry, 18.0);
+        sheet.add_horizontal_dim(
+            rx - ob_r_bcd,
+            rx + ob_r_bcd,
+            ry + ob_r_out + hf,
+            ry + ob_r_out + hf + 12.0 * scale,
+            th * 0.9,
+            format!(
+                "螺栓中心线 {:.0}×{:.0} ({bolt_count}×Φ{bolt_hole_mm:.0})",
+                bcd_mm,
+                (bcd_mm - 2.0 * hf).max(oblong_b_in + 20.0)
+            ),
+        );
+    } else {
+        sheet.add_circle("PV_OUTLINE", rx, ry, r_out);
+        sheet.add_circle("PV_CENTER", rx, ry, r_bcd);
+        sheet.add_circle("PV_OUTLINE", rx, ry, r_rf);
+        sheet.add_circle("PV_HIDDEN", rx, ry, r_in);
+        sheet.add_line("PV_CENTER", rx - r_out * 1.12, ry, rx + r_out * 1.12, ry);
+        sheet.add_line("PV_CENTER", rx, ry - r_out * 1.12, rx, ry + r_out * 1.12);
+        for k in 0..bolt_count {
+            let ang = ((k as f64) + 0.5) * (2.0 * PI / f64::from(bolt_count));
+            sheet.add_circle(
+                "PV_OUTLINE",
+                rx + r_bcd * ang.cos(),
+                ry + r_bcd * ang.sin(),
+                bolt_r,
+            );
+        }
+        if is_davit {
+            let px = rx + dir_sign * (r_out + 24.0);
+            sheet.add_circle("PV_OUTLINE", px, ry, 20.0);
+            sheet.add_line("PV_WELD", px, ry, rx, ry);
+            sheet.add_circle("PV_WELD", rx, ry, 18.0);
+        } else if is_handwheel {
+            sheet.add_circle("PV_WELD", rx, ry, r_in * 0.52);
+            sheet.add_line("PV_WELD", rx - r_in * 0.52, ry, rx + r_in * 0.52, ry);
+            sheet.add_line("PV_WELD", rx, ry - r_in * 0.52, rx, ry + r_in * 0.52);
+        } else if !is_atm_blind {
+            let px = rx + dir_sign * (r_out + 22.0);
+            sheet.add_circle("PV_WELD", px, ry, 18.0);
+        }
+        sheet.add_horizontal_dim(
+            rx - r_bcd,
+            rx + r_bcd,
+            ry + r_out,
+            ry + r_out + 12.0 * scale,
+            th * 0.9,
+            format!("BCD=Φ{bcd_mm:.0} ({bolt_count}×Φ{bolt_hole_mm:.0})"),
+        );
     }
-    sheet.add_horizontal_dim(
-        rx - r_bcd,
-        rx + r_bcd,
-        ry + r_out,
-        ry + r_out + 12.0 * scale,
-        th * 0.9,
-        format!("BCD=Φ{bcd_mm:.0} ({bolt_count}×Φ{bolt_hole_mm:.0})"),
-    );
     sheet.add_text(
         "PV_TEXT",
         rx,
@@ -1542,17 +1982,50 @@ fn build_manhole_part_sheet(
         th,
         0.0,
         TextAlign::Center,
-        format!("俯视图 (开盖方向:{})", if open_dir.trim().is_empty() { "按方位图" } else { open_dir.trim() }),
+        format!(
+            "俯视图 (开盖方向:{})",
+            if open_dir.trim().is_empty() {
+                "按方位图"
+            } else {
+                open_dir.trim()
+            }
+        ),
     );
 
-    let pn_lbl = if pn_mpa > 0.0 { format!("PN{pn_mpa:.1}MPa") } else { "常压".to_string() };
-    let wt_lbl = if mass_kg > 0.1 { format!("，成套参考总重 {mass_kg:.1}kg") } else { String::new() };
-    let notes = vec![
-        format!("本{kind_lbl}按 {std_ref} 制造与检验，公称直径 DN{dn_mm:.0}，公称压力 {pn_lbl}，型式 {mech}（{facing} 密封面）{wt_lbl}。"),
-        format!("紧固件：{bolt_count} 套 {bolt_spec}×{bolt_len_mm:.0} 双头螺柱及螺母，垫片按 {gasket_std} 配套供货，对角均匀紧固。"),
-        format!("法兰密封面粗糙度 Ra3.2~6.3μm，法兰厚 C={flg_thk:.0}mm，盲盖厚 δc={cover_thk:.0}mm，接管与法兰对接焊缝 100% MT/PT 检测 I级合格。"),
-    ];
-    draw_part_notes(&mut sheet, ix0 + 8.0 * scale, iy0 + 34.0 * scale, scale, &notes);
+    let pn_lbl = if pn_mpa > 0.0 {
+        format!("PN{pn_mpa:.1}MPa")
+    } else {
+        "常压".to_string()
+    };
+    let wt_lbl = if mass_kg > 0.1 {
+        format!("，成套参考总重 {mass_kg:.1}kg")
+    } else {
+        String::new()
+    };
+    let notes = if requests_oblong && !is_oblong {
+        vec![format!(
+            "警告：HG/T 21526 标准表未收录 DN{dn_mm:.0} 的长圆规格，本图几何仅为占位示意，禁止用于制造。"
+        )]
+    } else {
+        vec![
+            format!(
+                "本{kind_lbl}按 {std_ref} 制造与检验，公称直径 DN{dn_mm:.0}，公称压力 {pn_lbl}，型式 {mech}（{facing} 密封面）{wt_lbl}。"
+            ),
+            format!(
+                "紧固件：{bolt_count} 套 {bolt_spec}×{bolt_len_mm:.0} 双头螺柱及螺母，垫片按 {gasket_std} 配套供货，对角均匀紧固。"
+            ),
+            format!(
+                "法兰密封面粗糙度 Ra3.2~6.3μm，法兰厚 C={flg_thk:.0}mm，盲盖厚 δc={cover_thk:.0}mm，接管与法兰对接焊缝 100% MT/PT 检测 I级合格。"
+            ),
+        ]
+    };
+    draw_part_notes(
+        &mut sheet,
+        ix0 + 8.0 * scale,
+        iy0 + 34.0 * scale,
+        scale,
+        &notes,
+    );
     sheet
 }
 
@@ -1568,7 +2041,10 @@ fn build_cylinder_blank_part_sheet(
     length_mm: f64,
 ) -> DrawingSheet {
     let unfold_len = PI * (id_mm + thickness_mm);
-    let scale = (unfold_len / 240.0).max(length_mm / 150.0).clamp(5.0, 40.0).ceil();
+    let scale = (unfold_len / 240.0)
+        .max(length_mm / 150.0)
+        .clamp(5.0, 40.0)
+        .ceil();
     let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
         PaperSize::A3,
         scale,
@@ -1586,8 +2062,20 @@ fn build_cylinder_blank_part_sheet(
     let ry0 = cy - length_mm * 0.5;
 
     sheet.add_rect("PV_OUTLINE", rx0, ry0, unfold_len, length_mm);
-    sheet.add_line("PV_CENTER", rx0 - 10.0 * scale, cy, rx0 + unfold_len + 10.0 * scale, cy);
-    sheet.add_line("PV_CENTER", cx, ry0 - 10.0 * scale, cx, ry0 + length_mm + 10.0 * scale);
+    sheet.add_line(
+        "PV_CENTER",
+        rx0 - 10.0 * scale,
+        cy,
+        rx0 + unfold_len + 10.0 * scale,
+        cy,
+    );
+    sheet.add_line(
+        "PV_CENTER",
+        cx,
+        ry0 - 10.0 * scale,
+        cx,
+        ry0 + length_mm + 10.0 * scale,
+    );
     // 对角线检验示意虚线
     sheet.add_line("PV_HIDDEN", rx0, ry0, rx0 + unfold_len, ry0 + length_mm);
     sheet.add_line("PV_HIDDEN", rx0, ry0 + length_mm, rx0 + unfold_len, ry0);
@@ -1628,7 +2116,13 @@ fn build_cylinder_blank_part_sheet(
         "下料钢板对角线长度差 ≤3mm，卷圆后棱角度 E≤0.1δ+2mm 且 ≤5mm。".to_string(),
         "冷卷后焊缝纵缝错边量 b≤0.25δ 且 ≤3mm，需留足产品焊接试件余料。".to_string(),
     ];
-    draw_part_notes(&mut sheet, ix0 + 8.0 * scale, iy0 + 36.0 * scale, scale, &notes);
+    draw_part_notes(
+        &mut sheet,
+        ix0 + 8.0 * scale,
+        iy0 + 36.0 * scale,
+        scale,
+        &notes,
+    );
     sheet
 }
 
@@ -1694,10 +2188,30 @@ fn build_head_part_sheet(
     sheet.add_polyline("PV_HIDDEN", in_pts, false);
     sheet.add_line("PV_OUTLINE", cx - ro, base_y, cx - ri, base_y);
     sheet.add_line("PV_OUTLINE", cx + ri, base_y, cx + ro, base_y);
-    sheet.add_line("PV_CENTER", cx, base_y - 12.0 * scale, cx, base_y + total_h + 14.0 * scale);
+    sheet.add_line(
+        "PV_CENTER",
+        cx,
+        base_y - 12.0 * scale,
+        cx,
+        base_y + total_h + 14.0 * scale,
+    );
 
-    sheet.add_horizontal_dim(cx - ri, cx + ri, base_y, base_y - 14.0 * scale, th, format!("Di=Φ{id_mm:.0}"));
-    sheet.add_vertical_dim(base_y, base_y + total_h, cx - ro, cx - ro - 16.0 * scale, th, format!("H={total_h:.0}"));
+    sheet.add_horizontal_dim(
+        cx - ri,
+        cx + ri,
+        base_y,
+        base_y - 14.0 * scale,
+        th,
+        format!("Di=Φ{id_mm:.0}"),
+    );
+    sheet.add_vertical_dim(
+        base_y,
+        base_y + total_h,
+        cx - ro,
+        cx - ro - 16.0 * scale,
+        th,
+        format!("H={total_h:.0}"),
+    );
     sheet.add_text(
         "PV_TEXT",
         cx,
@@ -1714,7 +2228,13 @@ fn build_head_part_sheet(
         format!("封头直边端面加工坡口（δ={thickness_mm:.0}mm），内表面形状样板间隙 ≤0.0125Di。"),
         "冷成形封头按材料标准及图样要求执行焊后/成形后热处理与 100% 表面无损检测。".to_string(),
     ];
-    draw_part_notes(&mut sheet, ix0 + 8.0 * scale, iy0 + 36.0 * scale, scale, &notes);
+    draw_part_notes(
+        &mut sheet,
+        ix0 + 8.0 * scale,
+        iy0 + 36.0 * scale,
+        scale,
+        &notes,
+    );
     sheet
 }
 
@@ -1769,7 +2289,13 @@ fn build_skirt_part_sheet(
     let access_r = (height_mm * 0.14).clamp(180.0, 260.0);
     let access_y = base_y + (height_mm * 0.45).max(access_r + br_t + 120.0);
     sheet.add_circle("PV_OUTLINE", cx, access_y, access_r);
-    sheet.add_line("PV_CENTER", cx, base_y - 16.0 * scale, cx, base_y + height_mm + 16.0 * scale);
+    sheet.add_line(
+        "PV_CENTER",
+        cx,
+        base_y - 16.0 * scale,
+        cx,
+        base_y + height_mm + 16.0 * scale,
+    );
     sheet.add_vertical_dim(
         base_y,
         base_y + height_mm,
@@ -1786,7 +2312,15 @@ fn build_skirt_part_sheet(
         th,
         format!("基础环外径 Φ{br_od:.0}"),
     );
-    sheet.add_text("PV_TEXT", cx, base_y - 24.0 * scale, th * 1.05, 0.0, TextAlign::Center, "裙座主视图");
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        base_y - 24.0 * scale,
+        th * 1.05,
+        0.0,
+        TextAlign::Center,
+        "裙座主视图",
+    );
 
     // 右侧：基础环地脚螺栓孔俯视图
     let rx = ix0 + (ix1 - ix0) * 0.72;
@@ -1803,7 +2337,12 @@ fn build_skirt_part_sheet(
     sheet.add_line("PV_CENTER", rx, ry - r_br * 1.12, rx, ry + r_br * 1.12);
     for k in 0..n_bolts {
         let ang = ((k as f64) + 0.5) * (2.0 * PI / (n_bolts as f64));
-        sheet.add_circle("PV_OUTLINE", rx + r_bcd * ang.cos(), ry + r_bcd * ang.sin(), bolt_r);
+        sheet.add_circle(
+            "PV_OUTLINE",
+            rx + r_bcd * ang.cos(),
+            ry + r_bcd * ang.sin(),
+            bolt_r,
+        );
     }
     sheet.add_horizontal_dim(
         rx - r_bcd,
@@ -1813,15 +2352,32 @@ fn build_skirt_part_sheet(
         th * 0.92,
         format!("螺栓中心圆 BCD=Φ{:.0} ({n_bolts}孔)", r_bcd * 2.0),
     );
-    sheet.add_text("PV_TEXT", rx, ry - r_br - 24.0 * scale, th * 1.05, 0.0, TextAlign::Center, "基础环螺栓孔俯视图");
+    sheet.add_text(
+        "PV_TEXT",
+        rx,
+        ry - r_br - 24.0 * scale,
+        th * 1.05,
+        0.0,
+        TextAlign::Center,
+        "基础环螺栓孔俯视图",
+    );
 
     let notes = vec![
-        format!("裙座壁厚 δ={thickness_mm:.0}mm，基础环厚 {br_t:.0}mm，地脚螺栓孔 {n_bolts} 处均布跨主轴中心线。"),
+        format!(
+            "裙座壁厚 δ={thickness_mm:.0}mm，基础环厚 {br_t:.0}mm，地脚螺栓孔 {n_bolts} 处均布跨主轴中心线。"
+        ),
         "裙座与下封头搭接焊缝圆滑过渡连续角焊，100% MT/PT 检测按 NB/T 47013 I级合格。".to_string(),
-        "基础环底面平面度偏差 ≤3mm，地脚螺栓孔中心圆直径偏差 ±3mm，相邻孔弦距偏差 ±2mm。".to_string(),
+        "基础环底面平面度偏差 ≤3mm，地脚螺栓孔中心圆直径偏差 ±3mm，相邻孔弦距偏差 ±2mm。"
+            .to_string(),
         "裙座上部按方位图开设排气孔（≥Φ50），检查孔与引出管开孔按图补强。".to_string(),
     ];
-    draw_part_notes(&mut sheet, ix0 + 8.0 * scale, iy0 + 36.0 * scale, scale, &notes);
+    draw_part_notes(
+        &mut sheet,
+        ix0 + 8.0 * scale,
+        iy0 + 36.0 * scale,
+        scale,
+        &notes,
+    );
     sheet
 }
 
@@ -1861,10 +2417,12 @@ mod tests {
         assert!(text.iter().any(|line| line.contains("未收录标准尺寸")));
         assert!(text.iter().any(|line| line.contains("不可用于制造")));
         assert!(!text.iter().any(|line| line.contains("D=Φ")));
-        assert!(!sheet
-            .entities
-            .iter()
-            .any(|entity| matches!(entity, crate::dxf::sheet::Entity2D::Circle { .. })));
+        assert!(
+            !sheet
+                .entities
+                .iter()
+                .any(|entity| matches!(entity, crate::dxf::sheet::Entity2D::Circle { .. }))
+        );
     }
 
     #[test]
@@ -1872,16 +2430,36 @@ mod tests {
         let hx = presets::preset_3e_128_kettle_exchanger();
         let hx_scene = evaluate_document(&hx);
         let hx_parts = collect_part_drawings(&hx, &hx_scene);
-        assert!(hx_parts.iter().any(|p| p.kind == PartDrawingKind::Tubesheet));
+        assert!(
+            hx_parts
+                .iter()
+                .any(|p| p.kind == PartDrawingKind::Tubesheet)
+        );
         assert!(hx_parts.iter().any(|p| p.kind == PartDrawingKind::Support));
-        assert!(hx_parts.iter().any(|p| p.kind == PartDrawingKind::ShellOrHead));
+        assert!(
+            hx_parts
+                .iter()
+                .any(|p| p.kind == PartDrawingKind::ShellOrHead)
+        );
 
         let tank = presets::preset_v1101_vertical_ptfe_tank();
         let tank_scene = evaluate_document(&tank);
         let tank_parts = collect_part_drawings(&tank, &tank_scene);
-        assert!(tank_parts.iter().any(|p| p.kind == PartDrawingKind::Support));
-        assert!(tank_parts.iter().any(|p| p.kind == PartDrawingKind::FlangeOrManhole));
-        assert!(tank_parts.iter().any(|p| p.kind == PartDrawingKind::ShellOrHead));
+        assert!(
+            tank_parts
+                .iter()
+                .any(|p| p.kind == PartDrawingKind::Support)
+        );
+        assert!(
+            tank_parts
+                .iter()
+                .any(|p| p.kind == PartDrawingKind::FlangeOrManhole)
+        );
+        assert!(
+            tank_parts
+                .iter()
+                .any(|p| p.kind == PartDrawingKind::ShellOrHead)
+        );
 
         let tower = presets::preset_y101_spray_tower();
         let tower_scene = evaluate_document(&tower);
@@ -1893,10 +2471,8 @@ mod tests {
     fn batch_exports_part_drawings_to_dxf_and_native_dwg() -> Result<(), ExportError> {
         let doc = presets::preset_v1101_vertical_ptfe_tank();
         let scene = evaluate_document(&doc);
-        let out_dir = std::env::temp_dir().join(format!(
-            "huyang_pv_parts_test_{}",
-            std::process::id()
-        ));
+        let out_dir =
+            std::env::temp_dir().join(format!("huyang_pv_parts_test_{}", std::process::id()));
 
         let rep = export_all_part_drawings(
             &out_dir,
@@ -1917,7 +2493,8 @@ mod tests {
     }
 
     #[test]
-    fn manhole_part_drawing_respects_checkbox_and_selected_export_filters() -> Result<(), ExportError> {
+    fn manhole_part_drawing_respects_checkbox_and_selected_export_filters()
+    -> Result<(), ExportError> {
         let mut doc = presets::preset_v1101_vertical_ptfe_tank();
         let scene = evaluate_document(&doc);
         let all_parts = collect_part_drawings(&doc, &scene);
@@ -1929,7 +2506,12 @@ mod tests {
         for ap in &mut doc.assemblies {
             for mc in &mut ap.main_chain {
                 for att in &mut mc.attachments {
-                    if let AttachmentKind::Nozzle { is_manhole: true, flange_spec, .. } = &mut att.kind {
+                    if let AttachmentKind::Nozzle {
+                        is_manhole: true,
+                        flange_spec,
+                        ..
+                    } = &mut att.kind
+                    {
                         flange_spec.generate_part_drawing = Some(false);
                     }
                 }
@@ -1938,15 +2520,15 @@ mod tests {
         let scene2 = evaluate_document(&doc);
         let parts_unchecked = collect_part_drawings(&doc, &scene2);
         assert!(
-            !parts_unchecked.iter().any(|p| p.title.contains("人孔部件详图")),
+            !parts_unchecked
+                .iter()
+                .any(|p| p.title.contains("人孔部件详图")),
             "取消勾选后不应生成人孔部件详图"
         );
 
         if let Some(first) = parts_unchecked.first() {
-            let out_dir = std::env::temp_dir().join(format!(
-                "huyang_pv_parts_sel_test_{}",
-                std::process::id()
-            ));
+            let out_dir = std::env::temp_dir()
+                .join(format!("huyang_pv_parts_sel_test_{}", std::process::id()));
             let selected = vec![first.part_no.clone()];
             let rep = export_selected_part_drawings(
                 &out_dir,
@@ -1962,5 +2544,52 @@ mod tests {
             let _ = std::fs::remove_dir_all(&out_dir);
         }
         Ok(())
+    }
+
+    #[test]
+    fn oblong_manhole_21526_draws_racetrack_top_view_and_bolts() {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let sheet = build_manhole_part_sheet(
+            &doc,
+            "OBLONG-01",
+            "长圆形人孔",
+            "Q345R",
+            false,
+            450.0,
+            0.6,
+            true,
+            "HG/T 21526-2014",
+            "GF",
+            "GF",
+            "垂直右开",
+            0.0,
+        );
+        let arc_count = sheet
+            .entities
+            .iter()
+            .filter(|e| matches!(e, crate::dxf::sheet::Entity2D::Arc { .. }))
+            .count();
+        let circle_count = sheet
+            .entities
+            .iter()
+            .filter(|e| matches!(e, crate::dxf::sheet::Entity2D::Circle { .. }))
+            .count();
+        let texts: Vec<&str> = sheet
+            .entities
+            .iter()
+            .filter_map(|e| match e {
+                crate::dxf::sheet::Entity2D::Text { content, .. } => Some(content.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            arc_count >= 8,
+            "长圆形跑道俯视图应包含内外/BCD/密封面共 8 段半圆弧"
+        );
+        assert!(circle_count >= 16, "450×350 长圆形人孔应绘制 16 个螺栓孔圆");
+        assert!(
+            texts.iter().any(|t| t.contains("450×350")),
+            "应标注 450×350 长圆规格"
+        );
     }
 }

@@ -11,7 +11,9 @@ use crate::step::writer::{StepId, StepWriter};
 use crate::step::{StepExportMode, StepExportOptions, StepUpAxis};
 use glam::{Mat4, Quat, Vec3};
 use pv_kernel::{EvaluatedScene, InstancedTubeBatch};
-use pv_model::{AssemblyPoint, AttachmentKind, MainComponentKind, MfgStage, NodeId, PartVisual, PvDocument};
+use pv_model::{
+    AssemblyPoint, AttachmentKind, MainComponentKind, MfgStage, NodeId, PartVisual, PvDocument,
+};
 use std::collections::HashMap;
 
 /// STEP AP214 共享上下文 ID 集合
@@ -45,19 +47,32 @@ pub fn build_step_assembly(
 
     // 1. 根节点 PRODUCT
     let root_name = format!("{} {}", doc.meta.equipment_tag, doc.meta.equipment_name);
-    let (root_pd, root_pds, root_sr) = create_product_node(&mut writer, &ctx, &root_name, &doc.meta.equipment_tag, &[]);
+    let (root_pd, root_pds, root_sr) =
+        create_product_node(&mut writer, &ctx, &root_name, &doc.meta.equipment_tag, &[]);
 
     // 挂载根节点中文工程属性树
     let mut root_props: Vec<(&str, String)> = vec![
         ("设备位号", doc.meta.equipment_tag.clone()),
         ("设计规范", doc.meta.design_code.clone()),
-        ("设计压力(MPa)", format!("{:.3}", doc.meta.design_pressure_a_mpa)),
+        (
+            "设计压力(MPa)",
+            format!("{:.3}", doc.meta.design_pressure_a_mpa),
+        ),
         ("设计温度(℃)", format!("{:.1}", doc.meta.design_temp_a_c)),
         ("介质", doc.meta.medium.clone()),
         ("防腐内衬", doc.lining.kind.label().to_string()),
-        ("设备净重(kg)", format!("{:.1}", scene.summary.dry_weight_kg)),
-        ("操作重(kg)", format!("{:.1}", scene.summary.operating_weight_kg)),
-        ("水压重(kg)", format!("{:.1}", scene.summary.hydro_test_weight_kg)),
+        (
+            "设备净重(kg)",
+            format!("{:.1}", scene.summary.dry_weight_kg),
+        ),
+        (
+            "操作重(kg)",
+            format!("{:.1}", scene.summary.operating_weight_kg),
+        ),
+        (
+            "水压重(kg)",
+            format!("{:.1}", scene.summary.hydro_test_weight_kg),
+        ),
     ];
     if let Some(t) = tech {
         root_props.push(("TSG21划类", t.tsg21_category.clone()));
@@ -87,7 +102,8 @@ pub fn build_step_assembly(
     // 2. 遍历装配点 -> 主构件 -> 附属件
     for ap in &doc.assemblies {
         let ap_title = ap.display_title();
-        let (ap_pd, _ap_pds, ap_sr) = create_product_node(&mut writer, &ctx, &ap_title, &ap.name, &[]);
+        let (ap_pd, _ap_pds, ap_sr) =
+            create_product_node(&mut writer, &ctx, &ap_title, &ap.name, &[]);
         link_assembly_child(
             &mut writer,
             &ctx,
@@ -168,8 +184,14 @@ pub fn build_step_assembly(
                     ("规格描述", mc.kind.spec_description()),
                     ("材料牌号", mc.material.clone()),
                     ("单件净重(kg)", format!("{:.2}", mc_props_phys.weight_kg)),
-                    ("外表面积(m²)", format!("{:.3}", mc_props_phys.outer_area_m2)),
-                    ("内表面积(m²)", format!("{:.3}", mc_props_phys.inner_area_m2)),
+                    (
+                        "外表面积(m²)",
+                        format!("{:.3}", mc_props_phys.outer_area_m2),
+                    ),
+                    (
+                        "内表面积(m²)",
+                        format!("{:.3}", mc_props_phys.inner_area_m2),
+                    ),
                     ("制造阶段", mc.mfg.stage.label().to_string()),
                     ("炉批号", mc.mfg.heat_no.clone()),
                 ],
@@ -230,8 +252,13 @@ pub fn build_step_assembly(
                         }
                         let att_items: Vec<StepId> = att_solid.into_iter().collect();
                         let att_label = format!("{} [{}]", att.name, att.kind.spec_description());
-                        let (att_pd, _att_pds, att_sr) =
-                            create_product_node(&mut writer, &ctx, &att_label, &att.name, &att_items);
+                        let (att_pd, _att_pds, att_sr) = create_product_node(
+                            &mut writer,
+                            &ctx,
+                            &att_label,
+                            &att.name,
+                            &att_items,
+                        );
                         link_assembly_child(
                             &mut writer,
                             &ctx,
@@ -352,19 +379,24 @@ fn export_tube_bundle(
                 let key = ((r * 10.0).round() as i64, (len * 10.0).round() as i64);
 
                 let (proto_pd, proto_sr) = *proto_map.entry(key).or_insert_with(|| {
-                    let wall_t = pv_model::effective_tube_wall_thickness_mm(r * 2.0, configured_wall_t);
+                    let wall_t =
+                        pv_model::effective_tube_wall_thickness_mm(r * 2.0, configured_wall_t);
                     let ri = (r - wall_t).max(r * 0.20);
                     let pname = format!("换热管原型_Φ{:.1}×{:.1}×L{:.0}", r * 2.0, wall_t, len);
-                    let solid = write_analytic_hollow_cylinder(writer, &pname, ri, r, len, Mat4::IDENTITY);
+                    let solid =
+                        write_analytic_hollow_cylinder(writer, &pname, ri, r, len, Mat4::IDENTITY);
                     let rgb = resolve_rgb(att.visual, att.mfg.stage, options.use_workshop_colors);
                     write_styled_item(writer, solid, rgb);
-                    let (pd, _, sr) = create_product_node(writer, ctx, &pname, "tube_proto", &[solid]);
+                    let (pd, _, sr) =
+                        create_product_node(writer, ctx, &pname, "tube_proto", &[solid]);
                     (pd, sr)
                 });
 
                 let rigid_m = Mat4::from_rotation_translation(rot, trans);
                 let inst_pl = write_placement_from_mat4(writer, "", rigid_m);
-                link_assembly_child(writer, ctx, nauo_seq, sub_pd, sub_sr, proto_pd, proto_sr, inst_pl);
+                link_assembly_child(
+                    writer, ctx, nauo_seq, sub_pd, sub_sr, proto_pd, proto_sr, inst_pl,
+                );
                 placed += 1;
             }
             Ok((proto_map.len(), placed))
@@ -399,15 +431,12 @@ fn export_tube_bundle(
 }
 
 fn write_shared_context(writer: &mut StepWriter) -> StepContextIds {
-    let app_context = writer.push(
-        "APPLICATION_CONTEXT('core data for automotive mechanical design processes')",
-    );
+    let app_context =
+        writer.push("APPLICATION_CONTEXT('core data for automotive mechanical design processes')");
     let _app_proto = writer.push(&format!(
         "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{app_context})"
     ));
-    let product_context = writer.push(&format!(
-        "PRODUCT_CONTEXT('',#{app_context},'mechanical')"
-    ));
+    let product_context = writer.push(&format!("PRODUCT_CONTEXT('',#{app_context},'mechanical')"));
     let prod_def_context = writer.push(&format!(
         "PRODUCT_DEFINITION_CONTEXT('part definition',#{app_context},'design')"
     ));
@@ -527,7 +556,9 @@ fn attach_properties(writer: &mut StepWriter, pd: StepId, props: &[(&str, String
         let prop_def = writer.push(&format!("PROPERTY_DEFINITION({qk},'',#{pd})"));
         let item = writer.push(&format!("DESCRIPTIVE_REPRESENTATION_ITEM({qk},{qv})"));
         let rep = writer.push(&format!("REPRESENTATION({qk},(#{item}),$)"));
-        let _pdr = writer.push(&format!("PROPERTY_DEFINITION_REPRESENTATION(#{prop_def},#{rep})"));
+        let _pdr = writer.push(&format!(
+            "PROPERTY_DEFINITION_REPRESENTATION(#{prop_def},#{rep})"
+        ));
     }
 }
 

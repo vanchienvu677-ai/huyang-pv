@@ -203,9 +203,7 @@ mod tests {
         );
         // B.3 56 字节消息（恰好触及"长度 ≡ 56 (mod 64) 需再加一整块"的填充边界）
         assert_eq!(
-            sha256_hex(
-                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
-            ),
+            sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
         // 1,000,000 个 'a'（FIPS 180-4 附录 B.5 长消息向量，压缩函数压力测试）
@@ -242,7 +240,8 @@ mod tests {
             let hex = sha256_hex(&data);
             assert_eq!(hex.len(), 64, "len={len} 十六进制长度应为 64");
             assert!(
-                hex.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+                hex.chars()
+                    .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
                 "len={len} 应为小写十六进制"
             );
         }

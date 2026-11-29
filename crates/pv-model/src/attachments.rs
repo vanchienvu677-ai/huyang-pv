@@ -494,9 +494,7 @@ pub enum CustomPartShape {
         length_mm: f64,
     },
     /// 2D 回转截面轮廓（`[r_mm, z_mm]` 点列绕局部 Z 轴旋转 360°，适合非标锻件/异径过渡段）
-    RevolvedProfile {
-        profile_rz_mm: Vec<[f64; 2]>,
-    },
+    RevolvedProfile { profile_rz_mm: Vec<[f64; 2]> },
     /// 外部 `.stl` / `.obj` 网格模型（绑定父主构件坐标系并正式计重进 BOM）
     ExternalMesh {
         mesh_path: String,
@@ -521,10 +519,18 @@ impl CustomPartShape {
     #[must_use]
     pub fn spec_summary(&self) -> String {
         match self {
-            Self::Box { length_mm, width_mm, height_mm } => {
+            Self::Box {
+                length_mm,
+                width_mm,
+                height_mm,
+            } => {
                 format!("{length_mm:.0}×{width_mm:.0}×{height_mm:.0}")
             }
-            Self::Cylinder { od_mm, id_mm, length_mm } => {
+            Self::Cylinder {
+                od_mm,
+                id_mm,
+                length_mm,
+            } => {
                 if *id_mm > 0.0 {
                     format!("Φ{od_mm:.0}/Φ{id_mm:.0}×L{length_mm:.0}")
                 } else {
@@ -549,10 +555,16 @@ impl CustomPartShape {
     pub fn estimated_volume_m3(&self) -> f64 {
         use std::f64::consts::PI;
         match self {
-            Self::Box { length_mm, width_mm, height_mm } => {
-                (length_mm.max(1.0) * width_mm.max(1.0) * height_mm.max(1.0)) * 1e-9
-            }
-            Self::Cylinder { od_mm, id_mm, length_mm } => {
+            Self::Box {
+                length_mm,
+                width_mm,
+                height_mm,
+            } => (length_mm.max(1.0) * width_mm.max(1.0) * height_mm.max(1.0)) * 1e-9,
+            Self::Cylinder {
+                od_mm,
+                id_mm,
+                length_mm,
+            } => {
                 let ro = od_mm.max(2.0) * 0.5;
                 let ri = id_mm.clamp(0.0, (ro - 0.5).max(0.0));
                 PI * (ro * ro - ri * ri) * length_mm.max(1.0) * 1e-9
@@ -576,11 +588,17 @@ impl CustomPartShape {
     pub fn estimated_outer_area_m2(&self) -> f64 {
         use std::f64::consts::PI;
         match self {
-            Self::Box { length_mm, width_mm, height_mm } => {
+            Self::Box {
+                length_mm,
+                width_mm,
+                height_mm,
+            } => {
                 let (l, w, h) = (length_mm.max(1.0), width_mm.max(1.0), height_mm.max(1.0));
                 2.0 * (l * w + l * h + w * h) * 1e-6
             }
-            Self::Cylinder { od_mm, length_mm, .. } => {
+            Self::Cylinder {
+                od_mm, length_mm, ..
+            } => {
                 let d = od_mm.max(2.0);
                 let l = length_mm.max(1.0);
                 (PI * d * l + 0.5 * PI * d * d) * 1e-6
@@ -603,17 +621,22 @@ impl CustomPartShape {
     #[must_use]
     pub fn bounding_extents_mm(&self) -> [f64; 3] {
         match self {
-            Self::Box { length_mm, width_mm, height_mm } => [
-                length_mm.max(20.0),
-                width_mm.max(20.0),
-                height_mm.max(20.0),
-            ],
-            Self::Cylinder { od_mm, length_mm, .. } => {
+            Self::Box {
+                length_mm,
+                width_mm,
+                height_mm,
+            } => [length_mm.max(20.0), width_mm.max(20.0), height_mm.max(20.0)],
+            Self::Cylinder {
+                od_mm, length_mm, ..
+            } => {
                 let d = od_mm.max(20.0);
                 [d, d, length_mm.max(20.0)]
             }
             Self::RevolvedProfile { profile_rz_mm } => {
-                let max_r = profile_rz_mm.iter().map(|p| p[0].abs()).fold(40.0_f64, f64::max);
+                let max_r = profile_rz_mm
+                    .iter()
+                    .map(|p| p[0].abs())
+                    .fold(40.0_f64, f64::max);
                 let min_z = profile_rz_mm.iter().map(|p| p[1]).fold(0.0_f64, f64::min);
                 let max_z = profile_rz_mm.iter().map(|p| p[1]).fold(100.0_f64, f64::max);
                 [max_r * 2.0, max_r * 2.0, (max_z - min_z).max(20.0)]
@@ -1014,7 +1037,9 @@ impl AttachmentKind {
     #[must_use]
     pub fn type_label(&self) -> &'static str {
         match self {
-            Self::Nozzle { is_manhole: true, .. } => "法兰人孔",
+            Self::Nozzle {
+                is_manhole: true, ..
+            } => "法兰人孔",
             Self::Nozzle {
                 is_manhole: false,
                 pn_mpa,
@@ -1028,20 +1053,40 @@ impl AttachmentKind {
             Self::TubeBundle { bundle_kind, .. } => bundle_kind.label(),
             Self::SphereColumns { .. } => "球罐支柱",
             Self::StiffeningRing { .. } => "加强圈",
-            Self::Platform { is_horizontal_vessel: true, .. } => "卧式平台",
-            Self::Platform { is_horizontal_vessel: false, .. } => "塔器平台",
-            Self::Ladder { is_spiral: true, .. } => "螺旋盘梯",
-            Self::Ladder { is_spiral: false, .. } => "直梯",
+            Self::Platform {
+                is_horizontal_vessel: true,
+                ..
+            } => "卧式平台",
+            Self::Platform {
+                is_horizontal_vessel: false,
+                ..
+            } => "塔器平台",
+            Self::Ladder {
+                is_spiral: true, ..
+            } => "螺旋盘梯",
+            Self::Ladder {
+                is_spiral: false, ..
+            } => "直梯",
             Self::PreWeldClip { .. } => "预焊件组",
             Self::SupportLeg { leg_type, .. } => leg_type.label(),
             Self::LiftingLug { lug_kind, .. } => lug_kind.label(),
             Self::SightGlass { glass_kind, .. } => glass_kind.label(),
             Self::TowerInternal { internal_kind, .. } => internal_kind.label(),
             Self::NameplateAndGround { .. } => "铭牌座/接地极",
-            Self::LevelGauge { is_magnetic: true, .. } => "磁翻板液位计",
-            Self::LevelGauge { is_magnetic: false, .. } => "玻璃板液位计",
-            Self::Handhole { is_quick_open: true, .. } => "快开手孔",
-            Self::Handhole { is_quick_open: false, .. } => "法兰手孔",
+            Self::LevelGauge {
+                is_magnetic: true, ..
+            } => "磁翻板液位计",
+            Self::LevelGauge {
+                is_magnetic: false, ..
+            } => "玻璃板液位计",
+            Self::Handhole {
+                is_quick_open: true,
+                ..
+            } => "快开手孔",
+            Self::Handhole {
+                is_quick_open: false,
+                ..
+            } => "法兰手孔",
             Self::InsulationSupportRing { .. } => "保温支承圈",
             Self::HelicalStrake { .. } => "螺旋破风板",
             Self::InternalBaffleOrPipe { baffle_kind, .. } => baffle_kind.label(),
@@ -1049,13 +1094,30 @@ impl AttachmentKind {
             Self::SafetyReliefDevice { device_kind, .. } => device_kind.label(),
             Self::ExternalJacketOrCoil { jacket_kind, .. } => jacket_kind.label(),
             Self::AgitatorAssembly { .. } => "顶置搅拌器",
-            Self::BreatherAndArrestor { has_flame_arrestor: true, .. } => "呼吸阀+阻火器",
-            Self::BreatherAndArrestor { has_flame_arrestor: false, .. } => "呼吸阀",
+            Self::BreatherAndArrestor {
+                has_flame_arrestor: true,
+                ..
+            } => "呼吸阀+阻火器",
+            Self::BreatherAndArrestor {
+                has_flame_arrestor: false,
+                ..
+            } => "呼吸阀",
             Self::CathodicAnode { .. } => "牺牲阳极块组",
-            Self::DrainAndVentSet { has_siphon_or_elbow: true, .. } => "排净弯管口",
-            Self::DrainAndVentSet { has_siphon_or_elbow: false, .. } => "排净/放空口",
-            Self::CustomPart { is_purchased: true, .. } => "外购自定义件",
-            Self::CustomPart { is_purchased: false, .. } => "自定义非标件",
+            Self::DrainAndVentSet {
+                has_siphon_or_elbow: true,
+                ..
+            } => "排净弯管口",
+            Self::DrainAndVentSet {
+                has_siphon_or_elbow: false,
+                ..
+            } => "排净/放空口",
+            Self::CustomPart {
+                is_purchased: true, ..
+            } => "外购自定义件",
+            Self::CustomPart {
+                is_purchased: false,
+                ..
+            } => "自定义非标件",
         }
     }
 
@@ -1065,7 +1127,9 @@ impl AttachmentKind {
     #[must_use]
     pub const fn nozzle_flange_label(&self) -> &'static str {
         match self {
-            Self::Nozzle { is_manhole: true, .. } => "人孔法兰",
+            Self::Nozzle {
+                is_manhole: true, ..
+            } => "人孔法兰",
             _ => "管口法兰",
         }
     }
@@ -1099,7 +1163,10 @@ impl AttachmentKind {
                     base.push_str(&format!(" [法兰:{}]", flange_spec.flange_material.trim()));
                 }
                 if flange_spec.internal_projection_mm > 1.0 {
-                    base.push_str(&format!(" 内伸L2={:.0}", flange_spec.internal_projection_mm));
+                    base.push_str(&format!(
+                        " 内伸L2={:.0}",
+                        flange_spec.internal_projection_mm
+                    ));
                 }
                 if flange_spec.eccentricity_mm.abs() > 1.0 {
                     base.push_str(&format!(" 偏心E={:.0}", flange_spec.eccentricity_mm));
@@ -1118,10 +1185,20 @@ impl AttachmentKind {
                 spec,
                 ..
             } => {
-                let st = if spec.saddle_type.trim().is_empty() { "BI" } else { spec.saddle_type.trim() };
+                let st = if spec.saddle_type.trim().is_empty() {
+                    "BI"
+                } else {
+                    spec.saddle_type.trim()
+                };
                 let end = if spec.is_sliding { "S" } else { "F" };
-                let tr = if spec.is_transport_saddle { " [运输鞍座]" } else { "" };
-                format!("NB/T 47065.1-2018 {st}-{end} H={center_height_mm:.0} {wrap_angle_deg:.0}°{tr}")
+                let tr = if spec.is_transport_saddle {
+                    " [运输鞍座]"
+                } else {
+                    ""
+                };
+                format!(
+                    "NB/T 47065.1-2018 {st}-{end} H={center_height_mm:.0} {wrap_angle_deg:.0}°{tr}"
+                )
             }
             Self::SupportLug {
                 count,
@@ -1129,7 +1206,11 @@ impl AttachmentKind {
                 ..
             } => format!(
                 "耳座 ×{count} ({})",
-                if *slotted_hole { "长圆孔防热胀" } else { "标准圆孔" }
+                if *slotted_hole {
+                    "长圆孔防热胀"
+                } else {
+                    "标准圆孔"
+                }
             ),
             Self::TubeBundle {
                 bundle_kind,
@@ -1173,7 +1254,9 @@ impl AttachmentKind {
                 sweep_angle_deg,
                 width_mm,
                 ..
-            } => format!("HG/T 21543-2018 EL+{elevation_mm:.0} 宽{width_mm:.0} {sweep_angle_deg:.0}°"),
+            } => format!(
+                "HG/T 21543-2018 EL+{elevation_mm:.0} 宽{width_mm:.0} {sweep_angle_deg:.0}°"
+            ),
             Self::Ladder {
                 start_elevation_mm,
                 end_elevation_mm,
@@ -1228,7 +1311,9 @@ impl AttachmentKind {
                 ..
             } => {
                 if *glass_kind == SightGlassKind::Oblong && *slot_length_mm > 0.0 {
-                    format!("长圆视镜 DN{dn_mm:.0}×L{slot_length_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°")
+                    format!(
+                        "长圆视镜 DN{dn_mm:.0}×L{slot_length_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°"
+                    )
                 } else {
                     format!("圆形视镜 DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°")
                 }
@@ -1262,7 +1347,11 @@ impl AttachmentKind {
                 ..
             } => format!(
                 "{} DN{dn_mm:.0} L={center_distance_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°",
-                if *is_magnetic { "磁翻板液位计" } else { "玻璃板液位计" }
+                if *is_magnetic {
+                    "磁翻板液位计"
+                } else {
+                    "玻璃板液位计"
+                }
             ),
             Self::Handhole {
                 dn_mm,
@@ -1272,7 +1361,11 @@ impl AttachmentKind {
                 ..
             } => format!(
                 "{} DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°",
-                if *is_quick_open { "回转盖快开手孔" } else { "法兰手孔" }
+                if *is_quick_open {
+                    "回转盖快开手孔"
+                } else {
+                    "法兰手孔"
+                }
             ),
             Self::InsulationSupportRing {
                 ring_count,
@@ -1350,16 +1443,18 @@ impl AttachmentKind {
                 ..
             } => format!(
                 "{} DN{dn_mm:.0} @{angle_deg:.0}°",
-                if *has_flame_arrestor { "呼吸阀+阻火器" } else { "呼吸阀" }
+                if *has_flame_arrestor {
+                    "呼吸阀+阻火器"
+                } else {
+                    "呼吸阀"
+                }
             ),
             Self::CathodicAnode {
                 count,
                 anode_length_mm,
                 unit_weight_kg,
                 ..
-            } => format!(
-                "牺牲阳极块 L={anode_length_mm:.0} ×{count}块 ({unit_weight_kg:.1}kg/块)"
-            ),
+            } => format!("牺牲阳极块 L={anode_length_mm:.0} ×{count}块 ({unit_weight_kg:.1}kg/块)"),
             Self::DrainAndVentSet {
                 dn_mm,
                 pn_mpa,
@@ -1368,7 +1463,11 @@ impl AttachmentKind {
                 ..
             } => format!(
                 "{} DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°",
-                if *has_siphon_or_elbow { "排净弯管/虹吸口" } else { "排净/放空口" }
+                if *has_siphon_or_elbow {
+                    "排净弯管/虹吸口"
+                } else {
+                    "排净/放空口"
+                }
             ),
             Self::CustomPart {
                 part_no,
@@ -1377,9 +1476,17 @@ impl AttachmentKind {
                 is_purchased,
                 ..
             } => {
-                let tag = if part_no.trim().is_empty() { "非标" } else { part_no.trim() };
+                let tag = if part_no.trim().is_empty() {
+                    "非标"
+                } else {
+                    part_no.trim()
+                };
                 let src = if *is_purchased { "外购" } else { "自制" };
-                format!("{tag}({src}) {} {} @{angle_deg:.0}°", shape.label(), shape.spec_summary())
+                format!(
+                    "{tag}({src}) {} {} @{angle_deg:.0}°",
+                    shape.label(),
+                    shape.spec_summary()
+                )
             }
         }
     }
@@ -1432,4 +1539,3 @@ impl AttachmentKind {
         if updated { Some(cloned) } else { None }
     }
 }
-

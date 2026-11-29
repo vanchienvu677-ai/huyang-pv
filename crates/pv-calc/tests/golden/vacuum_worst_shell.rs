@@ -27,10 +27,7 @@ fn vacuum_check_takes_worst_shell_not_largest_od() -> Result<(), String> {
         thickness_mm: 2.0,
         length_mm: 4000.0,
     };
-    let assembly = doc
-        .assemblies
-        .first_mut()
-        .ok_or("预置应含装配")?;
+    let assembly = doc.assemblies.first_mut().ok_or("预置应含装配")?;
     assembly.main_chain.push(thin);
 
     let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, true);

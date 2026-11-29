@@ -1,22 +1,9 @@
 //! 立卧式压力容器与塔器典型工程预置模板（V-1101 钢衬四氟、Y-101 喷淋塔、10m³ 压料罐）
 
 use crate::{
-    AssemblyPoint,
-    Attachment,
-    AttachmentKind,
-    LiftingLugKind,
-    LiningKind,
-    LiningSpec,
-    MainComponent,
-    MainComponentKind,
-    MfgStage,
-    MfgStatus,
-    Orientation,
-    PartVisual,
-    ProjectMeta,
-    PvDocument,
-    ReviewNote,
-    WorkMode,
+    AssemblyPoint, Attachment, AttachmentKind, LiftingLugKind, LiningKind, LiningSpec,
+    MainComponent, MainComponentKind, MfgStage, MfgStatus, Orientation, PartVisual, ProjectMeta,
+    PvDocument, ReviewNote, WorkMode,
 };
 
 pub fn preset_v1101_vertical_ptfe_tank() -> PvDocument {
@@ -30,7 +17,9 @@ pub fn preset_v1101_vertical_ptfe_tank() -> PvDocument {
             equipment_name: "立式衬四氟酸液储罐".to_string(),
             client: "化工工艺项目".to_string(),
             company_name: String::new(),
-            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / HG/T 20592-2009 《钢制管法兰（PN系列）》".to_string(),
+            design_code:
+                "GB/T 150.1~150.4-2024 《压力容器》 / HG/T 20592-2009 《钢制管法兰（PN系列）》"
+                    .to_string(),
             design_life_years: 15,
             equipment_type: "GB立式特种内衬容器".to_string(),
             design_pressure_a_mpa: 0.6,
@@ -202,7 +191,7 @@ pub fn preset_v1101_vertical_ptfe_tank() -> PvDocument {
                         axial_offset_mm: 1650.0,
                         height_mm: 95.0,
                         thickness_mm: 14.0,
-                                            section: Default::default(),
+                        section: Default::default(),
                     },
                     visual: PartVisual::rgb(232, 168, 48),
                     mfg: MfgStatus::default(),
@@ -342,7 +331,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 anchor_bolt_count: 24,
                 anchor_bolt_size: "M48".to_string(),
                 anchor_bolt_circle_mm: 2684.0,
-                            chair_spec: Default::default(),
+                chair_spec: Default::default(),
             },
             visual: PartVisual::rgb(112, 134, 158),
             mfg: MfgStatus::default(),
@@ -858,7 +847,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                         axial_offset_mm: 1960.0,
                         height_mm: 120.0,
                         thickness_mm: 12.0,
-                                            section: Default::default(),
+                        section: Default::default(),
                     },
                     visual: PartVisual::rgb(232, 168, 48),
                     mfg: MfgStatus::default(),
@@ -885,19 +874,29 @@ pub fn preset_y101_spray_tower() -> PvDocument {
 /// 含 4 台 B4 支承式支座 (h=612)、2 只 TPB-2-3.5-10 顶吊耳、A/B/C/D/E 管口、F1/F2 视镜、DN500 人孔 M 与内部中心立管分配罩。
 #[must_use]
 pub fn preset_pressure_transfer_drum_10m3() -> PvDocument {
-    use crate::{
-        InternalBaffleKind, MaterialPreset, NozzleFlangeSpec, SightGlassKind,
-    };
+    use crate::{InternalBaffleKind, MaterialPreset, NozzleFlangeSpec, SightGlassKind};
 
     let mut extra = std::collections::BTreeMap::new();
     extra.insert("公称容积".to_string(), "VN=10m³".to_string());
     extra.insert("工作压力(MPa)".to_string(), "1.0".to_string());
     extra.insert("工作温度(℃)".to_string(), "16~25".to_string());
     extra.insert("最低设计金属温度(℃)".to_string(), "-12.1".to_string());
-    extra.insert("水压试验压力(立置/卧置)".to_string(), "1.50 MPa / 1.53 MPa".to_string());
-    extra.insert("无损检测".to_string(), "A/B类 20% RT-III，C/D/E类 100% PT-I".to_string());
-    extra.insert("表面处理".to_string(), "不锈钢酸洗钝化；碳钢除锈涂底漆面漆各两遍".to_string());
-    extra.insert("图纸净重/充水重(kg)".to_string(), "2859 / 12859".to_string());
+    extra.insert(
+        "水压试验压力(立置/卧置)".to_string(),
+        "1.50 MPa / 1.53 MPa".to_string(),
+    );
+    extra.insert(
+        "无损检测".to_string(),
+        "A/B类 20% RT-III，C/D/E类 100% PT-I".to_string(),
+    );
+    extra.insert(
+        "表面处理".to_string(),
+        "不锈钢酸洗钝化；碳钢除锈涂底漆面漆各两遍".to_string(),
+    );
+    extra.insert(
+        "图纸净重/充水重(kg)".to_string(),
+        "2859 / 12859".to_string(),
+    );
 
     let mut doc = PvDocument {
         schema_version: 1,

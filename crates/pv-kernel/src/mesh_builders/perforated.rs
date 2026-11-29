@@ -21,11 +21,33 @@ pub(crate) fn make_perforated_disc_with_openings(
         return make_hollow_frustum(hr, r_outer, hr, r_outer, 0.0, height, segs.max(48), true);
     }
 
+    make_perforated_profile_with_openings(r_outer, r_outer, height, holes, segs, |x, y| {
+        r_outer - x.hypot(y)
+    })
+}
+
+/// 以有符号距离场生成带贯穿孔的平面轮廓网格。`profile_sdf` 在材料内部为正。
+pub(crate) fn make_perforated_profile_with_openings(
+    half_x: f32,
+    half_y: f32,
+    height: f32,
+    holes: &[(f32, f32, f32)],
+    segs: usize,
+    profile_sdf: impl Fn(f32, f32) -> f32,
+) -> CadMesh {
+    if half_x <= 1.0 || half_y <= 1.0 || height <= 0.0 {
+        return CadMesh::default();
+    }
+
     let dedup_sorted = |mut vals: Vec<f32>, eps: f32| -> Vec<f32> {
         vals.sort_by(|a, b| a.total_cmp(b));
         let mut out: Vec<f32> = Vec::with_capacity(vals.len());
         for v in vals {
-            if out.last().map(|&prev| (v - prev).abs() > eps).unwrap_or(true) {
+            if out
+                .last()
+                .map(|&prev| (v - prev).abs() > eps)
+                .unwrap_or(true)
+            {
                 out.push(v);
             }
         }
@@ -33,20 +55,26 @@ pub(crate) fn make_perforated_disc_with_openings(
     };
 
     let base_n = scale_radial_segs(segs.max(28));
+    // 网格必须严格包住材料区域：若 SDF 零等值线与网格边界重合（跑道短轴极值处），
+    // 边界单元没有内外穿越点，侧壁不会被创建，网格留下开口边。外扩一个裕量让穿越落在网格内部。
+    let margin_x = 1.0 + half_x * 0.01;
+    let margin_y = 1.0 + half_y * 0.01;
+    let grid_half_x = half_x + margin_x;
+    let grid_half_y = half_y + margin_y;
     let mut xs = Vec::with_capacity(base_n + 1 + holes.len() * 15);
     let mut ys = Vec::with_capacity(base_n + 1 + holes.len() * 15);
     for i in 0..=base_n {
-        let v = -r_outer + (i as f32 / base_n as f32) * (2.0 * r_outer);
-        xs.push(v);
-        ys.push(v);
+        let t = i as f32 / base_n as f32;
+        xs.push(-grid_half_x + t * (2.0 * grid_half_x));
+        ys.push(-grid_half_y + t * (2.0 * grid_half_y));
     }
     let refine = scale_hole_refine(14);
     for &(cx, cy, hr) in holes {
         let span = hr * 1.25;
         for k in 0..=refine {
             let f = (k as f32 / refine as f32) * 2.0 - 1.0;
-            xs.push((cx + f * span).clamp(-r_outer, r_outer));
-            ys.push((cy + f * span).clamp(-r_outer, r_outer));
+            xs.push((cx + f * span).clamp(-half_x, half_x));
+            ys.push((cy + f * span).clamp(-half_y, half_y));
         }
     }
     let x_lines = dedup_sorted(xs, 0.25);
@@ -54,11 +82,11 @@ pub(crate) fn make_perforated_disc_with_openings(
     let nx = x_lines.len();
     let ny = y_lines.len();
     if nx < 2 || ny < 2 {
-        return make_solid_cylinder(r_outer, height, segs);
+        return CadMesh::default();
     }
 
     let eval_sd = |x: f32, y: f32| -> f32 {
-        let mut sd = r_outer - x.hypot(y);
+        let mut sd = profile_sdf(x, y);
         for &(cx, cy, hr) in holes {
             sd = sd.min((x - cx).hypot(y - cy) - hr);
         }
@@ -114,12 +142,94 @@ pub(crate) fn make_perforated_disc_with_openings(
                 let t1 = Vec3::new(xb, ya, height);
                 let t2 = Vec3::new(xb, yb, height);
                 let t3 = Vec3::new(xa, yb, height);
-                push_quad(&mut mesh, t0, t1, t2, t3, Vec3::Z, Vec3::Z, Vec3::Z, Vec3::Z);
+                push_quad(
+                    &mut mesh,
+                    t0,
+                    t1,
+                    t2,
+                    t3,
+                    Vec3::Z,
+                    Vec3::Z,
+                    Vec3::Z,
+                    Vec3::Z,
+                );
                 let b0 = Vec3::new(xa, ya, 0.0);
                 let b1 = Vec3::new(xb, ya, 0.0);
                 let b2 = Vec3::new(xb, yb, 0.0);
                 let b3 = Vec3::new(xa, yb, 0.0);
-                push_quad(&mut mesh, b0, b3, b2, b1, -Vec3::Z, -Vec3::Z, -Vec3::Z, -Vec3::Z);
+                push_quad(
+                    &mut mesh,
+                    b0,
+                    b3,
+                    b2,
+                    b1,
+                    -Vec3::Z,
+                    -Vec3::Z,
+                    -Vec3::Z,
+                    -Vec3::Z,
+                );
+                continue;
+            }
+
+            // 对角正负（marching squares 5/10 歧义）：材料实际分成两块三角形，
+            // 不能用一个 bowtie 多边形扇形三角化，否则孔壁留开口、网格不水密。
+            let pos = [sds[0] >= 0.0, sds[1] >= 0.0, sds[2] >= 0.0, sds[3] >= 0.0];
+            let diagonal_ambiguous = (pos[0] && pos[2] && !pos[1] && !pos[3])
+                || (!pos[0] && !pos[2] && pos[1] && pos[3]);
+            let crossing = |k: usize| -> (f32, f32) {
+                let kn = (k + 1) % 4;
+                let s0 = sds[k];
+                let s1 = sds[kn];
+                let denom = s0 - s1;
+                let frac = if denom.abs() > 1e-6 {
+                    (s0 / denom).clamp(0.0, 1.0)
+                } else {
+                    0.5
+                };
+                (
+                    corners[k].0 + (corners[kn].0 - corners[k].0) * frac,
+                    corners[k].1 + (corners[kn].1 - corners[k].1) * frac,
+                )
+            };
+            let emit_tri_poly = |m: &mut CadMesh, p: [(f32, f32); 3]| {
+                let t0 = Vec3::new(p[0].0, p[0].1, height);
+                let b0 = Vec3::new(p[0].0, p[0].1, 0.0);
+                for k in 1..2 {
+                    let ta = Vec3::new(p[k].0, p[k].1, height);
+                    let tb = Vec3::new(p[k + 1].0, p[k + 1].1, height);
+                    push_tri(m, t0, ta, tb, Vec3::Z);
+                    let ba = Vec3::new(p[k].0, p[k].1, 0.0);
+                    let bb = Vec3::new(p[k + 1].0, p[k + 1].1, 0.0);
+                    push_tri(m, b0, bb, ba, -Vec3::Z);
+                }
+            };
+            let emit_wall = |m: &mut CadMesh, a: (f32, f32), b: (f32, f32)| {
+                let ab = Vec3::new(a.0, a.1, 0.0);
+                let bb = Vec3::new(b.0, b.1, 0.0);
+                let bt = Vec3::new(b.0, b.1, height);
+                let at = Vec3::new(a.0, a.1, height);
+                let nw = (bb - ab).cross(Vec3::Z).normalize_or_zero();
+                push_quad(m, ab, bb, bt, at, nw, nw, nw, nw);
+                m.edge_positions.extend_from_slice(&[
+                    at.to_array(),
+                    bt.to_array(),
+                    ab.to_array(),
+                    bb.to_array(),
+                ]);
+            };
+            if diagonal_ambiguous {
+                let e = [crossing(0), crossing(1), crossing(2), crossing(3)];
+                if pos[0] {
+                    emit_tri_poly(&mut mesh, [corners[0], e[0], e[3]]);
+                    emit_tri_poly(&mut mesh, [corners[2], e[2], e[1]]);
+                    emit_wall(&mut mesh, e[0], e[3]);
+                    emit_wall(&mut mesh, e[2], e[1]);
+                } else {
+                    emit_tri_poly(&mut mesh, [corners[1], e[1], e[0]]);
+                    emit_tri_poly(&mut mesh, [corners[3], e[3], e[2]]);
+                    emit_wall(&mut mesh, e[1], e[0]);
+                    emit_wall(&mut mesh, e[3], e[2]);
+                }
                 continue;
             }
             let mut poly: Vec<(f32, f32)> = Vec::with_capacity(6);
@@ -201,64 +311,65 @@ pub(crate) fn build_revolved_shell_with_openings(
     let has_polar = polar_hole_r > 2.0;
 
     if radial_openings.is_empty() {
-        let emit_revolve = |m: &mut CadMesh, prof: &[(f32, f32)], inward: bool, emit_base_edges: bool| {
-            let mut prof_normals: Vec<(f32, f32)> = Vec::with_capacity(prof.len());
-            for j in 0..prof.len() {
-                let (r_cur, _) = prof[j];
-                let (mut nr, mut nz) = if j == prof.len().saturating_sub(1) && r_cur < 1e-3 {
-                    (0.0_f32, 1.0_f32)
-                } else if j <= 1 && prof.len() >= 2 && (prof[1].0 - prof[0].0).abs() < 1e-3 {
-                    (1.0_f32, 0.0_f32)
-                } else {
-                    let (r_prev, z_prev) = prof[j.saturating_sub(1)];
-                    let (r_next, z_next) = prof[(j + 1).min(prof.len().saturating_sub(1))];
-                    let dr = r_next - r_prev;
-                    let dz_raw = z_next - z_prev;
-                    let len = dz_raw.hypot(dr).max(1e-6);
-                    (dz_raw / len, -dr / len)
-                };
-                if flipped {
-                    nz = -nz;
-                }
-                if inward {
-                    nr = -nr;
-                    nz = -nz;
-                }
-                prof_normals.push((nr, nz));
-            }
-            for j in 0..(prof.len().saturating_sub(1)) {
-                let (r0, z0_raw) = prof[j];
-                let (r1, z1_raw) = prof[j + 1];
-                let z0 = map_z(z0_raw);
-                let z1 = map_z(z1_raw);
-                let (nr0, nz0) = prof_normals[j];
-                let (nr1, nz1) = prof_normals[j + 1];
-                let flip_w = flipped ^ inward;
-                for i in 0..u_segs {
-                    let a0 = (i as f32 / u_segs as f32) * TAU;
-                    let a1 = ((i + 1) as f32 / u_segs as f32) * TAU;
-                    let (c0, s0) = (a0.cos(), a0.sin());
-                    let (c1, s1) = (a1.cos(), a1.sin());
-                    let p00 = Vec3::new(r0 * c0, r0 * s0, z0);
-                    let p01 = Vec3::new(r0 * c1, r0 * s1, z0);
-                    let p11 = Vec3::new(r1 * c1, r1 * s1, z1);
-                    let p10 = Vec3::new(r1 * c0, r1 * s0, z1);
-                    let n00 = Vec3::new(nr0 * c0, nr0 * s0, nz0).normalize_or_zero();
-                    let n01 = Vec3::new(nr0 * c1, nr0 * s1, nz0).normalize_or_zero();
-                    let n11 = Vec3::new(nr1 * c1, nr1 * s1, nz1).normalize_or_zero();
-                    let n10 = Vec3::new(nr1 * c0, nr1 * s0, nz1).normalize_or_zero();
-                    if flip_w {
-                        push_quad(m, p00, p10, p11, p01, n00, n10, n11, n01);
+        let emit_revolve =
+            |m: &mut CadMesh, prof: &[(f32, f32)], inward: bool, emit_base_edges: bool| {
+                let mut prof_normals: Vec<(f32, f32)> = Vec::with_capacity(prof.len());
+                for j in 0..prof.len() {
+                    let (r_cur, _) = prof[j];
+                    let (mut nr, mut nz) = if j == prof.len().saturating_sub(1) && r_cur < 1e-3 {
+                        (0.0_f32, 1.0_f32)
+                    } else if j <= 1 && prof.len() >= 2 && (prof[1].0 - prof[0].0).abs() < 1e-3 {
+                        (1.0_f32, 0.0_f32)
                     } else {
-                        push_quad(m, p00, p01, p11, p10, n00, n01, n11, n10);
+                        let (r_prev, z_prev) = prof[j.saturating_sub(1)];
+                        let (r_next, z_next) = prof[(j + 1).min(prof.len().saturating_sub(1))];
+                        let dr = r_next - r_prev;
+                        let dz_raw = z_next - z_prev;
+                        let len = dz_raw.hypot(dr).max(1e-6);
+                        (dz_raw / len, -dr / len)
+                    };
+                    if flipped {
+                        nz = -nz;
                     }
-                    if emit_base_edges && (j == 0 || j == 1) {
-                        m.edge_positions
-                            .extend_from_slice(&[p00.to_array(), p01.to_array()]);
+                    if inward {
+                        nr = -nr;
+                        nz = -nz;
+                    }
+                    prof_normals.push((nr, nz));
+                }
+                for j in 0..(prof.len().saturating_sub(1)) {
+                    let (r0, z0_raw) = prof[j];
+                    let (r1, z1_raw) = prof[j + 1];
+                    let z0 = map_z(z0_raw);
+                    let z1 = map_z(z1_raw);
+                    let (nr0, nz0) = prof_normals[j];
+                    let (nr1, nz1) = prof_normals[j + 1];
+                    let flip_w = flipped ^ inward;
+                    for i in 0..u_segs {
+                        let a0 = (i as f32 / u_segs as f32) * TAU;
+                        let a1 = ((i + 1) as f32 / u_segs as f32) * TAU;
+                        let (c0, s0) = (a0.cos(), a0.sin());
+                        let (c1, s1) = (a1.cos(), a1.sin());
+                        let p00 = Vec3::new(r0 * c0, r0 * s0, z0);
+                        let p01 = Vec3::new(r0 * c1, r0 * s1, z0);
+                        let p11 = Vec3::new(r1 * c1, r1 * s1, z1);
+                        let p10 = Vec3::new(r1 * c0, r1 * s0, z1);
+                        let n00 = Vec3::new(nr0 * c0, nr0 * s0, nz0).normalize_or_zero();
+                        let n01 = Vec3::new(nr0 * c1, nr0 * s1, nz0).normalize_or_zero();
+                        let n11 = Vec3::new(nr1 * c1, nr1 * s1, nz1).normalize_or_zero();
+                        let n10 = Vec3::new(nr1 * c0, nr1 * s0, nz1).normalize_or_zero();
+                        if flip_w {
+                            push_quad(m, p00, p10, p11, p01, n00, n10, n11, n01);
+                        } else {
+                            push_quad(m, p00, p01, p11, p10, n00, n01, n11, n10);
+                        }
+                        if emit_base_edges && (j == 0 || j == 1) {
+                            m.edge_positions
+                                .extend_from_slice(&[p00.to_array(), p01.to_array()]);
+                        }
                     }
                 }
-            }
-        };
+            };
         emit_revolve(&mut mesh, outer_profile, false, true);
         if has_polar {
             emit_revolve(&mut mesh, inner_profile, true, false);
@@ -310,14 +421,22 @@ pub(crate) fn build_revolved_shell_with_openings(
         vals.sort_by(|a, b| a.total_cmp(b));
         let mut out: Vec<f32> = Vec::with_capacity(vals.len());
         for v in vals {
-            if out.last().map(|&prev| (v - prev).abs() > eps).unwrap_or(true) {
+            if out
+                .last()
+                .map(|&prev| (v - prev).abs() > eps)
+                .unwrap_or(true)
+            {
                 out.push(v);
             }
         }
         out
     };
 
-    let r_ref = inner_profile.first().map(|p| p.0).unwrap_or(200.0).max(20.0);
+    let r_ref = inner_profile
+        .first()
+        .map(|p| p.0)
+        .unwrap_or(200.0)
+        .max(20.0);
     let mut theta_raw = Vec::with_capacity(u_segs + 1 + radial_openings.len() * 17);
     for i in 0..=u_segs {
         theta_raw.push((i as f32 / u_segs as f32) * TAU);
@@ -337,7 +456,11 @@ pub(crate) fn build_revolved_shell_with_openings(
             let f = (k as f32 / theta_refine as f32) * 2.0 - 1.0;
             theta_raw.push((a_mid + f * half_a).rem_euclid(TAU));
         }
-        let target_raw_z = if flipped { total_h - op.axial_z } else { op.axial_z };
+        let target_raw_z = if flipped {
+            total_h - op.axial_z
+        } else {
+            op.axial_z
+        };
         let s_est = (target_raw_z / total_h.max(1.0)).clamp(0.0, 1.0);
         let half_s = ((op.hole_r * 1.4) / total_h.max(20.0)).clamp(0.08, 0.45);
         for k in 0..=s_refine {
@@ -458,7 +581,8 @@ pub(crate) fn build_revolved_shell_with_openings(
                     push_quad(&mut mesh, i00, i10, i11, i01, ni00, ni10, ni11, ni01);
                 }
                 if j == 0 {
-                    mesh.edge_positions.extend_from_slice(&[o00.to_array(), o01.to_array()]);
+                    mesh.edge_positions
+                        .extend_from_slice(&[o00.to_array(), o01.to_array()]);
                 }
                 continue;
             }
@@ -517,10 +641,14 @@ pub(crate) fn build_revolved_shell_with_openings(
                 let (b_in, _) = pt_on(inner_profile, b.0, b.1, true);
                 if flipped {
                     let n_bore = (a_out - a_in).cross(b_in - a_in).normalize_or_zero();
-                    push_quad(&mut mesh, a_in, a_out, b_out, b_in, n_bore, n_bore, n_bore, n_bore);
+                    push_quad(
+                        &mut mesh, a_in, a_out, b_out, b_in, n_bore, n_bore, n_bore, n_bore,
+                    );
                 } else {
                     let n_bore = (b_in - a_in).cross(a_out - a_in).normalize_or_zero();
-                    push_quad(&mut mesh, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore);
+                    push_quad(
+                        &mut mesh, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore,
+                    );
                 }
                 mesh.edge_positions.extend_from_slice(&[
                     a_out.to_array(),
@@ -589,7 +717,11 @@ pub(crate) fn make_hollow_frustum_with_openings(
         vals.sort_by(|a, b| a.total_cmp(b));
         let mut out: Vec<f32> = Vec::with_capacity(vals.len());
         for v in vals {
-            if out.last().map(|&prev| (v - prev).abs() > eps).unwrap_or(true) {
+            if out
+                .last()
+                .map(|&prev| (v - prev).abs() > eps)
+                .unwrap_or(true)
+            {
                 out.push(v);
             }
         }
@@ -903,7 +1035,9 @@ pub(crate) fn make_hollow_frustum_with_openings(
                 let (a_in, _) = pt_in(a.0, a.1);
                 let (b_in, _) = pt_in(b.0, b.1);
                 let n_bore = (b_in - a_in).cross(a_out - a_in).normalize_or_zero();
-                push_quad(&mut mesh, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore);
+                push_quad(
+                    &mut mesh, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore,
+                );
                 if with_edges {
                     mesh.edge_positions.extend_from_slice(&[
                         a_out.to_array(),
@@ -961,13 +1095,18 @@ pub(crate) fn make_hollow_frustum_with_openings(
             let nb = -Vec3::Z;
             push_quad(&mut mesh, i0, i1, o1, o0, nb, nb, nb, nb);
             if with_edges {
-                mesh.edge_positions.extend_from_slice(&[o0.to_array(), o1.to_array()]);
+                mesh.edge_positions
+                    .extend_from_slice(&[o0.to_array(), o1.to_array()]);
             }
         }
         let top_row = (nz - 1) * nt;
-        if let Some((t0, t1)) =
-            clipped_span(ta, tb, sd_grid[top_row + i], sd_grid[top_row + i + 1], false)
-            && (t1 - t0).abs() > 1e-6
+        if let Some((t0, t1)) = clipped_span(
+            ta,
+            tb,
+            sd_grid[top_row + i],
+            sd_grid[top_row + i + 1],
+            false,
+        ) && (t1 - t0).abs() > 1e-6
         {
             let (o0, _) = pt_out(t0, z1);
             let (o1, _) = pt_out(t1, z1);
@@ -976,7 +1115,8 @@ pub(crate) fn make_hollow_frustum_with_openings(
             let nt_n = Vec3::Z;
             push_quad(&mut mesh, o0, o1, i1, i0, nt_n, nt_n, nt_n, nt_n);
             if with_edges {
-                mesh.edge_positions.extend_from_slice(&[o0.to_array(), o1.to_array()]);
+                mesh.edge_positions
+                    .extend_from_slice(&[o0.to_array(), o1.to_array()]);
             }
         }
     }
@@ -1036,13 +1176,19 @@ pub(crate) fn make_saddle_cut_nozzle_pipe(
 
         // 马鞍口底环面与外端环面
         let n_start = -Vec3::Z;
-        push_quad(&mut mesh, i00, i01, o01, o00, n_start, n_start, n_start, n_start);
+        push_quad(
+            &mut mesh, i00, i01, o01, o00, n_start, n_start, n_start, n_start,
+        );
         let n_end = Vec3::Z;
         push_quad(&mut mesh, o10, o11, i11, i10, n_end, n_end, n_end, n_end);
 
         if with_edges {
-            mesh.edge_positions
-                .extend_from_slice(&[o00.to_array(), o01.to_array(), o10.to_array(), o11.to_array()]);
+            mesh.edge_positions.extend_from_slice(&[
+                o00.to_array(),
+                o01.to_array(),
+                o10.to_array(),
+                o11.to_array(),
+            ]);
             if i % (segs / 4).max(1) == 0 {
                 mesh.edge_positions
                     .extend_from_slice(&[o00.to_array(), o10.to_array()]);
@@ -1123,3 +1269,55 @@ pub(crate) fn make_saddle_cut_repad(
     mesh
 }
 
+#[cfg(test)]
+mod tests {
+    use super::make_perforated_profile_with_openings;
+    use glam::Vec3;
+
+    #[test]
+    fn perforated_profile_leaves_bolt_and_center_openings_clear() {
+        let inner_radius = 20.0_f32;
+        let outer_radius = 42.0_f32;
+        let half_flat = 12.0_f32;
+        let hole_center = (32.0_f32, 0.0_f32);
+        let hole_radius = 4.0_f32;
+        let height = 8.0_f32;
+        let mesh = make_perforated_profile_with_openings(
+            outer_radius,
+            half_flat + outer_radius,
+            height,
+            &[(hole_center.0, hole_center.1, hole_radius)],
+            36,
+            |x, y| {
+                let center_y = y.clamp(-half_flat, half_flat);
+                let distance = x.hypot(y - center_y);
+                (outer_radius - distance).min(distance - inner_radius)
+            },
+        );
+
+        assert!(!mesh.indices.is_empty());
+        let top_triangles: Vec<[Vec3; 3]> = mesh
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter_map(|triangle| {
+                let points = [triangle[0], triangle[1], triangle[2]]
+                    .map(|index| Vec3::from_array(mesh.vertices[index as usize].position));
+                points
+                    .iter()
+                    .all(|point| (point.z - height).abs() < 1e-4)
+                    .then_some(points)
+            })
+            .collect();
+        assert!(!top_triangles.is_empty());
+        for triangle in top_triangles {
+            let center = (triangle[0] + triangle[1] + triangle[2]) / 3.0;
+            let centerline_y = center.y.clamp(-half_flat, half_flat);
+            assert!(center.x.hypot(center.y - centerline_y) >= inner_radius * 0.7);
+            assert!(
+                (center.x - hole_center.0).hypot(center.y - hole_center.1) >= hole_radius * 0.7
+            );
+        }
+    }
+}

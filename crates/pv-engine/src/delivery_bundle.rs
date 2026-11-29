@@ -11,7 +11,9 @@ use pv_export::{
     export_all_part_drawings, export_dwg_native, export_dxf_r12, export_fabrication_dxf_r12,
     export_html_delivery_to_file, export_step_ap214,
 };
-use pv_fab_quote::{BomCategory, CappEngine, CappProcessCard, QuoteEngine, QuoteReport, WeightSource};
+use pv_fab_quote::{
+    BomCategory, CappEngine, CappProcessCard, QuoteEngine, QuoteReport, WeightSource,
+};
 use pv_kernel::EvaluatedScene;
 use pv_model::{PvDocument, WorkMode};
 use pv_storage::save_pvdoc;
@@ -29,7 +31,6 @@ pub struct DeliveryBundleSummary {
     pub total_bytes: usize,
 }
 
-
 impl DocumentTab {
     /// 一键导出全套工程与商务交付包至目标目录，并生成离线可点击总目录 `index.html`
     pub fn export_delivery_bundle(
@@ -41,8 +42,7 @@ impl DocumentTab {
         check_full_vacuum: bool,
     ) -> Result<DeliveryBundleSummary, String> {
         let dir = std::path::Path::new(output_dir);
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("创建交付目录 {output_dir} 失败：{e}"))?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("创建交付目录 {output_dir} 失败：{e}"))?;
 
         let safe_tag: String = self
             .doc
@@ -50,7 +50,10 @@ impl DocumentTab {
             .equipment_tag
             .chars()
             .map(|c| {
-                if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | ' ') {
+                if matches!(
+                    c,
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | ' '
+                ) {
                     '_'
                 } else {
                     c
@@ -121,7 +124,8 @@ impl DocumentTab {
             total_weight_kg: quote_rep.bom.total_net_weight_kg,
         };
 
-        let mut entries: Vec<(&'static str, &'static str, String, usize, bool)> = Vec::with_capacity(12);
+        let mut entries: Vec<(&'static str, &'static str, String, usize, bool)> =
+            Vec::with_capacity(12);
         let mut total_bytes = 0_usize;
 
         // 1. 2D DXF 工程施工图
@@ -189,7 +193,9 @@ impl DocumentTab {
             .files
             .iter()
             .map(|f| {
-                let dxf_b = std::fs::metadata(&f.dxf_path).map(|m| m.len() as usize).unwrap_or(0);
+                let dxf_b = std::fs::metadata(&f.dxf_path)
+                    .map(|m| m.len() as usize)
+                    .unwrap_or(0);
                 let dwg_b = f
                     .dwg_path
                     .as_deref()
@@ -333,8 +339,8 @@ impl DocumentTab {
         let pvdoc_name = format!("{safe_tag}.pvdoc");
         let pvdoc_path = dir.join(&pvdoc_name);
         let pvdoc_str = pvdoc_path.to_string_lossy().to_string();
-        let pvdoc_bytes = save_pvdoc(&pvdoc_str, &self.doc)
-            .map_err(|e| format!("归档 .pvdoc 文档失败：{e}"))?;
+        let pvdoc_bytes =
+            save_pvdoc(&pvdoc_str, &self.doc).map_err(|e| format!("归档 .pvdoc 文档失败：{e}"))?;
         total_bytes += pvdoc_bytes;
         entries.push((
             "PVStudio 参数化源文档 (.pvdoc)",
@@ -405,14 +411,15 @@ fn render_delivery_bundle_index_html(
     let quote_note = if quote.missing_tbd_fields.is_empty() {
         format!("¥{total_cny:.2}")
     } else {
-        format!("¥{total_cny:.2}（含 {} 项待录单价 TBD）", quote.missing_tbd_fields.len())
+        format!(
+            "¥{total_cny:.2}（含 {} 项待录单价 TBD）",
+            quote.missing_tbd_fields.len()
+        )
     };
     let unchecked_n = strength.unchecked_components.len();
     let strength_badge = if !strength.all_passed {
         if unchecked_n > 0 {
-            format!(
-                "<span class=\"badge fail\">存在不合格项，另有 {unchecked_n} 个未校核</span>"
-            )
+            format!("<span class=\"badge fail\">存在不合格项，另有 {unchecked_n} 个未校核</span>")
         } else {
             "<span class=\"badge fail\">存在不合格项</span>".to_string()
         }
@@ -423,9 +430,7 @@ fn render_delivery_bundle_index_html(
             "<span class=\"badge warn\">无已校核受压主件，{unchecked_n} 个受压元件未校核</span>"
         )
     } else {
-        format!(
-            "<span class=\"badge warn\">已校核项合格，{unchecked_n} 个受压元件未校核</span>"
-        )
+        format!("<span class=\"badge warn\">已校核项合格，{unchecked_n} 个受压元件未校核</span>")
     };
 
     let mut out = String::with_capacity(6144);
@@ -507,4 +512,3 @@ fn render_delivery_bundle_index_html(
     ));
     out
 }
-

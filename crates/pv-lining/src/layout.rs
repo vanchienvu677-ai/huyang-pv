@@ -278,11 +278,7 @@ pub struct VesselLiningAreaSummary {
 
 fn minimal_angle_diff_deg(a: f64, b: f64) -> f64 {
     let diff = (a - b).abs() % 360.0;
-    if diff > 180.0 {
-        360.0 - diff
-    } else {
-        diff
-    }
+    if diff > 180.0 { 360.0 - diff } else { diff }
 }
 
 /// 特种内衬几何排版、焊缝避让与面积计算引擎
@@ -424,8 +420,9 @@ impl LiningLayoutEngine {
                 z_top_mm: z_top,
             });
 
-            let clearance_metal =
-                minimal_angle_diff_deg(seam_angle, course.metal_seam_angle_deg) * (PI / 180.0) * radius;
+            let clearance_metal = minimal_angle_diff_deg(seam_angle, course.metal_seam_angle_deg)
+                * (PI / 180.0)
+                * radius;
             if clearance_metal < PREF_MIN_MM {
                 clearance_issues.push(SeamClearanceIssue {
                     lining_seam_id: format!("C{}-L{}-Seam{}", course.course_no, layer, k + 1),
@@ -482,14 +479,8 @@ impl LiningLayoutEngine {
         sheet_width: LiningSheetWidth,
     ) -> TwoLayerLiningLayout {
         let base_joint = LiningJointParams::default_rubber_base();
-        let base_layout = Self::layout_shell_course(
-            course,
-            nozzles_in_course,
-            sheet_width,
-            &base_joint,
-            1,
-            None,
-        );
+        let base_layout =
+            Self::layout_shell_course(course, nozzles_in_course, sheet_width, &base_joint, 1, None);
 
         let delta_angle = 360.0 / (base_layout.strips_count as f64);
         let base_phase = base_layout.seam_angles_deg.first().copied().unwrap_or(0.0);
@@ -605,8 +596,7 @@ impl LiningLayoutEngine {
             + trim_allowance;
 
         let lip_annular_area = 0.25 * PI * (flaring_lip_od * flaring_lip_od - d_i * d_i) * 1e-6;
-        let cyl_area =
-            PI * d_i * (nozzle.projection_len_mm + nozzle.internal_projection_mm) * 1e-6;
+        let cyl_area = PI * d_i * (nozzle.projection_len_mm + nozzle.internal_projection_mm) * 1e-6;
         // 1.20 成型下料余量只计入采购毛面积，不进净面积（否则会被 wastage_factor 二次放大）
         let total_area = lip_annular_area + cyl_area;
 
@@ -652,7 +642,9 @@ impl LiningLayoutEngine {
         let cone_area_m2: f64 = input
             .cones
             .iter()
-            .map(|&(d1, d2, thk, len)| cone_props(d1.max(0.0), d2.max(0.0), thk.max(0.0), len.max(0.0)).3)
+            .map(|&(d1, d2, thk, len)| {
+                cone_props(d1.max(0.0), d2.max(0.0), thk.max(0.0), len.max(0.0)).3
+            })
             .sum();
 
         let flat_cover_area_m2: f64 = input
@@ -696,9 +688,8 @@ impl LiningLayoutEngine {
                 is_welded_sheet: false,
                 ..
             } => 1.10,
-            LiningSystem::RotomoldedPolyolefin { .. } | LiningSystem::GlassFlakeVinylEster { .. } => {
-                1.05
-            }
+            LiningSystem::RotomoldedPolyolefin { .. }
+            | LiningSystem::GlassFlakeVinylEster { .. } => 1.05,
         };
 
         // 接管成型余量 20% 只作用于接管净面积，并在通用备料损耗系数之前叠加一次

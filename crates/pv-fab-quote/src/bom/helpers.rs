@@ -84,7 +84,11 @@ pub(super) fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_m
                 .sqrt();
             let avg_u = std::f64::consts::PI
                 * (0.5 * (top_diameter_mm + bottom_diameter_mm) + thickness_mm);
-            let slot_tag = if chair_spec.has_thermal_slot { " 带隔热槽" } else { "" };
+            let slot_tag = if chair_spec.has_thermal_slot {
+                " 带隔热槽"
+            } else {
+                ""
+            };
             if *base_ring_od_mm > 0.0 && *base_ring_thickness_mm > 0.0 {
                 let chair_lbl = chair_spec.chair_type.trim();
                 let chair_note = if chair_lbl.is_empty() {
@@ -109,7 +113,9 @@ pub(super) fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_m
             plate_thickness_mm,
             annular_ring_thickness_mm,
             ..
-        } => format!("Φ{diameter_mm:.0} 中幅{plate_thickness_mm:.0}/边缘{annular_ring_thickness_mm:.0}"),
+        } => format!(
+            "Φ{diameter_mm:.0} 中幅{plate_thickness_mm:.0}/边缘{annular_ring_thickness_mm:.0}"
+        ),
         MainComponentKind::TankRoof {
             diameter_mm,
             thickness_mm,

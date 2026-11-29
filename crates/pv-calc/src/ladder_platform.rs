@@ -17,9 +17,7 @@ fn default_ladder_standard() -> String {
 /// - `HG/T 21543-2018` / `GB 4053.1-2009` 常规直梯：`450.0 mm`
 #[must_use]
 pub fn default_ladder_width_for_standard(standard_code: &str) -> f64 {
-    if standard_code.to_ascii_uppercase().contains("D-CV510901C")
-        || standard_code.contains("SEI")
-    {
+    if standard_code.to_ascii_uppercase().contains("D-CV510901C") || standard_code.contains("SEI") {
         500.0
     } else {
         450.0

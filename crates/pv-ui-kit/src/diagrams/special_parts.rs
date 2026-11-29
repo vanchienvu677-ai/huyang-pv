@@ -1,6 +1,9 @@
 //! 特种构件与储罐工程示意图绘制（球壳、罐底、罐顶、裙座、垫片、管板、平盖、耳座、加强圈）
 
-use super::{CENTER_RED, DIM_DARK, STEEL_BLUE, WALL_FILL, draw_canvas, draw_centerline, draw_dim_h, draw_dim_v};
+use super::{
+    CENTER_RED, DIM_DARK, STEEL_BLUE, WALL_FILL, draw_canvas, draw_centerline, draw_dim_h,
+    draw_dim_v,
+};
 use crate::theme;
 use egui::{Align2, Color32, FontId, Painter, Rect, Shape, Stroke, pos2};
 
@@ -37,8 +40,7 @@ pub fn draw_sphere_shell_diagram(
     for sign in [-0.45_f32, 0.45_f32] {
         let mut pts = Vec::with_capacity(17);
         for i in 0..=16 {
-            let theta = -std::f32::consts::FRAC_PI_2
-                + std::f32::consts::PI * (i as f32 / 16.0);
+            let theta = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * (i as f32 / 16.0);
             pts.push(pos2(
                 cx + sign * r_in * theta.cos(),
                 cy + r_in * theta.sin(),
@@ -47,8 +49,16 @@ pub fn draw_sphere_shell_diagram(
         painter.add(Shape::line(pts, seam_st));
     }
 
-    draw_centerline(painter, pos2(cx - r_out - 12.0, cy), pos2(cx + r_out + 12.0, cy));
-    draw_centerline(painter, pos2(cx, cy - r_out - 10.0), pos2(cx, cy + r_out + 10.0));
+    draw_centerline(
+        painter,
+        pos2(cx - r_out - 12.0, cy),
+        pos2(cx + r_out + 12.0, cy),
+    );
+    draw_centerline(
+        painter,
+        pos2(cx, cy - r_out - 10.0),
+        pos2(cx, cy + r_out + 10.0),
+    );
 
     draw_dim_h(painter, cx - r_in, cx + r_in, cy + r_out + 12.0);
     painter.text(
@@ -89,7 +99,10 @@ pub fn draw_tank_bottom_diagram(
 
     // 底部基础基线
     painter.line_segment(
-        [pos2(cx - half_w - 14.0, bot_y + 1.0), pos2(cx + half_w + 14.0, bot_y + 1.0)],
+        [
+            pos2(cx - half_w - 14.0, bot_y + 1.0),
+            pos2(cx + half_w + 14.0, bot_y + 1.0),
+        ],
         Stroke::new(0.8, Color32::from_gray(170)),
     );
 
@@ -104,27 +117,52 @@ pub fn draw_tank_bottom_diagram(
         pos2(cx, bot_y - rise_px - thk_mid),
         pos2(mid_l, bot_y - thk_mid),
     ];
-    painter.add(Shape::convex_polygon(mid_pts.clone(), WALL_FILL, Stroke::NONE));
-    painter.add(Shape::closed_line(mid_pts, Stroke::new(1.5, theme::ACCENT_BLUE)));
+    painter.add(Shape::convex_polygon(
+        mid_pts.clone(),
+        WALL_FILL,
+        Stroke::NONE,
+    ));
+    painter.add(Shape::closed_line(
+        mid_pts,
+        Stroke::new(1.5, theme::ACCENT_BLUE),
+    ));
 
     // 左右环形边缘板（较厚外伸）
-    let edge_l = Rect::from_min_max(pos2(cx - half_w - 6.0, bot_y - thk_edge), pos2(mid_l, bot_y));
-    let edge_r = Rect::from_min_max(pos2(mid_r, bot_y - thk_edge), pos2(cx + half_w + 6.0, bot_y));
+    let edge_l = Rect::from_min_max(
+        pos2(cx - half_w - 6.0, bot_y - thk_edge),
+        pos2(mid_l, bot_y),
+    );
+    let edge_r = Rect::from_min_max(
+        pos2(mid_r, bot_y - thk_edge),
+        pos2(cx + half_w + 6.0, bot_y),
+    );
     for er in [edge_l, edge_r] {
         painter.rect_filled(er, 0.0, WALL_FILL);
-        painter.rect_stroke(er, 0.0, Stroke::new(1.8, theme::GH_TEAL), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            er,
+            0.0,
+            Stroke::new(1.8, theme::GH_TEAL),
+            egui::StrokeKind::Inside,
+        );
     }
 
     // 左右储罐底圈壁板示意
     for sign in [-1.0_f32, 1.0_f32] {
         let wx = cx + sign * (half_w - 2.0);
         painter.line_segment(
-            [pos2(wx, bot_y - thk_edge), pos2(wx, bot_y - thk_edge - wall_h)],
+            [
+                pos2(wx, bot_y - thk_edge),
+                pos2(wx, bot_y - thk_edge - wall_h),
+            ],
             Stroke::new(2.2, theme::GH_TEAL),
         );
     }
 
-    draw_centerline(painter, pos2(cx, bot_y - rise_px - wall_h - 4.0), pos2(cx, bot_y + 8.0));
+    draw_centerline(
+        painter,
+        pos2(cx, bot_y - rise_px - wall_h - 4.0),
+        pos2(cx, bot_y + 8.0),
+    );
 
     draw_dim_h(painter, cx - half_w, cx + half_w, bot_y + 12.0);
     painter.text(
@@ -207,12 +245,25 @@ pub fn draw_tank_roof_diagram(
     painter.add(Shape::line(top_pts, teal));
     painter.add(Shape::line(bot_pts, inner_st));
 
-    draw_centerline(painter, pos2(cx, eave_y - rise_px - 10.0), pos2(cx, eave_y + wall_h + 6.0));
+    draw_centerline(
+        painter,
+        pos2(cx, eave_y - rise_px - 10.0),
+        pos2(cx, eave_y + wall_h + 6.0),
+    );
 
     // 右侧矢高/锥高标注 H
     let dim_x = cx + half_w + 16.0;
-    painter.line_segment([pos2(cx, eave_y - rise_px), pos2(dim_x + 4.0, eave_y - rise_px)], Stroke::new(0.8, DIM_DARK));
-    painter.line_segment([pos2(cx + half_w, eave_y), pos2(dim_x + 4.0, eave_y)], Stroke::new(0.8, DIM_DARK));
+    painter.line_segment(
+        [
+            pos2(cx, eave_y - rise_px),
+            pos2(dim_x + 4.0, eave_y - rise_px),
+        ],
+        Stroke::new(0.8, DIM_DARK),
+    );
+    painter.line_segment(
+        [pos2(cx + half_w, eave_y), pos2(dim_x + 4.0, eave_y)],
+        Stroke::new(0.8, DIM_DARK),
+    );
     draw_dim_v(painter, dim_x, eave_y - rise_px, eave_y);
     painter.text(
         pos2(dim_x + 3.0, eave_y - rise_px * 0.5),
@@ -233,7 +284,14 @@ pub fn draw_tank_roof_diagram(
     painter.text(
         pos2(rect.left() + 8.0, rect.top() + 12.0),
         Align2::LEFT_CENTER,
-        format!("{} · δ={thk_mm:.1}mm", if is_cone { "自支撑锥顶" } else { "自支撑拱顶" }),
+        format!(
+            "{} · δ={thk_mm:.1}mm",
+            if is_cone {
+                "自支撑锥顶"
+            } else {
+                "自支撑拱顶"
+            }
+        ),
         FontId::proportional(10.5),
         theme::TEXT_PRIMARY,
     );
@@ -265,8 +323,14 @@ pub fn draw_skirt_diagram(
 
     // 顶部对接筒体短段示意
     let sh_st = Stroke::new(1.2, STEEL_BLUE);
-    painter.line_segment([pos2(cx - r_top, top_y - 16.0), pos2(cx - r_top, top_y)], sh_st);
-    painter.line_segment([pos2(cx + r_top, top_y - 16.0), pos2(cx + r_top, top_y)], sh_st);
+    painter.line_segment(
+        [pos2(cx - r_top, top_y - 16.0), pos2(cx - r_top, top_y)],
+        sh_st,
+    );
+    painter.line_segment(
+        [pos2(cx + r_top, top_y - 16.0), pos2(cx + r_top, top_y)],
+        sh_st,
+    );
 
     // 裙座壁剖面斜线填充与焊缝坡口
     let pal = super::DiagramPalette::current();
@@ -288,7 +352,13 @@ pub fn draw_skirt_diagram(
     super::primitives::draw_section_hatch_polygon(painter, &right_wall, 5.0, false, &pal);
     painter.add(Shape::closed_line(left_wall, teal));
     painter.add(Shape::closed_line(right_wall, teal));
-    painter.line_segment([pos2(cx - r_top + wall, top_y), pos2(cx + r_top - wall, top_y)], blue_in);
+    painter.line_segment(
+        [
+            pos2(cx - r_top + wall, top_y),
+            pos2(cx + r_top - wall, top_y),
+        ],
+        blue_in,
+    );
 
     // 底部基础环及地脚螺栓座板 + 筋板与角焊缝（对标 skirt_1.png）
     let ring_r = Rect::from_min_max(
@@ -299,16 +369,34 @@ pub fn draw_skirt_diagram(
     painter.rect_stroke(ring_r, 0.0, teal, egui::StrokeKind::Inside);
     for sign in [-1.0_f32, 1.0_f32] {
         let bx = cx + sign * (r_bot + 6.5);
-        painter.line_segment([pos2(bx, bot_y - 10.0), pos2(bx, bot_y + 11.0)], Stroke::new(1.2, CENTER_RED));
-        super::primitives::draw_weld_fillet(painter, pos2(cx + sign * r_bot, bot_y), sign * 4.5, -4.5, &pal);
+        painter.line_segment(
+            [pos2(bx, bot_y - 10.0), pos2(bx, bot_y + 11.0)],
+            Stroke::new(1.2, CENTER_RED),
+        );
+        super::primitives::draw_weld_fillet(
+            painter,
+            pos2(cx + sign * r_bot, bot_y),
+            sign * 4.5,
+            -4.5,
+            &pal,
+        );
     }
 
     draw_centerline(painter, pos2(cx, top_y - 18.0), pos2(cx, bot_y + 16.0));
 
     // 右侧裙座高 H
     let dim_x = cx + r_bot.max(r_top) + 18.0;
-    painter.line_segment([pos2(cx + r_top, top_y), pos2(dim_x + 4.0, top_y)], Stroke::new(0.8, DIM_DARK));
-    painter.line_segment([pos2(cx + r_bot + 12.0, bot_y + 7.0), pos2(dim_x + 4.0, bot_y + 7.0)], Stroke::new(0.8, DIM_DARK));
+    painter.line_segment(
+        [pos2(cx + r_top, top_y), pos2(dim_x + 4.0, top_y)],
+        Stroke::new(0.8, DIM_DARK),
+    );
+    painter.line_segment(
+        [
+            pos2(cx + r_bot + 12.0, bot_y + 7.0),
+            pos2(dim_x + 4.0, bot_y + 7.0),
+        ],
+        Stroke::new(0.8, DIM_DARK),
+    );
     draw_dim_v(painter, dim_x, top_y, bot_y + 7.0);
     painter.text(
         pos2(dim_x + 3.0, (top_y + bot_y) * 0.5),
@@ -357,8 +445,16 @@ pub fn draw_gasket_diagram(
     painter.circle_filled(pos2(cx, cy), r_in, Color32::WHITE);
     painter.circle_stroke(pos2(cx, cy), r_out, Stroke::new(2.0, theme::GH_TEAL));
     painter.circle_stroke(pos2(cx, cy), r_in, Stroke::new(1.4, theme::ACCENT_BLUE));
-    draw_centerline(painter, pos2(cx - r_out - 8.0, cy), pos2(cx + r_out + 8.0, cy));
-    draw_centerline(painter, pos2(cx, cy - r_out - 8.0), pos2(cx, cy + r_out + 8.0));
+    draw_centerline(
+        painter,
+        pos2(cx - r_out - 8.0, cy),
+        pos2(cx + r_out + 8.0, cy),
+    );
+    draw_centerline(
+        painter,
+        pos2(cx, cy - r_out - 8.0),
+        pos2(cx, cy + r_out + 8.0),
+    );
 
     // 右侧纵剖截面示意
     let sx = rect.right() - 44.0;
@@ -367,7 +463,12 @@ pub fn draw_gasket_diagram(
     let bot_seg = Rect::from_min_max(pos2(sx, cy + r_in), pos2(sx + sw, cy + r_out));
     for seg in [top_seg, bot_seg] {
         painter.rect_filled(seg, 0.0, WALL_FILL);
-        painter.rect_stroke(seg, 0.0, Stroke::new(1.6, theme::GH_TEAL), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            seg,
+            0.0,
+            Stroke::new(1.6, theme::GH_TEAL),
+            egui::StrokeKind::Inside,
+        );
     }
     painter.text(
         pos2(sx + sw * 0.5, cy),
@@ -418,7 +519,11 @@ pub fn draw_tubesheet_diagram(
     // 正三角形阵列小管孔
     let step = (r * 0.25).max(8.5);
     for row in -2_i32..=2 {
-        let x_shift = if row.rem_euclid(2) != 0 { step * 0.5 } else { 0.0 };
+        let x_shift = if row.rem_euclid(2) != 0 {
+            step * 0.5
+        } else {
+            0.0
+        };
         for col in -2_i32..=2 {
             let hx = cx + col as f32 * step + x_shift;
             let hy = cy + row as f32 * step * 0.866;
@@ -433,7 +538,12 @@ pub fn draw_tubesheet_diagram(
     let pw = 16.0_f32;
     let ts_rect = Rect::from_min_max(pos2(px, cy - r), pos2(px + pw, cy + r));
     painter.rect_filled(ts_rect, 0.0, WALL_FILL);
-    painter.rect_stroke(ts_rect, 0.0, Stroke::new(2.0, theme::GH_TEAL), egui::StrokeKind::Inside);
+    painter.rect_stroke(
+        ts_rect,
+        0.0,
+        Stroke::new(2.0, theme::GH_TEAL),
+        egui::StrokeKind::Inside,
+    );
     for dy in [-r * 0.52, 0.0, r * 0.52] {
         painter.line_segment(
             [pos2(px - 12.0, cy + dy), pos2(px + pw + 18.0, cy + dy)],
@@ -479,17 +589,48 @@ pub fn draw_flat_cover_diagram(
     let teal = Stroke::new(2.0, theme::GH_TEAL);
     let inner_st = Stroke::new(1.3, theme::ACCENT_BLUE);
     let x_weld = cx + 10.0;
-    painter.line_segment([pos2(x_weld - stub_l, cy - half_h), pos2(x_weld, cy - half_h)], teal);
-    painter.line_segment([pos2(x_weld - stub_l, cy + half_h), pos2(x_weld, cy + half_h)], teal);
-    painter.line_segment([pos2(x_weld - stub_l, cy - half_h + 6.0), pos2(x_weld, cy - half_h + 6.0)], inner_st);
-    painter.line_segment([pos2(x_weld - stub_l, cy + half_h - 6.0), pos2(x_weld, cy + half_h - 6.0)], inner_st);
+    painter.line_segment(
+        [
+            pos2(x_weld - stub_l, cy - half_h),
+            pos2(x_weld, cy - half_h),
+        ],
+        teal,
+    );
+    painter.line_segment(
+        [
+            pos2(x_weld - stub_l, cy + half_h),
+            pos2(x_weld, cy + half_h),
+        ],
+        teal,
+    );
+    painter.line_segment(
+        [
+            pos2(x_weld - stub_l, cy - half_h + 6.0),
+            pos2(x_weld, cy - half_h + 6.0),
+        ],
+        inner_st,
+    );
+    painter.line_segment(
+        [
+            pos2(x_weld - stub_l, cy + half_h - 6.0),
+            pos2(x_weld, cy + half_h - 6.0),
+        ],
+        inner_st,
+    );
 
     // 右侧焊接平盖厚板
-    let plate_r = Rect::from_min_max(pos2(x_weld, cy - half_h - 3.0), pos2(x_weld + plate_w, cy + half_h + 3.0));
+    let plate_r = Rect::from_min_max(
+        pos2(x_weld, cy - half_h - 3.0),
+        pos2(x_weld + plate_w, cy + half_h + 3.0),
+    );
     painter.rect_filled(plate_r, 0.0, WALL_FILL);
     painter.rect_stroke(plate_r, 0.0, teal, egui::StrokeKind::Inside);
 
-    draw_centerline(painter, pos2(x_weld - stub_l - 10.0, cy), pos2(x_weld + plate_w + 14.0, cy));
+    draw_centerline(
+        painter,
+        pos2(x_weld - stub_l - 10.0, cy),
+        pos2(x_weld + plate_w + 14.0, cy),
+    );
 
     draw_dim_h(painter, x_weld, x_weld + plate_w, cy - half_h - 14.0);
     painter.text(
@@ -550,9 +691,16 @@ pub fn draw_lug_support_diagram(
         pos2(wall_x + lug_w - 4.0, base_y),
         pos2(wall_x + 5.0, base_y),
     ];
-    painter.add(Shape::convex_polygon(rib_pts.clone(), WALL_FILL, Stroke::NONE));
+    painter.add(Shape::convex_polygon(
+        rib_pts.clone(),
+        WALL_FILL,
+        Stroke::NONE,
+    ));
     painter.add(Shape::closed_line(rib_pts, teal));
-    let base_r = Rect::from_min_max(pos2(wall_x + 5.0, base_y), pos2(wall_x + lug_w, base_y + 7.0));
+    let base_r = Rect::from_min_max(
+        pos2(wall_x + 5.0, base_y),
+        pos2(wall_x + lug_w, base_y + 7.0),
+    );
     painter.rect_filled(base_r, 0.0, WALL_FILL);
     painter.rect_stroke(base_r, 0.0, teal, egui::StrokeKind::Inside);
 
@@ -561,7 +709,11 @@ pub fn draw_lug_support_diagram(
     let top_r = Rect::from_center_size(pos2(top_cx, cy - 2.0), egui::vec2(54.0, 42.0));
     painter.rect_filled(top_r, 2.0, WALL_FILL);
     painter.rect_stroke(top_r, 2.0, teal, egui::StrokeKind::Inside);
-    draw_centerline(painter, pos2(top_r.left() - 6.0, top_r.center().y), pos2(top_r.right() + 6.0, top_r.center().y));
+    draw_centerline(
+        painter,
+        pos2(top_r.left() - 6.0, top_r.center().y),
+        pos2(top_r.right() + 6.0, top_r.center().y),
+    );
     if slotted_hole {
         let slot = Rect::from_center_size(top_r.center(), egui::vec2(22.0, 10.0));
         painter.rect_stroke(slot, 5.0, blue_st, egui::StrokeKind::Inside);
@@ -579,7 +731,14 @@ pub fn draw_lug_support_diagram(
     painter.text(
         pos2(rect.center().x, rect.bottom() - 14.0),
         Align2::CENTER_CENTER,
-        format!("起始角 {start_angle_deg:.0}° · {}", if slotted_hole { "长圆孔防热胀" } else { "标准圆孔" }),
+        format!(
+            "起始角 {start_angle_deg:.0}° · {}",
+            if slotted_hole {
+                "长圆孔防热胀"
+            } else {
+                "标准圆孔"
+            }
+        ),
         FontId::proportional(10.2),
         STEEL_BLUE,
     );
@@ -601,48 +760,95 @@ pub fn draw_stiffener_ring_diagram(
     draw_canvas(painter, rect);
 
     let cy = rect.center().y + 2.0;
-    let wall_cx = if on_inside { rect.center().x + 28.0 } else { rect.center().x - 28.0 };
+    let wall_cx = if on_inside {
+        rect.center().x + 28.0
+    } else {
+        rect.center().x - 28.0
+    };
     let wall_r = Rect::from_center_size(pos2(wall_cx, cy), egui::vec2(10.0, 96.0));
     let teal = Stroke::new(2.0, theme::GH_TEAL);
     painter.rect_filled(wall_r, 0.0, WALL_FILL);
     painter.rect_stroke(wall_r, 0.0, teal, egui::StrokeKind::Inside);
 
     let dir = if on_inside { -1.0_f32 } else { 1.0_f32 };
-    let base_x = if on_inside { wall_r.left() } else { wall_r.right() };
+    let base_x = if on_inside {
+        wall_r.left()
+    } else {
+        wall_r.right()
+    };
     let web_len = 52.0_f32;
     let web_t = 7.0_f32;
     let flg_h = 26.0_f32;
     let x_tip = base_x + dir * web_len;
-    let (xa, xb) = if base_x <= x_tip { (base_x, x_tip) } else { (x_tip, base_x) };
+    let (xa, xb) = if base_x <= x_tip {
+        (base_x, x_tip)
+    } else {
+        (x_tip, base_x)
+    };
 
     // 按型钢类型绘制剖面
     let fill = Color32::from_rgba_premultiplied(58, 110, 165, 42);
     if profile_kind == "扁钢" || profile_kind.trim().is_empty() {
         let r = Rect::from_min_max(pos2(xa, cy - web_t * 0.5), pos2(xb, cy + web_t * 0.5));
         painter.rect_filled(r, 0.0, fill);
-        painter.rect_stroke(r, 0.0, Stroke::new(1.8, theme::ACCENT_BLUE), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            r,
+            0.0,
+            Stroke::new(1.8, theme::ACCENT_BLUE),
+            egui::StrokeKind::Inside,
+        );
     } else if profile_kind == "等边角钢" || profile_kind == "槽钢" {
         let web = Rect::from_min_max(pos2(xa, cy - web_t * 0.5), pos2(xb, cy + web_t * 0.5));
         let flg_x0 = if dir > 0.0 { xb - web_t } else { xa };
         let flg_x1 = if dir > 0.0 { xb } else { xa + web_t };
-        let flg = Rect::from_min_max(pos2(flg_x0, cy - flg_h * 0.65), pos2(flg_x1, cy + web_t * 0.5));
+        let flg = Rect::from_min_max(
+            pos2(flg_x0, cy - flg_h * 0.65),
+            pos2(flg_x1, cy + web_t * 0.5),
+        );
         painter.rect_filled(web, 0.0, fill);
         painter.rect_filled(flg, 0.0, fill);
-        painter.rect_stroke(web, 0.0, Stroke::new(1.6, theme::ACCENT_BLUE), egui::StrokeKind::Inside);
-        painter.rect_stroke(flg, 0.0, Stroke::new(1.6, theme::ACCENT_BLUE), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            web,
+            0.0,
+            Stroke::new(1.6, theme::ACCENT_BLUE),
+            egui::StrokeKind::Inside,
+        );
+        painter.rect_stroke(
+            flg,
+            0.0,
+            Stroke::new(1.6, theme::ACCENT_BLUE),
+            egui::StrokeKind::Inside,
+        );
     } else {
         // 工字钢截面
         let web = Rect::from_min_max(pos2(xa, cy - web_t * 0.5), pos2(xb, cy + web_t * 0.5));
         let flg_x0 = if dir > 0.0 { xb - web_t } else { xa };
         let flg_x1 = if dir > 0.0 { xb } else { xa + web_t };
-        let flg = Rect::from_min_max(pos2(flg_x0, cy - flg_h * 0.5), pos2(flg_x1, cy + flg_h * 0.5));
+        let flg = Rect::from_min_max(
+            pos2(flg_x0, cy - flg_h * 0.5),
+            pos2(flg_x1, cy + flg_h * 0.5),
+        );
         painter.rect_filled(web, 0.0, fill);
         painter.rect_filled(flg, 0.0, fill);
-        painter.rect_stroke(web, 0.0, Stroke::new(1.6, theme::ACCENT_BLUE), egui::StrokeKind::Inside);
-        painter.rect_stroke(flg, 0.0, Stroke::new(1.6, theme::ACCENT_BLUE), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            web,
+            0.0,
+            Stroke::new(1.6, theme::ACCENT_BLUE),
+            egui::StrokeKind::Inside,
+        );
+        painter.rect_stroke(
+            flg,
+            0.0,
+            Stroke::new(1.6, theme::ACCENT_BLUE),
+            egui::StrokeKind::Inside,
+        );
     }
 
-    draw_centerline(painter, pos2(rect.left() + 12.0, cy), pos2(rect.right() - 12.0, cy));
+    draw_centerline(
+        painter,
+        pos2(rect.left() + 12.0, cy),
+        pos2(rect.right() - 12.0, cy),
+    );
     draw_dim_h(painter, xa, xb, cy + 28.0);
     painter.text(
         pos2((xa + xb) * 0.5, cy + 39.0),
@@ -654,7 +860,10 @@ pub fn draw_stiffener_ring_diagram(
     painter.text(
         pos2(rect.left() + 8.0, rect.top() + 12.0),
         Align2::LEFT_CENTER,
-        format!("{profile_kind} {section_model} ({})", if on_inside { "内侧" } else { "外侧" }),
+        format!(
+            "{profile_kind} {section_model} ({})",
+            if on_inside { "内侧" } else { "外侧" }
+        ),
         FontId::proportional(10.5),
         theme::TEXT_PRIMARY,
     );
@@ -666,4 +875,3 @@ pub fn draw_stiffener_ring_diagram(
         STEEL_BLUE,
     );
 }
-

@@ -40,12 +40,19 @@ pub(super) fn try_show_main_part_ext_dialog(
         } => {
             let is_edit = edit_id.is_some();
             let mut std_key_changed = false;
-            let dome_h = spherical_head_dome_height_mm(*head_kind, *di_mm, *crown_radius_mm, *knuckle_radius_mm);
+            let dome_h = spherical_head_dome_height_mm(
+                *head_kind,
+                *di_mm,
+                *crown_radius_mm,
+                *knuckle_radius_mm,
+            );
             let r_m = *di_mm / 2000.0;
             let h_m = dome_h / 1000.0;
             let sf_m = *straight_flange_mm / 1000.0;
-            let inner_area = std::f64::consts::PI * (r_m * r_m + h_m * h_m) + 2.0 * std::f64::consts::PI * r_m * sf_m;
-            let vol_m3 = (std::f64::consts::PI * h_m / 6.0) * (3.0 * r_m * r_m + h_m * h_m) + std::f64::consts::PI * r_m * r_m * sf_m;
+            let inner_area = std::f64::consts::PI * (r_m * r_m + h_m * h_m)
+                + 2.0 * std::f64::consts::PI * r_m * sf_m;
+            let vol_m3 = (std::f64::consts::PI * h_m / 6.0) * (3.0 * r_m * r_m + h_m * h_m)
+                + std::f64::consts::PI * r_m * r_m * sf_m;
             let sdh_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
             let mass_kg = inner_area * (*thickness_mm / 1000.0) * sdh_rho;
             let act = crate::dialog_helpers::cad_modal_dialog(
@@ -218,7 +225,10 @@ pub(super) fn try_show_main_part_ext_dialog(
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = MainComponentKind::SphericalDishedHead {
                     head_kind: *head_kind,
                     inner_diameter_mm: *di_mm,
@@ -366,7 +376,10 @@ pub(super) fn try_show_main_part_ext_dialog(
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = MainComponentKind::ExpansionJoint {
                     inner_diameter_mm: *di_mm,
                     thickness_mm: *thickness_mm,
@@ -627,7 +640,10 @@ pub(super) fn try_show_main_part_ext_dialog(
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = MainComponentKind::SphereShell {
                     inner_diameter_mm: *inner_diameter_mm,
                     thickness_mm: *thickness_mm,
@@ -688,41 +704,78 @@ pub(super) fn try_show_main_part_ext_dialog(
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(375.0);
-                            gh_group_box(ui, "罐底板几何参数（中幅板 + 边缘弓形板）", |ui| {
-                                Grid::new("tank_bottom_form")
-                                    .num_columns(2)
-                                    .spacing([8.0, 5.0])
-                                    .show(ui, |ui| {
-                                        ui.label("名称:");
-                                        ui.text_edit_singleline(name);
-                                        ui.end_row();
-                                        ui.label("底板材料:");
-                                        material_picker_ui(ui, "tank_bot_mat", material, shell_mat.as_deref(), 140.0);
-                                        ui.end_row();
-                                        ui.label("罐底外径 D(mm):");
-                                        ui.add(egui::DragValue::new(diameter_mm).range(1500.0..=60000.0).speed(50.0));
-                                        ui.end_row();
-                                        ui.label("中幅板厚 / 边缘板厚:");
-                                        ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(plate_thickness_mm).range(5.0..=30.0).speed(0.5).suffix("mm"));
-                                            ui.label("/");
-                                            ui.add(egui::DragValue::new(annular_ring_thickness_mm).range(6.0..=36.0).speed(0.5).suffix("mm"));
-                                        });
-                                        ui.end_row();
-                                        ui.label("罐底中心坡度:");
-                                        ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(slope_ratio).range(0.0..=0.05).speed(0.002));
-                                            for (lbl, s) in [("平底", 0.0), ("1.5%", 0.015), ("2%", 0.02)] {
-                                                if ui.selectable_label((*slope_ratio - s).abs() < 0.001, lbl).clicked() {
-                                                    *slope_ratio = s;
+                            gh_group_box(
+                                ui,
+                                "罐底板几何参数（中幅板 + 边缘弓形板）",
+                                |ui| {
+                                    Grid::new("tank_bottom_form")
+                                        .num_columns(2)
+                                        .spacing([8.0, 5.0])
+                                        .show(ui, |ui| {
+                                            ui.label("名称:");
+                                            ui.text_edit_singleline(name);
+                                            ui.end_row();
+                                            ui.label("底板材料:");
+                                            material_picker_ui(
+                                                ui,
+                                                "tank_bot_mat",
+                                                material,
+                                                shell_mat.as_deref(),
+                                                140.0,
+                                            );
+                                            ui.end_row();
+                                            ui.label("罐底外径 D(mm):");
+                                            ui.add(
+                                                egui::DragValue::new(diameter_mm)
+                                                    .range(1500.0..=60000.0)
+                                                    .speed(50.0),
+                                            );
+                                            ui.end_row();
+                                            ui.label("中幅板厚 / 边缘板厚:");
+                                            ui.horizontal(|ui| {
+                                                ui.add(
+                                                    egui::DragValue::new(plate_thickness_mm)
+                                                        .range(5.0..=30.0)
+                                                        .speed(0.5)
+                                                        .suffix("mm"),
+                                                );
+                                                ui.label("/");
+                                                ui.add(
+                                                    egui::DragValue::new(annular_ring_thickness_mm)
+                                                        .range(6.0..=36.0)
+                                                        .speed(0.5)
+                                                        .suffix("mm"),
+                                                );
+                                            });
+                                            ui.end_row();
+                                            ui.label("罐底中心坡度:");
+                                            ui.horizontal(|ui| {
+                                                ui.add(
+                                                    egui::DragValue::new(slope_ratio)
+                                                        .range(0.0..=0.05)
+                                                        .speed(0.002),
+                                                );
+                                                for (lbl, s) in
+                                                    [("平底", 0.0), ("1.5%", 0.015), ("2%", 0.02)]
+                                                {
+                                                    if ui
+                                                        .selectable_label(
+                                                            (*slope_ratio - s).abs() < 0.001,
+                                                            lbl,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        *slope_ratio = s;
+                                                    }
                                                 }
-                                            }
+                                            });
+                                            ui.end_row();
                                         });
-                                        ui.end_row();
-                                    });
-                            });
+                                },
+                            );
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 170.0), egui::Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(230.0, 170.0), egui::Sense::hover());
                         diagrams::draw_tank_bottom_diagram(
                             ui.painter(),
                             rect,
@@ -733,11 +786,15 @@ pub(super) fn try_show_main_part_ext_dialog(
                         );
                     });
                     ui.add_space(4.0);
-                    gh_bottom_summary_bar(ui, "GB 50341 罐底摘要", &[
-                        ("底板面积", format!("{total_area:.1} m²"), false),
-                        ("中心隆起", format!("{center_rise_mm:.0} mm"), false),
-                        ("理论净重", format!("{mass_kg:.0} kg"), true),
-                    ]);
+                    gh_bottom_summary_bar(
+                        ui,
+                        "GB 50341 罐底摘要",
+                        &[
+                            ("底板面积", format!("{total_area:.1} m²"), false),
+                            ("中心隆起", format!("{center_rise_mm:.0} mm"), false),
+                            ("理论净重", format!("{mass_kg:.0} kg"), true),
+                        ],
+                    );
                     let mut errors = Vec::new();
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
@@ -748,12 +805,23 @@ pub(super) fn try_show_main_part_ext_dialog(
                     }
                     can_confirm_cell.set(gh_validation_banner(ui, &errors, &warnings));
                 },
-                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, "确定", can_confirm_cell.get()),
+                |ui| {
+                    dialog_footer_checked_buttons_ui(
+                        ui,
+                        is_edit,
+                        false,
+                        "确定",
+                        can_confirm_cell.get(),
+                    )
+                },
             )
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = MainComponentKind::TankBottom {
                     diameter_mm: *diameter_mm,
                     plate_thickness_mm: *plate_thickness_mm,
@@ -818,7 +886,6 @@ pub(super) fn try_show_main_part_ext_dialog(
                 [640.0, 385.0],
                 &mut keep_open,
                 |ui| {
-
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(375.0);
@@ -829,26 +896,55 @@ pub(super) fn try_show_main_part_ext_dialog(
                                     .show(ui, |ui| {
                                         ui.label("罐顶型式:");
                                         ui.horizontal(|ui| {
-                                            ui.radio_value(roof_kind, TankRoofKind::Dome, "自支撑拱顶");
-                                            ui.radio_value(roof_kind, TankRoofKind::Cone, "自支撑锥顶");
+                                            ui.radio_value(
+                                                roof_kind,
+                                                TankRoofKind::Dome,
+                                                "自支撑拱顶",
+                                            );
+                                            ui.radio_value(
+                                                roof_kind,
+                                                TankRoofKind::Cone,
+                                                "自支撑锥顶",
+                                            );
                                         });
                                         ui.end_row();
                                         ui.label("名称:");
                                         ui.text_edit_singleline(name);
                                         ui.end_row();
                                         ui.label("顶板材料:");
-                                        material_picker_ui(ui, "tank_roof_mat", material, shell_mat.as_deref(), 140.0);
+                                        material_picker_ui(
+                                            ui,
+                                            "tank_roof_mat",
+                                            material,
+                                            shell_mat.as_deref(),
+                                            140.0,
+                                        );
                                         ui.end_row();
                                         ui.label("罐顶内径 D(mm):");
-                                        ui.add(egui::DragValue::new(diameter_mm).range(1500.0..=60000.0).speed(50.0));
+                                        ui.add(
+                                            egui::DragValue::new(diameter_mm)
+                                                .range(1500.0..=60000.0)
+                                                .speed(50.0),
+                                        );
                                         ui.end_row();
                                         ui.label("顶板壁厚 δ(mm):");
-                                        ui.add(egui::DragValue::new(thickness_mm).range(4.5..=24.0).speed(0.5));
+                                        ui.add(
+                                            egui::DragValue::new(thickness_mm)
+                                                .range(4.5..=24.0)
+                                                .speed(0.5),
+                                        );
                                         ui.end_row();
                                         ui.label("拱高 / 锥高 H(mm):");
                                         ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(rise_height_mm).range(150.0..=10000.0).speed(25.0));
-                                            if ui.small_button(format!("推荐({rec_rise:.0})")).clicked() {
+                                            ui.add(
+                                                egui::DragValue::new(rise_height_mm)
+                                                    .range(150.0..=10000.0)
+                                                    .speed(25.0),
+                                            );
+                                            if ui
+                                                .small_button(format!("推荐({rec_rise:.0})"))
+                                                .clicked()
+                                            {
                                                 *rise_height_mm = rec_rise;
                                             }
                                         });
@@ -856,7 +952,8 @@ pub(super) fn try_show_main_part_ext_dialog(
                                     });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(230.0, 175.0), egui::Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(230.0, 175.0), egui::Sense::hover());
                         diagrams::draw_tank_roof_diagram(
                             ui.painter(),
                             rect,
@@ -867,11 +964,15 @@ pub(super) fn try_show_main_part_ext_dialog(
                         );
                     });
                     ui.add_space(4.0);
-                    gh_bottom_summary_bar(ui, "GB 50341 罐顶摘要", &[
-                        ("顶盖面积", format!("{area_m2:.1} m²"), false),
-                        ("顶盖容积", format!("{vol_m3:.1} m³"), false),
-                        ("理论净重", format!("{mass_kg:.0} kg"), true),
-                    ]);
+                    gh_bottom_summary_bar(
+                        ui,
+                        "GB 50341 罐顶摘要",
+                        &[
+                            ("顶盖面积", format!("{area_m2:.1} m²"), false),
+                            ("顶盖容积", format!("{vol_m3:.1} m³"), false),
+                            ("理论净重", format!("{mass_kg:.0} kg"), true),
+                        ],
+                    );
                     let mut errors = Vec::new();
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
@@ -882,12 +983,23 @@ pub(super) fn try_show_main_part_ext_dialog(
                     }
                     can_confirm_cell.set(gh_validation_banner(ui, &errors, &warnings));
                 },
-                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, "确定", can_confirm_cell.get()),
+                |ui| {
+                    dialog_footer_checked_buttons_ui(
+                        ui,
+                        is_edit,
+                        false,
+                        "确定",
+                        can_confirm_cell.get(),
+                    )
+                },
             )
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = MainComponentKind::TankRoof {
                     diameter_mm: *diameter_mm,
                     thickness_mm: *thickness_mm,

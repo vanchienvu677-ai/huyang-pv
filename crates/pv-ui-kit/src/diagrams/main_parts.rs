@@ -1,6 +1,8 @@
 //! 主构件工程示意图绘制（封头、筒体、锥壳、法兰、膨胀节、平台平面图）
 
-use super::{DIM_DARK, STEEL_BLUE, WALL_FILL, draw_canvas, draw_centerline, draw_dim_h, draw_dim_v};
+use super::{
+    DIM_DARK, STEEL_BLUE, WALL_FILL, draw_canvas, draw_centerline, draw_dim_h, draw_dim_v,
+};
 use crate::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2};
 
@@ -67,7 +69,10 @@ pub fn draw_elliptical_head_diagram_clad(
             ));
         }
         cpts.push(pos2(cx + rx - clad_off, base_y));
-        painter.add(Shape::line(cpts, Stroke::new(2.2, Color32::from_rgb(206, 56, 152))));
+        painter.add(Shape::line(
+            cpts,
+            Stroke::new(2.2, Color32::from_rgb(206, 56, 152)),
+        ));
         painter.text(
             pos2(cx - rx + 16.0, tl_y - ry * 0.45),
             Align2::LEFT_CENTER,
@@ -78,8 +83,14 @@ pub fn draw_elliptical_head_diagram_clad(
     }
 
     // T.L. 切线与底边
-    painter.line_segment([pos2(cx - rx - 14.0, tl_y), pos2(cx + rx + 26.0, tl_y)], dim_stroke);
-    painter.line_segment([pos2(cx - rx, base_y), pos2(cx + rx + 26.0, base_y)], dim_stroke);
+    painter.line_segment(
+        [pos2(cx - rx - 14.0, tl_y), pos2(cx + rx + 26.0, tl_y)],
+        dim_stroke,
+    );
+    painter.line_segment(
+        [pos2(cx - rx, base_y), pos2(cx + rx + 26.0, base_y)],
+        dim_stroke,
+    );
     painter.text(
         pos2(cx + rx * 0.55, tl_y - 10.0),
         Align2::CENTER_CENTER,
@@ -158,13 +169,41 @@ pub fn draw_platform_plan_preview(
     painter.line_segment([pos2(cx, cy - axis_r), pos2(cx, cy + axis_r)], red_st);
     painter.line_segment([pos2(cx - axis_r, cy), pos2(cx + axis_r, cy)], red_st);
     let cyan_txt = Color32::from_rgb(64, 224, 224);
-    painter.text(pos2(cx, cy - axis_r - 7.0), Align2::CENTER_CENTER, "0°", FontId::proportional(10.5), cyan_txt);
-    painter.text(pos2(cx + axis_r + 12.0, cy), Align2::CENTER_CENTER, "90°", FontId::proportional(10.5), cyan_txt);
-    painter.text(pos2(cx, cy + axis_r + 8.0), Align2::CENTER_CENTER, "180°", FontId::proportional(10.5), cyan_txt);
-    painter.text(pos2(cx - axis_r - 14.0, cy), Align2::CENTER_CENTER, "270°", FontId::proportional(10.5), cyan_txt);
+    painter.text(
+        pos2(cx, cy - axis_r - 7.0),
+        Align2::CENTER_CENTER,
+        "0°",
+        FontId::proportional(10.5),
+        cyan_txt,
+    );
+    painter.text(
+        pos2(cx + axis_r + 12.0, cy),
+        Align2::CENTER_CENTER,
+        "90°",
+        FontId::proportional(10.5),
+        cyan_txt,
+    );
+    painter.text(
+        pos2(cx, cy + axis_r + 8.0),
+        Align2::CENTER_CENTER,
+        "180°",
+        FontId::proportional(10.5),
+        cyan_txt,
+    );
+    painter.text(
+        pos2(cx - axis_r - 14.0, cy),
+        Align2::CENTER_CENTER,
+        "270°",
+        FontId::proportional(10.5),
+        cyan_txt,
+    );
 
     // 黄色设备外圆
-    painter.circle_stroke(pos2(cx, cy), r_shell, Stroke::new(1.5, Color32::from_rgb(236, 224, 58)));
+    painter.circle_stroke(
+        pos2(cx, cy),
+        r_shell,
+        Stroke::new(1.5, Color32::from_rgb(236, 224, 58)),
+    );
 
     // 方位角映射：0° 朝上 (-Y)，顺时针递增
     let polar = |r: f32, deg: f64| -> Pos2 {
@@ -186,7 +225,13 @@ pub fn draw_platform_plan_preview(
     painter.add(Shape::line(in_pts, green_st));
     painter.add(Shape::line(out_pts, green_st));
     painter.line_segment([polar(r_in, start_deg), polar(r_out, start_deg)], green_st);
-    painter.line_segment([polar(r_in, start_deg + sweep_deg), polar(r_out, start_deg + sweep_deg)], green_st);
+    painter.line_segment(
+        [
+            polar(r_in, start_deg + sweep_deg),
+            polar(r_out, start_deg + sweep_deg),
+        ],
+        green_st,
+    );
 
     // 托架径向槽钢与方位线
     for tok in bracket_angles.split('*') {
@@ -202,8 +247,20 @@ pub fn draw_platform_plan_preview(
     let magenta = Color32::from_rgb(228, 74, 212);
     let p_in_lbl = polar(r_out + 12.0, start_deg);
     let p_end_lbl = polar(r_out + 12.0, start_deg + sweep_deg);
-    painter.text(p_in_lbl, Align2::CENTER_CENTER, "ain", FontId::proportional(10.0), magenta);
-    painter.text(p_end_lbl, Align2::CENTER_CENTER, "aend", FontId::proportional(10.0), magenta);
+    painter.text(
+        p_in_lbl,
+        Align2::CENTER_CENTER,
+        "ain",
+        FontId::proportional(10.0),
+        magenta,
+    );
+    painter.text(
+        p_end_lbl,
+        Align2::CENTER_CENTER,
+        "aend",
+        FontId::proportional(10.0),
+        magenta,
+    );
 
     // 底部青色工程图名
     painter.text(
@@ -221,7 +278,10 @@ pub fn draw_cylinder_diagram(painter: &Painter, rect: Rect, di_mm: f64, thk_mm: 
 
     let box_r = Rect::from_center_size(
         pos2(rect.center().x, rect.center().y - 6.0),
-        egui::vec2((rect.width() * 0.56).min(155.0), (rect.height() * 0.44).min(86.0)),
+        egui::vec2(
+            (rect.width() * 0.56).min(155.0),
+            (rect.height() * 0.44).min(86.0),
+        ),
     );
     let wall = Stroke::new(2.0, theme::GH_TEAL);
     painter.rect_filled(box_r, 0.0, WALL_FILL);
@@ -442,12 +502,13 @@ pub fn draw_flange_diagram(
 
         // 螺栓孔与双头螺柱示意
         let bolt_x = sx((neck_outer + half_do) * 0.54);
-        draw_centerline(painter, pos2(bolt_x, ring_top_y - 12.0), pos2(bolt_x, base_y + 10.0));
+        draw_centerline(
+            painter,
+            pos2(bolt_x, ring_top_y - 12.0),
+            pos2(bolt_x, base_y + 10.0),
+        );
         painter.rect_stroke(
-            Rect::from_center_size(
-                pos2(bolt_x, ring_top_y - 3.5),
-                egui::vec2(8.0, 5.0),
-            ),
+            Rect::from_center_size(pos2(bolt_x, ring_top_y - 3.5), egui::vec2(8.0, 5.0)),
             1.0,
             inner_stroke,
             egui::StrokeKind::Inside,
@@ -541,13 +602,19 @@ pub fn draw_spherical_dished_head_diagram(
         if straight > 0.0 {
             pts.push(pos2(cx + rx - offset, base_y));
         }
-        painter.add(Shape::line(pts, if idx == 0 { blue_thick } else { inner_st }));
+        painter.add(Shape::line(
+            pts,
+            if idx == 0 { blue_thick } else { inner_st },
+        ));
     }
 
     // 切线 T.L. 与中心轴线
     let dim_st = Stroke::new(0.9, DIM_DARK);
     if straight > 0.0 {
-        painter.line_segment([pos2(cx - rx - 10.0, tl_y), pos2(cx + rx + 18.0, tl_y)], dim_st);
+        painter.line_segment(
+            [pos2(cx - rx - 10.0, tl_y), pos2(cx + rx + 18.0, tl_y)],
+            dim_st,
+        );
         painter.text(
             pos2(cx + rx + 4.0, tl_y - 8.0),
             Align2::LEFT_CENTER,
@@ -690,4 +757,3 @@ pub fn draw_expansion_joint_diagram(
         theme::TEXT_PRIMARY,
     );
 }
-

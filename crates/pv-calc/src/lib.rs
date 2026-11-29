@@ -25,9 +25,7 @@ pub mod tower_wind;
 pub mod validation;
 pub mod wound_tube;
 
-use pv_geom::formulas::{
-    cone_props, cylinder_internal_volume_m3, elliptical_head_2to1_volume_m3,
-};
+use pv_geom::formulas::{cone_props, cylinder_internal_volume_m3, elliptical_head_2to1_volume_m3};
 use pv_lining::{
     LiningFabricationCard, LiningLayoutEngine, LiningProcessEngine, LiningSystem,
     NozzleLiningInput, PolyolefinGrade, VesselLiningAreaInput, VesselLiningAreaSummary,
@@ -52,16 +50,16 @@ pub use ladder_platform::{
     TowerPlatformBatchPlan, default_ladder_width_for_standard, guardrail_height_for_standard,
 };
 pub use lifting_lug::{
-    LiftingLugCalcInput, LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry,
-    LugHeadKind, MAX_SLING_ANGLE_DEG,
+    LiftingLugCalcInput, LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry, LugHeadKind,
+    MAX_SLING_ANGLE_DEG,
 };
-pub use nozzle_drc::{CoilNozzleConflict, check_coil_nozzle_avoidance};
 pub use liquid::{
     LiquidLevelResult, document_max_level_mm, liquid_level_for_document, sat_vapor_pressure_mpa,
 };
+pub use nozzle_drc::{CoilNozzleConflict, check_coil_nozzle_avoidance};
 pub use silo::{
-    FormulaReport, FormulaSection, FormulaStep, SiloCalcResult, SiloDesignInput,
-    SiloDetailedInput, SiloDetailedResult, SiloEngine,
+    FormulaReport, FormulaSection, FormulaStep, SiloCalcResult, SiloDesignInput, SiloDetailedInput,
+    SiloDetailedResult, SiloEngine,
 };
 pub use spherical_tank::{
     SpherePetalBandSpec, SphericalTankCalcResult, SphericalTankEngine, SphericalTankInput,
@@ -242,9 +240,7 @@ pub fn spherical_dished_head_volume_m3(
     let h_m = dome_h_mm.max(0.0) / 1000.0;
     let dish_vol = match head_kind {
         pv_model::SphericalHeadKind::Hemispherical => (2.0 / 3.0) * PI * r_m * r_m * r_m,
-        pv_model::SphericalHeadKind::SphericalCap => {
-            PI * h_m * (3.0 * r_m * r_m + h_m * h_m) / 6.0
-        }
+        pv_model::SphericalHeadKind::SphericalCap => PI * h_m * (3.0 * r_m * r_m + h_m * h_m) / 6.0,
         pv_model::SphericalHeadKind::Torispherical => (2.0 / 3.0) * PI * r_m * r_m * h_m,
     };
     dish_vol + sf_vol

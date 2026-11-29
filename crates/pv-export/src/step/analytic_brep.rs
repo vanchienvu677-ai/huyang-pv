@@ -28,7 +28,11 @@ pub fn write_placement_from_mat4(writer: &mut StepWriter, name: &str, m: Mat4) -
     }
     writer.axis2_placement_3d(
         name,
-        [f64::from(origin.x), f64::from(origin.y), f64::from(origin.z)],
+        [
+            f64::from(origin.x),
+            f64::from(origin.y),
+            f64::from(origin.z),
+        ],
         [f64::from(z_dir.x), f64::from(z_dir.y), f64::from(z_dir.z)],
         [f64::from(x_dir.x), f64::from(x_dir.y), f64::from(x_dir.z)],
     )
@@ -57,13 +61,23 @@ pub fn write_analytic_solid_cylinder(
 
     let p_bot = transform.transform_point3(Vec3::new(r as f32, 0.0, 0.0));
     let p_top = top_m.transform_point3(Vec3::new(r as f32, 0.0, 0.0));
-    let v_bot = writer.point("", [f64::from(p_bot.x), f64::from(p_bot.y), f64::from(p_bot.z)]);
-    let v_top = writer.point("", [f64::from(p_top.x), f64::from(p_top.y), f64::from(p_top.z)]);
+    let v_bot = writer.point(
+        "",
+        [f64::from(p_bot.x), f64::from(p_bot.y), f64::from(p_bot.z)],
+    );
+    let v_top = writer.point(
+        "",
+        [f64::from(p_top.x), f64::from(p_top.y), f64::from(p_top.z)],
+    );
     let vp_bot = writer.push(&format!("VERTEX_POINT('',#{v_bot})"));
     let vp_top = writer.push(&format!("VERTEX_POINT('',#{v_top})"));
 
-    let ec_bot = writer.push(&format!("EDGE_CURVE('',#{vp_bot},#{vp_bot},#{bot_circle},.T.)"));
-    let ec_top = writer.push(&format!("EDGE_CURVE('',#{vp_top},#{vp_top},#{top_circle},.T.)"));
+    let ec_bot = writer.push(&format!(
+        "EDGE_CURVE('',#{vp_bot},#{vp_bot},#{bot_circle},.T.)"
+    ));
+    let ec_top = writer.push(&format!(
+        "EDGE_CURVE('',#{vp_top},#{vp_top},#{top_circle},.T.)"
+    ));
 
     let oe_bot_t = writer.push(&format!("ORIENTED_EDGE('',*,*,#{ec_bot},.T.)"));
     let oe_bot_f = writer.push(&format!("ORIENTED_EDGE('',*,*,#{ec_bot},.F.)"));
@@ -77,7 +91,9 @@ pub fn write_analytic_solid_cylinder(
 
     let fb_cyl_1 = writer.push(&format!("FACE_BOUND('',#{lp_bot_t},.T.)"));
     let fb_cyl_2 = writer.push(&format!("FACE_BOUND('',#{lp_top_f},.T.)"));
-    let f_cyl = writer.push(&format!("ADVANCED_FACE('',(#{fb_cyl_1},#{fb_cyl_2}),#{cyl_surf},.T.)"));
+    let f_cyl = writer.push(&format!(
+        "ADVANCED_FACE('',(#{fb_cyl_1},#{fb_cyl_2}),#{cyl_surf},.T.)"
+    ));
 
     let fb_bot = writer.push(&format!("FACE_OUTER_BOUND('',#{lp_bot_f},.T.)"));
     let f_bot = writer.push(&format!("ADVANCED_FACE('',(#{fb_bot}),#{bot_plane},.F.)"));
@@ -86,7 +102,9 @@ pub fn write_analytic_solid_cylinder(
     let f_top = writer.push(&format!("ADVANCED_FACE('',(#{fb_top}),#{top_plane},.T.)"));
 
     let q_name = quote_step_string(name);
-    let shell = writer.push(&format!("CLOSED_SHELL({q_name},(#{f_cyl},#{f_bot},#{f_top}))"));
+    let shell = writer.push(&format!(
+        "CLOSED_SHELL({q_name},(#{f_cyl},#{f_bot},#{f_top}))"
+    ));
     writer.push(&format!("MANIFOLD_SOLID_BREP({q_name},#{shell})"))
 }
 
@@ -123,17 +141,33 @@ pub fn write_analytic_hollow_cylinder(
     let p_to = top_m.transform_point3(Vec3::new(ro as f32, 0.0, 0.0));
     let p_bi = transform.transform_point3(Vec3::new(ri as f32, 0.0, 0.0));
     let p_ti = top_m.transform_point3(Vec3::new(ri as f32, 0.0, 0.0));
-    let v_bo = writer.point("", [f64::from(p_bo.x), f64::from(p_bo.y), f64::from(p_bo.z)]);
-    let v_to = writer.point("", [f64::from(p_to.x), f64::from(p_to.y), f64::from(p_to.z)]);
-    let v_bi = writer.point("", [f64::from(p_bi.x), f64::from(p_bi.y), f64::from(p_bi.z)]);
-    let v_ti = writer.point("", [f64::from(p_ti.x), f64::from(p_ti.y), f64::from(p_ti.z)]);
+    let v_bo = writer.point(
+        "",
+        [f64::from(p_bo.x), f64::from(p_bo.y), f64::from(p_bo.z)],
+    );
+    let v_to = writer.point(
+        "",
+        [f64::from(p_to.x), f64::from(p_to.y), f64::from(p_to.z)],
+    );
+    let v_bi = writer.point(
+        "",
+        [f64::from(p_bi.x), f64::from(p_bi.y), f64::from(p_bi.z)],
+    );
+    let v_ti = writer.point(
+        "",
+        [f64::from(p_ti.x), f64::from(p_ti.y), f64::from(p_ti.z)],
+    );
     let vp_bo = writer.push(&format!("VERTEX_POINT('',#{v_bo})"));
     let vp_to = writer.push(&format!("VERTEX_POINT('',#{v_to})"));
     let vp_bi = writer.push(&format!("VERTEX_POINT('',#{v_bi})"));
     let vp_ti = writer.push(&format!("VERTEX_POINT('',#{v_ti})"));
 
-    let ec_bo = writer.push(&format!("EDGE_CURVE('',#{vp_bo},#{vp_bo},#{bot_out_c},.T.)"));
-    let ec_to = writer.push(&format!("EDGE_CURVE('',#{vp_to},#{vp_to},#{top_out_c},.T.)"));
+    let ec_bo = writer.push(&format!(
+        "EDGE_CURVE('',#{vp_bo},#{vp_bo},#{bot_out_c},.T.)"
+    ));
+    let ec_to = writer.push(&format!(
+        "EDGE_CURVE('',#{vp_to},#{vp_to},#{top_out_c},.T.)"
+    ));
     let ec_bi = writer.push(&format!("EDGE_CURVE('',#{vp_bi},#{vp_bi},#{bot_in_c},.T.)"));
     let ec_ti = writer.push(&format!("EDGE_CURVE('',#{vp_ti},#{vp_ti},#{top_in_c},.T.)"));
 
@@ -158,25 +192,35 @@ pub fn write_analytic_hollow_cylinder(
     // 外圆柱面（外法向）
     let fb_co_1 = writer.push(&format!("FACE_BOUND('',#{lp_bo_t},.T.)"));
     let fb_co_2 = writer.push(&format!("FACE_BOUND('',#{lp_to_f},.T.)"));
-    let f_out = writer.push(&format!("ADVANCED_FACE('',(#{fb_co_1},#{fb_co_2}),#{cyl_out},.T.)"));
+    let f_out = writer.push(&format!(
+        "ADVANCED_FACE('',(#{fb_co_1},#{fb_co_2}),#{cyl_out},.T.)"
+    ));
 
     // 内圆柱面（内法向指向轴心）
     let fb_ci_1 = writer.push(&format!("FACE_BOUND('',#{lp_bi_f},.T.)"));
     let fb_ci_2 = writer.push(&format!("FACE_BOUND('',#{lp_ti_t},.T.)"));
-    let f_in = writer.push(&format!("ADVANCED_FACE('',(#{fb_ci_1},#{fb_ci_2}),#{cyl_in},.F.)"));
+    let f_in = writer.push(&format!(
+        "ADVANCED_FACE('',(#{fb_ci_1},#{fb_ci_2}),#{cyl_in},.F.)"
+    ));
 
     // 底端环形平面（-Z 法向，外环 + 内孔）
     let fb_bot_out = writer.push(&format!("FACE_OUTER_BOUND('',#{lp_bo_f},.T.)"));
     let fb_bot_in = writer.push(&format!("FACE_BOUND('',#{lp_bi_t},.T.)"));
-    let f_bot = writer.push(&format!("ADVANCED_FACE('',(#{fb_bot_out},#{fb_bot_in}),#{bot_plane},.F.)"));
+    let f_bot = writer.push(&format!(
+        "ADVANCED_FACE('',(#{fb_bot_out},#{fb_bot_in}),#{bot_plane},.F.)"
+    ));
 
     // 顶端环形平面（+Z 法向，外环 + 内孔）
     let fb_top_out = writer.push(&format!("FACE_OUTER_BOUND('',#{lp_to_t},.T.)"));
     let fb_top_in = writer.push(&format!("FACE_BOUND('',#{lp_ti_f},.T.)"));
-    let f_top = writer.push(&format!("ADVANCED_FACE('',(#{fb_top_out},#{fb_top_in}),#{top_plane},.T.)"));
+    let f_top = writer.push(&format!(
+        "ADVANCED_FACE('',(#{fb_top_out},#{fb_top_in}),#{top_plane},.T.)"
+    ));
 
     let q_name = quote_step_string(name);
-    let shell = writer.push(&format!("CLOSED_SHELL({q_name},(#{f_out},#{f_in},#{f_bot},#{f_top}))"));
+    let shell = writer.push(&format!(
+        "CLOSED_SHELL({q_name},(#{f_out},#{f_in},#{f_bot},#{f_top}))"
+    ));
     writer.push(&format!("MANIFOLD_SOLID_BREP({q_name},#{shell})"))
 }
 
@@ -194,7 +238,9 @@ pub fn try_write_main_component_brep(
             length_mm,
         } => {
             let ro = inner_diameter_mm * 0.5 + thickness_mm;
-            Some(write_analytic_solid_cylinder(writer, name, ro, *length_mm, transform))
+            Some(write_analytic_solid_cylinder(
+                writer, name, ro, *length_mm, transform,
+            ))
         }
         MainComponentKind::Tubesheet {
             outer_diameter_mm,
@@ -410,14 +456,18 @@ fn write_analytic_cone(
 
     let fb_c1 = writer.push(&format!("FACE_BOUND('',#{lp1_t},.T.)"));
     let fb_c2 = writer.push(&format!("FACE_BOUND('',#{lp2_f},.T.)"));
-    let f_cone = writer.push(&format!("ADVANCED_FACE('',(#{fb_c1},#{fb_c2}),#{cone_surf},.T.)"));
+    let f_cone = writer.push(&format!(
+        "ADVANCED_FACE('',(#{fb_c1},#{fb_c2}),#{cone_surf},.T.)"
+    ));
     let fb_b = writer.push(&format!("FACE_OUTER_BOUND('',#{lp1_f},.T.)"));
     let f_bot = writer.push(&format!("ADVANCED_FACE('',(#{fb_b}),#{bot_plane},.F.)"));
     let fb_t = writer.push(&format!("FACE_OUTER_BOUND('',#{lp2_t},.T.)"));
     let f_top = writer.push(&format!("ADVANCED_FACE('',(#{fb_t}),#{top_plane},.T.)"));
 
     let q_name = quote_step_string(name);
-    let shell = writer.push(&format!("CLOSED_SHELL({q_name},(#{f_cone},#{f_bot},#{f_top}))"));
+    let shell = writer.push(&format!(
+        "CLOSED_SHELL({q_name},(#{f_cone},#{f_bot},#{f_top}))"
+    ));
     writer.push(&format!("MANIFOLD_SOLID_BREP({q_name},#{shell})"))
 }
 
@@ -461,8 +511,22 @@ fn write_analytic_dome_head(
     if axis_d.length_squared() < 1e-6 {
         axis_d = Vec3::Z;
     }
-    let ax_pt = writer.point("", [f64::from(axis_o.x), f64::from(axis_o.y), f64::from(axis_o.z)]);
-    let ax_dir = writer.direction("", [f64::from(axis_d.x), f64::from(axis_d.y), f64::from(axis_d.z)]);
+    let ax_pt = writer.point(
+        "",
+        [
+            f64::from(axis_o.x),
+            f64::from(axis_o.y),
+            f64::from(axis_o.z),
+        ],
+    );
+    let ax_dir = writer.direction(
+        "",
+        [
+            f64::from(axis_d.x),
+            f64::from(axis_d.y),
+            f64::from(axis_d.z),
+        ],
+    );
     let rev_axis = writer.push(&format!("AXIS1_PLACEMENT('',#{ax_pt},#{ax_dir})"));
 
     let rev_surf = writer.push(&format!("SURFACE_OF_REVOLUTION('',#{curve},#{rev_axis})"));
@@ -537,7 +601,14 @@ mod tests {
     #[test]
     fn hollow_cylinder_brep_emits_inner_and_outer_cylindrical_surfaces() {
         let mut writer = StepWriter::new();
-        let _id = write_analytic_hollow_cylinder(&mut writer, "换热管原型", 10.5, 12.5, 4500.0, Mat4::IDENTITY);
+        let _id = write_analytic_hollow_cylinder(
+            &mut writer,
+            "换热管原型",
+            10.5,
+            12.5,
+            4500.0,
+            Mat4::IDENTITY,
+        );
         let text = writer.finish("tube.stp", "test", "pvstudio");
         assert_eq!(text.matches("CYLINDRICAL_SURFACE(").count(), 2);
         assert_eq!(text.matches("PLANE(").count(), 2);

@@ -93,7 +93,8 @@ pub fn measure_primary_envelope(doc: &PvDocument) -> VesselEnvelope2D {
                         section_size_mm,
                         ..
                     } => {
-                        max_radial = max_radial.max(od * 0.5 + section_size_mm * 1.2 + radial_shift);
+                        max_radial =
+                            max_radial.max(od * 0.5 + section_size_mm * 1.2 + radial_shift);
                         axial = axial.max(*leg_height_mm);
                     }
                     AttachmentKind::SphereColumns {
@@ -198,7 +199,6 @@ pub fn project_front_view(
     }
 }
 
-
 /// 径向管口在主视图中的正交投影模式
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum NozzleFrontMode {
@@ -250,11 +250,7 @@ fn is_axial_head_mount(kind: &MainComponentKind, axial_offset_mm: f64) -> Option
 }
 
 /// 锥壳与锥形裙座接管按轴向位置线性插值局部外半径，避免小端接管悬空
-fn cone_local_outer_radius(
-    kind: &MainComponentKind,
-    axial_offset_mm: f64,
-    fallback_r: f64,
-) -> f64 {
+fn cone_local_outer_radius(kind: &MainComponentKind, axial_offset_mm: f64, fallback_r: f64) -> f64 {
     match kind {
         MainComponentKind::Cone {
             d1_mm,

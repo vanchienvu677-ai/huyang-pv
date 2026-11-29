@@ -72,14 +72,24 @@ fn paint_tree_row(ui: &mut Ui, cfg: &TreeRowConfig<'_>) -> TreeRowResult {
 
     let indent_w = f32::from(cfg.level) * 14.0;
     let arrow_w = 14.0_f32;
-    let eye_w = if cfg.eye_visible.is_some() { 18.0_f32 } else { 0.0 };
+    let eye_w = if cfg.eye_visible.is_some() {
+        18.0_f32
+    } else {
+        0.0
+    };
 
     let arrow_rect = egui::Rect::from_min_max(
         egui::pos2(row_rect.left() + indent_w, row_rect.top()),
-        egui::pos2((row_rect.left() + indent_w + arrow_w).min(row_rect.right()), row_rect.bottom()),
+        egui::pos2(
+            (row_rect.left() + indent_w + arrow_w).min(row_rect.right()),
+            row_rect.bottom(),
+        ),
     );
     let eye_rect = egui::Rect::from_min_max(
-        egui::pos2((row_rect.right() - eye_w).max(arrow_rect.right()), row_rect.top()),
+        egui::pos2(
+            (row_rect.right() - eye_w).max(arrow_rect.right()),
+            row_rect.top(),
+        ),
         row_rect.right_bottom(),
     );
     let label_rect = egui::Rect::from_min_max(
@@ -90,7 +100,11 @@ fn paint_tree_row(ui: &mut Ui, cfg: &TreeRowConfig<'_>) -> TreeRowResult {
     let arrow_resp = if cfg.has_children {
         ui.interact(arrow_rect, cfg.id_seed.with("arrow"), egui::Sense::click())
     } else {
-        ui.interact(arrow_rect, cfg.id_seed.with("arrow_noop"), egui::Sense::hover())
+        ui.interact(
+            arrow_rect,
+            cfg.id_seed.with("arrow_noop"),
+            egui::Sense::hover(),
+        )
     };
     let eye_resp = if cfg.eye_visible.is_some() {
         Some(ui.interact(eye_rect, cfg.id_seed.with("eye"), egui::Sense::click()))
@@ -99,11 +113,10 @@ fn paint_tree_row(ui: &mut Ui, cfg: &TreeRowConfig<'_>) -> TreeRowResult {
     };
     let label_resp = ui.interact(label_rect, cfg.id_seed.with("lbl"), egui::Sense::click());
 
-    let row_hovered =
-        row_rect.width() > 0.0 && ui.rect_contains_pointer(row_rect)
-            || arrow_resp.hovered()
-            || label_resp.hovered()
-            || eye_resp.as_ref().is_some_and(|r| r.hovered());
+    let row_hovered = row_rect.width() > 0.0 && ui.rect_contains_pointer(row_rect)
+        || arrow_resp.hovered()
+        || label_resp.hovered()
+        || eye_resp.as_ref().is_some_and(|r| r.hovered());
 
     if ui.is_rect_visible(row_rect) {
         let painter = ui.painter();
@@ -190,7 +203,10 @@ fn paint_tree_row(ui: &mut Ui, cfg: &TreeRowConfig<'_>) -> TreeRowResult {
                 ck_stroke,
             );
             painter.line_segment(
-                [egui::pos2(ck_x + 2.5, ck_y + 2.5), egui::pos2(ck_x + 6.5, ck_y - 2.5)],
+                [
+                    egui::pos2(ck_x + 2.5, ck_y + 2.5),
+                    egui::pos2(ck_x + 6.5, ck_y - 2.5),
+                ],
                 ck_stroke,
             );
         }
@@ -237,17 +253,44 @@ fn paint_tree_row(ui: &mut Ui, cfg: &TreeRowConfig<'_>) -> TreeRowResult {
 fn paint_eye_glyph(painter: &egui::Painter, c: egui::Pos2, visible: bool, color: Color32) {
     let st = Stroke::new(1.1, color);
     // 上下眼睑弧线（四段折线拟合）
-    painter.line_segment([egui::pos2(c.x - 5.0, c.y), egui::pos2(c.x - 2.2, c.y - 2.8)], st);
-    painter.line_segment([egui::pos2(c.x - 2.2, c.y - 2.8), egui::pos2(c.x + 2.2, c.y - 2.8)], st);
-    painter.line_segment([egui::pos2(c.x + 2.2, c.y - 2.8), egui::pos2(c.x + 5.0, c.y)], st);
-    painter.line_segment([egui::pos2(c.x - 5.0, c.y), egui::pos2(c.x - 2.2, c.y + 2.8)], st);
-    painter.line_segment([egui::pos2(c.x - 2.2, c.y + 2.8), egui::pos2(c.x + 2.2, c.y + 2.8)], st);
-    painter.line_segment([egui::pos2(c.x + 2.2, c.y + 2.8), egui::pos2(c.x + 5.0, c.y)], st);
+    painter.line_segment(
+        [egui::pos2(c.x - 5.0, c.y), egui::pos2(c.x - 2.2, c.y - 2.8)],
+        st,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(c.x - 2.2, c.y - 2.8),
+            egui::pos2(c.x + 2.2, c.y - 2.8),
+        ],
+        st,
+    );
+    painter.line_segment(
+        [egui::pos2(c.x + 2.2, c.y - 2.8), egui::pos2(c.x + 5.0, c.y)],
+        st,
+    );
+    painter.line_segment(
+        [egui::pos2(c.x - 5.0, c.y), egui::pos2(c.x - 2.2, c.y + 2.8)],
+        st,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(c.x - 2.2, c.y + 2.8),
+            egui::pos2(c.x + 2.2, c.y + 2.8),
+        ],
+        st,
+    );
+    painter.line_segment(
+        [egui::pos2(c.x + 2.2, c.y + 2.8), egui::pos2(c.x + 5.0, c.y)],
+        st,
+    );
     if visible {
         painter.circle_filled(c, 1.4, color);
     } else {
         painter.line_segment(
-            [egui::pos2(c.x - 4.5, c.y + 3.5), egui::pos2(c.x + 4.5, c.y - 3.5)],
+            [
+                egui::pos2(c.x - 4.5, c.y + 3.5),
+                egui::pos2(c.x + 4.5, c.y - 3.5),
+            ],
             Stroke::new(1.3, color),
         );
     }
@@ -303,15 +346,13 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                     let search_active = app.tree_search_open || !app.tree_search.is_empty();
                     let search_btn = ui
                         .add(
-                            egui::Button::new(
-                                RichText::new("搜")
-                                    .size(10.0)
-                                    .color(if search_active {
-                                        theme::ACCENT_BLUE
-                                    } else {
-                                        theme::TEXT_MUTED
-                                    }),
-                            )
+                            egui::Button::new(RichText::new("搜").size(10.0).color(
+                                if search_active {
+                                    theme::ACCENT_BLUE
+                                } else {
+                                    theme::TEXT_MUTED
+                                },
+                            ))
                             .fill(if search_active {
                                 theme::ACCENT_FILL
                             } else {
@@ -362,16 +403,17 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                     .size(10.0)
                                     .color(theme::TEXT_MUTED),
                             )
-                            .on_hover_text(format!(
-                                "共 {ap_cnt} 个装配点，合计 {node_cnt} 个构件"
-                            ));
+                            .on_hover_text(format!("共 {ap_cnt} 个装配点，合计 {node_cnt} 个构件"));
                         }
                     }
                 });
             });
         });
     ui.painter().line_segment(
-        [hdr_frame.response.rect.left_bottom(), hdr_frame.response.rect.right_bottom()],
+        [
+            hdr_frame.response.rect.left_bottom(),
+            hdr_frame.response.rect.right_bottom(),
+        ],
         Stroke::new(1.0, theme::BORDER_LIGHT),
     );
 
@@ -1228,7 +1270,11 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
             di, ap_idx, ins_idx,
         ));
     } else if let Some(ap_idx) = open_ap_editor {
-        if let Some(ap) = app.engine.current().and_then(|t| t.doc.assemblies.get(ap_idx)) {
+        if let Some(ap) = app
+            .engine
+            .current()
+            .and_then(|t| t.doc.assemblies.get(ap_idx))
+        {
             app.active_dialog = Some(crate::dialogs::ActiveDialog::AssemblyPointEditor {
                 assembly_index: ap_idx,
                 name: ap.name.clone(),
@@ -1256,8 +1302,13 @@ fn small_svg_btn(ui: &mut Ui, icon: CadIcon, tooltip: &str) -> egui::Response {
         } else {
             Stroke::NONE
         };
-        ui.painter()
-            .rect(rect, CornerRadius::same(2), bg, border, egui::StrokeKind::Inside);
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(2),
+            bg,
+            border,
+            egui::StrokeKind::Inside,
+        );
         paint_icon(ui.painter(), rect.shrink(2.0), icon, false);
     }
     resp.on_hover_text(tooltip)
@@ -1274,14 +1325,21 @@ fn main_component_matches_query(
     }
     mc.name.to_lowercase().contains(query_lower)
         || mc.material.to_lowercase().contains(query_lower)
-        || mc.kind.spec_description().to_lowercase().contains(query_lower)
+        || mc
+            .kind
+            .spec_description()
+            .to_lowercase()
+            .contains(query_lower)
         || mc_sub_parts.iter().any(|(k, v)| {
             k.to_lowercase().contains(query_lower) || v.to_lowercase().contains(query_lower)
         })
         || mc.attachments.iter().any(|a| {
             a.name.to_lowercase().contains(query_lower)
                 || a.material.to_lowercase().contains(query_lower)
-                || a.kind.spec_description().to_lowercase().contains(query_lower)
+                || a.kind
+                    .spec_description()
+                    .to_lowercase()
+                    .contains(query_lower)
                 || attachment_sub_parts(a).iter().any(|(k, v)| {
                     k.to_lowercase().contains(query_lower) || v.to_lowercase().contains(query_lower)
                 })

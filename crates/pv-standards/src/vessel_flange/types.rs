@@ -98,7 +98,9 @@ impl VesselFlangeRecord {
         let neck_thk = match self.flange_type {
             VesselFlangeType::TypeAFlatWeld => 0.016,
             VesselFlangeType::TypeBFlatWeld => 0.024,
-            VesselFlangeType::LongWeldNeck => (self.thickness_c * 0.42 / 1000.0).clamp(0.022, 0.065),
+            VesselFlangeType::LongWeldNeck => {
+                (self.thickness_c * 0.42 / 1000.0).clamp(0.022, 0.065)
+            }
         };
         let neck_r_out = r_in + neck_thk;
         let neck_vol = PI * (neck_r_out * neck_r_out - r_in * r_in).max(0.0) * neck_h;
@@ -161,7 +163,11 @@ impl VesselFlangeRecord {
     /// 推导螺栓名义直径（mm）
     #[must_use]
     pub fn bolt_diameter_mm(&self) -> f64 {
-        let digits: String = self.bolt_spec_label().chars().filter(char::is_ascii_digit).collect();
+        let digits: String = self
+            .bolt_spec_label()
+            .chars()
+            .filter(char::is_ascii_digit)
+            .collect();
         digits.parse::<f64>().unwrap_or(24.0)
     }
 
@@ -192,7 +198,11 @@ impl VesselFlangeRecord {
 
     /// 联动 `NB/T 47027-2012` 计算配对等长双头螺柱规格、标准长度与单套理论重
     #[must_use]
-    pub fn recommended_stud(&self, facing: &str, gasket_thk_mm: f64) -> crate::accessories::StudBoltCalcResult {
+    pub fn recommended_stud(
+        &self,
+        facing: &str,
+        gasket_thk_mm: f64,
+    ) -> crate::accessories::StudBoltCalcResult {
         let f = facing.trim().to_ascii_uppercase();
         let extra = match f.as_str() {
             "MFM" | "FM" | "M" => 4.0,

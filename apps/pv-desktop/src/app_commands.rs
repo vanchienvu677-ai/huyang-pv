@@ -37,7 +37,8 @@ impl PvStudioApp {
             "lining.configure" => {
                 self.show_inspector_panel = true;
                 self.inspector_tab = InspectorTab::LiningQuote;
-                self.engine.status_message = "已切换至右侧「内衬与报价」面板配置特种防腐内衬".to_string();
+                self.engine.status_message =
+                    "已切换至右侧「内衬与报价」面板配置特种防腐内衬".to_string();
             }
             "view.fit" => self.engine.fit_current_view(),
             "view.fit_selected" => {
@@ -61,7 +62,8 @@ impl PvStudioApp {
                         WorkMode::Workshop => WorkMode::Design,
                     })
                     .unwrap_or(WorkMode::Workshop);
-                self.engine.dispatch(EngineCommand::SetWorkMode { mode: next });
+                self.engine
+                    .dispatch(EngineCommand::SetWorkMode { mode: next });
             }
             "edit.checkpoint" => {
                 let count = self
@@ -308,7 +310,8 @@ impl PvStudioApp {
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
                 let path = self.export_file_path(&format!("{tag}_管口提资表.csv"));
-                self.engine.dispatch(EngineCommand::ExportNozzleDataCsv { path });
+                self.engine
+                    .dispatch(EngineCommand::ExportNozzleDataCsv { path });
             }
             "file.save" => {
                 let _ = self.quick_save_current_document(ctx);
@@ -456,7 +459,8 @@ impl PvStudioApp {
                 shift_only && i.key_pressed(egui::Key::H),
                 no_mod && i.key_pressed(egui::Key::Home),
                 cmd_only && i.key_pressed(egui::Key::Z),
-                (cmd_shift && i.key_pressed(egui::Key::Z)) || (cmd_only && i.key_pressed(egui::Key::Y)),
+                (cmd_shift && i.key_pressed(egui::Key::Z))
+                    || (cmd_only && i.key_pressed(egui::Key::Y)),
                 cmd_only && i.key_pressed(egui::Key::N),
                 cmd_only && i.key_pressed(egui::Key::S),
                 cmd_shift && i.key_pressed(egui::Key::S),
@@ -544,7 +548,8 @@ impl PvStudioApp {
                     WorkMode::Workshop => WorkMode::Design,
                 })
                 .unwrap_or(WorkMode::Workshop);
-            self.engine.dispatch(EngineCommand::SetWorkMode { mode: next });
+            self.engine
+                .dispatch(EngineCommand::SetWorkMode { mode: next });
         }
         if press_undo {
             self.engine.dispatch(EngineCommand::Undo);
@@ -581,5 +586,4 @@ impl PvStudioApp {
             self.request_delete_node(sel_id);
         }
     }
-
 }

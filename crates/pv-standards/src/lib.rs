@@ -40,16 +40,12 @@ pub use component_tables::{
     ASME_CLASS_FLANGE_STANDARDS, AsmeClassFlangeRecord, BRACKET_SUPPORT_STANDARDS,
     BracketSupportRecord, GASKET_STANDARDS, GasketStandardRecord, MANHOLE_HANDHOLE_STANDARDS,
     ManholeHandholeRecord, REINFORCING_PAD_STANDARDS, ReinforcingPadRecord, find_asme_class_flange,
-    find_bracket_support, find_gasket_standard, find_manhole_handhole,
-    find_manhole_handhole_exact, find_reinforcing_pad,
+    find_bracket_support, find_gasket_standard, find_manhole_handhole, find_manhole_handhole_exact,
+    find_reinforcing_pad, oblong_manhole_short_axis_mm,
 };
 pub use davit::{
     DAVIT_HG21639_2005, DAVIT_STANDARD, DAVIT_TRANSCRIPTION_REVIEWED, DavitRecord, DavitService,
     find_davit,
-};
-pub use rigid_ring::{
-    RIGID_RING_STANDARD, RIGID_RING_SUPPORTS_NB47065_5, RIGID_RING_TRANSCRIPTION_REVIEWED,
-    RigidRingMaterialCode, RigidRingSeries, RigidRingSupportRecord, find_rigid_ring_support,
 };
 pub use elbow::{ELBOW_SPECS, ElbowSpec, elbow_bend_radius_mm, find_elbow};
 pub use fasteners::{
@@ -59,8 +55,8 @@ pub use fasteners::{
     stud_length_for_facing_mm,
 };
 pub use flange::{
-    FlangeCatalog, FlangeFacingDims, FlangeRecord, FlangeSpec, FlangeStandard,
-    FlangeStudLengths, FlangeType, UnifiedFlangeRecord,
+    FlangeCatalog, FlangeFacingDims, FlangeRecord, FlangeSpec, FlangeStandard, FlangeStudLengths,
+    FlangeType, UnifiedFlangeRecord,
 };
 pub use flange_compat::{
     AliasedFlangeLookup, FlangeStandardAlias, find_flange_by_alias, find_flange_by_standard_name,
@@ -123,6 +119,10 @@ pub use pipe_fittings::{
 };
 pub use platform::types::{PlatformFileRoot, PlatformStandardItem, SeiPlatformStandard};
 pub use pwht::{gb150_pwht_required, gb150_pwht_threshold_mm};
+pub use rigid_ring::{
+    RIGID_RING_STANDARD, RIGID_RING_SUPPORTS_NB47065_5, RIGID_RING_TRANSCRIPTION_REVIEWED,
+    RigidRingMaterialCode, RigidRingSeries, RigidRingSupportRecord, find_rigid_ring_support,
+};
 pub use saddle::types::{SaddleStandardRecord, SaddleType};
 pub use steel_pipes::{
     PipeSeries, STEEL_PIPE_STANDARDS, SteelPipeRecord, find_steel_pipe, pipe_linear_weight_kg_m,

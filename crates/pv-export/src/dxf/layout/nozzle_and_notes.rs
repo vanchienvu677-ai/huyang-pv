@@ -4,7 +4,9 @@ use crate::dto::ExportTechSummary;
 use crate::dxf::DrawingLanguage;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_calc::build_document_lining_card;
-use pv_model::{AttachmentKind, LiningKind, MainComponentKind, PvDocument, SightGlassKind, TowerInternalKind};
+use pv_model::{
+    AttachmentKind, LiningKind, MainComponentKind, PvDocument, SightGlassKind, TowerInternalKind,
+};
 use pv_standards::{PipeSeries, find_steel_pipe};
 
 /// - 若模型中显式定义了有效壁厚（`wall_thickness_mm > 0.1`），则以显式壁厚为准。
@@ -155,7 +157,11 @@ pub fn draw_nozzle_table(
                             )
                         };
 
-                        let pipe_spec = format_pipe_spec(*dn_mm, *wall_thickness_mm, flange_spec.is_class_series());
+                        let pipe_spec = format_pipe_spec(
+                            *dn_mm,
+                            *wall_thickness_mm,
+                            flange_spec.is_class_series(),
+                        );
                         let material = {
                             let eff = flange_spec.effective_flange_material(&mc.material);
                             if !eff.trim().is_empty() {
@@ -196,7 +202,10 @@ pub fn draw_nozzle_table(
                             purpose.push_str(&format!("({})", flange_spec.manhole_open_dir.trim()));
                         }
                         if flange_spec.internal_projection_mm > 1.0 {
-                            purpose.push_str(&format!("(内伸{:.0})", flange_spec.internal_projection_mm));
+                            purpose.push_str(&format!(
+                                "(内伸{:.0})",
+                                flange_spec.internal_projection_mm
+                            ));
                         }
                         if flange_spec.eccentricity_mm.abs() > 1.0 {
                             purpose.push_str(&format!("(偏心{:.0})", flange_spec.eccentricity_mm));
@@ -236,7 +245,11 @@ pub fn draw_nozzle_table(
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
-                            pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { lang.pick("常压", "ATM").to_string() },
+                            pn_str: if *pn_mpa > 0.0 {
+                                format!("{pn_mpa:.1}")
+                            } else {
+                                lang.pick("常压", "ATM").to_string()
+                            },
                             conn_std: "HG/T21528".to_string(),
                             flange_type: "SO".to_string(),
                             face: "RF".to_string(),
@@ -267,7 +280,11 @@ pub fn draw_nozzle_table(
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
-                            pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "1.6".to_string() },
+                            pn_str: if *pn_mpa > 0.0 {
+                                format!("{pn_mpa:.1}")
+                            } else {
+                                "1.6".to_string()
+                            },
                             conn_std: "HG/T20592".to_string(),
                             flange_type: "WN".to_string(),
                             face: "RF".to_string(),
@@ -298,7 +315,11 @@ pub fn draw_nozzle_table(
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
-                            pn_str: if *pn_mpa > 0.0 { format!("{pn_mpa:.1}") } else { "1.6".to_string() },
+                            pn_str: if *pn_mpa > 0.0 {
+                                format!("{pn_mpa:.1}")
+                            } else {
+                                "1.6".to_string()
+                            },
                             conn_std: "HG/T20592".to_string(),
                             flange_type: "WN".to_string(),
                             face: "RF".to_string(),
@@ -390,7 +411,13 @@ pub fn draw_nozzle_table(
     let note_top = bot_y + row_h;
     sheet.add_rect("PV_TABLE", x, bot_y, w, total_h);
     sheet.add_line("PV_TABLE", x, col_hdr_top, x + w, col_hdr_top);
-    sheet.add_line("PV_TABLE", x, col_hdr_top - row_h, x + w, col_hdr_top - row_h);
+    sheet.add_line(
+        "PV_TABLE",
+        x,
+        col_hdr_top - row_h,
+        x + w,
+        col_hdr_top - row_h,
+    );
     sheet.add_line("PV_TABLE", x, note_top, x + w, note_top);
 
     let base_title = lang.pick("管  口  表", "NOZZLE SCHEDULE");
@@ -425,16 +452,46 @@ pub fn draw_nozzle_table(
 
     let headers = match lang {
         DrawingLanguage::Chinese => [
-            "符号", "DN", "PN", "连接标准", "法兰型式", "密封面", "接管规格", "材质", "用途/名称",
-            "外伸", "标高", "方位",
+            "符号",
+            "DN",
+            "PN",
+            "连接标准",
+            "法兰型式",
+            "密封面",
+            "接管规格",
+            "材质",
+            "用途/名称",
+            "外伸",
+            "标高",
+            "方位",
         ],
         DrawingLanguage::English => [
-            "Mark", "DN", "PN", "Standard", "Type", "Face", "Pipe Size", "Material", "Service",
-            "Proj.", "Elev.", "Angle",
+            "Mark",
+            "DN",
+            "PN",
+            "Standard",
+            "Type",
+            "Face",
+            "Pipe Size",
+            "Material",
+            "Service",
+            "Proj.",
+            "Elev.",
+            "Angle",
         ],
         DrawingLanguage::Bilingual => [
-            "符号/Mk", "DN", "PN", "标准/Std", "型式/Typ", "面/Face", "接管/Pipe", "材质/Mat",
-            "用途/Use", "外伸/H", "标高/EL", "方位/Ang",
+            "符号/Mk",
+            "DN",
+            "PN",
+            "标准/Std",
+            "型式/Typ",
+            "面/Face",
+            "接管/Pipe",
+            "材质/Mat",
+            "用途/Use",
+            "外伸/H",
+            "标高/EL",
+            "方位/Ang",
         ],
     };
     for (ci, hdr) in headers.iter().enumerate() {
@@ -509,10 +566,7 @@ pub fn draw_nozzle_table(
             }
         }
     }
-    let note_prefix = lang.pick(
-        "注: 管法兰按",
-        "Note: Flanges comply with",
-    );
+    let note_prefix = lang.pick("注: 管法兰按", "Note: Flanges comply with");
     let note_suffix = lang.pick(
         "执行，外伸自壳体中心线算起，标高自基准面算起。",
         ", proj. from centerline, elev. from datum.",
@@ -540,7 +594,6 @@ pub fn draw_nozzle_table(
 
     bot_y
 }
-
 
 /// 汇总当前设备所涉及的国家标准 / 行业标准完整引用（均含年号与《完整标准名称》）
 fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
@@ -613,15 +666,21 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
                     }
                     AttachmentKind::Platform { .. } => {
                         push_unique("HG/T 21543-2018 《化工设备梯子、平台设计规范》");
-                        push_unique("GB 4053.3-2009 《固定式钢梯及平台安全要求 第3部分：工业防护栏杆及钢平台》");
+                        push_unique(
+                            "GB 4053.3-2009 《固定式钢梯及平台安全要求 第3部分：工业防护栏杆及钢平台》",
+                        );
                         push_unique("YB/T 4001.1-2019 《钢格栅板及配套件 第1部分：钢格栅板》");
                     }
                     AttachmentKind::Ladder { is_spiral, .. } => {
                         if *is_spiral {
-                            push_unique("GB 4053.2-2009 《固定式钢梯及平台安全要求 第2部分：钢斜梯》");
+                            push_unique(
+                                "GB 4053.2-2009 《固定式钢梯及平台安全要求 第2部分：钢斜梯》",
+                            );
                             push_unique("HG/T 21543-2018 《化工设备梯子、平台设计规范》");
                         } else {
-                            push_unique("GB 4053.1-2009 《固定式钢梯及平台安全要求 第1部分：钢直梯》");
+                            push_unique(
+                                "GB 4053.1-2009 《固定式钢梯及平台安全要求 第1部分：钢直梯》",
+                            );
                         }
                     }
                     AttachmentKind::TubeBundle { .. } => {

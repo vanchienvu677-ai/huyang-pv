@@ -2,13 +2,11 @@
 
 use super::{
     DialogAction, ParentMountContext, StandardDrivenHeaderState, dialog_footer_buttons_ui,
-    exact_gb150_material, gh_group_box, gh_kv_chip, material_picker_ui,
-    render_parent_el_banner, render_standard_driven_header,
+    exact_gb150_material, gh_group_box, gh_kv_chip, material_picker_ui, render_parent_el_banner,
+    render_standard_driven_header,
 };
 use egui::{Color32, Grid, RichText, Vec2};
-use pv_engine::{
-    EngineCommand, default_ladder_width_for_standard, guardrail_height_for_standard,
-};
+use pv_engine::{EngineCommand, default_ladder_width_for_standard, guardrail_height_for_standard};
 use pv_model::{AttachmentKind, NodeId, PartVisual};
 use pv_standards::{EAR_LUG_SUPPORT_STANDARDS, StandardsCatalog};
 use pv_ui_kit::{diagrams, theme};
@@ -33,7 +31,11 @@ pub fn show_support_lug_dialog(
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47065.3-2018"));
     let is_edit = edit_id.is_some();
-    let btn = if is_edit { "保存修改" } else { "确定挂载" };
+    let btn = if is_edit {
+        "保存修改"
+    } else {
+        "确定挂载"
+    };
     let action = crate::dialog_helpers::cad_modal_dialog(
         ctx,
         "pv_dlg_supp_acc_1",
@@ -168,32 +170,35 @@ pub fn show_support_lug_dialog(
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }
 
-    let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose)
-        .then(|| {
-            let kind = AttachmentKind::SupportLug {
-                axial_offset_mm: *axial_offset_mm,
-                count: *count,
-                start_angle_deg: *start_angle_deg,
-                slotted_hole: *slotted_hole,
-            };
-            if let Some(id) = edit_id {
-                Some(EngineCommand::UpdateAttachment {
-                    node_id: id,
-                    name: name.clone(),
-                    material: material.clone(),
-                    kind,
-                })
-            } else {
-                parent_ctx.map(|p| EngineCommand::AttachToMain {
-                    parent_main_id: p.parent_id,
-                    name: name.clone(),
-                    material: material.clone(),
-                    kind,
-                    visual: PartVisual::rgb(166, 186, 56),
-                })
-            }
-        })
-        .flatten();
+    let cmd = matches!(
+        action,
+        DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+    )
+    .then(|| {
+        let kind = AttachmentKind::SupportLug {
+            axial_offset_mm: *axial_offset_mm,
+            count: *count,
+            start_angle_deg: *start_angle_deg,
+            slotted_hole: *slotted_hole,
+        };
+        if let Some(id) = edit_id {
+            Some(EngineCommand::UpdateAttachment {
+                node_id: id,
+                name: name.clone(),
+                material: material.clone(),
+                kind,
+            })
+        } else {
+            parent_ctx.map(|p| EngineCommand::AttachToMain {
+                parent_main_id: p.parent_id,
+                name: name.clone(),
+                material: material.clone(),
+                kind,
+                visual: PartVisual::rgb(166, 186, 56),
+            })
+        }
+    })
+    .flatten();
     (action, cmd)
 }
 
@@ -233,8 +238,9 @@ pub fn show_stiffening_ring_dialog(
 ) -> (DialogAction, Option<EngineCommand>) {
     #[allow(deprecated)]
     let ui_id = egui::Id::new("pv_stiffening_ring_gh_ui");
-    let mut ui_st: StiffeningRingUiState =
-        ctx.data_mut(|d| d.get_temp::<StiffeningRingUiState>(ui_id)).unwrap_or_default();
+    let mut ui_st: StiffeningRingUiState = ctx
+        .data_mut(|d| d.get_temp::<StiffeningRingUiState>(ui_id))
+        .unwrap_or_default();
     let std_id = egui::Id::NULL.with(("pv_sring_std_hdr", edit_id.unwrap_or(0)));
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
@@ -489,9 +495,7 @@ pub fn show_stiffening_ring_dialog(
 
     let cmd = matches!(
         action,
-        DialogAction::ApplyKeepOpen
-            | DialogAction::ConfirmAndContinue
-            | DialogAction::ConfirmClose
+        DialogAction::ApplyKeepOpen | DialogAction::ConfirmAndContinue | DialogAction::ConfirmClose
     )
     .then(|| {
         let kind = AttachmentKind::StiffeningRing {
@@ -799,9 +803,7 @@ pub fn show_platform_dialog(
 
     let submitted = matches!(
         action,
-        DialogAction::ApplyKeepOpen
-            | DialogAction::ConfirmAndContinue
-            | DialogAction::ConfirmClose
+        DialogAction::ApplyKeepOpen | DialogAction::ConfirmAndContinue | DialogAction::ConfirmClose
     );
     if submitted {
         *material = pspec.beam_material.clone();
@@ -867,7 +869,11 @@ pub fn show_ladder_dialog(
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("GB 4053.1-2009"));
     let is_edit = edit_id.is_some();
-    let btn = if is_edit { "保存修改" } else { "确定挂载" };
+    let btn = if is_edit {
+        "保存修改"
+    } else {
+        "确定挂载"
+    };
     let action = crate::dialog_helpers::cad_modal_dialog(
         ctx,
         "pv_dlg_supp_acc_4",
@@ -1020,9 +1026,7 @@ pub fn show_ladder_dialog(
 
     let cmd = matches!(
         action,
-        DialogAction::ApplyKeepOpen
-            | DialogAction::ConfirmAndContinue
-            | DialogAction::ConfirmClose
+        DialogAction::ApplyKeepOpen | DialogAction::ConfirmAndContinue | DialogAction::ConfirmClose
     )
     .then(|| {
         let kind = AttachmentKind::Ladder {

@@ -254,7 +254,9 @@ impl BomSummary {
                 let extended_bolt_length_mm = list
                     .iter()
                     .filter_map(|i| i.extended_bolt_length_mm)
-                    .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+                    .fold(None, |acc: Option<f64>, v| {
+                        Some(acc.map_or(v, |a| a.max(v)))
+                    });
                 Some(NozzleGroupSummary {
                     nozzle_tag: tag,
                     items: list,

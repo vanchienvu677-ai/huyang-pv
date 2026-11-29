@@ -1,8 +1,6 @@
 //! 壳体展开分幅、纵环缝避孔排布、马鞍开孔投影与制造图标题栏/坐标表绘制
 
-use super::{
-    FAB_SCALES, FabricationDxfOptions, ShellUnfoldCourse, UnfoldOpening,
-};
+use super::{FAB_SCALES, FabricationDxfOptions, ShellUnfoldCourse, UnfoldOpening};
 use crate::dxf::PaperSize;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use crate::error::ExportError;
@@ -34,9 +32,21 @@ pub(super) fn draw_shell_unfold_course(
     sheet.add_line("PV_WELD", x0 + w, y0, x0 + w, y0 + h);
 
     // 底部 0° / 90° / 180° / 270° / 360° 展开基准方位线（PV_CENTER 在预览与 DXF 中为红色点划线）
-    for (deg, lbl) in [(0.0, "0°"), (90.0, "90°"), (180.0, "180°"), (270.0, "270°"), (360.0, "360°")] {
+    for (deg, lbl) in [
+        (0.0, "0°"),
+        (90.0, "90°"),
+        (180.0, "180°"),
+        (270.0, "270°"),
+        (360.0, "360°"),
+    ] {
         let gx = x0 + w * (deg / 360.0);
-        sheet.add_line("PV_CENTER", gx, y0 - text_h * 1.4, gx, y0 + h + text_h * 1.4);
+        sheet.add_line(
+            "PV_CENTER",
+            gx,
+            y0 - text_h * 1.4,
+            gx,
+            y0 + h + text_h * 1.4,
+        );
         sheet.add_text(
             "PV_TEXT",
             gx,
@@ -59,8 +69,18 @@ pub(super) fn draw_shell_unfold_course(
         (1.00, "360°"),
     ] {
         let rx = x0 + w * frac;
-        let tick_layer = if (frac - 0.5).abs() < 1e-6 { "PV_CENTER" } else { "PV_DIM" };
-        sheet.add_line(tick_layer, rx, ruler_y - text_h * 0.35, rx, ruler_y + text_h * 0.45);
+        let tick_layer = if (frac - 0.5).abs() < 1e-6 {
+            "PV_CENTER"
+        } else {
+            "PV_DIM"
+        };
+        sheet.add_line(
+            tick_layer,
+            rx,
+            ruler_y - text_h * 0.35,
+            rx,
+            ruler_y + text_h * 0.45,
+        );
         sheet.add_text(
             tick_layer,
             rx,
@@ -73,7 +93,13 @@ pub(super) fn draw_shell_unfold_course(
     }
     // 180° 贯穿筒节中心红点划线额外伸出标记
     let mid_x = x0 + w * 0.5;
-    sheet.add_line("PV_CENTER", mid_x, y0 - text_h * 1.8, mid_x, ruler_y + text_h * 0.5);
+    sheet.add_line(
+        "PV_CENTER",
+        mid_x,
+        y0 - text_h * 1.8,
+        mid_x,
+        ruler_y + text_h * 0.5,
+    );
 
     // 按钢板幅宽自动分带（B 类环缝自动避让开孔 + 错开 A 类纵缝自动避让开孔）
     let ring_zs = compute_safe_ring_seam_zs(&course.openings, h, plate_width_mm);
@@ -83,7 +109,11 @@ pub(super) fn draw_shell_unfold_course(
         let by = y0 + bz;
         let hit_opening = ring_seam_conflicts_opening(&course.openings, bz, 50.0);
         sheet.add_line("PV_WELD", x0, by, x0 + w, by);
-        let warn_suffix = if hit_opening { " (邻近开孔100%RT)" } else { "" };
+        let warn_suffix = if hit_opening {
+            " (邻近开孔100%RT)"
+        } else {
+            ""
+        };
         sheet.add_text(
             "PV_WELD",
             x0 + w + text_h * 0.6,
@@ -91,7 +121,10 @@ pub(super) fn draw_shell_unfold_course(
             text_h * 0.68,
             0.0,
             TextAlign::Left,
-            format!("B{b_seq}环缝 EL{:.0}{warn_suffix}", course.elev_start_mm + bz),
+            format!(
+                "B{b_seq}环缝 EL{:.0}{warn_suffix}",
+                course.elev_start_mm + bz
+            ),
         );
     }
 
@@ -102,15 +135,8 @@ pub(super) fn draw_shell_unfold_course(
         .clamp(250.0_f64.min(w * 0.5), (w - 250.0).max(w * 0.5));
     if bands == 1 {
         *a_seq += 1;
-        let (seam_offset, has_conflict) = choose_safe_long_seam_x(
-            &course.openings,
-            0.0,
-            h,
-            w,
-            base_offset,
-            None,
-            stagger_mm,
-        );
+        let (seam_offset, has_conflict) =
+            choose_safe_long_seam_x(&course.openings, 0.0, h, w, base_offset, None, stagger_mm);
         let sx = x0 + seam_offset;
         sheet.add_line("PV_WELD", sx, y0, sx, y0 + h);
         let lbl = if has_conflict {
@@ -215,7 +241,11 @@ pub(super) fn draw_shell_unfold_course(
     );
 }
 
-pub(super) fn ring_seam_conflicts_opening(openings: &[UnfoldOpening], z_seam: f64, min_clear: f64) -> bool {
+pub(super) fn ring_seam_conflicts_opening(
+    openings: &[UnfoldOpening],
+    z_seam: f64,
+    min_clear: f64,
+) -> bool {
     openings.iter().any(|op| {
         let r_eff = op.hole_dia_mm * 0.5 * if op.has_repad { 1.42 } else { 1.0 };
         (z_seam - op.local_z_mm).abs() < r_eff + min_clear
@@ -580,7 +610,13 @@ pub(super) fn draw_opening_coord_table(
 
     sheet.add_rect("PV_TABLE", x, bot_y, w, total_h);
     sheet.add_line("PV_TABLE", x, col_hdr_top, x + w, col_hdr_top);
-    sheet.add_line("PV_TABLE", x, col_hdr_top - row_h, x + w, col_hdr_top - row_h);
+    sheet.add_line(
+        "PV_TABLE",
+        x,
+        col_hdr_top - row_h,
+        x + w,
+        col_hdr_top - row_h,
+    );
 
     sheet.add_text(
         "PV_TEXT",
@@ -711,4 +747,3 @@ pub(super) fn draw_fab_tech_notes(
         );
     }
 }
-

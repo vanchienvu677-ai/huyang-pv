@@ -10,16 +10,15 @@ use glam::{Mat4, Quat, Vec3};
 use pv_geom::{CadMesh, MeshVertex};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-/// 构造用于外观预览的人孔启闭机构示意网格，不可用于尺寸校核或制造。
+/// 构造支持开盖角度运动学预览的人孔启闭机构网格，返回 `(机构合并网格, 盲盖开盖变换矩阵)`。
 ///
-/// 覆盖：
-/// - 水平吊盖（HG/T 21522/21523/21524 或 `水平转臂`）：支撑板 + 轴向套筒与挡环 + 90° 弯管转臂 + 吊钩螺母 + 盖心 U 形吊环 + 双 U 形把手
-/// - 垂直吊盖（HG/T 21519/21520/21521/21599）：支撑板 + 竖向套筒与挡环 + 90° 弯管转臂至盖顶 + 顶部吊钩螺母 + 盖顶 U 形吊环 + 双 U 形把手
-/// - 回转盖（HG/T 21516/21517/21518/21526/21596）：法兰双片铰链耳板 + 盖侧弯折连臂 + 竖向销轴垫圈 + 对侧 U 形拉手
-/// - 快开手轮（HG/T 21525）：侧铰链 + 中心丝杆 + 圆环手轮（轮圈+4辐条+轮毂）
-/// - 常压盲盖（HG/T 21515）：盖面双侧平滑 U 形圆钢提手
+/// - `open_angle_deg`：开盖预览角度（`0.0..=120.0`），`> 0.5°` 时按各机构真实转轴旋转活动件与盲盖；
+/// - 水平吊盖：先沿 `+Z` 顶升 18 mm 脱离密封面，再绕套筒轴线（`+Z`）回转；
+/// - 垂直吊盖：绕竖向套筒轴线（`+Y`）向外摆开；
+/// - 回转盖 / 快开手轮 / 长圆形回转盖：绕侧铰链竖向销轴（`+Y`）向外摆开；
+/// - 常压盲盖：无铰链，沿 `+Z` 轴向直线平移抽出便于检修预览。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_manhole_mechanism_mesh(
+pub(super) fn build_manhole_mechanism_kinematic(
     open_mechanism: &str,
     open_dir: &str,
     flg_ro: f32,
@@ -29,8 +28,10 @@ pub(super) fn build_manhole_mechanism_mesh(
     cover_z0: f32,
     cover_z1: f32,
     arm_rise_mm: f32,
-) -> CadMesh {
-    let mut mesh = CadMesh::default();
+    open_angle_deg: f32,
+) -> (CadMesh, Mat4) {
+    let mut static_mesh = CadMesh::default();
+    let mut moving_mesh = CadMesh::default();
     let side_x: f32 = if open_dir.contains("左") { -1.0 } else { 1.0 };
     let is_horizontal_davit = open_mechanism.contains("水平吊盖") || open_dir.contains("水平");
     let is_vertical_davit = !is_horizontal_davit && open_mechanism.contains("垂直吊盖");
@@ -40,19 +41,19 @@ pub(super) fn build_manhole_mechanism_mesh(
     let flg_h = (proj - pipe_end).max(14.0);
     let cover_h = (cover_z1 - cover_z0).max(10.0);
     let cover_mid_z = 0.5 * (cover_z0 + cover_z1);
+    let clamped_deg = open_angle_deg.clamp(0.0, 120.0);
+    let open_rad = clamped_deg.to_radians();
 
-    if is_horizontal_davit {
-        // 水平吊盖（顶装/平放人孔）：套筒轴线沿 +Z，90° 圆弧弯管跨至盖板正中心
+    let cover_open_xform = if is_horizontal_davit {
         let sleeve_x = side_x * (flg_ro + 34.0);
         let sleeve_z0 = pipe_end - 95.0;
         let sleeve_len = (proj - sleeve_z0 + 18.0).max(125.0);
 
-        // 1. 支撑板（连接人孔筒节外壁与套筒）
         let brace_x0 = side_x * (r_out - 2.0);
         let brace_x1 = sleeve_x;
         let brace_w = (brace_x1 - brace_x0).abs().max(24.0);
         let brace = make_box(brace_w, 16.0, (sleeve_len * 0.72).max(80.0));
-        mesh.append_transformed(
+        static_mesh.append_transformed(
             &brace,
             Mat4::from_translation(Vec3::new(
                 0.5 * (brace_x0 + brace_x1),
@@ -61,66 +62,61 @@ pub(super) fn build_manhole_mechanism_mesh(
             )),
         );
 
-        // TODO: 补充有官方标准依据的套筒和挡环尺寸后，再将示意值用于工程几何。
         let sleeve = make_solid_cylinder(24.0, sleeve_len, 18);
-        mesh.append_transformed(
+        static_mesh.append_transformed(
             &sleeve,
             Mat4::from_translation(Vec3::new(sleeve_x, 0.0, sleeve_z0)),
         );
         for ring_z in [sleeve_z0 + 4.0, sleeve_z0 + sleeve_len - 12.0] {
             let collar = make_solid_cylinder(32.0, 10.0, 18);
-            mesh.append_transformed(
+            static_mesh.append_transformed(
                 &collar,
                 Mat4::from_translation(Vec3::new(sleeve_x, 0.0, ring_z)),
             );
         }
 
-        // TODO: 转臂管径与弯曲半径暂为示意值，待补充标准来源。
         let arm_z = cover_z1 + arm_rise_mm.clamp(95.0, 175.0);
         let bend_r = 105.0_f32.min((arm_z - (sleeve_z0 + sleeve_len) + 30.0).max(55.0));
-        let arm_pts = build_bent_arm_path_xz(
-            sleeve_x,
-            sleeve_z0 + 12.0,
-            arm_z,
-            0.0,
-            bend_r,
-            side_x,
-            12,
-        );
+        let arm_pts =
+            build_bent_arm_path_xz(sleeve_x, sleeve_z0 + 12.0, arm_z, 0.0, bend_r, side_x, 12);
         let arm_pipe = make_swept_rod_mesh(&arm_pts, 18.0, 14);
-        mesh.append_transformed(&arm_pipe, Mat4::IDENTITY);
+        moving_mesh.append_transformed(&arm_pipe, Mat4::IDENTITY);
 
-        // 4. 转臂末端吊钩螺杆 + 垫圈 + 双六角螺母 + 盖心 U 形吊环
         let hook_ring_h = 46.0_f32;
-        append_u_ring_on_z_face(&mut mesh, Vec3::new(0.0, 0.0, cover_z1), 28.0, hook_ring_h, 8.5, 0.0);
+        append_u_ring_on_z_face(
+            &mut moving_mesh,
+            Vec3::new(0.0, 0.0, cover_z1),
+            28.0,
+            hook_ring_h,
+            8.5,
+            0.0,
+        );
         let hook_rod_z0 = cover_z1 + hook_ring_h - 8.0;
         let hook_rod_len = (arm_z - hook_rod_z0 + 52.0).max(55.0);
         let hook_rod = make_solid_cylinder(10.0, hook_rod_len, 12);
-        mesh.append_transformed(
+        moving_mesh.append_transformed(
             &hook_rod,
             Mat4::from_translation(Vec3::new(0.0, 0.0, hook_rod_z0)),
         );
-        // 垫圈与双六角螺母（转臂上方紧固）
         let washer = make_solid_cylinder(22.0, 5.0, 16);
-        mesh.append_transformed(
+        moving_mesh.append_transformed(
             &washer,
             Mat4::from_translation(Vec3::new(0.0, 0.0, arm_z + 18.0)),
         );
         let nut1 = make_solid_cylinder(19.0, 16.0, 6);
-        mesh.append_transformed(
+        moving_mesh.append_transformed(
             &nut1,
             Mat4::from_translation(Vec3::new(0.0, 0.0, arm_z + 23.0)),
         );
         let nut2 = make_solid_cylinder(19.0, 14.0, 6);
-        mesh.append_transformed(
+        moving_mesh.append_transformed(
             &nut2,
             Mat4::from_translation(Vec3::new(0.0, 0.0, arm_z + 40.0)),
         );
 
-        // 5. 盲盖外端面对称双 U 形圆钢拉手
         for sy in [-1.0_f32, 1.0_f32] {
             append_u_ring_on_z_face(
-                &mut mesh,
+                &mut moving_mesh,
                 Vec3::new(0.0, sy * (flg_ro * 0.48), cover_z1),
                 48.0,
                 42.0,
@@ -128,39 +124,43 @@ pub(super) fn build_manhole_mechanism_mesh(
                 0.0,
             );
         }
+
+        if clamped_deg > 0.5 {
+            let pivot = Vec3::new(sleeve_x, 0.0, 0.0);
+            Mat4::from_translation(pivot + Vec3::new(0.0, 0.0, 18.0))
+                * Mat4::from_rotation_z(side_x * open_rad)
+                * Mat4::from_translation(-pivot)
+        } else {
+            Mat4::IDENTITY
+        }
     } else if is_vertical_davit {
-        // 垂直吊盖（立式容器侧装人孔，对标高惠 PV 图示）：
-        // 套筒轴线沿竖直 +Y，90° 圆弧弯管伸至盲盖正上方，吊钩向下吊住盖外圆顶端的 U 形吊环
         let sleeve_x = side_x * (flg_ro + 38.0);
         let sleeve_z = pipe_end + flg_h * 0.5;
         let sleeve_y0 = -75.0_f32;
         let sleeve_len = 150.0_f32;
         let rot_z_to_y = Mat4::from_quat(Quat::from_rotation_arc(Vec3::Z, Vec3::Y));
 
-        // 1. 支撑板（连接法兰外圆与竖向套筒）
         let brace_x0 = side_x * (flg_ro - 6.0);
         let brace_w = (sleeve_x - brace_x0).abs().max(24.0);
         let brace = make_box(brace_w, 105.0, flg_h.max(20.0));
-        mesh.append_transformed(
+        static_mesh.append_transformed(
             &brace,
             Mat4::from_translation(Vec3::new(0.5 * (brace_x0 + sleeve_x), 0.0, sleeve_z)),
         );
 
-        // TODO: 补充有官方标准依据的套筒和挡环尺寸后，再将示意值用于工程几何。
         let sleeve = make_solid_cylinder(24.0, sleeve_len, 18);
-        mesh.append_transformed(
+        static_mesh.append_transformed(
             &sleeve,
             Mat4::from_translation(Vec3::new(sleeve_x, sleeve_y0, sleeve_z)) * rot_z_to_y,
         );
         for ring_y in [sleeve_y0 + 6.0, sleeve_y0 + sleeve_len - 14.0] {
             let collar = make_solid_cylinder(32.0, 10.0, 18);
-            mesh.append_transformed(
+            static_mesh.append_transformed(
                 &collar,
                 Mat4::from_translation(Vec3::new(sleeve_x, ring_y, sleeve_z)) * rot_z_to_y,
             );
         }
 
-        // 3. 90° 圆弧弯曲无缝钢管转臂（沿 +Y 向上，弯向人孔盖正上方 x=0, y=arm_top_y, z=cover_mid_z）
         let arm_top_y = flg_ro + arm_rise_mm.clamp(78.0, 130.0);
         let bend_r = 105.0_f32;
         let arm_pts = build_vertical_davit_arm_path(
@@ -174,39 +174,43 @@ pub(super) fn build_manhole_mechanism_mesh(
             12,
         );
         let arm_pipe = make_swept_rod_mesh(&arm_pts, 18.0, 14);
-        mesh.append_transformed(&arm_pipe, Mat4::IDENTITY);
+        moving_mesh.append_transformed(&arm_pipe, Mat4::IDENTITY);
 
-        // 4. 盖顶外圆 U 形吊环 + 竖向吊钩螺杆 + 垫圈 + 双六角螺母
         let lug_base_y = flg_ro - 2.0;
         let lug_h = 40.0_f32;
-        append_u_ring_on_y_top(&mut mesh, Vec3::new(0.0, lug_base_y, cover_mid_z), 26.0, lug_h, 8.5);
+        append_u_ring_on_y_top(
+            &mut moving_mesh,
+            Vec3::new(0.0, lug_base_y, cover_mid_z),
+            26.0,
+            lug_h,
+            8.5,
+        );
         let rod_y0 = lug_base_y + lug_h - 8.0;
         let rod_len = (arm_top_y - rod_y0 + 48.0).max(52.0);
         let hook_rod = make_solid_cylinder(10.0, rod_len, 12);
-        mesh.append_transformed(
+        moving_mesh.append_transformed(
             &hook_rod,
             Mat4::from_translation(Vec3::new(0.0, rod_y0, cover_mid_z)) * rot_z_to_y,
         );
         let washer = make_solid_cylinder(22.0, 5.0, 16);
-        mesh.append_transformed(
+        moving_mesh.append_transformed(
             &washer,
             Mat4::from_translation(Vec3::new(0.0, arm_top_y + 18.0, cover_mid_z)) * rot_z_to_y,
         );
         let nut1 = make_solid_cylinder(19.0, 16.0, 6);
-        mesh.append_transformed(
+        moving_mesh.append_transformed(
             &nut1,
             Mat4::from_translation(Vec3::new(0.0, arm_top_y + 23.0, cover_mid_z)) * rot_z_to_y,
         );
         let nut2 = make_solid_cylinder(19.0, 14.0, 6);
-        mesh.append_transformed(
+        moving_mesh.append_transformed(
             &nut2,
             Mat4::from_translation(Vec3::new(0.0, arm_top_y + 40.0, cover_mid_z)) * rot_z_to_y,
         );
 
-        // 5. 盲盖外端面下半部双 U 形圆钢拉手
         for sx in [-1.0_f32, 1.0_f32] {
             append_u_ring_on_z_face(
-                &mut mesh,
+                &mut moving_mesh,
                 Vec3::new(sx * (flg_ro * 0.36), -flg_ro * 0.28, cover_z1),
                 44.0,
                 40.0,
@@ -214,20 +218,41 @@ pub(super) fn build_manhole_mechanism_mesh(
                 FRAC_PI_2,
             );
         }
+
+        if clamped_deg > 0.5 {
+            let pivot = Vec3::new(sleeve_x, 0.0, sleeve_z);
+            Mat4::from_translation(pivot)
+                * Mat4::from_rotation_y(side_x * open_rad)
+                * Mat4::from_translation(-pivot)
+        } else {
+            Mat4::IDENTITY
+        }
     } else if is_quick_open {
-        // HG/T 21525 常压快开手轮人孔：侧铰链 + 中心丝杆 + 圆环手轮（轮圈+4辐条+轮毂）
-        append_hinge_assembly(&mut mesh, side_x, flg_ro, pipe_end, flg_h, cover_z0, cover_h);
+        let pivot = append_hinge_assembly_split(
+            &mut static_mesh,
+            &mut moving_mesh,
+            side_x,
+            flg_ro,
+            pipe_end,
+            flg_h,
+            cover_z0,
+            cover_h,
+        );
         let screw = make_solid_cylinder(14.0, 82.0, 14);
-        mesh.append_transformed(&screw, Mat4::from_translation(Vec3::new(0.0, 0.0, cover_z1)));
+        moving_mesh.append_transformed(
+            &screw,
+            Mat4::from_translation(Vec3::new(0.0, 0.0, cover_z1)),
+        );
         let wheel_z = cover_z1 + 74.0;
         let hub = make_solid_cylinder(24.0, 22.0, 16);
-        mesh.append_transformed(
+        moving_mesh.append_transformed(
             &hub,
             Mat4::from_translation(Vec3::new(0.0, 0.0, wheel_z - 11.0)),
         );
         let wheel_r = (flg_ro * 0.42).clamp(95.0, 155.0);
-        let rim = make_closed_torus_mesh(Vec3::new(0.0, 0.0, wheel_z), Vec3::Z, wheel_r, 11.0, 28, 12);
-        mesh.append_transformed(&rim, Mat4::IDENTITY);
+        let rim =
+            make_closed_torus_mesh(Vec3::new(0.0, 0.0, wheel_z), Vec3::Z, wheel_r, 11.0, 28, 12);
+        moving_mesh.append_transformed(&rim, Mat4::IDENTITY);
         for k in 0..4 {
             let ang = (k as f32) * FRAC_PI_2;
             let spoke_path = [
@@ -235,13 +260,20 @@ pub(super) fn build_manhole_mechanism_mesh(
                 Vec3::new(wheel_r * ang.cos(), wheel_r * ang.sin(), wheel_z),
             ];
             let spoke = make_swept_rod_mesh(&spoke_path, 8.0, 10);
-            mesh.append_transformed(&spoke, Mat4::IDENTITY);
+            moving_mesh.append_transformed(&spoke, Mat4::IDENTITY);
+        }
+
+        if clamped_deg > 0.5 {
+            Mat4::from_translation(pivot)
+                * Mat4::from_rotation_y(side_x * open_rad)
+                * Mat4::from_translation(-pivot)
+        } else {
+            Mat4::IDENTITY
         }
     } else if is_atmospheric_cover {
-        // HG/T 21515 常压人孔：双侧平滑 U 形圆钢提手
         for sx in [-1.0_f32, 1.0_f32] {
             append_u_ring_on_z_face(
-                &mut mesh,
+                &mut moving_mesh,
                 Vec3::new(sx * (flg_ro * 0.42), 0.0, cover_z1),
                 50.0,
                 44.0,
@@ -249,49 +281,70 @@ pub(super) fn build_manhole_mechanism_mesh(
                 FRAC_PI_2,
             );
         }
+        if clamped_deg > 0.5 {
+            Mat4::from_translation(Vec3::new(0.0, 0.0, (clamped_deg / 90.0) * 180.0))
+        } else {
+            Mat4::IDENTITY
+        }
     } else {
-        // HG/T 21516 / 21517 / 21518 / 21526 / 21596 回转盖人孔：
-        // 侧双片铰链耳板 + 盲盖弯折连臂 + 竖向铰链销轴垫圈 + 对侧平滑 U 形圆钢拉手
-        append_hinge_assembly(&mut mesh, side_x, flg_ro, pipe_end, flg_h, cover_z0, cover_h);
+        let pivot = append_hinge_assembly_split(
+            &mut static_mesh,
+            &mut moving_mesh,
+            side_x,
+            flg_ro,
+            pipe_end,
+            flg_h,
+            cover_z0,
+            cover_h,
+        );
         append_u_ring_on_z_face(
-            &mut mesh,
+            &mut moving_mesh,
             Vec3::new(-side_x * (flg_ro * 0.46), 0.0, cover_z1),
             52.0,
             44.0,
             8.5,
             FRAC_PI_2,
         );
-    }
 
-    mesh
+        if clamped_deg > 0.5 {
+            Mat4::from_translation(pivot)
+                * Mat4::from_rotation_y(side_x * open_rad)
+                * Mat4::from_translation(-pivot)
+        } else {
+            Mat4::IDENTITY
+        }
+    };
+
+    static_mesh.append_transformed(&moving_mesh, cover_open_xform);
+    (static_mesh, cover_open_xform)
 }
 
-/// 回转盖铰链的示意网格，具体耳板、销轴及垫圈尺寸待官方标准数据补齐。
-fn append_hinge_assembly(
-    mesh: &mut CadMesh,
+/// 回转盖铰链（拆分固定耳板/销轴与随盲盖旋转的连臂），返回销轴转轴中心 `(pin_x, 0, pin_z)`。
+#[allow(clippy::too_many_arguments)]
+fn append_hinge_assembly_split(
+    static_mesh: &mut CadMesh,
+    moving_mesh: &mut CadMesh,
     side_x: f32,
     flg_ro: f32,
     pipe_end: f32,
     flg_h: f32,
     cover_z0: f32,
     cover_h: f32,
-) {
+) -> Vec3 {
     let pin_x = side_x * (flg_ro + 34.0);
     let pin_z = cover_z0 + cover_h * 0.5;
     let rot_z_to_y = Mat4::from_quat(Quat::from_rotation_arc(Vec3::Z, Vec3::Y));
 
-    // 法兰侧上下双片铰链耳板（留出中间 24mm 间隙供盲盖连臂插入）
     let ear_len = 52.0_f32;
     let ear_x = side_x * (flg_ro + 16.0);
     for sy in [-20.0_f32, 20.0_f32] {
         let flg_ear = make_box(ear_len, 14.0, flg_h.min(28.0));
-        mesh.append_transformed(
+        static_mesh.append_transformed(
             &flg_ear,
             Mat4::from_translation(Vec3::new(ear_x, sy, pipe_end + flg_h * 0.5)),
         );
-        // 连接法兰侧耳板与销轴的过渡耳座
         let pin_lug = make_box(32.0, 14.0, (pin_z - pipe_end + 14.0).max(28.0));
-        mesh.append_transformed(
+        static_mesh.append_transformed(
             &pin_lug,
             Mat4::from_translation(Vec3::new(
                 side_x * (flg_ro + 26.0),
@@ -301,30 +354,241 @@ fn append_hinge_assembly(
         );
     }
 
-    // 盲盖侧加长铰链连臂（嵌入双耳板之间）
     let cov_arm = make_box(54.0, 20.0, cover_h.min(24.0));
-    mesh.append_transformed(
+    moving_mesh.append_transformed(
         &cov_arm,
         Mat4::from_translation(Vec3::new(side_x * (flg_ro + 17.0), 0.0, pin_z)),
     );
 
-    // 竖向铰链销轴（沿 Y 轴贯通）+ 上下垫圈 + 顶帽
     let pin_len = 74.0_f32;
     let pin = make_solid_cylinder(11.0, pin_len, 14);
-    mesh.append_transformed(
+    static_mesh.append_transformed(
         &pin,
         Mat4::from_translation(Vec3::new(pin_x, -pin_len * 0.5, pin_z)) * rot_z_to_y,
     );
     let cap = make_solid_cylinder(16.0, 8.0, 14);
-    mesh.append_transformed(
+    static_mesh.append_transformed(
         &cap,
         Mat4::from_translation(Vec3::new(pin_x, pin_len * 0.5 - 2.0, pin_z)) * rot_z_to_y,
     );
     let bot_washer = make_solid_cylinder(15.0, 6.0, 14);
-    mesh.append_transformed(
+    static_mesh.append_transformed(
         &bot_washer,
         Mat4::from_translation(Vec3::new(pin_x, -pin_len * 0.5 - 2.0, pin_z)) * rot_z_to_y,
     );
+
+    Vec3::new(pin_x, 0.0, pin_z)
+}
+
+/// 生成长圆形（跑道型）XY 平面逆时针闭合轮廓点列（长轴沿 Y，半直段 `half_flat_y`，两端半圆半径 `radius`）。
+pub(super) fn racetrack_loop_2d(
+    radius: f32,
+    half_flat_y: f32,
+    segs_per_arc: usize,
+) -> Vec<(f32, f32)> {
+    let segs = segs_per_arc.max(6);
+    let mut pts = Vec::with_capacity(segs * 2 + 2);
+    for i in 0..=segs {
+        let a = (i as f32) * PI / (segs as f32);
+        pts.push((radius * a.cos(), half_flat_y + radius * a.sin()));
+    }
+    for i in 0..=segs {
+        let a = PI + (i as f32) * PI / (segs as f32);
+        pts.push((radius * a.cos(), -half_flat_y + radius * a.sin()));
+    }
+    pts
+}
+
+/// 按跑道型螺栓中心线周长弧长均匀分布 `n_bolts` 个螺栓孔坐标 `(x, y)`（关于 X/Y 轴双对称）。
+pub(super) fn racetrack_bolt_positions(
+    r_bcd: f32,
+    half_flat_y: f32,
+    n_bolts: u32,
+) -> Vec<(f32, f32)> {
+    let n = n_bolts.max(4) as usize;
+    let straight_len = (2.0 * half_flat_y).max(0.0);
+    let arc_len = PI * r_bcd;
+    let perim = 2.0 * straight_len + 2.0 * arc_len;
+    if perim <= 1e-3 {
+        return Vec::new();
+    }
+    let step = perim / (n as f32);
+    let mut pts = Vec::with_capacity(n);
+    for i in 0..n {
+        let mut s = ((i as f32 + 0.5) * step) % perim;
+        let pt = if s < straight_len {
+            (r_bcd, -half_flat_y + s)
+        } else {
+            s -= straight_len;
+            if s < arc_len {
+                let a = (s / arc_len) * PI;
+                (r_bcd * a.cos(), half_flat_y + r_bcd * a.sin())
+            } else {
+                s -= arc_len;
+                if s < straight_len {
+                    (-r_bcd, half_flat_y - s)
+                } else {
+                    s -= straight_len;
+                    let a = PI + (s / arc_len) * PI;
+                    (r_bcd * a.cos(), -half_flat_y + r_bcd * a.sin())
+                }
+            }
+        };
+        pts.push(pt);
+    }
+    pts
+}
+
+/// 生成严格水密闭合的跑道型空心筒节/法兰环/垫片实体（长轴沿 Y，挤出范围 `z0..z1`）。
+pub(super) fn make_racetrack_tube_mesh(
+    r_in: f32,
+    r_out: f32,
+    half_flat_y: f32,
+    z0: f32,
+    z1: f32,
+    segs_per_arc: usize,
+) -> CadMesh {
+    let mut mesh = CadMesh::default();
+    if r_out <= r_in + 0.1 || z1 <= z0 + 0.05 {
+        return mesh;
+    }
+    let outer = racetrack_loop_2d(r_out, half_flat_y, segs_per_arc);
+    let inner = racetrack_loop_2d(r_in, half_flat_y, segs_per_arc);
+    let n = outer.len();
+    if n < 6 || inner.len() != n {
+        return mesh;
+    }
+
+    let mut push_ring = |pts: &[(f32, f32)], z: f32, sign: f32| -> u32 {
+        let base = mesh.vertices.len() as u32;
+        for &(x, y) in pts {
+            let cy = y.clamp(-half_flat_y, half_flat_y);
+            let n2 = Vec3::new(x, y - cy, 0.0).normalize_or_zero() * sign;
+            let normal = if n2.length_squared() > 1e-6 {
+                n2
+            } else {
+                Vec3::new(sign, 0.0, 0.0)
+            };
+            mesh.vertices.push(MeshVertex {
+                position: [x, y, z],
+                normal: normal.to_array(),
+            });
+        }
+        base
+    };
+
+    let o_bot = push_ring(&outer, z0, 1.0);
+    let o_top = push_ring(&outer, z1, 1.0);
+    let i_bot = push_ring(&inner, z0, -1.0);
+    let i_top = push_ring(&inner, z1, -1.0);
+
+    for i in 0..n {
+        let inext = (i + 1) % n;
+        let iu = i as u32;
+        let inu = inext as u32;
+
+        mesh.indices.extend_from_slice(&[
+            o_bot + iu,
+            o_bot + inu,
+            o_top + inu,
+            o_bot + iu,
+            o_top + inu,
+            o_top + iu,
+        ]);
+        mesh.indices.extend_from_slice(&[
+            i_bot + iu,
+            i_top + inu,
+            i_bot + inu,
+            i_bot + iu,
+            i_top + iu,
+            i_top + inu,
+        ]);
+        mesh.indices.extend_from_slice(&[
+            o_top + iu,
+            o_top + inu,
+            i_top + inu,
+            o_top + iu,
+            i_top + inu,
+            i_top + iu,
+        ]);
+        mesh.indices.extend_from_slice(&[
+            o_bot + iu,
+            i_bot + inu,
+            o_bot + inu,
+            o_bot + iu,
+            i_bot + iu,
+            i_bot + inu,
+        ]);
+    }
+    mesh
+}
+
+/// 生成严格水密闭合的跑道型实心盖板实体（用于 HG/T 21526 长圆形盲盖与密封面凸台）。
+pub(super) fn make_racetrack_solid_plate_mesh(
+    r_out: f32,
+    half_flat_y: f32,
+    z0: f32,
+    z1: f32,
+    segs_per_arc: usize,
+) -> CadMesh {
+    let mut mesh = CadMesh::default();
+    if r_out <= 1.0 || z1 <= z0 + 0.05 {
+        return mesh;
+    }
+    let outer = racetrack_loop_2d(r_out, half_flat_y, segs_per_arc);
+    let n = outer.len();
+    if n < 6 {
+        return mesh;
+    }
+
+    let o_bot = mesh.vertices.len() as u32;
+    for &(x, y) in &outer {
+        let cy = y.clamp(-half_flat_y, half_flat_y);
+        let n2 = Vec3::new(x, y - cy, 0.0).normalize_or_zero();
+        mesh.vertices.push(MeshVertex {
+            position: [x, y, z0],
+            normal: n2.to_array(),
+        });
+    }
+    let o_top = mesh.vertices.len() as u32;
+    for &(x, y) in &outer {
+        let cy = y.clamp(-half_flat_y, half_flat_y);
+        let n2 = Vec3::new(x, y - cy, 0.0).normalize_or_zero();
+        mesh.vertices.push(MeshVertex {
+            position: [x, y, z1],
+            normal: n2.to_array(),
+        });
+    }
+
+    let bot_center = mesh.vertices.len() as u32;
+    mesh.vertices.push(MeshVertex {
+        position: [0.0, 0.0, z0],
+        normal: [0.0, 0.0, -1.0],
+    });
+    let top_center = mesh.vertices.len() as u32;
+    mesh.vertices.push(MeshVertex {
+        position: [0.0, 0.0, z1],
+        normal: [0.0, 0.0, 1.0],
+    });
+
+    for i in 0..n {
+        let inext = (i + 1) % n;
+        let iu = i as u32;
+        let inu = inext as u32;
+        mesh.indices.extend_from_slice(&[
+            o_bot + iu,
+            o_bot + inu,
+            o_top + inu,
+            o_bot + iu,
+            o_top + inu,
+            o_top + iu,
+        ]);
+        mesh.indices
+            .extend_from_slice(&[bot_center, o_bot + inu, o_bot + iu]);
+        mesh.indices
+            .extend_from_slice(&[top_center, o_top + iu, o_top + inu]);
+    }
+    mesh
 }
 
 /// 生成水平吊盖 90° 圆弧弯管转臂中心线（位于 XZ 平面）
@@ -451,7 +715,10 @@ fn make_swept_rod_mesh(path: &[Vec3], radius: f32, radial_segs: usize) -> CadMes
     // 过滤极短重复点，防止零长度切向量
     let mut clean: Vec<Vec3> = Vec::with_capacity(path.len());
     for &p in path {
-        if clean.last().is_none_or(|&prev| prev.distance_squared(p) > 1e-4) {
+        if clean
+            .last()
+            .is_none_or(|&prev| prev.distance_squared(p) > 1e-4)
+        {
             clean.push(p);
         }
     }
@@ -471,11 +738,19 @@ fn make_swept_rod_mesh(path: &[Vec3], radius: f32, radial_segs: usize) -> CadMes
             let t1 = (clean[i + 1] - clean[i]).normalize_or_zero();
             (t0 + t1).normalize_or_zero()
         };
-        tangents.push(if t.length_squared() > 1e-6 { t } else { Vec3::Z });
+        tangents.push(if t.length_squared() > 1e-6 {
+            t
+        } else {
+            Vec3::Z
+        });
     }
 
     // 初始正交法向与副法向（Parallel-Transport Frame）
-    let ref_up = if tangents[0].z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
+    let ref_up = if tangents[0].z.abs() < 0.9 {
+        Vec3::Z
+    } else {
+        Vec3::X
+    };
     let mut normal = tangents[0].cross(ref_up).normalize_or_zero();
     if normal.length_squared() < 1e-6 {
         normal = Vec3::Y;
@@ -532,7 +807,8 @@ fn make_swept_rod_mesh(path: &[Vec3], radius: f32, radial_segs: usize) -> CadMes
     });
     for s in 0..radial_segs {
         let sn = (s + 1) % radial_segs;
-        mesh.indices.extend_from_slice(&[start_center_idx, sn as u32, s as u32]);
+        mesh.indices
+            .extend_from_slice(&[start_center_idx, sn as u32, s as u32]);
     }
 
     let end_ring_base = ((n_pts - 1) as u32) * stride;

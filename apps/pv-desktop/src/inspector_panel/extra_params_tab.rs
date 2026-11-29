@@ -29,7 +29,12 @@ fn is_internal_or_source_key(key: &str) -> bool {
     key.starts_with("__") || key.starts_with("GHPV.")
 }
 
-fn load_draft(ctx: &Ui, tab_uid: u64, rev: u64, source: &BTreeMap<String, String>) -> ExtraUserDraft {
+fn load_draft(
+    ctx: &Ui,
+    tab_uid: u64,
+    rev: u64,
+    source: &BTreeMap<String, String>,
+) -> ExtraUserDraft {
     let id = egui::Id::NULL.with("pv_extra_user_tab_draft");
     ctx.ctx().data_mut(|d| {
         if let Some(existing) = d.get_temp::<ExtraUserDraft>(id)
@@ -91,7 +96,9 @@ pub(super) fn render_extra_user_tab(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .small_button("补全默认14项")
-                        .on_hover_text("将缺失的标准工程载荷/焊检参数按行业默认模板一键补齐（不覆盖已有值）")
+                        .on_hover_text(
+                            "将缺失的标准工程载荷/焊检参数按行业默认模板一键补齐（不覆盖已有值）",
+                        )
                         .clicked()
                     {
                         for (k, v) in ProjectMeta::default_engineering_extra_params() {
@@ -185,7 +192,9 @@ pub(super) fn render_extra_user_tab(
                 if ui.small_button("添加").clicked() {
                     let nk = draft.new_extra_key.trim().to_string();
                     if !nk.is_empty() && !is_internal_or_source_key(&nk) {
-                        draft.values.insert(nk, draft.new_extra_val.trim().to_string());
+                        draft
+                            .values
+                            .insert(nk, draft.new_extra_val.trim().to_string());
                         draft.new_extra_key.clear();
                         draft.new_extra_val.clear();
                         commit_meta = true;

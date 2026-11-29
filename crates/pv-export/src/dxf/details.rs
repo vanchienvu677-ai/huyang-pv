@@ -146,8 +146,7 @@ pub fn select_welding_details_for_doc(doc: &PvDocument) -> Vec<WeldingDetailKind
                         }
                         has_vertical_support = true;
                     }
-                    AttachmentKind::SupportLug { .. }
-                    | AttachmentKind::BracketSupport { .. } => {
+                    AttachmentKind::SupportLug { .. } | AttachmentKind::BracketSupport { .. } => {
                         has_vertical_support = true;
                     }
                     AttachmentKind::Saddle { .. } => has_saddle = true,
@@ -224,8 +223,8 @@ pub fn select_welding_details_for_doc(doc: &PvDocument) -> Vec<WeldingDetailKind
 #[must_use]
 pub fn roman_detail_index(idx: usize) -> &'static str {
     const ROMAN: [&str; 17] = [
-        "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII",
-        "XIV", "XV", "XVI", "XVII",
+        "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV",
+        "XV", "XVI", "XVII",
     ];
     ROMAN.get(idx).copied().unwrap_or("XVIII")
 }
@@ -315,7 +314,10 @@ pub fn extract_welding_detail_params(doc: &PvDocument) -> WeldingDetailParams {
                                 .then_some(flange_spec.manhole_standard.trim());
                             let face_f = (!flange_spec.manhole_facing.trim().is_empty())
                                 .then_some(flange_spec.manhole_facing.trim())
-                                .or_else(|| (!flange_spec.facing.trim().is_empty()).then_some(flange_spec.facing.trim()));
+                                .or_else(|| {
+                                    (!flange_spec.facing.trim().is_empty())
+                                        .then_some(flange_spec.facing.trim())
+                                });
                             if let Some(r) = StandardsCatalog::find_manhole_handhole_exact(
                                 false,
                                 std_f,
@@ -326,7 +328,11 @@ pub fn extract_welding_detail_params(doc: &PvDocument) -> WeldingDetailParams {
                                 manhole_summary = Some(ManholeDetailSummary {
                                     dn_mm: *dn_mm,
                                     bolt_count: r.bolt_count,
-                                    h1_mm: if flange_spec.manhole_h1_mm > 50.0 { flange_spec.manhole_h1_mm } else { r.total_height_mm },
+                                    h1_mm: if flange_spec.manhole_h1_mm > 50.0 {
+                                        flange_spec.manhole_h1_mm
+                                    } else {
+                                        r.total_height_mm
+                                    },
                                     h3_arm_mm: r.h3_arm_mm,
                                     h4_face_mm: r.h4_face_mm,
                                     standard: r.standard,
@@ -367,10 +373,18 @@ pub fn extract_welding_detail_params(doc: &PvDocument) -> WeldingDetailParams {
         }
     }
 
-    let shell_thickness_mm = if max_shell_thk > 0.0 { max_shell_thk } else { 12.0 };
+    let shell_thickness_mm = if max_shell_thk > 0.0 {
+        max_shell_thk
+    } else {
+        12.0
+    };
     let nozzle_wall_mm = if nozzle_wall > 0.0 { nozzle_wall } else { 6.0 };
     let fillet_leg_k_mm = (0.7 * shell_thickness_mm).clamp(5.0, 14.0).round();
-    let tubesheet_thickness_mm = if tubesheet_thk > 0.0 { tubesheet_thk } else { 40.0 };
+    let tubesheet_thickness_mm = if tubesheet_thk > 0.0 {
+        tubesheet_thk
+    } else {
+        40.0
+    };
     let utube_min_radius_mm = if utube_rmin > 0.0 { utube_rmin } else { 50.0 };
 
     WeldingDetailParams {
@@ -484,7 +498,9 @@ pub fn draw_standard_welding_details(
                 );
             }
             WeldingDetailKind::ManholeDavitAssemblyDetail => {
-                draw_manhole_davit_assembly_detail(sheet, x, y, card_w, card_h, &params, scale, text_h);
+                draw_manhole_davit_assembly_detail(
+                    sheet, x, y, card_w, card_h, &params, scale, text_h,
+                );
             }
             WeldingDetailKind::UtubeBendZoneDetail => {
                 draw_utube_bend_zone_detail(sheet, x, y, card_w, card_h, &params, scale, text_h);
@@ -761,7 +777,10 @@ fn draw_nozzle_weld_detail(
         text_h * 0.58,
         0.0,
         TextAlign::Center,
-        format!("K={:.0} δ={:.0}", params.fillet_leg_k_mm, params.shell_thickness_mm),
+        format!(
+            "K={:.0} δ={:.0}",
+            params.fillet_leg_k_mm, params.shell_thickness_mm
+        ),
     );
 
     let title = if has_repad {
@@ -982,7 +1001,10 @@ fn draw_tubesheet_weld_detail(
         text_h * 0.58,
         0.0,
         TextAlign::Center,
-        format!("δ管板={:.0} 伸出3mm 强度焊+贴胀", params.tubesheet_thickness_mm),
+        format!(
+            "δ管板={:.0} 伸出3mm 强度焊+贴胀",
+            params.tubesheet_thickness_mm
+        ),
     );
     sheet.add_text(
         "PV_TEXT",
@@ -1019,8 +1041,20 @@ fn draw_lining_flare_detail(
     // 钢制法兰盘 + 接管段
     sheet.add_rect("PV_OUTLINE", cx - flg_r, flg_y, flg_r - pipe_r, flg_t);
     sheet.add_rect("PV_OUTLINE", cx + pipe_r, flg_y, flg_r - pipe_r, flg_t);
-    sheet.add_rect("PV_OUTLINE", cx - pipe_r - 2.4 * scale, y + 10.0 * scale, 2.4 * scale, flg_y - (y + 10.0 * scale));
-    sheet.add_rect("PV_OUTLINE", cx + pipe_r, y + 10.0 * scale, 2.4 * scale, flg_y - (y + 10.0 * scale));
+    sheet.add_rect(
+        "PV_OUTLINE",
+        cx - pipe_r - 2.4 * scale,
+        y + 10.0 * scale,
+        2.4 * scale,
+        flg_y - (y + 10.0 * scale),
+    );
+    sheet.add_rect(
+        "PV_OUTLINE",
+        cx + pipe_r,
+        y + 10.0 * scale,
+        2.4 * scale,
+        flg_y - (y + 10.0 * scale),
+    );
 
     // 衬里层内壁 + 翻边压覆密封面（用 PV_WELD 图层高亮）
     for side in [-1.0_f64, 1.0_f64] {
@@ -1087,7 +1121,13 @@ fn draw_stiffening_ring_weld_detail(
     // 扁钢/角钢加强圈截面
     let ring_w = 3.2 * scale;
     let ring_h = 11.5 * scale;
-    sheet.add_rect("PV_OUTLINE", cx - ring_w * 0.5, shell_y + shell_t, ring_w, ring_h);
+    sheet.add_rect(
+        "PV_OUTLINE",
+        cx - ring_w * 0.5,
+        shell_y + shell_t,
+        ring_w,
+        ring_h,
+    );
     // 双侧交错间断角焊缝
     let leg = 2.4 * scale;
     sheet.add_polyline(
@@ -1177,11 +1217,7 @@ fn draw_saddle_shell_weld_detail(
         let wx = cx + side * (web_w * 0.5);
         sheet.add_polyline(
             "PV_WELD",
-            vec![
-                (wx, pad_y),
-                (wx + side * leg, pad_y),
-                (wx, pad_y - leg),
-            ],
+            vec![(wx, pad_y), (wx + side * leg, pad_y), (wx, pad_y - leg)],
             true,
         );
     }
@@ -1239,7 +1275,13 @@ fn draw_ear_or_leg_support_weld_detail(
     // 耳座/支腿底板与筋板
     let lug_x = pad_x + pad_t;
     let lug_w = 12.0 * scale;
-    sheet.add_rect("PV_OUTLINE", lug_x, base_y + 4.0 * scale, lug_w, 2.8 * scale);
+    sheet.add_rect(
+        "PV_OUTLINE",
+        lug_x,
+        base_y + 4.0 * scale,
+        lug_w,
+        2.8 * scale,
+    );
     sheet.add_polyline(
         "PV_OUTLINE",
         vec![
@@ -1321,11 +1363,7 @@ fn draw_half_pipe_coil_weld_detail(
         let wx = cx + side * coil_r;
         sheet.add_polyline(
             "PV_WELD",
-            vec![
-                (wx, arc_cy),
-                (wx + side * leg, arc_cy),
-                (wx, arc_cy + leg),
-            ],
+            vec![(wx, arc_cy), (wx + side * leg, arc_cy), (wx, arc_cy + leg)],
             true,
         );
     }
@@ -1371,7 +1409,13 @@ fn draw_lifting_lug_weld_detail(
 
     // 壳体与吊耳补强垫板
     sheet.add_rect("PV_OUTLINE", cx - span, shell_y, span * 2.0, shell_t);
-    sheet.add_rect("PV_OUTLINE", cx - pad_w, shell_y + shell_t, pad_w * 2.0, pad_t);
+    sheet.add_rect(
+        "PV_OUTLINE",
+        cx - pad_w,
+        shell_y + shell_t,
+        pad_w * 2.0,
+        pad_t,
+    );
     // 吊耳主体板 + 吊装销孔
     let lug_w = 7.6 * scale;
     let lug_h = 9.2 * scale;
@@ -1384,11 +1428,7 @@ fn draw_lifting_lug_weld_detail(
         let lx = cx + side * (lug_w * 0.5);
         sheet.add_polyline(
             "PV_WELD",
-            vec![
-                (lx, lug_y),
-                (lx + side * leg, lug_y),
-                (lx, lug_y + leg),
-            ],
+            vec![(lx, lug_y), (lx + side * leg, lug_y), (lx, lug_y + leg)],
             true,
         );
     }
@@ -1522,13 +1562,7 @@ fn draw_unequal_thickness_taper_detail(
     let taper_l = 10.5 * scale;
 
     // 左侧薄板
-    sheet.add_rect(
-        "PV_OUTLINE",
-        cx - span,
-        y0,
-        span - root_gap,
-        thin_t,
-    );
+    sheet.add_rect("PV_OUTLINE", cx - span, y0, span - root_gap, thin_t);
     // 右侧厚板带 1:3 锥形削薄过渡至等厚
     sheet.add_polyline(
         "PV_OUTLINE",
@@ -1551,14 +1585,7 @@ fn draw_unequal_thickness_taper_detail(
         20.0,
         160.0,
     );
-    sheet.add_arc(
-        "PV_WELD",
-        cx,
-        y0 + 0.8 * scale,
-        2.2 * scale,
-        200.0,
-        340.0,
-    );
+    sheet.add_arc("PV_WELD", cx, y0 + 0.8 * scale, 2.2 * scale, 200.0, 340.0);
     sheet.add_line(
         "PV_CENTER",
         cx,
@@ -1623,7 +1650,13 @@ fn draw_support_anchor_bolt_projection_detail(
     // 左侧固定端圆孔
     let fx = cx - 9.5 * scale;
     sheet.add_circle("PV_OUTLINE", fx, mid_y, 2.2 * scale);
-    sheet.add_line("PV_CENTER", fx, mid_y - 3.6 * scale, fx, mid_y + 3.6 * scale);
+    sheet.add_line(
+        "PV_CENTER",
+        fx,
+        mid_y - 3.6 * scale,
+        fx,
+        mid_y + 3.6 * scale,
+    );
 
     // 右侧滑动端长圆孔
     let sx = cx + 9.5 * scale;
@@ -1645,7 +1678,13 @@ fn draw_support_anchor_bolt_projection_detail(
         sx + slot_half,
         mid_y - slot_r,
     );
-    sheet.add_line("PV_CENTER", sx, mid_y - 3.6 * scale, sx, mid_y + 3.6 * scale);
+    sheet.add_line(
+        "PV_CENTER",
+        sx,
+        mid_y - 3.6 * scale,
+        sx,
+        mid_y + 3.6 * scale,
+    );
 
     sheet.add_text(
         "PV_TEXT",
@@ -1704,7 +1743,13 @@ fn draw_manhole_davit_assembly_detail(
 
     // 右侧侧向结构图（接管 + 锥颈 + 法兰 + 盖板 + 对应启闭机构）
     let rx = cx + 9.5 * scale;
-    sheet.add_rect("PV_OUTLINE", rx - 3.6 * scale, cy - 6.0 * scale, 7.2 * scale, 5.2 * scale);
+    sheet.add_rect(
+        "PV_OUTLINE",
+        rx - 3.6 * scale,
+        cy - 6.0 * scale,
+        7.2 * scale,
+        5.2 * scale,
+    );
     sheet.add_polyline(
         "PV_OUTLINE",
         vec![
@@ -1715,11 +1760,29 @@ fn draw_manhole_davit_assembly_detail(
         ],
         false,
     );
-    sheet.add_rect("PV_OUTLINE", rx - 6.5 * scale, cy + 1.0 * scale, 13.0 * scale, 2.0 * scale);
-    sheet.add_rect("PV_OUTLINE", rx - 6.5 * scale, cy + 3.3 * scale, 13.0 * scale, 1.9 * scale);
+    sheet.add_rect(
+        "PV_OUTLINE",
+        rx - 6.5 * scale,
+        cy + 1.0 * scale,
+        13.0 * scale,
+        2.0 * scale,
+    );
+    sheet.add_rect(
+        "PV_OUTLINE",
+        rx - 6.5 * scale,
+        cy + 3.3 * scale,
+        13.0 * scale,
+        1.9 * scale,
+    );
 
     if mech.contains("吊盖") || mech.contains("吊柱") {
-        sheet.add_rect("PV_OUTLINE", rx + 7.2 * scale, cy - 1.5 * scale, 2.0 * scale, 4.5 * scale);
+        sheet.add_rect(
+            "PV_OUTLINE",
+            rx + 7.2 * scale,
+            cy - 1.5 * scale,
+            2.0 * scale,
+            4.5 * scale,
+        );
         sheet.add_polyline(
             "PV_WELD",
             vec![
@@ -1732,7 +1795,13 @@ fn draw_manhole_davit_assembly_detail(
         );
     } else if mech.contains("快开") || mech.contains("手轮") {
         sheet.add_line("PV_WELD", rx, cy + 5.2 * scale, rx, cy + 7.8 * scale);
-        sheet.add_rect("PV_WELD", rx - 3.8 * scale, cy + 7.8 * scale, 7.6 * scale, 1.0 * scale);
+        sheet.add_rect(
+            "PV_WELD",
+            rx - 3.8 * scale,
+            cy + 7.8 * scale,
+            7.6 * scale,
+            1.0 * scale,
+        );
     } else if mech.contains("常压") {
         for s in [-1.0_f64, 1.0_f64] {
             let ux = rx + s * 3.0 * scale;
@@ -1748,7 +1817,13 @@ fn draw_manhole_davit_assembly_detail(
             );
         }
     } else {
-        sheet.add_rect("PV_WELD", rx + 6.5 * scale, cy + 0.8 * scale, 2.2 * scale, 4.6 * scale);
+        sheet.add_rect(
+            "PV_WELD",
+            rx + 6.5 * scale,
+            cy + 0.8 * scale,
+            2.2 * scale,
+            4.6 * scale,
+        );
     }
 
     let top_note = if let Some(m) = mh {
@@ -1817,7 +1892,10 @@ fn draw_utube_bend_zone_detail(
         text_h * 0.60,
         0.0,
         TextAlign::Center,
-        format!("Rmin>={:.0}mm 弯管段消应力热处理", params.utube_min_radius_mm),
+        format!(
+            "Rmin>={:.0}mm 弯管段消应力热处理",
+            params.utube_min_radius_mm
+        ),
     );
     sheet.add_text(
         "PV_TEXT",
@@ -1884,8 +1962,20 @@ fn draw_npt_boss_and_ground_bolt_detail(
 
     // 右侧 M12/M16 接地螺柱与平垫/螺母示意
     let gx = cx + 9.0 * scale;
-    sheet.add_rect("PV_OUTLINE", gx - 1.4 * scale, shell_y + shell_t, 2.8 * scale, 8.5 * scale);
-    sheet.add_rect("PV_OUTLINE", gx - 3.0 * scale, shell_y + shell_t + 3.2 * scale, 6.0 * scale, 2.2 * scale);
+    sheet.add_rect(
+        "PV_OUTLINE",
+        gx - 1.4 * scale,
+        shell_y + shell_t,
+        2.8 * scale,
+        8.5 * scale,
+    );
+    sheet.add_rect(
+        "PV_OUTLINE",
+        gx - 3.0 * scale,
+        shell_y + shell_t + 3.2 * scale,
+        6.0 * scale,
+        2.2 * scale,
+    );
 
     sheet.add_text(
         "PV_TEXT",
@@ -1932,10 +2022,12 @@ mod tests {
 
         let ptfe = presets::preset_v1101_vertical_ptfe_tank();
         let ptfe_details = select_welding_details_for_doc(&ptfe);
-        assert!(ptfe_details.contains(&WeldingDetailKind::LiningFlangeFlare {
-            glass_flake_no_vent: false,
-            has_vent_hole: true,
-        }));
+        assert!(
+            ptfe_details.contains(&WeldingDetailKind::LiningFlangeFlare {
+                glass_flake_no_vent: false,
+                has_vent_hole: true,
+            })
+        );
         assert!(ptfe_details.contains(&WeldingDetailKind::EarOrLegSupportWeld));
         assert!(ptfe_details.contains(&WeldingDetailKind::ManholeOrEquipmentFlangeSeal));
         assert!(ptfe_details.contains(&WeldingDetailKind::ManholeDavitAssemblyDetail));
@@ -1943,10 +2035,12 @@ mod tests {
         let mut ptfe_no_vent = ptfe.clone();
         ptfe_no_vent.lining.vent_hole = false;
         let ptfe_no_vent_details = select_welding_details_for_doc(&ptfe_no_vent);
-        assert!(ptfe_no_vent_details.contains(&WeldingDetailKind::LiningFlangeFlare {
-            glass_flake_no_vent: false,
-            has_vent_hole: false,
-        }));
+        assert!(
+            ptfe_no_vent_details.contains(&WeldingDetailKind::LiningFlangeFlare {
+                glass_flake_no_vent: false,
+                has_vent_hole: false,
+            })
+        );
 
         let mut gf = ptfe.clone();
         gf.lining.kind = LiningKind::GlassFlake;

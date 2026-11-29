@@ -43,7 +43,6 @@ struct WorkshopLogPayload {
     remark: String,
 }
 
-
 /// 从原始路径提取指定 query 参数值（精确按键名匹配，避免子串误判）
 fn query_param<'a>(raw_path: &'a str, key: &str) -> Option<&'a str> {
     let (_, query) = raw_path.split_once('?')?;
@@ -165,7 +164,11 @@ pub fn handle_authorized_request<R: ProjectRepository + ?Sized>(
     body: &[u8],
     write_lock: Option<&Mutex<()>>,
 ) -> HttpResponse {
-    let path_only = raw_path.split('?').next().unwrap_or(raw_path).trim_matches('/');
+    let path_only = raw_path
+        .split('?')
+        .next()
+        .unwrap_or(raw_path)
+        .trim_matches('/');
     let is_health = method == "GET" && path_only == "health";
     let is_root_page = method == "GET" && path_only.is_empty();
     if let Some(token) = expected_token
@@ -179,9 +182,7 @@ pub fn handle_authorized_request<R: ProjectRepository + ?Sized>(
     // 持久化写端点（报工流水追加与批量建机入库）统一纳入写锁保护
     let is_repo_write = method == "POST"
         && (path_only.ends_with("/workshop-log") || path_only == "api/v1/batch-build");
-    if is_repo_write
-        && let Some(lock) = write_lock
-    {
+    if is_repo_write && let Some(lock) = write_lock {
         let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         return handle_request(store, method, raw_path, body);
     }
@@ -197,7 +198,11 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
     body: &[u8],
 ) -> HttpResponse {
     let path = raw_path.split('?').next().unwrap_or(raw_path);
-    let segments: Vec<&str> = path.trim_matches('/').split('/').filter(|s| !s.is_empty()).collect();
+    let segments: Vec<&str> = path
+        .trim_matches('/')
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
 
     match (method, segments.as_slice()) {
         ("GET", []) => HttpResponse::html_ok(root_page_html()),
@@ -224,8 +229,7 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
             let mut entries = Vec::new();
             if let Some(csv) = payload.csv.as_deref().filter(|s| !s.trim().is_empty()) {
                 entries.extend(pv_engine::batch_build::parse_equipment_list_csv(
-                    csv,
-                    "api_csv",
+                    csv, "api_csv",
                 ));
             }
             for (idx, spec) in payload.specs.into_iter().enumerate() {
@@ -285,8 +289,8 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
             }))
         }
         ("GET", ["api", "v1", "commands"]) => {
-            let val = serde_json::to_value(PvEngine::registered_commands())
-                .unwrap_or_else(|_| json!([]));
+            let val =
+                serde_json::to_value(PvEngine::registered_commands()).unwrap_or_else(|_| json!([]));
             HttpResponse::json_ok(&val)
         }
         ("GET", ["api", "v1", "projects"]) => match store.list_projects() {
@@ -299,7 +303,11 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
             }
             Err(e) => {
                 eprintln!("[pv-server] 读取项目列表失败: {e}");
-                HttpResponse::error(500, "Internal Server Error", "读取项目列表失败，详情见服务端日志")
+                HttpResponse::error(
+                    500,
+                    "Internal Server Error",
+                    "读取项目列表失败，详情见服务端日志",
+                )
             }
         },
         ("GET", ["api", "v1", "projects", id, "summary"]) => match load_doc_or_preset(store, id) {
@@ -522,4 +530,3 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
         _ => HttpResponse::error(404, "Not Found", format!("未匹配路由: {method} {path}")),
     }
 }
-

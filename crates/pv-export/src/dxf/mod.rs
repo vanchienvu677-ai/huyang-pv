@@ -363,12 +363,20 @@ pub fn export_visible_projection_dxf_to_file(
         std::fs::create_dir_all(parent)
             .map_err(|e| ExportError::Io(format!("创建导出目录失败: {e}")))?;
     }
-    atomic_write_bytes(path_ref, content.as_bytes(), "写入可见投影轮廓 DXF 文件失败")?;
+    atomic_write_bytes(
+        path_ref,
+        content.as_bytes(),
+        "写入可见投影轮廓 DXF 文件失败",
+    )?;
     report.output_path = Some(path_ref.display().to_string());
     Ok(report)
 }
 
-pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8], err_prefix: &str) -> Result<(), ExportError> {
+pub(crate) fn atomic_write_bytes(
+    path: &Path,
+    bytes: &[u8],
+    err_prefix: &str,
+) -> Result<(), ExportError> {
     let tmp_name = format!(
         "{}.tmp",
         path.file_name()
@@ -376,8 +384,7 @@ pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8], err_prefix: &str) ->
             .unwrap_or("drawing.dxf")
     );
     let tmp_path = path.with_file_name(tmp_name);
-    std::fs::write(&tmp_path, bytes)
-        .map_err(|e| ExportError::Io(format!("{err_prefix}: {e}")))?;
+    std::fs::write(&tmp_path, bytes).map_err(|e| ExportError::Io(format!("{err_prefix}: {e}")))?;
     std::fs::rename(&tmp_path, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp_path);
         ExportError::Io(format!("{err_prefix}: {e}"))
@@ -407,8 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn r12_default_uses_autocad_unicode_and_utf8_with_chinese_warns()
-    -> Result<(), ExportError> {
+    fn r12_default_uses_autocad_unicode_and_utf8_with_chinese_warns() -> Result<(), ExportError> {
         let doc = presets::preset_v1101_vertical_ptfe_tank();
         let scene = evaluate_document(&doc);
         let (dxf, report) =
@@ -421,8 +427,7 @@ mod tests {
             "默认编码不应触发 UTF-8 告警"
         );
 
-        let (_, utf8_report) =
-            export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
+        let (_, utf8_report) = export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
         assert!(
             utf8_report.warnings.iter().any(|w| w.contains("UTF-8")),
             "显式 Utf8 + 中文应给出 R12 乱码风险告警"
@@ -464,8 +469,7 @@ mod tests {
     -> Result<(), ExportError> {
         let doc = presets::preset_3e_128_kettle_exchanger();
         let scene = evaluate_document(&doc);
-        let (dxf, report) =
-            export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
+        let (dxf, report) = export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
 
         assert_valid_ac1009_pairs(&dxf);
         for layer in STANDARD_LAYERS {
@@ -480,8 +484,7 @@ mod tests {
         assert!(dxf.contains("净重/操作/充水"));
 
         // 3E-128 制造图应包含锥壳扇形展开与管板布管下料图
-        let (fab_3e, _) =
-            export_fabrication_dxf_to_string(&doc, &scene, &utf8_fab_options())?;
+        let (fab_3e, _) = export_fabrication_dxf_to_string(&doc, &scene, &utf8_fab_options())?;
         assert_valid_ac1009_pairs(&fab_3e);
         assert!(fab_3e.contains("锥壳扇形下料"));
         assert!(fab_3e.contains("管板布管下料"));
@@ -489,12 +492,11 @@ mod tests {
     }
 
     #[test]
-    fn dxf_r12_v1101_ptfe_tank_embeds_lining_layer_and_unfold_dimensions()
-    -> Result<(), ExportError> {
+    fn dxf_r12_v1101_ptfe_tank_embeds_lining_layer_and_unfold_dimensions() -> Result<(), ExportError>
+    {
         let doc = presets::preset_v1101_vertical_ptfe_tank();
         let scene = evaluate_document(&doc);
-        let (dxf, _) =
-            export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
+        let (dxf, _) = export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
 
         assert_valid_ac1009_pairs(&dxf);
         assert!(dxf.contains("PV_LINING"));
@@ -512,13 +514,7 @@ mod tests {
         let scene = evaluate_document(&doc);
 
         // 1. 2D 工程总图校核：15 年年限、常压非监检、地脚螺栓方位图、EL14720 平台标高
-        let (ga_dxf, ga_rep) = export_dxf_to_string(
-            &doc,
-            &scene,
-            None,
-            None,
-            &utf8_dxf_options(),
-        )?;
+        let (ga_dxf, ga_rep) = export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
         assert_valid_ac1009_pairs(&ga_dxf);
         assert!(ga_rep.stats.entity_count > 300);
         assert!(ga_dxf.contains("15 年"));
@@ -527,11 +523,8 @@ mod tests {
         assert!(ga_dxf.contains("EL14720"));
 
         // 2. 独立车间制造图校核：筒体/裙座展开、N2 大开孔、开孔展开坐标表、抗风圈与基础环下料
-        let (fab_dxf, fab_rep) = export_fabrication_dxf_to_string(
-            &doc,
-            &scene,
-            &utf8_fab_options(),
-        )?;
+        let (fab_dxf, fab_rep) =
+            export_fabrication_dxf_to_string(&doc, &scene, &utf8_fab_options())?;
         assert_valid_ac1009_pairs(&fab_dxf);
         assert!(fab_rep.stats.entity_count > 200);
         assert!(fab_dxf.contains("制造排板与开孔下料图"));
@@ -553,8 +546,14 @@ mod tests {
             },
         )?;
         assert_valid_ac1009_pairs(&uni_dxf);
-        assert!(uni_dxf.is_ascii(), "AutoCadUnicode 模式必须全文件纯 ASCII 避免代码页乱码");
-        assert!(uni_dxf.contains("\\U+"), "AutoCadUnicode 模式应包含 \\U+XXXX 中文转义");
+        assert!(
+            uni_dxf.is_ascii(),
+            "AutoCadUnicode 模式必须全文件纯 ASCII 避免代码页乱码"
+        );
+        assert!(
+            uni_dxf.contains("\\U+"),
+            "AutoCadUnicode 模式应包含 \\U+XXXX 中文转义"
+        );
         Ok(())
     }
 
@@ -588,8 +587,7 @@ mod tests {
         let scene = evaluate_document(&doc);
 
         // 默认选项：sei_gate = None → 视为未签署
-        let (dxf, _) =
-            export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
+        let (dxf, _) = export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
         assert_valid_ac1009_pairs(&dxf);
         assert!(
             dxf.contains(crate::sei_gate::SKETCH_WATERMARK_TEXT),
@@ -672,7 +670,9 @@ mod tests {
 
         // 抽掉"审定"签署 → 必须立刻退回水印状态
         let mut partial = gate;
-        partial.signatures.retain(|e| e.role != DesignSignRole::Approve);
+        partial
+            .signatures
+            .retain(|e| e.role != DesignSignRole::Approve);
         let (dxf2, _) = export_dxf_to_string(
             &doc,
             &scene,
@@ -718,15 +718,24 @@ mod tests {
         // 1. 公制 (Series B) 人孔大通径规格精确匹配（消除死代码检验）
         // DN500 -> Φ530×8
         let spec_500 = format_pipe_spec(500.0, 0.0, false);
-        assert_eq!(spec_500, "Φ530×8", "DN500 公制人孔外径应为 Φ530×8，实际输出为: {spec_500}");
+        assert_eq!(
+            spec_500, "Φ530×8",
+            "DN500 公制人孔外径应为 Φ530×8，实际输出为: {spec_500}"
+        );
 
         // DN600 -> Φ630×8
         let spec_600 = format_pipe_spec(600.0, 0.0, false);
-        assert_eq!(spec_600, "Φ630×8", "DN600 公制人孔外径应为 Φ630×8，实际输出为: {spec_600}");
+        assert_eq!(
+            spec_600, "Φ630×8",
+            "DN600 公制人孔外径应为 Φ630×8，实际输出为: {spec_600}"
+        );
 
         // DN800 -> 800 + 30 = Φ830×8
         let spec_800 = format_pipe_spec(800.0, 0.0, false);
-        assert_eq!(spec_800, "Φ830×8", "DN800 公制人孔外径应为 Φ830×8，实际输出为: {spec_800}");
+        assert_eq!(
+            spec_800, "Φ830×8",
+            "DN800 公制人孔外径应为 Φ830×8，实际输出为: {spec_800}"
+        );
 
         // 2. 显式壁厚覆盖测试
         let spec_500_custom_thk = format_pipe_spec(500.0, 10.0, false);
@@ -734,15 +743,22 @@ mod tests {
 
         // 3. 常规 Series B 无缝钢管查表测试 (DN100 -> Φ108×5 依据 GB/T 8163-2018)
         let spec_100 = format_pipe_spec(100.0, 0.0, false);
-        assert_eq!(spec_100, "Φ108×5", "DN100 Series B 应匹配无缝钢管标准尺寸 Φ108×5");
+        assert_eq!(
+            spec_100, "Φ108×5",
+            "DN100 Series B 应匹配无缝钢管标准尺寸 Φ108×5"
+        );
 
         // 4. Series A (美标/Class 系列) 查表测试 (DN100 -> Φ114 系列)
         let spec_100_a = format_pipe_spec(100.0, 0.0, true);
-        assert!(spec_100_a.starts_with("Φ114"), "DN100 Series A 外径应为 Φ114 系列");
+        assert!(
+            spec_100_a.starts_with("Φ114"),
+            "DN100 Series A 外径应为 Φ114 系列"
+        );
     }
 
     #[test]
-    fn dxf_r12_nozzle_schedule_12_columns_all_languages_and_elevation_spec() -> Result<(), ExportError> {
+    fn dxf_r12_nozzle_schedule_12_columns_all_languages_and_elevation_spec()
+    -> Result<(), ExportError> {
         let mut doc = presets::preset_3e_128_kettle_exchanger();
         let man_id = doc.alloc_id();
         // 在主链首个主筒体上动态装配一个 DN500 标准公制人孔
@@ -750,30 +766,30 @@ mod tests {
             && let Some(mc) = ap.main_chain.first_mut()
         {
             mc.attachments.push(pv_model::Attachment {
-                    id: man_id,
-                    name: "MAN1".to_string(),
-                    material: "Q345R".to_string(),
-                    density_kg_m3: 7850.0,
-                    kind: pv_model::AttachmentKind::Nozzle {
-                        dn_mm: 500.0,
-                        projection_mm: 350.0,
-                        wall_thickness_mm: 0.0,
-                        axial_offset_mm: 500.0,
-                        angle_deg: 0.0,
-                        has_repad: true,
-                        pn_mpa: 1.6,
-                        is_manhole: true,
-                        flange_spec: pv_model::NozzleFlangeSpec {
-                            flange_type: "WN".to_string(),
-                            facing: "RF".to_string(),
-                            standard: "HG/T 20592-2009".to_string(),
-                            service_purpose: "公称通径人孔".to_string(),
-                            ..Default::default()
-                        },
+                id: man_id,
+                name: "MAN1".to_string(),
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                kind: pv_model::AttachmentKind::Nozzle {
+                    dn_mm: 500.0,
+                    projection_mm: 350.0,
+                    wall_thickness_mm: 0.0,
+                    axial_offset_mm: 500.0,
+                    angle_deg: 0.0,
+                    has_repad: true,
+                    pn_mpa: 1.6,
+                    is_manhole: true,
+                    flange_spec: pv_model::NozzleFlangeSpec {
+                        flange_type: "WN".to_string(),
+                        facing: "RF".to_string(),
+                        standard: "HG/T 20592-2009".to_string(),
+                        service_purpose: "公称通径人孔".to_string(),
+                        ..Default::default()
                     },
-                    visual: pv_model::PartVisual::rgb(200, 100, 50),
-                    mfg: pv_model::MfgStatus::default(),
-                });
+                },
+                visual: pv_model::PartVisual::rgb(200, 100, 50),
+                mfg: pv_model::MfgStatus::default(),
+            });
         }
         let scene = evaluate_document(&doc);
 
@@ -791,8 +807,18 @@ mod tests {
         )?;
         assert_valid_ac1009_pairs(&dxf_cn);
         let cn_headers = [
-            "符号", "DN", "PN", "连接标准", "法兰型式", "密封面", "接管规格", "材质", "用途/名称",
-            "外伸", "标高", "方位",
+            "符号",
+            "DN",
+            "PN",
+            "连接标准",
+            "法兰型式",
+            "密封面",
+            "接管规格",
+            "材质",
+            "用途/名称",
+            "外伸",
+            "标高",
+            "方位",
         ];
         for hdr in &cn_headers {
             assert!(dxf_cn.contains(hdr), "中文管口表缺少列头: {hdr}");
@@ -800,8 +826,14 @@ mod tests {
         // 断言接管规格包含标准 Φ 格式与材质
         assert!(dxf_cn.contains("Φ"), "管口表应包含接管规格 Φ 前缀");
         // 核心死代码消灭断言：DN500 人孔应包含 Φ530×8
-        assert!(dxf_cn.contains("Φ530×8"), "管口表中 DN500 人孔外径规格必须输出为 Φ530×8");
-        assert!(dxf_cn.contains("标高自基准面算起"), "底部注记应说明标高基准");
+        assert!(
+            dxf_cn.contains("Φ530×8"),
+            "管口表中 DN500 人孔外径规格必须输出为 Φ530×8"
+        );
+        assert!(
+            dxf_cn.contains("标高自基准面算起"),
+            "底部注记应说明标高基准"
+        );
         assert!(dxf_cn.contains("HG/T21515"), "人孔标准应标注 HG/T21515");
 
         // 2. 英文模式 (English)：断言包含 12 列英文列头与英文注记
@@ -817,14 +849,30 @@ mod tests {
         )?;
         assert_valid_ac1009_pairs(&dxf_en);
         let en_headers = [
-            "Mark", "DN", "PN", "Standard", "Type", "Face", "Pipe Size", "Material", "Service",
-            "Proj.", "Elev.", "Angle",
+            "Mark",
+            "DN",
+            "PN",
+            "Standard",
+            "Type",
+            "Face",
+            "Pipe Size",
+            "Material",
+            "Service",
+            "Proj.",
+            "Elev.",
+            "Angle",
         ];
         for hdr in &en_headers {
             assert!(dxf_en.contains(hdr), "英文管口表缺少列头: {hdr}");
         }
-        assert!(dxf_en.contains("elev. from datum"), "英文底部注记应包含标高说明");
-        assert!(dxf_en.contains("Note: Flanges comply with"), "英文底部注记应符合规范格式");
+        assert!(
+            dxf_en.contains("elev. from datum"),
+            "英文底部注记应包含标高说明"
+        );
+        assert!(
+            dxf_en.contains("Note: Flanges comply with"),
+            "英文底部注记应符合规范格式"
+        );
 
         // 3. 双语模式 (Bilingual)：断言包含 12 列双语列头
         let (dxf_bi, _) = export_dxf_to_string(
@@ -840,8 +888,18 @@ mod tests {
         )?;
         assert_valid_ac1009_pairs(&dxf_bi);
         let bi_headers = [
-            "符号/Mk", "DN", "PN", "标准/Std", "型式/Typ", "面/Face", "接管/Pipe", "材质/Mat",
-            "用途/Use", "外伸/H", "标高/EL", "方位/Ang",
+            "符号/Mk",
+            "DN",
+            "PN",
+            "标准/Std",
+            "型式/Typ",
+            "面/Face",
+            "接管/Pipe",
+            "材质/Mat",
+            "用途/Use",
+            "外伸/H",
+            "标高/EL",
+            "方位/Ang",
         ];
         for hdr in &bi_headers {
             assert!(dxf_bi.contains(hdr), "双语管口表缺少列头: {hdr}");
@@ -849,5 +907,4 @@ mod tests {
 
         Ok(())
     }
-
 }

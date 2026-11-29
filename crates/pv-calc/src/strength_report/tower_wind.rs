@@ -121,7 +121,11 @@ pub(super) fn evaluate_tower_wind_if_applicable(
         if !nested {
             total_height_mm += mc.kind.axial_advance_mm();
         }
-        let rho = if mc.density_kg_m3 > 100.0 { mc.density_kg_m3 } else { 7850.0 };
+        let rho = if mc.density_kg_m3 > 100.0 {
+            mc.density_kg_m3
+        } else {
+            7850.0
+        };
         main_mass_kg += match &mc.kind {
             MainComponentKind::Cylinder {
                 inner_diameter_mm,
@@ -194,16 +198,15 @@ pub(super) fn evaluate_tower_wind_if_applicable(
             } => {
                 let area_m2 = PI
                     * 0.25
-                    * (outer_diameter_mm * outer_diameter_mm - inner_diameter_mm * inner_diameter_mm)
+                    * (outer_diameter_mm * outer_diameter_mm
+                        - inner_diameter_mm * inner_diameter_mm)
                     / 1.0e6;
                 area_m2 * (height_mm / 1000.0) * 0.55 * rho
             }
             MainComponentKind::FlatCover {
                 outer_diameter_mm,
                 thickness_mm,
-            } => {
-                PI * 0.25 * (outer_diameter_mm / 1000.0).powi(2) * (thickness_mm / 1000.0) * rho
-            }
+            } => PI * 0.25 * (outer_diameter_mm / 1000.0).powi(2) * (thickness_mm / 1000.0) * rho,
             _ => {
                 let d_m = mc.kind.end_diameter_mm() / 1000.0;
                 let h_m = mc.kind.axial_advance_mm() / 1000.0;
@@ -213,7 +216,11 @@ pub(super) fn evaluate_tower_wind_if_applicable(
 
         let parent_d_mm = mc.kind.end_diameter_mm().max(shell_id_mm);
         for att in &mc.attachments {
-            let a_rho = if att.density_kg_m3 > 100.0 { att.density_kg_m3 } else { 7850.0 };
+            let a_rho = if att.density_kg_m3 > 100.0 {
+                att.density_kg_m3
+            } else {
+                7850.0
+            };
             attachment_mass_kg += match &att.kind {
                 AttachmentKind::Nozzle {
                     dn_mm,
@@ -488,8 +495,7 @@ pub(super) fn evaluate_tower_wind_if_applicable(
     let medium_and_name = format!("{} {}", doc.meta.medium, doc.meta.equipment_name);
     let is_gas_or_spray_tower = has_tower_internals
         || [
-            "烟气", "废气", "气体", "空气", "蒸汽", "喷淋", "洗涤", "吸收", "脱硫", "精馏",
-            "解析",
+            "烟气", "废气", "气体", "空气", "蒸汽", "喷淋", "洗涤", "吸收", "脱硫", "精馏", "解析",
         ]
         .iter()
         .any(|kw| medium_and_name.contains(kw));
@@ -500,12 +506,18 @@ pub(super) fn evaluate_tower_wind_if_applicable(
         .or_else(|| doc.meta.extra_params.get("fillfactorA"))
         .and_then(|s| parse_first_f64(s))
         .map_or(0.85, |v| v.clamp(0.1, 1.0));
-    let holdup_ratio = if is_gas_or_spray_tower { 0.12 } else { fill_factor };
+    let holdup_ratio = if is_gas_or_spray_tower {
+        0.12
+    } else {
+        fill_factor
+    };
     let fluid_rho = doc.meta.fluid_density_kg_m3.max(1000.0);
     let operating_fluid_kg = internal_vol_m3 * holdup_ratio * fluid_rho;
     let operating_weight_kg = empty_weight_kg + insulation_mass_kg + operating_fluid_kg;
 
-    let bolt_d = parse_first_f64(anchor_bolt_size).unwrap_or(36.0).clamp(16.0, 64.0);
+    let bolt_d = parse_first_f64(anchor_bolt_size)
+        .unwrap_or(36.0)
+        .clamp(16.0, 64.0);
     let skirt_q = crate::handbook::lookup_gb150_material(&skirt_mc.material, *skirt_thk, temp_c);
     let (skirt_st, skirt_e_mpa, skirt_exact, skirt_range) = (
         skirt_q.sigma_t_mpa,

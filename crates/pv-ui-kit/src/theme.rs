@@ -1,6 +1,8 @@
 //! 紧凑工业 CAD 亮色浅蓝主题与跨平台中文字体注入（支持 macOS TTC 字面索引解析与中粗字重）
 
-use egui::{Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
+use egui::{
+    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -159,9 +161,7 @@ pub fn find_ttc_face_index(bytes: &[u8], target_ps_name: &str) -> Option<u32> {
         let max_records = (rec_count as usize).min(1024);
 
         for r in 0..max_records {
-            let rec_off = name_off
-                .checked_add(6)?
-                .checked_add(r.checked_mul(12)?)?;
+            let rec_off = name_off.checked_add(6)?.checked_add(r.checked_mul(12)?)?;
             let Some(pid) = read_be_u16(bytes, rec_off) else {
                 break;
             };
@@ -301,7 +301,9 @@ fn install_cjk_fonts(ctx: &Context) {
 
         let reg_data = FontData::from_blob(FontData::from_owned(bytes).font, reg_idx);
         let shared_blob = reg_data.font.clone();
-        fonts.font_data.insert("cjk_system".to_string(), reg_data.into());
+        fonts
+            .font_data
+            .insert("cjk_system".to_string(), reg_data.into());
         installed_regular = true;
 
         if semi_idx != reg_idx {
@@ -351,7 +353,9 @@ fn install_cjk_fonts(ctx: &Context) {
                     .and_then(|ps| find_ttc_face_index(&bytes, ps))
                     .unwrap_or(0);
                 let data = FontData::from_blob(FontData::from_owned(bytes).font, face_idx);
-                fonts.font_data.insert("cjk_system".to_string(), data.into());
+                fonts
+                    .font_data
+                    .insert("cjk_system".to_string(), data.into());
                 installed_regular = true;
                 break;
             }
@@ -403,9 +407,7 @@ fn install_cjk_fonts(ctx: &Context) {
         semibold_list.push("cjk_system".to_string());
     }
     semibold_list.extend(base_prop);
-    fonts
-        .families
-        .insert(semibold_family(), semibold_list);
+    fonts.families.insert(semibold_family(), semibold_list);
 
     ctx.set_fonts(fonts);
 }
@@ -417,7 +419,10 @@ mod tests {
     #[test]
     fn find_ttc_face_index_rejects_invalid_bytes() {
         assert_eq!(find_ttc_face_index(b"", "PingFangSC-Regular"), None);
-        assert_eq!(find_ttc_face_index(b"not_ttc_header", "PingFangSC-Regular"), None);
+        assert_eq!(
+            find_ttc_face_index(b"not_ttc_header", "PingFangSC-Regular"),
+            None
+        );
         assert_eq!(
             find_ttc_face_index(b"ttcf\x00\x02\x00\x00\x00\x00\x00\x01", ""),
             None
@@ -438,8 +443,8 @@ mod tests {
 
         let hiragino = Path::new("/System/Library/Fonts/Hiragino Sans GB.ttc");
         if hiragino.is_file() {
-            let bytes = fs::read(hiragino)
-                .map_err(|e| format!("读取 Hiragino Sans GB.ttc 失败: {e}"))?;
+            let bytes =
+                fs::read(hiragino).map_err(|e| format!("读取 Hiragino Sans GB.ttc 失败: {e}"))?;
             let w3 = find_ttc_face_index(&bytes, "HiraginoSansGB-W3")
                 .ok_or_else(|| "Hiragino Sans GB.ttc 中应包含 W3".to_string())?;
             let w6 = find_ttc_face_index(&bytes, "HiraginoSansGB-W6")

@@ -348,7 +348,9 @@ pub fn make_segmental_baffle(
         // 侧面外法线
         let edge_dir = Vec3::new(x1 - x0, y1 - y0, 0.0);
         let side_n = Vec3::new(edge_dir.y, -edge_dir.x, 0.0).normalize_or_zero();
-        push_quad(&mut mesh, p00, p01, p11, p10, side_n, side_n, side_n, side_n);
+        push_quad(
+            &mut mesh, p00, p01, p11, p10, side_n, side_n, side_n, side_n,
+        );
 
         // 前端面 (z0, -Z)
         let b0 = mesh.vertices.len() as u32;
@@ -732,14 +734,13 @@ pub fn build_tube_bundle_assembly_with_overrides(
         // 在每两块折流板之间套定距管
         for b_i in 1..nb {
             let sz = z_start + step * b_i as f32 + baffle_thk * 0.5 + 2.0;
-            hardware_local.append_transformed(
-                &spacer_unit,
-                Mat4::from_translation(Vec3::new(rx, ry, sz)),
-            );
+            hardware_local
+                .append_transformed(&spacer_unit, Mat4::from_translation(Vec3::new(rx, ry, sz)));
         }
     }
 
-    let wall_t = pv_model::effective_tube_wall_thickness_mm(spec.tube_od_mm, spec.tube_wall_thickness_mm);
+    let wall_t =
+        pv_model::effective_tube_wall_thickness_mm(spec.tube_od_mm, spec.tube_wall_thickness_mm);
     let tube_r_in = (tube_r - wall_t as f32).max(tube_r * 0.35);
 
     // 3. U 形管 180° 空心弯管段（常规模数 <= 2000 根时输出光滑双壁弯管几何，2 万管压测自动跳过保 60fps）
@@ -773,8 +774,8 @@ pub fn build_tube_bundle_assembly_with_overrides(
 
     // 精确物理量汇总（直管 + U弯管 + 折流板 + 拉杆定距管）
     let tube_di = (spec.tube_od_mm - 2.0 * wall_t).max(1.0);
-    let straight_vol =
-        formulas::cylinder_solid_volume_m3(tube_di, wall_t, spec.length_mm) * (layout.straight_leg_count as f64);
+    let straight_vol = formulas::cylinder_solid_volume_m3(tube_di, wall_t, spec.length_mm)
+        * (layout.straight_leg_count as f64);
     let bend_vol: f64 = layout
         .u_bends
         .iter()

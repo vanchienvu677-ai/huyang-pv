@@ -94,7 +94,10 @@ fn parse_dependencies(manifest_path: &Path) -> Result<(String, Vec<String>), Str
     }
 
     if pkg_name.is_empty() {
-        return Err(format!("清单缺少 package.name: {}", manifest_path.display()));
+        return Err(format!(
+            "清单缺少 package.name: {}",
+            manifest_path.display()
+        ));
     }
     Ok((pkg_name, deps))
 }
@@ -107,8 +110,8 @@ fn collect_manifests(root: &Path) -> Result<Vec<PathBuf>, String> {
         if !base.exists() {
             continue;
         }
-        let entries = fs::read_dir(&base)
-            .map_err(|e| format!("无法读取目录 {}: {e}", base.display()))?;
+        let entries =
+            fs::read_dir(&base).map_err(|e| format!("无法读取目录 {}: {e}", base.display()))?;
         for entry in entries {
             let entry = entry.map_err(|e| format!("遍历目录失败: {e}"))?;
             let cargo_toml = entry.path().join("Cargo.toml");
@@ -143,7 +146,8 @@ fn run_layers_check(root: &Path) -> Result<(), Vec<String>> {
         for dep in &deps {
             // 规则 1：核心引擎与无头服务端（pv-server/pv-cli）严禁引入桌面 GUI / GPU 依赖，
             // 保障 Linux 服务器无头编译（此前注释声称覆盖无头服务端但实现只查 L<=4，注释与实现不符）
-            if is_headless_critical(&name, layer) && FORBIDDEN_HEADLESS_DEPS.contains(&dep.as_str()) {
+            if is_headless_critical(&name, layer) && FORBIDDEN_HEADLESS_DEPS.contains(&dep.as_str())
+            {
                 violations.push(format!(
                     "[无头纯净违反] L{layer} crate `{name}` 禁止依赖桌面/GPU 库 `{dep}`"
                 ));
@@ -170,7 +174,10 @@ fn run_layers_check(root: &Path) -> Result<(), Vec<String>> {
     // 面板接线门禁与分层同源执行：可见命令必须已接线，隐藏命令不得接线
     violations.extend(check_palette_wiring(root));
     if violations.is_empty() {
-        println!("✅ HuyangPV L0→L5 分层依赖门禁全部通过（共检查 {} 个 crate）：", graph.len());
+        println!(
+            "✅ HuyangPV L0→L5 分层依赖门禁全部通过（共检查 {} 个 crate）：",
+            graph.len()
+        );
         for (name, (layer, deps)) in &graph {
             let internal: Vec<&String> = deps.iter().filter(|d| d.starts_with("pv-")).collect();
             println!("   - L{layer} {name:<18} -> {:?}", internal);
@@ -307,8 +314,8 @@ fn analyze_git_commits() -> Result<(BumpLevel, Vec<String>), String> {
 /// 自动升版执行逻辑
 fn run_bump(root: &Path, args: &[String]) -> Result<(), String> {
     let cur_ver_str = read_workspace_version(root)?;
-    let (major, minor, patch) = parse_semver(&cur_ver_str)
-        .ok_or_else(|| format!("无法解析当前版本号: {cur_ver_str}"))?;
+    let (major, minor, patch) =
+        parse_semver(&cur_ver_str).ok_or_else(|| format!("无法解析当前版本号: {cur_ver_str}"))?;
 
     let dry_run = args.iter().any(|a| a == "--dry-run");
     let explicit_level = if args.iter().any(|a| a == "--major") {
@@ -322,7 +329,10 @@ fn run_bump(root: &Path, args: &[String]) -> Result<(), String> {
     };
 
     let (analyzed_level, commits) = analyze_git_commits()?;
-    println!("🔍 PVStudio 自动版本分析（已扫描近 {} 条提交）...", commits.len());
+    println!(
+        "🔍 PVStudio 自动版本分析（已扫描近 {} 条提交）...",
+        commits.len()
+    );
     for c in commits.iter().take(5) {
         println!("   • {c}");
     }
@@ -402,10 +412,18 @@ fn main() -> ExitCode {
         },
         _ => {
             println!("PVStudio 工作区工程工具 (xtask):");
-            println!("  cargo run -p xtask -- layers                     校验 L0→L5 架构分层与服务器端无头边界");
-            println!("  cargo run -p xtask -- ci [--base REF] [--dry-run] [--all] 按变更路径剪枝并执行受影响 crate 测试");
-            println!("  cargo run -p xtask -- bump [--dry-run]           依据 Git Conventional Commits 自动计算升版");
-            println!("  cargo run -p xtask -- metrics                    输出全部可机器采集指标（采集不到的标 manual）");
+            println!(
+                "  cargo run -p xtask -- layers                     校验 L0→L5 架构分层与服务器端无头边界"
+            );
+            println!(
+                "  cargo run -p xtask -- ci [--base REF] [--dry-run] [--all] 按变更路径剪枝并执行受影响 crate 测试"
+            );
+            println!(
+                "  cargo run -p xtask -- bump [--dry-run]           依据 Git Conventional Commits 自动计算升版"
+            );
+            println!(
+                "  cargo run -p xtask -- metrics                    输出全部可机器采集指标（采集不到的标 manual）"
+            );
             println!("  cargo run -p xtask -- bump --patch               显式升级补丁版本 (Z+1)");
             println!("  cargo run -p xtask -- bump --minor               显式升级次版本 (Y+1)");
             println!("  cargo run -p xtask -- bump --major               显式升级主版本 (X+1)");
@@ -413,8 +431,6 @@ fn main() -> ExitCode {
         }
     }
 }
-
-
 
 /// 从 `pv-engine/src/lib.rs` 文本解析注册表条目（id, palette_visible）
 #[must_use]
@@ -456,7 +472,9 @@ fn id_wired_in(desktop_text: &str, id: &str) -> bool {
     let mut from = 0;
     while let Some(pos) = desktop_text[from..].find(&needle) {
         let after = from + pos + needle.len();
-        let tail = bytes.get(after..).map(|b| String::from_utf8_lossy(b).to_string());
+        let tail = bytes
+            .get(after..)
+            .map(|b| String::from_utf8_lossy(b).to_string());
         if let Some(t) = tail
             && t.trim_start()
                 .chars()
@@ -514,8 +532,6 @@ fn check_palette_wiring(root: &Path) -> Vec<String> {
     }
     check_palette_wiring_from(&lib_text, &desktop)
 }
-
-
 
 /// 递归收集 .rs 文件并逐个回调（供面板接线门禁拼接桌面源码）
 fn for_each_rs_file<F: FnMut(&Path)>(dir: &Path, depth: usize, f: &mut F) {
@@ -598,7 +614,11 @@ fn run_metrics(root: &Path) -> Result<(), String> {
     // ④ ai-bench 用例数与最近成绩
     let cases_dir = root.join("ai-bench/cases");
     let bench_count = fs::read_dir(&cases_dir)
-        .map(|rd| rd.filter_map(|e| e.ok()).filter(|e| e.path().extension().is_some_and(|x| x == "json")).count())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+                .count()
+        })
         .unwrap_or(0);
     out.insert("ai_bench_cases".into(), bench_count.to_string());
     for (key, file) in [
@@ -610,7 +630,11 @@ fn run_metrics(root: &Path) -> Result<(), String> {
             Ok(text) => {
                 if let Some(pos) = text.find("\"field_accuracy\"") {
                     let rest = &text[pos + 18..];
-                    let num: String = rest.trim_start_matches([' ', ':', ' ']).chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+                    let num: String = rest
+                        .trim_start_matches([' ', ':', ' '])
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit() || *c == '.')
+                        .collect();
                     out.insert(key.into(), num);
                 } else {
                     out.insert(key.into(), "manual".into());
@@ -657,7 +681,9 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
 /// 数 EngineCommand 变体（顶层 4 空格缩进的大写标识符行）
 #[must_use]
 pub fn count_engine_variants(text: &str) -> usize {
-    let in_enum = text.find("pub enum EngineCommand {").map(|pos| &text[pos..]);
+    let in_enum = text
+        .find("pub enum EngineCommand {")
+        .map(|pos| &text[pos..]);
     let Some(body) = in_enum else { return 0 };
     let end = body.find("\n}").unwrap_or(body.len());
     let body = &body[..end];
@@ -689,27 +715,29 @@ fn run_test_count() -> String {
     if !out.is_empty() {
         return "manual".into();
     }
-    let Ok(output) = std::process::Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-        .args(["test", "--workspace", "--", "--list"])
-        .output()
+    let Ok(output) =
+        std::process::Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args(["test", "--workspace", "--", "--list"])
+            .output()
     else {
         return "manual".into();
     };
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     let n: usize = text.lines().filter(|l| l.contains(": test")).count();
-    if n == 0 { "manual".into() } else { n.to_string() }
+    if n == 0 {
+        "manual".into()
+    } else {
+        n.to_string()
+    }
 }
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn manifest(tag: &str, content: &str) -> Result<(String, Vec<String>), String> {
-        let path = env::temp_dir().join(format!(
-            "xtask_manifest_test_{tag}_{}",
-            std::process::id()
-        ));
+        let path =
+            env::temp_dir().join(format!("xtask_manifest_test_{tag}_{}", std::process::id()));
         fs::write(&path, content).map_err(|e| format!("写夹具失败: {e}"))?;
         parse_dependencies(&path)
     }
@@ -769,7 +797,10 @@ sqlite = []
         assert_eq!(name, "pv-plain");
         assert!(deps.contains(&"pv-geom".to_string()));
         assert!(deps.contains(&"serde".to_string()));
-        assert!(!deps.contains(&"sqlite".to_string()), "features 段不得计入依赖");
+        assert!(
+            !deps.contains(&"sqlite".to_string()),
+            "features 段不得计入依赖"
+        );
         Ok(())
     }
 }
@@ -853,7 +884,10 @@ fn registered_commands() -> &'static [RegisteredCommand] {
         assert!(v[0].contains("面板接线缺失"));
 
         // 隐藏命令却接线了 → 口径矛盾
-        let v = check_palette_wiring_from(&lib, "match id { \"file.new\" => run(), \"calc.hidden_x\" | \"x\" => run(), _ => {} }");
+        let v = check_palette_wiring_from(
+            &lib,
+            "match id { \"file.new\" => run(), \"calc.hidden_x\" | \"x\" => run(), _ => {} }",
+        );
         assert_eq!(v.len(), 1);
         assert!(v[0].contains("面板口径矛盾"));
     }
@@ -896,10 +930,7 @@ fn build_reverse_dep_graph(root: &Path) -> Result<BTreeMap<String, Vec<String>>,
 
 /// 从变更文件列表与反向依赖图推导最小完备 CI 测试范围
 #[must_use]
-fn plan_ci_packages(
-    changed_paths: &[String],
-    rev_deps: &BTreeMap<String, Vec<String>>,
-) -> CiPlan {
+fn plan_ci_packages(changed_paths: &[String], rev_deps: &BTreeMap<String, Vec<String>>) -> CiPlan {
     if changed_paths.is_empty() {
         return CiPlan::SkipTests;
     }
@@ -1094,12 +1125,18 @@ mod ci_pruning_tests {
 
     fn sample_rev_deps() -> BTreeMap<String, Vec<String>> {
         let mut m = BTreeMap::new();
-        m.insert("pv-geom".into(), vec!["pv-kernel".into(), "pv-viewport".into()]);
+        m.insert(
+            "pv-geom".into(),
+            vec!["pv-kernel".into(), "pv-viewport".into()],
+        );
         m.insert("pv-storage".into(), vec!["pv-engine".into()]);
         m.insert("pv-kernel".into(), vec!["pv-engine".into()]);
         m.insert("pv-viewport".into(), vec!["pv-viewport-gpu".into()]);
         m.insert("pv-viewport-gpu".into(), vec!["pv-desktop".into()]);
-        m.insert("pv-engine".into(), vec!["pv-desktop".into(), "pv-cli".into()]);
+        m.insert(
+            "pv-engine".into(),
+            vec!["pv-desktop".into(), "pv-cli".into()],
+        );
         m.insert("pv-desktop".into(), vec![]);
         m.insert("pv-cli".into(), vec![]);
         m
@@ -1139,7 +1176,8 @@ mod ci_pruning_tests {
 
     #[test]
     fn porcelain_rename_collects_both_source_and_destination() {
-        let paths = extract_porcelain_paths("R  crates/pv-storage/src/a.rs -> crates/pv-export/src/b.rs");
+        let paths =
+            extract_porcelain_paths("R  crates/pv-storage/src/a.rs -> crates/pv-export/src/b.rs");
         assert_eq!(
             paths,
             vec![

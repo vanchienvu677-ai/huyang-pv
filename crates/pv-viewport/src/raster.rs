@@ -42,18 +42,21 @@ pub fn render_headless_image(
             .iter()
             .map(|b| b.instances.len())
             .sum::<usize>();
-    let total_part_tris: usize = scene
-        .parts
-        .iter()
-        .map(|p| p.mesh.indices.len() / 3)
-        .sum();
+    let total_part_tris: usize = scene.parts.iter().map(|p| p.mesh.indices.len() / 3).sum();
 
     // 小图/轻场景直接走单线程零分配快路径；大分辨率或重型几何多核并行的收益可覆盖线程调度开销
-    let use_parallel =
-        (w * h >= 256 * 256 && (total_instances >= 512 || total_part_tris >= 8_000))
-            || (w * h >= 960 * 600 && (scene.parts.len() + total_instances >= 32));
+    let use_parallel = (w * h >= 256 * 256 && (total_instances >= 512 || total_part_tris >= 8_000))
+        || (w * h >= 960 * 600 && (scene.parts.len() + total_instances >= 32));
 
-    render_headless_image_internal(scene, state, work_mode, selected, width, height, use_parallel)
+    render_headless_image_internal(
+        scene,
+        state,
+        work_mode,
+        selected,
+        width,
+        height,
+        use_parallel,
+    )
 }
 
 #[cfg(test)]
@@ -132,9 +135,21 @@ fn fill_gradient_background(raw: &mut [u8], w: usize, h: usize, state: &Viewport
         let t = y as f32 / (h.saturating_sub(1).max(1)) as f32;
         let bg = if state.background.gradient {
             [
-                lerp_u8(state.background.top_rgb[0], state.background.bottom_rgb[0], t),
-                lerp_u8(state.background.top_rgb[1], state.background.bottom_rgb[1], t),
-                lerp_u8(state.background.top_rgb[2], state.background.bottom_rgb[2], t),
+                lerp_u8(
+                    state.background.top_rgb[0],
+                    state.background.bottom_rgb[0],
+                    t,
+                ),
+                lerp_u8(
+                    state.background.top_rgb[1],
+                    state.background.bottom_rgb[1],
+                    t,
+                ),
+                lerp_u8(
+                    state.background.top_rgb[2],
+                    state.background.bottom_rgb[2],
+                    t,
+                ),
                 255,
             ]
         } else {
@@ -224,7 +239,8 @@ fn render_serial_direct(
         if !batch.visible || batch.instances.is_empty() {
             continue;
         }
-        let offset = batch.explode_offset_mm * bundle_exp + batch.bundle_pull_offset_mm * bundle_pull;
+        let offset =
+            batch.explode_offset_mm * bundle_exp + batch.bundle_pull_offset_mm * bundle_pull;
         let tint = resolve_part_rgba(
             [1.0, 1.0, 1.0, 1.0],
             false,
@@ -287,9 +303,9 @@ fn render_serial_direct(
             batch.mfg_stage,
             state.display_mode,
         );
-        let clash_tint =
-            apply_clash_highlight(tint, &batch.name, clashes, state.highlight_clashes);
-        let Some(clash_tint) = apply_isolate_visual(clash_tint, batch.node_id, &state.isolate) else {
+        let clash_tint = apply_clash_highlight(tint, &batch.name, clashes, state.highlight_clashes);
+        let Some(clash_tint) = apply_isolate_visual(clash_tint, batch.node_id, &state.isolate)
+        else {
             continue;
         };
         let unit_aabb = batch.unit_mesh.cached_aabb();
@@ -472,9 +488,9 @@ fn render_parallel_bands(
             batch.mfg_stage,
             state.display_mode,
         );
-        let clash_tint =
-            apply_clash_highlight(tint, &batch.name, clashes, state.highlight_clashes);
-        let Some(clash_tint) = apply_isolate_visual(clash_tint, batch.node_id, &state.isolate) else {
+        let clash_tint = apply_clash_highlight(tint, &batch.name, clashes, state.highlight_clashes);
+        let Some(clash_tint) = apply_isolate_visual(clash_tint, batch.node_id, &state.isolate)
+        else {
             continue;
         };
         let unit_aabb = batch.unit_mesh.cached_aabb();
@@ -704,8 +720,7 @@ fn build_job_chunk_triangles(
     match job {
         GeometryWork::PartRange { start, end } => {
             for part in &scene.parts[*start..*end] {
-                if !part.visual.visible
-                    || (!show_fasteners_gaskets && is_gasket_render_part(part))
+                if !part.visual.visible || (!show_fasteners_gaskets && is_gasket_render_part(part))
                 {
                     continue;
                 }
@@ -728,8 +743,7 @@ fn build_job_chunk_triangles(
                     part.mfg_stage,
                     display_mode,
                 );
-                let rgba =
-                    apply_clash_highlight(base_rgba, &part.name, clashes, highlight_clashes);
+                let rgba = apply_clash_highlight(base_rgba, &part.name, clashes, highlight_clashes);
                 let Some(rgba) = apply_isolate_visual(rgba, part.node_id, isolate) else {
                     continue;
                 };
@@ -1080,7 +1094,9 @@ fn prepare_mesh_scratch(
         }
     } else {
         for v in verts {
-            scratch.projected.push(project_ndc(mvp, Vec3::from(v.position), wf, hf));
+            scratch
+                .projected
+                .push(project_ndc(mvp, Vec3::from(v.position), wf, hf));
         }
     }
 
@@ -1124,7 +1140,9 @@ fn prepare_mesh_scratch(
             m3
         };
         for v in verts {
-            let n_world = normal_mat.mul_vec3(Vec3::from(v.normal)).normalize_or_zero();
+            let n_world = normal_mat
+                .mul_vec3(Vec3::from(v.normal))
+                .normalize_or_zero();
             let diff = (n_world.dot(light_dir).abs() * 0.62 + 0.38).clamp(0.0, 1.0);
             scratch.shaded_u8.push((diff * 255.0) as u8);
         }
@@ -1195,7 +1213,8 @@ fn rasterize_mesh_direct(
 
         let avg_d = (u16::from(scratch.shaded_u8.get(i0).copied().unwrap_or(160))
             + u16::from(scratch.shaded_u8.get(i1).copied().unwrap_or(160))
-            + u16::from(scratch.shaded_u8.get(i2).copied().unwrap_or(160))) as f32
+            + u16::from(scratch.shaded_u8.get(i2).copied().unwrap_or(160)))
+            as f32
             * (1.0 / (3.0 * 255.0));
         let shaded = [
             (rgba[0] * avg_d * 255.0).clamp(0.0, 255.0) as u8,
@@ -1287,7 +1306,8 @@ fn collect_mesh_screen_tris(
 
         let avg_d = (u16::from(scratch.shaded_u8.get(i0).copied().unwrap_or(160))
             + u16::from(scratch.shaded_u8.get(i1).copied().unwrap_or(160))
-            + u16::from(scratch.shaded_u8.get(i2).copied().unwrap_or(160))) as f32
+            + u16::from(scratch.shaded_u8.get(i2).copied().unwrap_or(160)))
+            as f32
             * (1.0 / (3.0 * 255.0));
         let shaded = [
             (rgba[0] * avg_d * 255.0).clamp(0.0, 255.0) as u8,
@@ -1344,7 +1364,8 @@ pub fn save_headless_png(
     path: &Path,
 ) -> Result<(), String> {
     let img = render_headless_image(scene, state, work_mode, selected, width, height);
-    img.save(path).map_err(|e| format!("保存无头渲染图失败: {e}"))
+    img.save(path)
+        .map_err(|e| format!("保存无头渲染图失败: {e}"))
 }
 
 fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {

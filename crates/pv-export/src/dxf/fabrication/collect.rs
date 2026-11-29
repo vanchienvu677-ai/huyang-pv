@@ -28,7 +28,11 @@ pub(super) fn collect_fabrication_items(
             let prev = idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
             let nested = pv_model::is_skirt_nested_bottom_head(prev, mc);
             let adv = mc.kind.axial_advance_mm();
-            let elev_start = if nested { chain_cursor - adv } else { chain_cursor };
+            let elev_start = if nested {
+                chain_cursor - adv
+            } else {
+                chain_cursor
+            };
 
             match &mc.kind {
                 MainComponentKind::Cylinder {
@@ -69,11 +73,7 @@ pub(super) fn collect_fabrication_items(
                                     let shell_od = inner_diameter_mm + 2.0 * thickness_mm;
                                     (shell_od, shell_od + 2.0 * height_mm)
                                 };
-                                let contact_dia = if section.on_inside {
-                                    ring_od
-                                } else {
-                                    ring_id
-                                };
+                                let contact_dia = if section.on_inside { ring_od } else { ring_id };
                                 let weld_spec = calc_stiffening_ring_intermittent_weld(
                                     contact_dia,
                                     *thickness_mm,
@@ -331,7 +331,11 @@ pub(super) fn draw_cone_sector_blank(
     text_h: f64,
 ) {
     let max_r = 2200.0_f64;
-    let k = if cb.r_out_mm > max_r { max_r / cb.r_out_mm } else { 1.0 };
+    let k = if cb.r_out_mm > max_r {
+        max_r / cb.r_out_mm
+    } else {
+        1.0
+    };
     let ro = cb.r_out_mm * k;
     let ri = cb.r_in_mm * k;
     let half = cb.sweep_deg * 0.5;
@@ -399,7 +403,11 @@ pub(super) fn draw_tubesheet_layout_blank(
     let mut drawn = 0_usize;
     'holes: for ry_idx in -max_rows..=max_rows {
         let y = (ry_idx as f64) * row_dy;
-        let x_off = if ry_idx.rem_euclid(2) != 0 { pitch * 0.5 } else { 0.0 };
+        let x_off = if ry_idx.rem_euclid(2) != 0 {
+            pitch * 0.5
+        } else {
+            0.0
+        };
         let max_cols = ((dl_r / pitch).floor() as i32).min(12);
         for rx_idx in -max_cols..=max_cols {
             let x = (rx_idx as f64) * pitch + x_off;
@@ -420,7 +428,10 @@ pub(super) fn draw_tubesheet_layout_blank(
         text_h * 0.82,
         0.0,
         TextAlign::Center,
-        format!("{} 管板布管下料 Φ{:.0}×δ{:.0}", tb.name, tb.outer_diameter_mm, tb.thickness_mm),
+        format!(
+            "{} 管板布管下料 Φ{:.0}×δ{:.0}",
+            tb.name, tb.outer_diameter_mm, tb.thickness_mm
+        ),
     );
     sheet.add_text(
         "PV_TEXT",
@@ -571,7 +582,10 @@ pub(super) fn collect_course_openings(
                 ..
             } => {
                 let ang = angle_deg.rem_euclid(360.0);
-                for (suffix, z_loc) in [("下口", axial_offset_mm), ("上口", axial_offset_mm + center_distance_mm)] {
+                for (suffix, z_loc) in [
+                    ("下口", axial_offset_mm),
+                    ("上口", axial_offset_mm + center_distance_mm),
+                ] {
                     out.push(UnfoldOpening {
                         tag: format!("{}-{suffix}", att.name),
                         parent_name: mc.name.clone(),
@@ -590,4 +604,3 @@ pub(super) fn collect_course_openings(
     }
     out
 }
-

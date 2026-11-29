@@ -56,9 +56,16 @@ fn insert_move_duplicate_assembly_batch_nozzles_and_wizard_work() -> Result<(), 
         },
         visual: PartVisual::rgb(180, 120, 210),
     });
-    assert_eq!(engine.current().map(|t| t.doc.assemblies[0].main_chain.len()), Some(4));
     assert_eq!(
-        engine.current().map(|t| t.doc.assemblies[0].main_chain[1].name.as_str()),
+        engine
+            .current()
+            .map(|t| t.doc.assemblies[0].main_chain.len()),
+        Some(4)
+    );
+    assert_eq!(
+        engine
+            .current()
+            .map(|t| t.doc.assemblies[0].main_chain[1].name.as_str()),
         Some("插入锥壳")
     );
 
@@ -171,11 +178,10 @@ fn sec21_apply_nozzle_schedule_via_engine_command_and_undo() -> Result<(), &'sta
         });
     }
 
-    let snapshot =
-        |engine: &PvEngine| -> Result<Vec<NozzleScheduleRow>, &'static str> {
-            let tab = engine.current().ok_or("no active tab")?;
-            Ok(extract_nozzle_schedule(&tab.doc))
-        };
+    let snapshot = |engine: &PvEngine| -> Result<Vec<NozzleScheduleRow>, &'static str> {
+        let tab = engine.current().ok_or("no active tab")?;
+        Ok(extract_nozzle_schedule(&tab.doc))
+    };
 
     let tag = snapshot(&engine)?
         .first()
@@ -201,7 +207,10 @@ fn sec21_apply_nozzle_schedule_via_engine_command_and_undo() -> Result<(), &'sta
     }
     engine.dispatch(EngineCommand::ApplyNozzleSchedule { rows });
 
-    assert!((angle_of(&engine)? - 137.0).abs() < 1e-6, "方位角应被驱动为 137°");
+    assert!(
+        (angle_of(&engine)? - 137.0).abs() < 1e-6,
+        "方位角应被驱动为 137°"
+    );
     let dn_after = snapshot(&engine)?
         .into_iter()
         .find(|r| r.tag.as_deref() == Some(tag.as_str()))
@@ -218,7 +227,10 @@ fn sec21_apply_nozzle_schedule_via_engine_command_and_undo() -> Result<(), &'sta
 
     // ③ 重做应再次回到 137°
     engine.dispatch(EngineCommand::Redo);
-    assert!((angle_of(&engine)? - 137.0).abs() < 1e-6, "重做后应回到 137°");
+    assert!(
+        (angle_of(&engine)? - 137.0).abs() < 1e-6,
+        "重做后应回到 137°"
+    );
 
     // ④ 非法批次：整体拒绝、不入撤销栈、模型不变
     let undo_depth_before = engine.current().map(|t| t.undo_stack.len()).unwrap_or(0);
@@ -226,8 +238,14 @@ fn sec21_apply_nozzle_schedule_via_engine_command_and_undo() -> Result<(), &'sta
     bad[0].dn_mm = Some(-1.0);
     engine.dispatch(EngineCommand::ApplyNozzleSchedule { rows: bad });
     let undo_depth_after = engine.current().map(|t| t.undo_stack.len()).unwrap_or(0);
-    assert_eq!(undo_depth_before, undo_depth_after, "被拒批次不得推入撤销栈");
-    assert!((angle_of(&engine)? - 137.0).abs() < 1e-6, "拒绝后模型应不变");
+    assert_eq!(
+        undo_depth_before, undo_depth_after,
+        "被拒批次不得推入撤销栈"
+    );
+    assert!(
+        (angle_of(&engine)? - 137.0).abs() < 1e-6,
+        "拒绝后模型应不变"
+    );
     Ok(())
 }
 
@@ -243,18 +261,14 @@ fn sec27_sw6_bridge_end_to_end_alignment() -> Result<(), &'static str> {
     };
 
     let doc = presets::preset_v1101_vertical_ptfe_tank();
-    let report = StrengthReportEngine::evaluate(
-        &doc,
-        MediumHazardGroup::Group2General,
-        false,
-    );
+    let report = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
     assert!(!report.components.is_empty(), "V1101 应有受压构件");
 
     // ① 导出中转文件并 JSON 往返（证明 schema 自洽、可入库）
     let transfer = export_sw6_transfer(&doc, &report);
     let json = transfer.to_json().map_err(|_| "序列化失败")?;
-    let back = pv_calc::sw6_bridge::Sw6TransferDocument::from_json(&json)
-        .map_err(|_| "往返解析失败")?;
+    let back =
+        pv_calc::sw6_bridge::Sw6TransferDocument::from_json(&json).map_err(|_| "往返解析失败")?;
     assert_eq!(transfer, back, "中转文件 JSON 往返必须无损");
     assert!(
         json.contains("\"schema\""),
@@ -342,7 +356,11 @@ fn batch_transaction_and_undo_token_collapse_into_single_undo_step() -> Result<(
         commands: cmds,
     });
     let tab_after = engine.current().ok_or("no tab")?;
-    assert_eq!(tab_after.undo_stack.len(), undo_before + 1, "批量事务应只增加 1 步撤销");
+    assert_eq!(
+        tab_after.undo_stack.len(),
+        undo_before + 1,
+        "批量事务应只增加 1 步撤销"
+    );
     for (id, _, _, _) in &main_ids {
         assert_eq!(
             tab_after.doc.find_main(*id).map(|m| m.material.as_str()),
@@ -476,7 +494,8 @@ fn infer_hazard_group_uses_ghpv_medium_property_from_extra_params() -> Result<()
 }
 
 #[test]
-fn fit_selected_node_focuses_selected_part_and_rejects_empty_selection() -> Result<(), &'static str> {
+fn fit_selected_node_focuses_selected_part_and_rejects_empty_selection() -> Result<(), &'static str>
+{
     let mut engine = PvEngine::new();
     {
         let tab = engine.current_mut().ok_or("expected default tab")?;
@@ -535,7 +554,14 @@ fn perf_baseline_engine_and_cpu_raster() {
 
     if let Some(tab) = engine.current() {
         let tr = std::time::Instant::now();
-        let _img = pv_viewport::render_headless_image(&tab.scene, &tab.viewport, WorkMode::Design, tab.selected_node, 960, 600);
+        let _img = pv_viewport::render_headless_image(
+            &tab.scene,
+            &tab.viewport,
+            WorkMode::Design,
+            tab.selected_node,
+            960,
+            600,
+        );
         let raster_ms = tr.elapsed().as_secs_f64() * 1000.0;
         println!(
             "[PERF_ENGINE] startup_ms={:.2} tabs={} cpu_raster_ms={:.2}",

@@ -18,10 +18,16 @@ fn eval_doc(doc: &PvDocument) -> EvaluatedScene {
 fn check_aabb_finite(aabb: &Aabb, tag: &str) -> Result<(), String> {
     for i in 0..3 {
         if !aabb.min[i].is_finite() || !aabb.max[i].is_finite() {
-            return Err(format!("{tag} 存在非有限 AABB: min={:?}, max={:?}", aabb.min, aabb.max));
+            return Err(format!(
+                "{tag} 存在非有限 AABB: min={:?}, max={:?}",
+                aabb.min, aabb.max
+            ));
         }
         if aabb.min[i] > aabb.max[i] + 1e-2 {
-            return Err(format!("{tag} 存在倒置 AABB: min={:?}, max={:?}", aabb.min, aabb.max));
+            return Err(format!(
+                "{tag} 存在倒置 AABB: min={:?}, max={:?}",
+                aabb.min, aabb.max
+            ));
         }
     }
     Ok(())
@@ -68,7 +74,11 @@ fn verify_all_reference_ghpv_models_parse_and_evaluate() -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("ghpv")))
+        .filter(|p| {
+            p.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("ghpv"))
+        })
         .collect();
     entries.sort();
 
@@ -89,7 +99,9 @@ fn verify_all_reference_ghpv_models_parse_and_evaluate() -> Result<(), String> {
         valid_count += 1;
     }
     if valid_count < 50 {
-        return Err(format!("预期至少校验 50 个有效 .ghpv 工程，实际仅校验 {valid_count} 个"));
+        return Err(format!(
+            "预期至少校验 50 个有效 .ghpv 工程，实际仅校验 {valid_count} 个"
+        ));
     }
     Ok(())
 }
@@ -128,9 +140,11 @@ fn verify_towers_ladders_and_platforms_do_not_fly_or_lose_wings() -> Result<(), 
             .filter(|p| p.is_shell || main_ids.contains(&p.node_id))
             .map(|p| p.aabb.min[2])
             .fold(f32::INFINITY, f32::min);
-        for part in scene.parts.iter().filter(|p| {
-            matches!(p.type_label.as_str(), "直梯" | "螺旋盘梯" | "塔器平台")
-        }) {
+        for part in scene
+            .parts
+            .iter()
+            .filter(|p| matches!(p.type_label.as_str(), "直梯" | "螺旋盘梯" | "塔器平台"))
+        {
             if part.aabb.max[2] > shell_z_max + 2000.0 {
                 return Err(format!(
                     "{fname} {} 飞出塔顶! part.max.z={:.1}, shell_z_max={shell_z_max:.1}",
@@ -204,7 +218,8 @@ fn verify_towers_ladders_and_platforms_do_not_fly_or_lose_wings() -> Result<(), 
 }
 
 #[test]
-fn verify_horizontal_ladders_platforms_brackets_boots_and_eccentric_exchangers() -> Result<(), String> {
+fn verify_horizontal_ladders_platforms_brackets_boots_and_eccentric_exchangers()
+-> Result<(), String> {
     let dir = ref_dir_path();
     if !dir.is_dir() {
         return Ok(());
@@ -294,9 +309,13 @@ fn verify_horizontal_ladders_platforms_brackets_boots_and_eccentric_exchangers()
         .iter()
         .find(|m| m.name == "设备法兰3")
         .ok_or_else(|| "缺少 3E-128 设备法兰3".to_string())?;
-    if !matches!(fl2.kind, MainComponentKind::EquipmentFlange { flipped: true, .. })
-        || !matches!(fl3.kind, MainComponentKind::EquipmentFlange { flipped: false, .. })
-    {
+    if !matches!(
+        fl2.kind,
+        MainComponentKind::EquipmentFlange { flipped: true, .. }
+    ) || !matches!(
+        fl3.kind,
+        MainComponentKind::EquipmentFlange { flipped: false, .. }
+    ) {
         return Err(format!(
             "3E-128 设备法兰朝向仍错误: fl2={:?}, fl3={:?}",
             fl2.kind, fl3.kind
@@ -305,19 +324,37 @@ fn verify_horizontal_ladders_platforms_brackets_boots_and_eccentric_exchangers()
 
     // 4. 大连日立 & 塔+换热器（跳跃主链 + 双管板挂后管板管排不穿封头）
     let (_doc_hitachi, _scene_hitachi) = load_and_eval(&dir, "大连日立.ghpv")?;
-    for fname in ["27.ghpv", "28.ghpv", "3E-106AB_2.0兼容.ghpv", "塔+换热器.ghpv", "真空闪蒸冷凝器.ghpv"] {
+    for fname in [
+        "27.ghpv",
+        "28.ghpv",
+        "3E-106AB_2.0兼容.ghpv",
+        "塔+换热器.ghpv",
+        "真空闪蒸冷凝器.ghpv",
+    ] {
         let (_doc_hx, scene_hx) = load_and_eval(&dir, fname)?;
         let ap_shell_min = scene_hx
             .parts
             .iter()
             .filter(|p| p.is_shell)
-            .map(|p| if fname == "28.ghpv" || fname == "3E-106AB_2.0兼容.ghpv" { p.aabb.min[0] } else { p.aabb.min[2] })
+            .map(|p| {
+                if fname == "28.ghpv" || fname == "3E-106AB_2.0兼容.ghpv" {
+                    p.aabb.min[0]
+                } else {
+                    p.aabb.min[2]
+                }
+            })
             .fold(f32::INFINITY, f32::min);
         let ap_shell_max = scene_hx
             .parts
             .iter()
             .filter(|p| p.is_shell)
-            .map(|p| if fname == "28.ghpv" || fname == "3E-106AB_2.0兼容.ghpv" { p.aabb.max[0] } else { p.aabb.max[2] })
+            .map(|p| {
+                if fname == "28.ghpv" || fname == "3E-106AB_2.0兼容.ghpv" {
+                    p.aabb.max[0]
+                } else {
+                    p.aabb.max[2]
+                }
+            })
             .fold(f32::NEG_INFINITY, f32::max);
         for batch in &scene_hx.instanced_batches {
             let (b_min, b_max) = if fname == "28.ghpv" || fname == "3E-106AB_2.0兼容.ghpv" {
@@ -467,7 +504,10 @@ fn verify_coils_and_special_internals_accurate_geometry() -> Result<(), String> 
         .find(|p| p.name.contains("内部斜梯"))
         .ok_or_else(|| "test1 缺少内部斜梯".to_string())?;
     if in_lad.aabb.max[2] > 1150.0 {
-        return Err(format!("内部斜梯穿出 DN2200 壳壁: max.z={:.1}", in_lad.aabb.max[2]));
+        return Err(format!(
+            "内部斜梯穿出 DN2200 壳壁: max.z={:.1}",
+            in_lad.aabb.max[2]
+        ));
     }
     let (_doc_te, scene_te) = load_and_eval(&dir, "塔+换热器.ghpv")?;
     let vb = scene_te
@@ -485,7 +525,8 @@ fn verify_coils_and_special_internals_accurate_geometry() -> Result<(), String> 
 }
 
 #[test]
-fn verify_all_reference_ghpv_models_native_export_preview_and_geometry_roundtrip() -> Result<(), String> {
+fn verify_all_reference_ghpv_models_native_export_preview_and_geometry_roundtrip()
+-> Result<(), String> {
     let dir = ref_dir_path();
     if !dir.is_dir() {
         return Ok(());
@@ -550,8 +591,9 @@ fn verify_all_reference_ghpv_models_native_export_preview_and_geometry_roundtrip
             None
         };
 
-        let exported = pv_storage::export_ghpv_bytes_with_preview(&doc_orig, preview_png.as_deref())
-            .map_err(|e| format!("{fname} 导出原生 .ghpv 失败: {e}"))?;
+        let exported =
+            pv_storage::export_ghpv_bytes_with_preview(&doc_orig, preview_png.as_deref())
+                .map_err(|e| format!("{fname} 导出原生 .ghpv 失败: {e}"))?;
         if preview_png.is_some()
             && !exported
                 .windows(b"preview/viewport.png".len())

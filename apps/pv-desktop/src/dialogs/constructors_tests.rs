@@ -161,19 +161,84 @@ fn from_main_component_covers_all_13_variants_without_cylinder_fallback() {
         };
         let dlg = ActiveDialog::from_main_component(&mc);
         let matched = match (&dlg, label) {
-            (ActiveDialog::Cylinder { edit_id: Some(eid), .. }, "Cylinder") => *eid == id,
-            (ActiveDialog::EllipticalHead { edit_id: Some(eid), .. }, "EllipticalHead") => *eid == id,
-            (ActiveDialog::Cone { edit_id: Some(eid), .. }, "Cone") => *eid == id,
-            (ActiveDialog::EquipmentFlange { edit_id: Some(eid), .. }, "EquipmentFlange") => *eid == id,
-            (ActiveDialog::Gasket { edit_id: Some(eid), .. }, "Gasket") => *eid == id,
-            (ActiveDialog::Tubesheet { edit_id: Some(eid), .. }, "Tubesheet") => *eid == id,
-            (ActiveDialog::SphereShell { edit_id: Some(eid), .. }, "SphereShell") => *eid == id,
-            (ActiveDialog::FlatCover { edit_id: Some(eid), .. }, "FlatCover") => *eid == id,
-            (ActiveDialog::Skirt { edit_id: Some(eid), .. }, "Skirt") => *eid == id,
-            (ActiveDialog::TankBottom { edit_id: Some(eid), .. }, "TankBottom") => *eid == id,
-            (ActiveDialog::TankRoof { edit_id: Some(eid), .. }, "TankRoof") => *eid == id,
-            (ActiveDialog::SphericalDishedHead { edit_id: Some(eid), .. }, "SphericalDishedHead") => *eid == id,
-            (ActiveDialog::ExpansionJoint { edit_id: Some(eid), .. }, "ExpansionJoint") => *eid == id,
+            (
+                ActiveDialog::Cylinder {
+                    edit_id: Some(eid), ..
+                },
+                "Cylinder",
+            ) => *eid == id,
+            (
+                ActiveDialog::EllipticalHead {
+                    edit_id: Some(eid), ..
+                },
+                "EllipticalHead",
+            ) => *eid == id,
+            (
+                ActiveDialog::Cone {
+                    edit_id: Some(eid), ..
+                },
+                "Cone",
+            ) => *eid == id,
+            (
+                ActiveDialog::EquipmentFlange {
+                    edit_id: Some(eid), ..
+                },
+                "EquipmentFlange",
+            ) => *eid == id,
+            (
+                ActiveDialog::Gasket {
+                    edit_id: Some(eid), ..
+                },
+                "Gasket",
+            ) => *eid == id,
+            (
+                ActiveDialog::Tubesheet {
+                    edit_id: Some(eid), ..
+                },
+                "Tubesheet",
+            ) => *eid == id,
+            (
+                ActiveDialog::SphereShell {
+                    edit_id: Some(eid), ..
+                },
+                "SphereShell",
+            ) => *eid == id,
+            (
+                ActiveDialog::FlatCover {
+                    edit_id: Some(eid), ..
+                },
+                "FlatCover",
+            ) => *eid == id,
+            (
+                ActiveDialog::Skirt {
+                    edit_id: Some(eid), ..
+                },
+                "Skirt",
+            ) => *eid == id,
+            (
+                ActiveDialog::TankBottom {
+                    edit_id: Some(eid), ..
+                },
+                "TankBottom",
+            ) => *eid == id,
+            (
+                ActiveDialog::TankRoof {
+                    edit_id: Some(eid), ..
+                },
+                "TankRoof",
+            ) => *eid == id,
+            (
+                ActiveDialog::SphericalDishedHead {
+                    edit_id: Some(eid), ..
+                },
+                "SphericalDishedHead",
+            ) => *eid == id,
+            (
+                ActiveDialog::ExpansionJoint {
+                    edit_id: Some(eid), ..
+                },
+                "ExpansionJoint",
+            ) => *eid == id,
             _ => false,
         };
         assert!(matched, "主构件 {label} 未正确回填至对应编辑弹窗: {dlg:?}");
@@ -490,6 +555,9 @@ fn from_attachment_covers_all_26_variants() {
             mfg: MfgStatus::default(),
         };
         let dlg = ActiveDialog::from_attachment(&att);
-        assert!(dlg.is_some(), "附属件 {label} 的 from_attachment 返回了 None");
+        assert!(
+            dlg.is_some(),
+            "附属件 {label} 的 from_attachment 返回了 None"
+        );
     }
 }

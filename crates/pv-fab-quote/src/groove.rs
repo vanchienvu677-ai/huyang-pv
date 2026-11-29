@@ -101,7 +101,10 @@ impl GrooveParams {
         cap_extra_width_per_side_mm: f64,
         fillet_convexity_factor: f64,
     ) -> Option<Self> {
-        if matches!(groove_type, GrooveType::FilletSingle | GrooveType::FilletDouble) {
+        if matches!(
+            groove_type,
+            GrooveType::FilletSingle | GrooveType::FilletDouble
+        ) {
             return Some(Self::fillet(
                 groove_type == GrooveType::FilletDouble,
                 thickness_mm.max(3.0),
@@ -113,7 +116,8 @@ impl GrooveParams {
             groove_type.gb985_key(),
             thickness_mm,
         )?;
-        let double_sided = matches!(groove_type, GrooveType::DoubleX | GrooveType::DoubleU) || rec.double_sided;
+        let double_sided =
+            matches!(groove_type, GrooveType::DoubleX | GrooveType::DoubleU) || rec.double_sided;
         Some(Self {
             groove_type,
             thickness_mm,
@@ -318,7 +322,8 @@ pub fn compute_groove_area(params: &GrooveParams) -> Result<GrooveAreaBreakdown,
             // 底部半圆区宽度 b + 2R，面积 = b*t + 0.5*π*R^2 + 2*R*h_upper + h_upper^2*tan(β)
             let r = params.u_root_radius_mm.max(0.0);
             let h_net = (t - p).max(0.0);
-            let (body, top_w) = single_u_half_area(b, p, h_net, r, tan_half, params.cap_extra_width_per_side_mm);
+            let (body, top_w) =
+                single_u_half_area(b, p, h_net, r, tan_half, params.cap_extra_width_per_side_mm);
             let back_w = if params.double_sided {
                 params.back_cap_width_mm.max(0.0)
             } else {
@@ -332,10 +337,22 @@ pub fn compute_groove_area(params: &GrooveParams) -> Result<GrooveAreaBreakdown,
             let h1 = h_net * ratio;
             let h2 = h_net - h1;
             let r = params.u_root_radius_mm.max(0.0);
-            let (a1, w1) =
-                single_u_half_area(b, p * 0.5, h1, r, tan_half, params.cap_extra_width_per_side_mm);
-            let (a2, w2) =
-                single_u_half_area(b, p * 0.5, h2, r, tan_half, params.cap_extra_width_per_side_mm);
+            let (a1, w1) = single_u_half_area(
+                b,
+                p * 0.5,
+                h1,
+                r,
+                tan_half,
+                params.cap_extra_width_per_side_mm,
+            );
+            let (a2, w2) = single_u_half_area(
+                b,
+                p * 0.5,
+                h2,
+                r,
+                tan_half,
+                params.cap_extra_width_per_side_mm,
+            );
             (a1 + a2, w1, w2)
         }
         GrooveType::FilletSingle | GrooveType::FilletDouble => {
@@ -365,7 +382,10 @@ pub fn compute_groove_area(params: &GrooveParams) -> Result<GrooveAreaBreakdown,
 
     // 余高截面积：抛物线近似 A_cap = (2/3) * B * h_cap
     let front_cap = (2.0 / 3.0) * front_top_w * params.cap_height_mm.max(0.0);
-    let back_cap_h = if matches!(params.groove_type, GrooveType::DoubleX | GrooveType::DoubleU) {
+    let back_cap_h = if matches!(
+        params.groove_type,
+        GrooveType::DoubleX | GrooveType::DoubleU
+    ) {
         if params.back_cap_height_mm > 0.0 {
             params.back_cap_height_mm
         } else {
@@ -421,7 +441,12 @@ pub fn split_root_and_fill_area(
     root_pass_height_mm: f64,
 ) -> Result<LayeredGrooveSplit, FabQuoteError> {
     let full = compute_groove_area(params)?;
-    if root_pass_height_mm <= 0.0 || matches!(params.groove_type, GrooveType::FilletSingle | GrooveType::FilletDouble) {
+    if root_pass_height_mm <= 0.0
+        || matches!(
+            params.groove_type,
+            GrooveType::FilletSingle | GrooveType::FilletDouble
+        )
+    {
         return Ok(LayeredGrooveSplit {
             root_pass_area_mm2: 0.0,
             fill_and_cap_area_mm2: full.total_area_mm2,

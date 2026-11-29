@@ -250,7 +250,11 @@ mod tests {
         budget.validate_archive(&mut archive)?;
         let a = budget.read_entry_string(&mut archive, "a.txt", None)?;
         assert_eq!(a.len(), 64);
-        assert!(budget.read_entry_string(&mut archive, "b.txt", None).is_err());
+        assert!(
+            budget
+                .read_entry_string(&mut archive, "b.txt", None)
+                .is_err()
+        );
         Ok(())
     }
 
@@ -263,7 +267,11 @@ mod tests {
             ZipArchive::new(Cursor::new(raw)).map_err(|e| StorageError::Io(e.to_string()))?;
         let mut budget = SafeZipBudget::with_default_limits();
         budget.validate_archive(&mut archive)?;
-        assert!(budget.read_entry_bytes(&mut archive, "bomb.xml", None).is_err());
+        assert!(
+            budget
+                .read_entry_bytes(&mut archive, "bomb.xml", None)
+                .is_err()
+        );
         Ok(())
     }
 }

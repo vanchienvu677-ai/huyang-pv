@@ -704,5 +704,10 @@ pub(super) fn build_instanced_lod_buffers(
         contents: bytemuck::cast_slice(&lod_indices),
         usage: wgpu::BufferUsages::INDEX,
     });
-    (Some(lv), Some(li), lod_indices.len() as u32, world_radius_mm)
+    (
+        Some(lv),
+        Some(li),
+        lod_indices.len() as u32,
+        world_radius_mm,
+    )
 }

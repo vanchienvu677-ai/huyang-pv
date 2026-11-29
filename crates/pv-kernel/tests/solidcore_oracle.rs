@@ -292,7 +292,11 @@ fn oracle_07_skew_eccentric_nozzle_with_saddle_repad() -> Result<(), String> {
     let mc = make_cylinder_component(&mut doc, 1200.0, 14.0, 2000.0, vec![n1]);
     let mut warnings = Vec::new();
     let bodies = build_nozzle_bodies(&mc, &mc.attachments[0], &mut warnings);
-    assert_eq!(bodies.len(), 3, "斜偏心补强接管应输出管身/法兰/马鞍补强圈三体");
+    assert_eq!(
+        bodies.len(),
+        3,
+        "斜偏心补强接管应输出管身/法兰/马鞍补强圈三体"
+    );
     for (idx, (_, _, b)) in bodies.iter().enumerate() {
         b.check_solid()
             .map_err(|e| format!("oracle_07 接管子体 #{idx} 流形校验失败: {e}"))?;

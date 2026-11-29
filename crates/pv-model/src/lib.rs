@@ -3,39 +3,38 @@
 //! 对齐 GHPV V2.1 的 `GHPV Document → 装配点(立/卧/斜) → 主构件链 → 附属件寄生树` 结构，
 //! 并融合智能制造报工状态、特种防腐内衬工艺配方及 3D 检查点/批注能力。
 
-pub mod policy;
-pub mod spec;
-pub mod enterprise_db;
-pub mod presets;
-pub mod skirt_chair;
 mod attachments;
 mod document;
+pub mod enterprise_db;
+pub mod policy;
+pub mod presets;
+pub mod skirt_chair;
+pub mod spec;
 mod specs;
 
-pub use attachments::{
-    CustomPartShape,
-    AttachmentKind, InternalBaffleKind, JacketKind, LegType, LiftingLugKind, SafetyReliefKind,
-    SightGlassKind, TowerInternalKind, TubeBundleKind, TubeLayoutPattern,
-    effective_tube_wall_thickness_mm, format_azimuth_expression, parse_azimuth_expression, tray_number,
-};
 use attachments::default_true;
+pub use attachments::{
+    AttachmentKind, CustomPartShape, InternalBaffleKind, JacketKind, LegType, LiftingLugKind,
+    SafetyReliefKind, SightGlassKind, TowerInternalKind, TubeBundleKind, TubeLayoutPattern,
+    effective_tube_wall_thickness_mm, format_azimuth_expression, parse_azimuth_expression,
+    tray_number,
+};
 pub use document::{
     AssemblyFrame, AssemblyPoint, Attachment, ComponentComputedSnapshot, MainComponent,
     NamedCheckpoint, PvDocument, ReviewNote, is_skirt_nested_bottom_head,
 };
 pub use specs::{
     AttachmentExtraSpec, CladSpec, ComponentDesignCondition, EnterpriseProfile, LadderDetailSpec,
-    MainPartExtraMeta, MainPlacementOverride, NozzleFlangeSpec, PlatformDetailSpec, SaddleDetailSpec,
-    SkirtChairSpec, StiffeningRingSection,
+    MainPartExtraMeta, MainPlacementOverride, NozzleFlangeSpec, PlatformDetailSpec,
+    SaddleDetailSpec, SkirtChairSpec, StiffeningRingSection,
 };
-
 
 pub use skirt_chair::{SkirtChairSteel, skirt_chair_steel};
 
 pub use enterprise_db::{
     ComponentComplianceItem, DEFAULT_PVEDB_PATH, EnterpriseAuditReport, EnterpriseDatabase,
-    PVEDB_FORMAT_MAGIC, PVEDB_SCHEMA_VERSION, PersonnelCertRecord, ReusableComponentItem,
-    ReusableAttachmentMember, ReusableComponentPayload, WeldingPqrRecord,
+    PVEDB_FORMAT_MAGIC, PVEDB_SCHEMA_VERSION, PersonnelCertRecord, ReusableAttachmentMember,
+    ReusableComponentItem, ReusableComponentPayload, WeldingPqrRecord,
 };
 
 /// PVStudio 统一版本号（继承自根目录 Cargo.toml）
@@ -626,7 +625,10 @@ impl ProjectMeta {
             ("充装系数", "0.9"),
             ("焊后热处理", "不需要"),
             ("介质特性", "无毒不易爆"),
-            ("安全技术规范", "TSG 21-2016 《固定式压力容器安全技术监察规程》"),
+            (
+                "安全技术规范",
+                "TSG 21-2016 《固定式压力容器安全技术监察规程》",
+            ),
         ] {
             self.extra_params
                 .entry(k.to_string())
@@ -929,8 +931,14 @@ impl MainComponentKind {
             Self::FlatCover { .. } => "平盖",
             Self::Skirt { .. } => "裙座",
             Self::TankBottom { .. } => "储罐罐底",
-            Self::TankRoof { roof_kind: TankRoofKind::Dome, .. } => "储罐拱顶",
-            Self::TankRoof { roof_kind: TankRoofKind::Cone, .. } => "储罐锥顶",
+            Self::TankRoof {
+                roof_kind: TankRoofKind::Dome,
+                ..
+            } => "储罐拱顶",
+            Self::TankRoof {
+                roof_kind: TankRoofKind::Cone,
+                ..
+            } => "储罐锥顶",
             Self::SphericalDishedHead { head_kind, .. } => head_kind.label(),
             Self::ExpansionJoint { .. } => "波纹膨胀节",
         }
@@ -950,9 +958,9 @@ impl MainComponentKind {
                 thickness_mm,
                 min_formed_thickness_mm,
                 ..
-            } => format!(
-                "EHA{inner_diameter_mm:.0}×{thickness_mm:.0}({min_formed_thickness_mm:.1})"
-            ),
+            } => {
+                format!("EHA{inner_diameter_mm:.0}×{thickness_mm:.0}({min_formed_thickness_mm:.1})")
+            }
             Self::Cone {
                 d1_mm,
                 d2_mm,
@@ -1006,13 +1014,18 @@ impl MainComponentKind {
                 plate_thickness_mm,
                 annular_ring_thickness_mm,
                 ..
-            } => format!("罐底 Φ{diameter_mm:.0} 中幅{plate_thickness_mm:.0}/边缘{annular_ring_thickness_mm:.0}"),
+            } => format!(
+                "罐底 Φ{diameter_mm:.0} 中幅{plate_thickness_mm:.0}/边缘{annular_ring_thickness_mm:.0}"
+            ),
             Self::TankRoof {
                 diameter_mm,
                 thickness_mm,
                 roof_kind,
                 rise_height_mm,
-            } => format!("{} Φ{diameter_mm:.0}×{thickness_mm:.0} 高{rise_height_mm:.0}", roof_kind.label()),
+            } => format!(
+                "{} Φ{diameter_mm:.0}×{thickness_mm:.0} 高{rise_height_mm:.0}",
+                roof_kind.label()
+            ),
             Self::SphericalDishedHead {
                 head_kind,
                 inner_diameter_mm,
@@ -1067,7 +1080,9 @@ impl MainComponentKind {
             Self::Gasket { thickness_mm, .. }
             | Self::Tubesheet { thickness_mm, .. }
             | Self::FlatCover { thickness_mm, .. } => *thickness_mm,
-            Self::TankBottom { plate_thickness_mm, .. } => *plate_thickness_mm,
+            Self::TankBottom {
+                plate_thickness_mm, ..
+            } => *plate_thickness_mm,
             Self::TankRoof { rise_height_mm, .. } => *rise_height_mm,
             Self::SphereShell {
                 inner_diameter_mm, ..
@@ -1162,8 +1177,7 @@ impl MainComponentKind {
     pub fn with_flipped_head(&self) -> Option<Self> {
         let mut cloned = self.clone();
         match &mut cloned {
-            Self::EllipticalHead { flipped, .. }
-            | Self::SphericalDishedHead { flipped, .. } => {
+            Self::EllipticalHead { flipped, .. } | Self::SphericalDishedHead { flipped, .. } => {
                 *flipped = !*flipped;
                 Some(cloned)
             }
@@ -1265,15 +1279,20 @@ const fn default_flange_standard_str() -> &'static str {
     "HG/T 20592-2009"
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     /// 高惠「角度表达式」：`*`/逗号分隔、空串表示均布、越界/重复/非数值报错、可回写
     #[test]
     fn azimuth_expression_parses_validates_and_round_trips() {
-        assert_eq!(parse_azimuth_expression("160*200*240*280"), Ok(vec![160.0, 200.0, 240.0, 280.0]));
-        assert_eq!(parse_azimuth_expression(" 0, 90，180、270 "), Ok(vec![0.0, 90.0, 180.0, 270.0]));
+        assert_eq!(
+            parse_azimuth_expression("160*200*240*280"),
+            Ok(vec![160.0, 200.0, 240.0, 280.0])
+        );
+        assert_eq!(
+            parse_azimuth_expression(" 0, 90，180、270 "),
+            Ok(vec![0.0, 90.0, 180.0, 270.0])
+        );
         assert_eq!(parse_azimuth_expression(""), Ok(Vec::new()));
         assert!(parse_azimuth_expression("90*360").is_err());
         assert!(parse_azimuth_expression("-10").is_err());
@@ -1334,7 +1353,15 @@ mod tests {
                     .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
             })
             .map(|m| (m.id, m.kind.clone()));
-        let Some((cyl_id, MainComponentKind::Cylinder { thickness_mm, length_mm, .. })) = cyl else {
+        let Some((
+            cyl_id,
+            MainComponentKind::Cylinder {
+                thickness_mm,
+                length_mm,
+                ..
+            },
+        )) = cyl
+        else {
             return;
         };
         let new_cyl_kind = MainComponentKind::Cylinder {
@@ -1388,9 +1415,17 @@ mod tests {
         let legacy_json = r#"{"TubeBundle":{"tube_od_mm":25.0,"pitch_mm":32.0,"length_mm":4000.0,"outer_limit_dia_mm":900.0,"baffle_count":6,"axial_start_mm":0.0}}"#;
         let parsed: Result<AttachmentKind, _> = serde_json::from_str(legacy_json);
         assert!(parsed.is_ok());
-        if let Ok(AttachmentKind::TubeBundle { tube_od_mm, tube_wall_thickness_mm, .. }) = parsed {
+        if let Ok(AttachmentKind::TubeBundle {
+            tube_od_mm,
+            tube_wall_thickness_mm,
+            ..
+        }) = parsed
+        {
             assert_eq!(tube_wall_thickness_mm, 0.0);
-            assert!((effective_tube_wall_thickness_mm(tube_od_mm, tube_wall_thickness_mm) - 2.0).abs() < 1e-9);
+            assert!(
+                (effective_tube_wall_thickness_mm(tube_od_mm, tube_wall_thickness_mm) - 2.0).abs()
+                    < 1e-9
+            );
         }
     }
 

@@ -1,8 +1,8 @@
 use super::*;
 use crate::FabQuoteError;
-use pv_model::{AttachmentKind, MainComponentKind, TowerInternalKind};
 use pv_kernel::evaluate_document;
 use pv_model::presets::preset_3e_128_kettle_exchanger;
+use pv_model::{AttachmentKind, MainComponentKind, TowerInternalKind};
 
 /// 项目开关「塔内件不计入重量与报价」：关闭后明细剔除、净重减少，并给出提示；默认计入
 #[test]
@@ -42,7 +42,12 @@ fn tower_internals_can_be_excluded_from_bom_weight() -> Result<(), FabQuoteError
     let without = BomBuilder::build(&doc, &scene, false)?;
     assert!(without.items.iter().all(|it| it.node_id != id));
     assert!(without.total_net_weight_kg < with.total_net_weight_kg);
-    assert!(without.warnings.iter().any(|w| w.contains("塔盘组T") && w.contains("不计入")));
+    assert!(
+        without
+            .warnings
+            .iter()
+            .any(|w| w.contains("塔盘组T") && w.contains("不计入"))
+    );
     Ok(())
 }
 
@@ -60,11 +65,16 @@ fn bom_includes_cutting_size_nozzle_group_and_lining_paint_volume_totals() {
         // 壳体油漆面积不应被换热管束的数百平米换热面积淹没
         assert!(bom.total_paint_outer_area_m2 < bom.total_heat_transfer_area_m2);
         assert!(bom.total_internal_volume_m3 > 0.0);
-        assert!(bom.items.iter().all(|it| !it.cutting_size.is_empty() && !it.process_route.is_empty()));
+        assert!(
+            bom.items
+                .iter()
+                .all(|it| !it.cutting_size.is_empty() && !it.process_route.is_empty())
+        );
         assert!(bom.items.iter().any(|it| it.nozzle_group.is_some()));
         assert!(!bom.material_procurement_summary().is_empty());
         assert!(!bom.nozzle_group_summary().is_empty());
-        let detail_csv = bom.to_gaohui_detail_csv(&doc.meta.equipment_tag, &doc.meta.equipment_name);
+        let detail_csv =
+            bom.to_gaohui_detail_csv(&doc.meta.equipment_tag, &doc.meta.equipment_name);
         assert!(detail_csv.contains("一、主体承压构件"));
         assert!(detail_csv.contains("二、工艺管口及人孔组件"));
         let mat_csv = bom.to_gaohui_material_summary_csv(&doc.meta.equipment_tag);
@@ -80,13 +90,18 @@ fn bom_includes_skirt_anchor_bolts_and_base_ring_cutting_size() {
     assert!(res.is_ok());
     if let Ok(bom) = res {
         let anchor_item = bom.items.iter().find(|it| it.name.contains("地脚螺栓"));
-        assert!(anchor_item.is_some(), "Y-101 BOM 应包含裙座地脚螺栓标准件行");
+        assert!(
+            anchor_item.is_some(),
+            "Y-101 BOM 应包含裙座地脚螺栓标准件行"
+        );
         if let Some(item) = anchor_item {
             assert_eq!(item.quantity, 24);
             assert!(item.is_standard_purchased);
             assert!(item.total_weight_kg > 200.0);
         }
-        let skirt_item = bom.items.iter().find(|it| it.name.contains("裙座") && !it.name.contains("地脚螺栓") && !it.name.contains("螺栓座"));
+        let skirt_item = bom.items.iter().find(|it| {
+            it.name.contains("裙座") && !it.name.contains("地脚螺栓") && !it.name.contains("螺栓座")
+        });
         assert!(
             skirt_item.is_some_and(|it| it.cutting_size.contains("基础环")),
             "裙座下料尺寸应标注基础环规格"
@@ -126,7 +141,14 @@ fn bom_includes_skirt_anchor_bolts_and_base_ring_cutting_size() {
                 .filter(|it| it.node_id == skirt_mc.id && !it.name.contains("地脚螺栓"));
             let skirt_row = own_rows.find(|it| !it.name.contains("螺栓座"));
             let chair_row = own_rows.find(|it| it.name.contains("螺栓座"));
-            assert_skirt_chair_split("Y-101 预设", props.weight_kg, props.solid_volume_m3, steel_volume_m3, skirt_row, chair_row);
+            assert_skirt_chair_split(
+                "Y-101 预设",
+                props.weight_kg,
+                props.solid_volume_m3,
+                steel_volume_m3,
+                skirt_row,
+                chair_row,
+            );
         }
         assert!(bom.total_bolts >= 24);
     }
@@ -157,7 +179,10 @@ fn assert_skirt_chair_split(
         }
         Some(row) => {
             if (row.total_weight_kg - geom_wt).abs() >= 1.0e-6 {
-                problems.push(format!("裙座行 {} 应等于 3D 实体重 {geom_wt}", row.total_weight_kg));
+                problems.push(format!(
+                    "裙座行 {} 应等于 3D 实体重 {geom_wt}",
+                    row.total_weight_kg
+                ));
             }
         }
     }
@@ -271,7 +296,9 @@ fn estimated_weight_source_is_labelled_honestly_in_exports() {
                 );
                 if let WeightSource::Estimated { basis } = &it.weight_source {
                     assert!(
-                        basis.contains("估算") || basis.contains("未规定") || basis.contains("未给"),
+                        basis.contains("估算")
+                            || basis.contains("未规定")
+                            || basis.contains("未给"),
                         "{} 的依据应说明是估算/标准未规定：{basis}",
                         it.name
                     );
@@ -327,11 +354,16 @@ fn bom_nozzle_with_elbow_does_not_double_count_weight() {
             .map(|it| it.total_weight_kg)
             .sum();
         assert!(
-            bom.items.iter().any(|it| it.node_id == nid && it.name.contains("90°弯头")),
+            bom.items
+                .iter()
+                .any(|it| it.node_id == nid && it.name.contains("90°弯头")),
             "启用弯头的管口应生成独立 90°弯头 BOM 行"
         );
         assert!(
-            !bom.items.iter().any(|it| it.node_id == nid && (it.name.contains("垫片") || it.name.contains("螺柱"))),
+            !bom.items
+                .iter()
+                .any(|it| it.node_id == nid
+                    && (it.name.contains("垫片") || it.name.contains("螺柱"))),
             "启用 90°弯头的管口应互斥跳过垫片与螺柱 BOM 行"
         );
         assert!(
@@ -387,15 +419,24 @@ fn bom_nozzle_fasteners_follow_blind_manhole_mating_and_asme_class() {
     if let Ok(bom) = res {
         if let Some(oid) = open_id {
             assert!(
-                !bom.items.iter().any(|it| it.node_id == oid && (it.name.contains("垫片") || it.name.contains("螺柱"))),
+                !bom.items.iter().any(|it| it.node_id == oid
+                    && (it.name.contains("垫片") || it.name.contains("螺柱"))),
                 "普通敞口接管不应生成垫片或螺柱 BOM 行"
             );
         }
         if let Some(mid) = mating_id {
             assert!(
-                bom.items.iter().any(|it| it.node_id == mid && it.name.contains("垫片"))
-                    && bom.items.iter().any(|it| it.node_id == mid && it.name.contains("螺柱"))
-                    && !bom.items.iter().any(|it| it.node_id == mid && it.name.contains("法兰盖(BL)")),
+                bom.items
+                    .iter()
+                    .any(|it| it.node_id == mid && it.name.contains("垫片"))
+                    && bom
+                        .items
+                        .iter()
+                        .any(|it| it.node_id == mid && it.name.contains("螺柱"))
+                    && !bom
+                        .items
+                        .iter()
+                        .any(|it| it.node_id == mid && it.name.contains("法兰盖(BL)")),
                 "单配紧固件接管应生成垫片和螺柱行但不含盲板"
             );
         }
@@ -405,9 +446,14 @@ fn bom_nozzle_fasteners_follow_blind_manhole_mating_and_asme_class() {
                     && it.name.contains("垫片")
                     && matches!(&it.weight_source, WeightSource::Estimated { basis } if basis.contains("HG/T 20633-2009"))
             });
-            assert!(has_class_gasket, "ASME B16.5 Class 300 法兰应识别为 Class 垫片标准");
             assert!(
-                bom.items.iter().any(|it| it.node_id == bid && it.name.contains("法兰盖(BL)")),
+                has_class_gasket,
+                "ASME B16.5 Class 300 法兰应识别为 Class 垫片标准"
+            );
+            assert!(
+                bom.items
+                    .iter()
+                    .any(|it| it.node_id == bid && it.name.contains("法兰盖(BL)")),
                 "带盲板接管应生成法兰盖(BL) BOM 行"
             );
         }

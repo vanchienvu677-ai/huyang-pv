@@ -214,15 +214,15 @@ pub(super) fn dispatch_inner(
                 .get("also_export_dwg")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            let selected_part_nos = args
-                .get("selected_part_nos")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect::<Vec<_>>()
-                });
+            let selected_part_nos =
+                args.get("selected_part_nos")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect::<Vec<_>>()
+                    });
             engine.dispatch(EngineCommand::ExportPartDrawings {
                 output_dir: dir_str.clone(),
                 encoding: DxfTextEncoding::default(),
@@ -366,30 +366,31 @@ pub(super) fn dispatch_inner(
             let confirmed = args.get("confirmed").and_then(Value::as_str).unwrap_or("");
             let root = effective_workspace_root(ctx)?;
             let id = pv_storage::correction_store::append_correction(
-                &root,
-                field_path,
-                suggested,
-                confirmed,
+                &root, field_path, suggested, confirmed,
             )
             .map_err(|e| (-32000, e))?;
             json!({ "id": id, "stored": "corrections.jsonl（仅本地）" })
         }
         "save_template" => {
-            let tmpl_name = args.get("name").and_then(Value::as_str).unwrap_or("未命名底模");
+            let tmpl_name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("未命名底模");
             let Some(tab) = engine.current() else {
                 return Err((-32000, "当前无激活文档".to_string()));
             };
             let root = effective_workspace_root(ctx)?;
-            let tid = pv_storage::template_store::save_template_from_doc(&root, tmpl_name, &tab.doc)
-                .map_err(|e| (-32000, e))?;
+            let tid =
+                pv_storage::template_store::save_template_from_doc(&root, tmpl_name, &tab.doc)
+                    .map_err(|e| (-32000, e))?;
             json!({ "template_id": tid })
         }
         "list_templates" => {
             let root = effective_workspace_root(ctx)?;
             pv_storage::template_store::seed_from_presets_if_empty(&root)
                 .map_err(|e| (-32000, e))?;
-            let list = pv_storage::template_store::load_templates(&root)
-                .map_err(|e| (-32000, e))?;
+            let list =
+                pv_storage::template_store::load_templates(&root).map_err(|e| (-32000, e))?;
             serde_json::to_value(
                 list.iter()
                     .map(|t| {
@@ -410,14 +411,13 @@ pub(super) fn dispatch_inner(
             let root = effective_workspace_root(ctx)?;
             pv_storage::template_store::seed_from_presets_if_empty(&root)
                 .map_err(|e| (-32000, e))?;
-            let templates = pv_storage::template_store::load_templates(&root)
-                .map_err(|e| (-32000, e))?;
+            let templates =
+                pv_storage::template_store::load_templates(&root).map_err(|e| (-32000, e))?;
             use crate::planner::Planner as _;
             let spec = crate::planner::TemplatePlanner
                 .plan(&crate::planner::PlannerInput { nl, csv, templates })
                 .map_err(|e| (-32000, format!("规划失败: {e:?}")))?;
-            serde_json::to_value(&spec)
-                .map_err(|e| (-32603, format!("序列化规格失败: {e}")))?
+            serde_json::to_value(&spec).map_err(|e| (-32603, format!("序列化规格失败: {e}")))?
         }
         "execute" => {
             let cmd_val = args
@@ -476,7 +476,10 @@ fn handle_list_commands(args: &Value) -> Result<Value, (i32, String)> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let compact = args.get("compact").and_then(Value::as_bool).unwrap_or(false);
+    let compact = args
+        .get("compact")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
@@ -617,7 +620,11 @@ fn handle_inspect_design(engine: &PvEngine, args: &Value) -> Result<Value, (i32,
                                             "visible": att.visual.visible,
                                         });
                                         if measure {
-                                            let m = measure_node_summary(&tab.scene.parts, tab.scene.props_by_id.get(&att.id).copied(), att.id);
+                                            let m = measure_node_summary(
+                                                &tab.scene.parts,
+                                                tab.scene.props_by_id.get(&att.id).copied(),
+                                                att.id,
+                                            );
                                             if let Some(map) = obj.as_object_mut() {
                                                 map.insert("measured".to_string(), m);
                                             }
@@ -644,7 +651,11 @@ fn handle_inspect_design(engine: &PvEngine, args: &Value) -> Result<Value, (i32,
                                     "attachments": atts,
                                 });
                                 if measure {
-                                    let m = measure_node_summary(&tab.scene.parts, tab.scene.props_by_id.get(&mc.id).copied(), mc.id);
+                                    let m = measure_node_summary(
+                                        &tab.scene.parts,
+                                        tab.scene.props_by_id.get(&mc.id).copied(),
+                                        mc.id,
+                                    );
                                     if let Some(map) = obj.as_object_mut() {
                                         map.insert("measured".to_string(), m);
                                     }
@@ -747,14 +758,30 @@ fn handle_measure(
     // 模式 1：测量两个节点之间的真实三维最小表面净距与中心距
     if let Some(items) = args.get("items").and_then(Value::as_array) {
         if items.len() != 2 {
-            return Err((-32602, "measure.items 必须包含恰好 2 个节点引用（ID 或名称）".to_string()));
+            return Err((
+                -32602,
+                "measure.items 必须包含恰好 2 个节点引用（ID 或名称）".to_string(),
+            ));
         }
         let (id_a, name_a) = resolve_node_ref(&tab.doc, &items[0])?;
         let (id_b, name_b) = resolve_node_ref(&tab.doc, &items[1])?;
-        let parts_a: Vec<&RenderPart> = tab.scene.parts.iter().filter(|p| p.node_id == id_a).collect();
-        let parts_b: Vec<&RenderPart> = tab.scene.parts.iter().filter(|p| p.node_id == id_b).collect();
+        let parts_a: Vec<&RenderPart> = tab
+            .scene
+            .parts
+            .iter()
+            .filter(|p| p.node_id == id_a)
+            .collect();
+        let parts_b: Vec<&RenderPart> = tab
+            .scene
+            .parts
+            .iter()
+            .filter(|p| p.node_id == id_b)
+            .collect();
         if parts_a.is_empty() || parts_b.is_empty() {
-            return Err((-32000, format!("节点「{name_a}」或「{name_b}」缺少可测量的三维网格")));
+            return Err((
+                -32000,
+                format!("节点「{name_a}」或「{name_b}」缺少可测量的三维网格"),
+            ));
         }
         let mut ab_a = Aabb::empty();
         for p in &parts_a {
@@ -771,7 +798,9 @@ fn handle_measure(
         let mut min_surf_dist: Option<f64> = None;
         for pa in &parts_a {
             for pb in &parts_b {
-                if let Some(d) = mesh_pair_clearance_mm(&pa.mesh, &pa.aabb, &pb.mesh, &pb.aabb, 1.0e6) {
+                if let Some(d) =
+                    mesh_pair_clearance_mm(&pa.mesh, &pa.aabb, &pb.mesh, &pb.aabb, 1.0e6)
+                {
                     let df = f64::from(d);
                     min_surf_dist = Some(min_surf_dist.map_or(df, |cur| cur.min(df)));
                 }
@@ -809,7 +838,10 @@ fn handle_measure(
     }
 
     // 模式 3：全机及各构件测量概览
-    let summary_only = args.get("summary").and_then(Value::as_bool).unwrap_or(false);
+    let summary_only = args
+        .get("summary")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let mut node_list = Vec::new();
     for ap in &tab.doc.assemblies {
         for mc in &ap.main_chain {
@@ -880,7 +912,10 @@ fn handle_batch(
             if rollback_on_err && let Some(tok) = tx_token {
                 engine.rollback_undo_transaction(tok);
             }
-            return Err((-32602, format!("batch 第 {idx} 步禁止嵌套调用 {step_cmd_name}")));
+            return Err((
+                -32602,
+                format!("batch 第 {idx} 步禁止嵌套调用 {step_cmd_name}"),
+            ));
         }
 
         let step_res = dispatch_inner(engine, &step_cmd_name, &step_params, ctx);
@@ -921,7 +956,10 @@ fn handle_batch(
                         "not_run": steps.len().saturating_sub(idx + 1),
                         "results": results,
                     });
-                    return Err((-32000, serde_json::to_string_pretty(&err_detail).unwrap_or(msg)));
+                    return Err((
+                        -32000,
+                        serde_json::to_string_pretty(&err_detail).unwrap_or(msg),
+                    ));
                 }
                 if res.touched_node_id.is_some() {
                     last_touched = res.touched_node_id;
@@ -966,7 +1004,11 @@ fn handle_batch(
     if let Some(exp) = args.get("expect").filter(|v| v.is_object())
         && let Some(tab) = engine.current()
     {
-        let tol = exp.get("tol").and_then(Value::as_f64).unwrap_or(0.02).clamp(1e-5, 0.5);
+        let tol = exp
+            .get("tol")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.02)
+            .clamp(1e-5, 0.5);
         let measured_wt = tab.scene.summary.dry_weight_kg;
         let measured_nodes = tab.doc.total_node_count();
         let measured_clashes = tab.scene.clash_alerts.len();
@@ -1049,8 +1091,7 @@ fn handle_batch(
         // 按 SolidCraft 契约：expect 超差时保留已建模型，返回含 expectation 明细的错误
         return Err((
             -32000,
-            serde_json::to_string_pretty(&payload)
-                .unwrap_or_else(|_| expect_mismatch.join("; ")),
+            serde_json::to_string_pretty(&payload).unwrap_or_else(|_| expect_mismatch.join("; ")),
         ));
     }
 
@@ -1139,8 +1180,12 @@ fn handle_check_parameters(
     let restored = engine.rollback_undo_transaction(tx);
     let wt_before = before_snapshot["dry_weight_kg"].as_f64().unwrap_or(0.0);
     let wt_after = after_snapshot["dry_weight_kg"].as_f64().unwrap_or(0.0);
-    let op_before = before_snapshot["operating_weight_kg"].as_f64().unwrap_or(0.0);
-    let op_after = after_snapshot["operating_weight_kg"].as_f64().unwrap_or(0.0);
+    let op_before = before_snapshot["operating_weight_kg"]
+        .as_f64()
+        .unwrap_or(0.0);
+    let op_after = after_snapshot["operating_weight_kg"]
+        .as_f64()
+        .unwrap_or(0.0);
 
     let payload = json!({
         "restored": restored,
@@ -1191,8 +1236,7 @@ fn handle_screenshot(
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| (-32000, format!("创建截图目录失败: {e}")))?;
+        std::fs::create_dir_all(parent).map_err(|e| (-32000, format!("创建截图目录失败: {e}")))?;
     }
 
     let mut vp = tab.viewport.clone();
@@ -1405,7 +1449,10 @@ fn parse_batch_step(step: &Value) -> Result<(String, Value), (i32, String)> {
     if step.is_object() || step.is_string() {
         return Ok(("execute".to_string(), json!({ "command": step })));
     }
-    Err((-32602, "batch 步骤格式无效，须为 {command, params} 或 EngineCommand JSON".to_string()))
+    Err((
+        -32602,
+        "batch 步骤格式无效，须为 {command, params} 或 EngineCommand JSON".to_string(),
+    ))
 }
 
 fn is_mutating_tool(name: &str) -> bool {
@@ -1415,7 +1462,10 @@ fn is_mutating_tool(name: &str) -> bool {
     )
 }
 
-fn resolve_node_ref(doc: &pv_model::PvDocument, val: &Value) -> Result<(NodeId, String), (i32, String)> {
+fn resolve_node_ref(
+    doc: &pv_model::PvDocument,
+    val: &Value,
+) -> Result<(NodeId, String), (i32, String)> {
     if let Some(nid) = val.as_u64() {
         if let Some(mc) = doc.find_main(nid) {
             return Ok((mc.id, mc.name.clone()));
@@ -1426,7 +1476,10 @@ fn resolve_node_ref(doc: &pv_model::PvDocument, val: &Value) -> Result<(NodeId, 
         return Err((-32000, format!("未找到节点 ID=#{nid}")));
     }
     let Some(name_raw) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
-        return Err((-32602, "节点引用须为节点 ID（整数）或位号/名称字符串".to_string()));
+        return Err((
+            -32602,
+            "节点引用须为节点 ID（整数）或位号/名称字符串".to_string(),
+        ));
     };
     let mut partial: Option<(NodeId, String)> = None;
     let q_lower = name_raw.to_ascii_lowercase();

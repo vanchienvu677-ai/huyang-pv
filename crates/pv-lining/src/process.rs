@@ -463,8 +463,8 @@ impl LiningProcessEngine {
             vacuum_test_duration_hours: spec.vacuum_test_duration_hours,
             max_vacuum_pressure_drop_mpa: 0.001,
             ultrasonic_thickness_tolerance: "厚度公差 -5% ~ +15%，转角减薄率 ≤ 15%".to_string(),
-            adhesion_test_requirement:
-                "剥离附着力 ≥ 5.0 N/mm (胶板) 或 拉开强度 ≥ 6.0 MPa (胶泥)".to_string(),
+            adhesion_test_requirement: "剥离附着力 ≥ 5.0 N/mm (胶板) 或 拉开强度 ≥ 6.0 MPa (胶泥)"
+                .to_string(),
             vent_hole_verification: if lining.requires_vent_holes() {
                 "所有壳体通气小孔 (Vent Hole) 100% 压缩空气吹扫畅通有效".to_string()
             } else {
@@ -718,12 +718,24 @@ mod tests {
         };
         let gf_card = LiningProcessEngine::generate_fabrication_card("V-GF", &gf)
             .ok_or("玻璃鳞片工艺卡缺失")?;
-        assert!(gf_card.curing_thermal_spec.vulcanization_condition.is_none());
-        assert!(gf_card.curing_thermal_spec.multi_coat_interval_spec.is_some());
-        assert!(gf_card
-            .inspection_criteria
-            .vent_hole_verification
-            .contains("免除通气孔"));
+        assert!(
+            gf_card
+                .curing_thermal_spec
+                .vulcanization_condition
+                .is_none()
+        );
+        assert!(
+            gf_card
+                .curing_thermal_spec
+                .multi_coat_interval_spec
+                .is_some()
+        );
+        assert!(
+            gf_card
+                .inspection_criteria
+                .vent_hole_verification
+                .contains("免除通气孔")
+        );
         Ok(())
     }
 }

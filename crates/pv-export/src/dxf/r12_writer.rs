@@ -3,17 +3,14 @@
 //! 仅写出最通用稳定的四节（`HEADER`、`TABLES`、`BLOCKS`、`ENTITIES`）+ `EOF`，
 //! 零 AcDb 复杂句柄风险，确保 AutoCAD / 中望 CAD / 浩辰 CAD / LibreCAD / FreeCAD 零报错秒开。
 
+use crate::dxf::DxfTextEncoding;
 use crate::dxf::layers::{STANDARD_LAYERS, STANDARD_LINETYPES, compute_ltscale};
 use crate::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
-use crate::dxf::DxfTextEncoding;
 use std::fmt::Write as _;
 
 /// 将 `DrawingSheet` 序列化为严格 AC1009 (AutoCAD R12) DXF 文本流
 #[must_use]
-pub fn write_r12_dxf(
-    sheet: &DrawingSheet,
-    encoding: DxfTextEncoding,
-) -> (String, Vec<String>) {
+pub fn write_r12_dxf(sheet: &DrawingSheet, encoding: DxfTextEncoding) -> (String, Vec<String>) {
     let mut out = String::with_capacity(sheet.entities.len() * 140 + 4096);
     let mut warnings = Vec::new();
     let mut ascii_fallback_count = 0_usize;
@@ -279,12 +276,8 @@ fn count_nonfinite_entities(sheet: &DrawingSheet) -> usize {
     };
     for entity in &sheet.entities {
         match entity {
-            Entity2D::Line {
-                x1, y1, x2, y2, ..
-            } => check(&[*x1, *y1, *x2, *y2]),
-            Entity2D::Circle {
-                cx, cy, radius, ..
-            } => check(&[*cx, *cy, *radius]),
+            Entity2D::Line { x1, y1, x2, y2, .. } => check(&[*x1, *y1, *x2, *y2]),
+            Entity2D::Circle { cx, cy, radius, .. } => check(&[*cx, *cy, *radius]),
             Entity2D::Arc {
                 cx,
                 cy,

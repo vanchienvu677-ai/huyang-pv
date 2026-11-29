@@ -8,9 +8,9 @@ mod tech_quote_bom;
 
 pub use file_io::{
     AsyncNativePicker, ExportPreferences, NativePickTarget, clear_recent_files,
-    ensure_ghpv_extension, ensure_pvdoc_extension, is_reference_mesh_file,
-    is_supported_model_file, load_export_preferences, load_recent_files, open_or_route_local_file,
-    record_recent_file, save_export_preferences, scan_local_pvdoc_files, scan_model_files_in_dir,
+    ensure_ghpv_extension, ensure_pvdoc_extension, is_reference_mesh_file, is_supported_model_file,
+    load_export_preferences, load_recent_files, open_or_route_local_file, record_recent_file,
+    save_export_preferences, scan_local_pvdoc_files, scan_model_files_in_dir,
     scan_reference_mesh_files_in_dir,
 };
 
@@ -45,9 +45,7 @@ pub enum ProjectDialog {
         cache: Option<Box<BomDialogCache>>,
     },
     /// 规则驱动 CAPP 制造工艺过程卡 & 焊缝分类汇总弹窗
-    CappAndWelds {
-        cache: Option<Box<CappWeldsCache>>,
-    },
+    CappAndWelds { cache: Option<Box<CappWeldsCache>> },
     /// GB/T 150.1~150.4-2024 压力容器强度校核与设计计算书弹窗
     StrengthCalc {
         hazard_group: MediumHazardGroup,
@@ -221,9 +219,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
         }
         app.engine.dispatch(c);
     }
-    if saved_doc
-        && app.engine.current().is_some_and(|t| !t.doc.dirty)
-    {
+    if saved_doc && app.engine.current().is_some_and(|t| !t.doc.dirty) {
         app.advance_pending_close_after_save(ctx);
     }
     if frame.rescan_local_files

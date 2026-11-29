@@ -168,8 +168,8 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 })
                 .unwrap_or(6.0);
 
-            let direct_axial = extract_nozzle_axial_offset(&props, contrast, is_head_nozzle)
-                .map(|ax| {
+            let direct_axial =
+                extract_nozzle_axial_offset(&props, contrast, is_head_nozzle).map(|ax| {
                     if !is_head_nozzle
                         && ax < 0.0
                         && let Some(cyl_len) = parent_cylinder_len
@@ -180,22 +180,29 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                     }
                 });
 
-            let loc_axial = node.ax3_loc.map(|pt| {
-                let arr = pt.to_array();
-                if arr[0].abs() > 0.001 {
-                    arr[0].abs()
-                } else if arr[2].abs() > 0.001 {
-                    arr[2].abs()
-                } else {
-                    0.0
-                }
-            }).filter(|&d| d > 1.0);
+            let loc_axial = node
+                .ax3_loc
+                .map(|pt| {
+                    let arr = pt.to_array();
+                    if arr[0].abs() > 0.001 {
+                        arr[0].abs()
+                    } else if arr[2].abs() > 0.001 {
+                        arr[2].abs()
+                    } else {
+                        0.0
+                    }
+                })
+                .filter(|&d| d > 1.0);
 
             let default_nozzle_loc = if is_head_nozzle {
                 0.0
-            } else if let Some(cyl_len) = parent_cylinder_len && cyl_len > 100.0 {
+            } else if let Some(cyl_len) = parent_cylinder_len
+                && cyl_len > 100.0
+            {
                 let step = (cyl_len * 0.6) / 5.0;
-                ((cyl_len * 0.2) + (att_index as f64) * step).min(cyl_len - 100.0).max(100.0)
+                ((cyl_len * 0.2) + (att_index as f64) * step)
+                    .min(cyl_len - 100.0)
+                    .max(100.0)
             } else {
                 150.0 + (att_index as f64) * 200.0
             };
@@ -204,17 +211,27 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
             let is_manhole = name.starts_with('M')
                 || name.contains("人孔")
                 || dn_mm >= 450.0
-                || contrast.and_then(|c| c.get("is_manholes")).is_some_and(|v| v == "1")
-                || (props
-                    .get("is_manholes")
-                    .and_then(|p| p.value.as_deref()) == Some("1"));
+                || contrast
+                    .and_then(|c| c.get("is_manholes"))
+                    .is_some_and(|v| v == "1")
+                || (props.get("is_manholes").and_then(|p| p.value.as_deref()) == Some("1"));
 
-            let has_repad = node.children.as_deref().unwrap_or_default().iter().any(|c| {
-                c.name.as_deref().is_some_and(|n| n.contains("补强圈") || n.contains("repad"))
-            }) || props.contains_key("repad")
+            let has_repad = node
+                .children
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|c| {
+                    c.name
+                        .as_deref()
+                        .is_some_and(|n| n.contains("补强圈") || n.contains("repad"))
+                })
+                || props.contains_key("repad")
                 || extract_str_any(&props, contrast, &["att_gbfl_reintp"], &["带补强圈"])
                     .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-                || contrast.and_then(|c| c.get("att_gbfl_padod")).is_some_and(|v| !v.trim().is_empty());
+                || contrast
+                    .and_then(|c| c.get("att_gbfl_padod"))
+                    .is_some_and(|v| !v.trim().is_empty());
 
             // R2：管法兰标准 / 型式 / 密封面 / Class / 法兰材料 / 补强圈材料 / 内伸 / 偏心 / 盲板 / 弯头——
             // 数据真实键优先（att_gbfl_stand / att_gbfl_tpandface / flange_mt / ReinforcingPad_mt / att_gbfl_inl /
@@ -230,12 +247,9 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 flange_spec.flange_type = flange_type;
                 flange_spec.facing = facing;
             }
-            if let Some(ft) = extract_str_any(
-                &props,
-                contrast,
-                NOZZLE_FLANGE_TYPE_KEYS,
-                &["法兰型式"],
-            ) && !ft.trim().is_empty()
+            if let Some(ft) =
+                extract_str_any(&props, contrast, NOZZLE_FLANGE_TYPE_KEYS, &["法兰型式"])
+                && !ft.trim().is_empty()
             {
                 flange_spec.flange_type = ft;
             }
@@ -249,20 +263,13 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 flange_spec.facing = fc;
             }
             // Class 美标压力等级：旧键 att_gbfl_cl 优先；否则 PN 原值 ≥100 即 Class 磅级数值（PN 系列 ≤40 → None）
-            flange_spec.class_rating = extract_str_any(
-                &props,
-                contrast,
-                NOZZLE_CLASS_KEYS,
-                &["Class压力等级"],
-            )
-            .and_then(|cl| cl.trim().parse::<u32>().ok())
-            .or_else(|| raw_pn.filter(|p| *p >= 100.0).map(|p| p.round() as u32));
-            if let Some(fm) = extract_str_any(
-                &props,
-                contrast,
-                NOZZLE_FLANGE_MATERIAL_KEYS,
-                &["法兰材料"],
-            ) && !fm.trim().is_empty()
+            flange_spec.class_rating =
+                extract_str_any(&props, contrast, NOZZLE_CLASS_KEYS, &["Class压力等级"])
+                    .and_then(|cl| cl.trim().parse::<u32>().ok())
+                    .or_else(|| raw_pn.filter(|p| *p >= 100.0).map(|p| p.round() as u32));
+            if let Some(fm) =
+                extract_str_any(&props, contrast, NOZZLE_FLANGE_MATERIAL_KEYS, &["法兰材料"])
+                && !fm.trim().is_empty()
             {
                 flange_spec.flange_material = fm;
             }
@@ -301,13 +308,9 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 &["配对法兰盖", "配对法兰"],
             )
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-            flange_spec.has_elbow = extract_str_any(
-                &props,
-                contrast,
-                NOZZLE_ELBOW_KEYS,
-                &["90度弯头", "带弯头"],
-            )
-            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            flange_spec.has_elbow =
+                extract_str_any(&props, contrast, NOZZLE_ELBOW_KEYS, &["90度弯头", "带弯头"])
+                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
             flange_spec.has_mating_fasteners = extract_str_any(
                 &props,
                 contrast,
@@ -345,18 +348,23 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 &["鞍座定位尺寸", "鞍座定位", "安装位置"],
             );
 
-            let loc_axial = node.ax3_loc.map(|pt| {
-                let arr = pt.to_array();
-                if arr[0].abs() > 0.001 {
-                    arr[0].abs()
-                } else if arr[2].abs() > 0.001 {
-                    arr[2].abs()
-                } else {
-                    0.0
-                }
-            }).filter(|&d| d > 1.0);
+            let loc_axial = node
+                .ax3_loc
+                .map(|pt| {
+                    let arr = pt.to_array();
+                    if arr[0].abs() > 0.001 {
+                        arr[0].abs()
+                    } else if arr[2].abs() > 0.001 {
+                        arr[2].abs()
+                    } else {
+                        0.0
+                    }
+                })
+                .filter(|&d| d > 1.0);
 
-            let default_saddle_loc = if let Some(cyl_len) = parent_cylinder_len && cyl_len > 200.0 {
+            let default_saddle_loc = if let Some(cyl_len) = parent_cylinder_len
+                && cyl_len > 200.0
+            {
                 if att_index == 0 {
                     cyl_len * 0.2
                 } else {
@@ -418,7 +426,8 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                     spec.is_sliding = false;
                 }
             }
-            if let Some(pad_mt) = extract_str_any(&props, contrast, &["az_padmt"], &["垫板材料"]) {
+            if let Some(pad_mt) = extract_str_any(&props, contrast, &["az_padmt"], &["垫板材料"])
+            {
                 spec.repad_material = pad_mt;
             }
             if let Some(az_ang) = extract_f64_any(
@@ -450,7 +459,14 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
             let tube_contrast = tube_sub.and_then(|s| s.contrast.as_ref());
 
             let tube_od_mm = tube_props
-                .and_then(|p| extract_f64_any(p, tube_contrast, &["f_TubeOd", "od", "tube_od"], &["换热管直径", "管外径"]))
+                .and_then(|p| {
+                    extract_f64_any(
+                        p,
+                        tube_contrast,
+                        &["f_TubeOd", "od", "tube_od"],
+                        &["换热管直径", "管外径"],
+                    )
+                })
                 .or_else(|| extract_f64_any(&props, contrast, TUBE_LAYOUT_OD_KEYS, &["换热管直径"]))
                 .unwrap_or(19.05);
             let tube_wall_thickness_mm = tube_props
@@ -472,10 +488,19 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 })
                 .unwrap_or(0.0);
             let length_mm = tube_props
-                .and_then(|p| extract_f64_any(p, tube_contrast, &["h_TubeLength", "length", "tube_len"], &["直管长度", "管长"]))
+                .and_then(|p| {
+                    extract_f64_any(
+                        p,
+                        tube_contrast,
+                        &["h_TubeLength", "length", "tube_len"],
+                        &["直管长度", "管长"],
+                    )
+                })
                 .unwrap_or(4877.0);
             let pitch_mm = tube_props
-                .and_then(|p| extract_f64_any(p, tube_contrast, &["pitch", "tube_pitch"], &["管心距"]))
+                .and_then(|p| {
+                    extract_f64_any(p, tube_contrast, &["pitch", "tube_pitch"], &["管心距"])
+                })
                 .or_else(|| extract_f64_any(&props, contrast, TUBE_LAYOUT_PITCH_KEYS, &["管心距"]))
                 .unwrap_or(25.0);
             let baffle_count = tube_props
@@ -490,13 +515,18 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 })
                 .map_or(10u32, |v| (v.round() as u32).clamp(0, 200));
             let outer_limit_dia_mm = tube_props
-                .and_then(|p| extract_f64_any(p, tube_contrast, &["outer_limit_dia_mm"], &["布管限定圆"]))
-                .or_else(|| extract_f64_any(&props, contrast, TUBE_LAYOUT_LIMIT_KEYS, &["布管限定圆"]))
+                .and_then(|p| {
+                    extract_f64_any(p, tube_contrast, &["outer_limit_dia_mm"], &["布管限定圆"])
+                })
+                .or_else(|| {
+                    extract_f64_any(&props, contrast, TUBE_LAYOUT_LIMIT_KEYS, &["布管限定圆"])
+                })
                 .unwrap_or(1000.0);
             // 拉杆数真实键 tierod_number 形如 `6*5`（拉杆数*定距管数），取首个数值
-            let tie_rod_count = extract_str_any(&props, contrast, TUBE_LAYOUT_TIE_ROD_COUNT_KEYS, &[])
-                .and_then(|raw| first_count_token(&raw))
-                .map_or(12u32, |v| (v.round() as u32).clamp(0, 64));
+            let tie_rod_count =
+                extract_str_any(&props, contrast, TUBE_LAYOUT_TIE_ROD_COUNT_KEYS, &[])
+                    .and_then(|raw| first_count_token(&raw))
+                    .map_or(12u32, |v| (v.round() as u32).clamp(0, 64));
             let tie_rod_dia_mm = extract_f64_any(
                 &props,
                 contrast,
@@ -504,28 +534,31 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 &["拉杆直径"],
             )
             .unwrap_or(12.0);
-            let layout_pattern = extract_str_any(&props, contrast, TUBE_LAYOUT_PATTERN_KEYS, &["排列方式"])
-                .as_deref()
-                .and_then(tube_layout_pattern_from_label)
-                .unwrap_or(TubeLayoutPattern::Triangular30);
-            let bundle_kind = if extract_str_any(&props, contrast, TUBE_LAYOUT_TYPE_KEYS, &["管束型式"])
-                .is_some_and(|t| t.contains("U形"))
-            {
-                TubeBundleKind::UTube
-            } else {
-                TubeBundleKind::FixedTubesheet
-            };
+            let layout_pattern =
+                extract_str_any(&props, contrast, TUBE_LAYOUT_PATTERN_KEYS, &["排列方式"])
+                    .as_deref()
+                    .and_then(tube_layout_pattern_from_label)
+                    .unwrap_or(TubeLayoutPattern::Triangular30);
+            let bundle_kind =
+                if extract_str_any(&props, contrast, TUBE_LAYOUT_TYPE_KEYS, &["管束型式"])
+                    .is_some_and(|t| t.contains("U形"))
+                {
+                    TubeBundleKind::UTube
+                } else {
+                    TubeBundleKind::FixedTubesheet
+                };
 
-            let baffle_cut_ratio = extract_f64_any(&props, contrast, &["baffle_cut_ratio"], &[])
-                .unwrap_or(0.25);
-            let pass_partition_lanes = extract_f64_any(&props, contrast, &["pass_partition_lanes"], &[])
-                .map_or(0u32, |v| v.round() as u32);
-            let u_bend_min_radius_mm = extract_f64_any(&props, contrast, &["u_bend_min_radius_mm"], &[])
-                .unwrap_or(0.0);
-            let axial_start_mm = extract_f64_any(&props, contrast, &["axial_start"], &[])
-                .unwrap_or(0.0);
-            let center_exclude_dia_mm = extract_f64_any(&props, contrast, &["center_exclude_dia_mm"], &[])
-                .unwrap_or(0.0);
+            let baffle_cut_ratio =
+                extract_f64_any(&props, contrast, &["baffle_cut_ratio"], &[]).unwrap_or(0.25);
+            let pass_partition_lanes =
+                extract_f64_any(&props, contrast, &["pass_partition_lanes"], &[])
+                    .map_or(0u32, |v| v.round() as u32);
+            let u_bend_min_radius_mm =
+                extract_f64_any(&props, contrast, &["u_bend_min_radius_mm"], &[]).unwrap_or(0.0);
+            let axial_start_mm =
+                extract_f64_any(&props, contrast, &["axial_start"], &[]).unwrap_or(0.0);
+            let center_exclude_dia_mm =
+                extract_f64_any(&props, contrast, &["center_exclude_dia_mm"], &[]).unwrap_or(0.0);
             let (disabled_tube_indices, tie_rod_tube_indices) = node
                 .user_def_data
                 .as_ref()
@@ -612,13 +645,9 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 &["起始角度", "角度"],
             )
             .unwrap_or(45.0);
-            let has_repad = extract_str_any(
-                &props,
-                contrast,
-                &["leg_withPad", "has_repad"],
-                &["带垫板"],
-            )
-            .is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("false"));
+            let has_repad =
+                extract_str_any(&props, contrast, &["leg_withPad", "has_repad"], &["带垫板"])
+                    .is_none_or(|v| v != "0" && !v.eq_ignore_ascii_case("false"));
             AttachmentKind::SupportLeg {
                 leg_type,
                 count,
@@ -728,12 +757,8 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
         }
         // 3090: 塔顶吊柱 (TopDavitForTowers)
         3090 => {
-            let rated_load_kg = extract_f64_any(
-                &props,
-                contrast,
-                &["davit_liftingweight"],
-                &["额定起重量"],
-            );
+            let rated_load_kg =
+                extract_f64_any(&props, contrast, &["davit_liftingweight"], &["额定起重量"]);
             let rated_load_ton = rated_load_kg
                 .map(|kg| (kg / 1000.0).max(0.1))
                 .unwrap_or(0.5);
@@ -790,15 +815,10 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 &["特征尺寸"],
             )
             .unwrap_or(200.0);
-            let thickness_mm = extract_f64_any(
-                &props,
-                contrast,
-                &["vtxbr_t1", "thk"],
-                &["厚度"],
-            )
-            .unwrap_or(8.0);
-            let height_mm = extract_f64_any(&props, contrast, &["vtxbr_h3", "vtxbr_h1"], &[])
-                .unwrap_or(0.0);
+            let thickness_mm =
+                extract_f64_any(&props, contrast, &["vtxbr_t1", "thk"], &["厚度"]).unwrap_or(8.0);
+            let height_mm =
+                extract_f64_any(&props, contrast, &["vtxbr_h3", "vtxbr_h1"], &[]).unwrap_or(0.0);
             let pipe_od = extract_f64_any(&props, contrast, &["vtxbr_d2", "vtxbr_pipeod"], &[])
                 .unwrap_or(0.0);
             if height_mm > 0.0 || pipe_od > 0.0 {
@@ -857,7 +877,8 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
             .unwrap_or(50.0);
             let sr = extract_f64_any(&props, contrast, &["ftbsh_sr"], &[]).unwrap_or(0.0);
             let dfo = extract_f64_any(&props, contrast, &["ftbsh_dfo"], &[]).unwrap_or(0.0);
-            let cap_thk = extract_f64_any(&props, contrast, &["ftbsh_l", "ftbsh_det2"], &[]).unwrap_or(0.0);
+            let cap_thk =
+                extract_f64_any(&props, contrast, &["ftbsh_l", "ftbsh_det2"], &[]).unwrap_or(0.0);
             inline_extra = Some(AttachmentExtraSpec {
                 secondary_radius_mm: sr,
                 secondary_od_mm: dfo,
@@ -888,20 +909,11 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 &["角度", "方位角"],
             )
             .unwrap_or(0.0);
-            let size_mm = extract_f64_any(
-                &props,
-                contrast,
-                &["imping_b1", "size"],
-                &["边长", "宽度"],
-            )
-            .unwrap_or(200.0);
-            let thickness_mm = extract_f64_any(
-                &props,
-                contrast,
-                &["imping_thk", "thk"],
-                &["厚度"],
-            )
-            .unwrap_or(8.0);
+            let size_mm =
+                extract_f64_any(&props, contrast, &["imping_b1", "size"], &["边长", "宽度"])
+                    .unwrap_or(200.0);
+            let thickness_mm =
+                extract_f64_any(&props, contrast, &["imping_thk", "thk"], &["厚度"]).unwrap_or(8.0);
             let b2 = extract_f64_any(&props, contrast, &["imping_b2"], &[]).unwrap_or(0.0);
             let h = extract_f64_any(&props, contrast, &["imping_h"], &[]).unwrap_or(0.0);
             if b2 > 0.0 || h > 0.0 {
@@ -928,13 +940,9 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 &["起始标高", "定位"],
             )
             .unwrap_or(500.0);
-            let layer_thickness_mm = extract_f64_any(
-                &props,
-                contrast,
-                &["dmst_h", "thk"],
-                &["厚度", "高度"],
-            )
-            .unwrap_or(150.0);
+            let layer_thickness_mm =
+                extract_f64_any(&props, contrast, &["dmst_h", "thk"], &["厚度", "高度"])
+                    .unwrap_or(150.0);
             let diameter_mm = extract_f64_any(&props, contrast, &["dmst_dn", "dn"], &["公称直径"])
                 .or_else(|| parent_radius.map(|r| (r * 2.0).max(200.0)))
                 .unwrap_or(1000.0);
@@ -958,14 +966,10 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 &["角度", "方位角"],
             )
             .unwrap_or(0.0);
-            let size_mm = extract_f64_any(
-                &props,
-                contrast,
-                &["Partition_DN", "size"],
-                &["公称直径"],
-            )
-            .or_else(|| parent_radius.map(|r| (r * 2.0).max(200.0)))
-            .unwrap_or(500.0);
+            let size_mm =
+                extract_f64_any(&props, contrast, &["Partition_DN", "size"], &["公称直径"])
+                    .or_else(|| parent_radius.map(|r| (r * 2.0).max(200.0)))
+                    .unwrap_or(500.0);
             let thickness_mm = extract_f64_any(
                 &props,
                 contrast,
@@ -973,12 +977,12 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 &["厚度(mm)", "厚度"],
             )
             .unwrap_or(10.0);
-            let axial_len = extract_f64_any(&props, contrast, &["Partition_L"], &["长度"])
-                .unwrap_or(350.0);
-            let part_mode = extract_str_any(&props, contrast, &["Partitiontype"], &[])
-                .unwrap_or_default();
-            let offset_gh = extract_f64_any(&props, contrast, &["Partition_gH"], &[])
-                .unwrap_or(0.0);
+            let axial_len =
+                extract_f64_any(&props, contrast, &["Partition_L"], &["长度"]).unwrap_or(350.0);
+            let part_mode =
+                extract_str_any(&props, contrast, &["Partitiontype"], &[]).unwrap_or_default();
+            let offset_gh =
+                extract_f64_any(&props, contrast, &["Partition_gH"], &[]).unwrap_or(0.0);
             inline_extra = Some(AttachmentExtraSpec {
                 channel_width_mm: axial_len,
                 sub_mode: part_mode,
@@ -1097,4 +1101,3 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
         mfg,
     })
 }
-

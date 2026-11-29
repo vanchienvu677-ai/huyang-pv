@@ -516,8 +516,13 @@ mod tests {
     fn html_delivery_export_contains_interactive_viewer_and_bom() -> Result<(), ExportError> {
         let doc = preset_3e_128_kettle_exchanger();
         let scene = evaluate_document(&doc);
-        let (html, stats) =
-            export_html_delivery_to_string(&doc, &scene, None, None, &HtmlDeliveryOptions::default())?;
+        let (html, stats) = export_html_delivery_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &HtmlDeliveryOptions::default(),
+        )?;
         assert!(html.contains("<!DOCTYPE html>"));
         assert!(html.contains("3E-128"));
         assert!(html.contains("cadCanvas"));

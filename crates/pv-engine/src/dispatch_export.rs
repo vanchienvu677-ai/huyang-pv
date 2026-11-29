@@ -19,21 +19,18 @@ fn atomic_write_bytes(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
 }
 use pv_calc::{
     MediumHazardGroup, MediumPhase, SiloDesignInput, SiloEngine, SphericalTankEngine,
-    SphericalTankInput, StorageTankDesignInput, StorageTankEngine, WoundTubeEngine,
-    WoundTubeInput,
+    SphericalTankInput, StorageTankDesignInput, StorageTankEngine, WoundTubeEngine, WoundTubeInput,
 };
 use pv_export::{
     DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, ExportBomTable,
     ExportTechSummary, FabricationDxfOptions, FeaExportOptions, HlrDxfOptions, HtmlDeliveryOptions,
-    MeshExportOptions, PdmsExportOptions, StepExportOptions, export_selected_part_drawings,
-    export_dwg_native, export_dxf_r12, export_fabrication_dxf_r12, export_fea_inp_to_file,
-    export_foundation_dxf_to_file, export_foundation_load_csv, export_hlr_projection_dxf_to_file,
-    export_html_delivery_to_file, export_mesh_to_file, export_pdms_macro_to_file,
+    MeshExportOptions, PdmsExportOptions, StepExportOptions, export_dwg_native, export_dxf_r12,
+    export_fabrication_dxf_r12, export_fea_inp_to_file, export_foundation_dxf_to_file,
+    export_foundation_load_csv, export_hlr_projection_dxf_to_file, export_html_delivery_to_file,
+    export_mesh_to_file, export_pdms_macro_to_file, export_selected_part_drawings,
     export_step_ap214, export_visible_projection_dxf_r12,
 };
-use pv_fab_quote::{
-    CappEngine, PricingProfile, WeldClass, WeldConsumableEngine,
-};
+use pv_fab_quote::{CappEngine, PricingProfile, WeldClass, WeldConsumableEngine};
 use pv_model::AttachmentKind;
 use pv_storage::{
     is_ghpv_file, load_ghpv_with_report, load_pvdoc, save_ghpv_with_preview, save_pvdoc,
@@ -272,11 +269,7 @@ impl PvEngine {
         }
     }
 
-    pub(crate) fn handle_export_hlr_isometric_dxf(
-        &mut self,
-        path: String,
-        options: HlrDxfOptions,
-    ) {
+    pub(crate) fn handle_export_hlr_isometric_dxf(&mut self, path: String, options: HlrDxfOptions) {
         if let Some(tab) = self.current() {
             match export_hlr_projection_dxf_to_file(&path, &tab.doc, &options) {
                 Ok(report) => {
@@ -332,11 +325,8 @@ impl PvEngine {
     pub(crate) fn handle_save_document(&mut self, path: String) {
         if let Some(tab) = self.current_mut() {
             let result = if is_ghpv_file(&path) {
-                let preview_png = Self::render_ghpv_preview_png(
-                    &tab.scene,
-                    tab.doc.work_mode,
-                    tab.selected_node,
-                );
+                let preview_png =
+                    Self::render_ghpv_preview_png(&tab.scene, tab.doc.work_mode, tab.selected_node);
                 save_ghpv_with_preview(&path, &tab.doc, preview_png.as_deref())
             } else {
                 save_pvdoc(&path, &tab.doc)
@@ -356,11 +346,8 @@ impl PvEngine {
 
     pub(crate) fn handle_export_ghpv(&mut self, path: String) {
         if let Some(tab) = self.current() {
-            let preview_png = Self::render_ghpv_preview_png(
-                &tab.scene,
-                tab.doc.work_mode,
-                tab.selected_node,
-            );
+            let preview_png =
+                Self::render_ghpv_preview_png(&tab.scene, tab.doc.work_mode, tab.selected_node);
             match save_ghpv_with_preview(&path, &tab.doc, preview_png.as_deref()) {
                 Ok(bytes) => {
                     self.status_message = format!(
@@ -380,7 +367,9 @@ impl PvEngine {
         selected_node: Option<pv_model::NodeId>,
     ) -> Option<Vec<u8>> {
         let mut vp_state = pv_viewport::ViewportState::default();
-        vp_state.camera.set_standard_view(pv_viewport::StandardView::Isometric);
+        vp_state
+            .camera
+            .set_standard_view(pv_viewport::StandardView::Isometric);
         vp_state.camera.fit_aabb(&scene.total_aabb);
         pv_viewport::render_headless_png_bytes(
             scene,
@@ -439,7 +428,8 @@ impl PvEngine {
             #[cfg(not(feature = "solidcore-brep"))]
             {
                 self.status_message =
-                    "加载文档失败：当前构建未启用 solidcore-brep 特性，无法解码 .sc 文件".to_string();
+                    "加载文档失败：当前构建未启用 solidcore-brep 特性，无法解码 .sc 文件"
+                        .to_string();
             }
         } else if is_ghpv_file(&path) {
             match load_ghpv_with_report(&path) {
@@ -483,11 +473,7 @@ impl PvEngine {
         }
     }
 
-    pub(crate) fn handle_run_storage_tank_calc(
-        &mut self,
-        diameter_mm: f64,
-        total_height_mm: f64,
-    ) {
+    pub(crate) fn handle_run_storage_tank_calc(&mut self, diameter_mm: f64, total_height_mm: f64) {
         let res = StorageTankEngine::calculate(&StorageTankDesignInput {
             diameter_mm,
             total_height_mm,
@@ -707,7 +693,11 @@ impl PvEngine {
                                 csv_esc(&att.material),
                                 csv_esc(flg_mat),
                                 if *has_repad { "是" } else { "否" },
-                                if flange_spec.has_blind_flange { "是" } else { "否" },
+                                if flange_spec.has_blind_flange {
+                                    "是"
+                                } else {
+                                    "否"
+                                },
                                 if flange_spec.has_elbow { "是" } else { "否" },
                             );
                             count += 1;
@@ -734,7 +724,11 @@ impl PvEngine {
         }
     }
 
-    pub(crate) fn handle_export_html_delivery(&mut self, path: String, options: HtmlDeliveryOptions) {
+    pub(crate) fn handle_export_html_delivery(
+        &mut self,
+        path: String,
+        options: HtmlDeliveryOptions,
+    ) {
         if let Some(tab) = self.current() {
             let tech = build_export_tech_summary(tab);
             let bom = ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene);
@@ -811,7 +805,11 @@ impl PvEngine {
                                 self.status_message = format!(
                                     "CAPP 工艺过程卡已生成 {} 道工序并保存至 {path}（PWHT: {}）",
                                     card.steps.len(),
-                                    if card.requires_pwht { "需要" } else { "免除" }
+                                    if card.requires_pwht {
+                                        "需要"
+                                    } else {
+                                        "免除"
+                                    }
                                 );
                             }
                             Err(err) => {
@@ -823,7 +821,11 @@ impl PvEngine {
                             "CAPP 工艺过程卡生成完成：共 {} 道工序 | 焊缝 {:.2}m | PWHT: {}",
                             card.steps.len(),
                             card.total_weld_length_m,
-                            if card.requires_pwht { "需要" } else { "免除" }
+                            if card.requires_pwht {
+                                "需要"
+                            } else {
+                                "免除"
+                            }
                         );
                     }
                 }

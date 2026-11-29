@@ -3,8 +3,8 @@
 use pv_calc::lookup_gb150_material;
 use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
-    MfgStatus, Orientation, PartVisual, ProjectMeta, PvDocument, TubeBundleKind,
-    TubeLayoutPattern, WorkMode,
+    MfgStatus, Orientation, PartVisual, ProjectMeta, PvDocument, TubeBundleKind, TubeLayoutPattern,
+    WorkMode,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -162,7 +162,13 @@ pub fn parse_nozzle_csv_text(
         let wt = parts
             .get(3)
             .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(if dn >= 450.0 { 12.0 } else if dn >= 200.0 { 10.0 } else { 6.0 });
+            .unwrap_or(if dn >= 450.0 {
+                12.0
+            } else if dn >= 200.0 {
+                10.0
+            } else {
+                6.0
+            });
         let ax = parts
             .get(4)
             .and_then(|v| v.parse::<f64>().ok())
@@ -207,7 +213,8 @@ pub fn parse_nozzle_csv_text(
             flange_spec.class_rating = cl_clean.parse::<u32>().ok();
         }
         let tag = parts[0].to_string();
-        let is_mh = dn >= 450.0 || tag.starts_with('M') || tag.starts_with('m') || tag.contains("人孔");
+        let is_mh =
+            dn >= 450.0 || tag.starts_with('M') || tag.starts_with('m') || tag.contains("人孔");
         out.push(BatchNozzleSpec {
             name: tag,
             dn_mm: dn,
@@ -225,13 +232,13 @@ pub fn parse_nozzle_csv_text(
     out
 }
 
-
 /// 根据向导参数构建完整参数化设备文档（支持立/卧容器、塔器、固定管板/U形管换热器）
 pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
     let di = spec.inner_diameter_mm.clamp(300.0, 12000.0);
     let len = spec.shell_length_mm.clamp(500.0, 40000.0);
     let thk = spec.shell_thickness_mm.clamp(4.0, 150.0);
-    let wizard_density = lookup_gb150_material(&spec.material, thk, spec.design_temp_c).density_kg_m3;
+    let wizard_density =
+        lookup_gb150_material(&spec.material, thk, spec.design_temp_c).density_kg_m3;
     let support_density = lookup_gb150_material("Q235B", 12.0, 20.0).density_kg_m3;
     let tubesheet_density =
         lookup_gb150_material("16MnIII", (thk * 4.5).clamp(45.0, 120.0), 20.0).density_kg_m3;
@@ -248,7 +255,11 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
 
     let mut doc = PvDocument {
         schema_version: 1,
-        title: format!("{}_{}.pvdoc", spec.equipment_tag, spec.equipment_type.label()),
+        title: format!(
+            "{}_{}.pvdoc",
+            spec.equipment_tag,
+            spec.equipment_type.label()
+        ),
         dirty: true,
         work_mode: WorkMode::Design,
         meta: ProjectMeta {
@@ -406,7 +417,11 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
         let is_u = spec.equipment_type == WizardEquipmentType::UTubeHeatExchanger;
         shell_atts.push(Attachment {
             id: doc.alloc_id(),
-            name: if is_u { "U形管束".to_string() } else { "固定管板管束".to_string() },
+            name: if is_u {
+                "U形管束".to_string()
+            } else {
+                "固定管板管束".to_string()
+            },
             material: "S30408".to_string(),
             density_kg_m3: 7930.0,
             kind: AttachmentKind::TubeBundle {
@@ -522,4 +537,3 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
     });
     doc
 }
-

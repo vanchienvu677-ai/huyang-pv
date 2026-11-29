@@ -47,7 +47,11 @@ fn apply_native_schema_identity(
     node.kind = Some(schema.map_or(3, |s| s.kind));
     node.part_key = Some(schema.map_or("", |s| s.part_key).to_string());
     node.part_guid = Some(schema.map_or("", |s| s.part_guid).to_string());
-    node.module_id = Some(schema.map_or("com.gh.vesselparts", |s| s.module_id).to_string());
+    node.module_id = Some(
+        schema
+            .map_or("com.gh.vesselparts", |s| s.module_id)
+            .to_string(),
+    );
     if let Some(oid) = owner_id {
         node.owner_id = Some(oid.to_string());
     }
@@ -90,14 +94,23 @@ pub(super) fn build_ghpv_main_subnode(
     contrast.insert("vessel_mt".to_string(), mc.material.clone());
 
     let density_t_m3 = mc.density_kg_m3 / 1000.0;
-    props.insert("Material".to_string(), ghpv_prop("材料", mc.material.clone()));
+    props.insert(
+        "Material".to_string(),
+        ghpv_prop("材料", mc.material.clone()),
+    );
     props.insert(
         "MaterialDensity".to_string(),
         ghpv_prop("材料密度", format!("{density_t_m3:.3}")),
     );
-    props.insert("PartName".to_string(), ghpv_prop("零件名称", mc.name.clone()));
+    props.insert(
+        "PartName".to_string(),
+        ghpv_prop("零件名称", mc.name.clone()),
+    );
     if !effective_std.trim().is_empty() {
-        props.insert("stand".to_string(), ghpv_prop("执行标准", effective_std.to_string()));
+        props.insert(
+            "stand".to_string(),
+            ghpv_prop("执行标准", effective_std.to_string()),
+        );
         contrast.insert("vessel_std".to_string(), effective_std.to_string());
     }
     if let Some(rmk) = clean_user_remark(&mc.mfg.remark) {
@@ -109,10 +122,16 @@ pub(super) fn build_ghpv_main_subnode(
     if let Some(snap) = doc.get_computed_snapshot(mc.id)
         && snap.weight_kg > 0.0
     {
-        props.insert("Weight".to_string(), ghpv_prop("总重(kg)", format!("{:.2}", snap.weight_kg)));
+        props.insert(
+            "Weight".to_string(),
+            ghpv_prop("总重(kg)", format!("{:.2}", snap.weight_kg)),
+        );
         if mc.density_kg_m3 > 0.0 {
             let vol_m3 = snap.weight_kg / mc.density_kg_m3;
-            props.insert("Volume".to_string(), ghpv_prop("体积(m3)", format!("{vol_m3:.4}")));
+            props.insert(
+                "Volume".to_string(),
+                ghpv_prop("体积(m3)", format!("{vol_m3:.4}")),
+            );
         }
     }
 
@@ -144,17 +163,35 @@ pub(super) fn build_ghpv_main_subnode(
                 contrast.insert("diameter".to_string(), format!("{inner_diameter_mm}"));
                 contrast.insert("thickness".to_string(), format!("{thickness_mm}"));
                 contrast.insert("length".to_string(), format!("{length_mm}"));
-                props.insert("f_shelldiameter".to_string(), ghpv_prop("筒体直径(mm)", format!("{inner_diameter_mm}")));
-                props.insert("g_shellthickness".to_string(), ghpv_prop("筒体厚度(mm)", format!("{thickness_mm}")));
-                props.insert("h_shelllength".to_string(), ghpv_prop("筒体长度(mm)", format!("{length_mm}")));
+                props.insert(
+                    "f_shelldiameter".to_string(),
+                    ghpv_prop("筒体直径(mm)", format!("{inner_diameter_mm}")),
+                );
+                props.insert(
+                    "g_shellthickness".to_string(),
+                    ghpv_prop("筒体厚度(mm)", format!("{thickness_mm}")),
+                );
+                props.insert(
+                    "h_shelllength".to_string(),
+                    ghpv_prop("筒体长度(mm)", format!("{length_mm}")),
+                );
                 1060
             }
             Some(1210) => {
                 contrast.insert("InnerShellDsi".to_string(), format!("{inner_diameter_mm}"));
                 contrast.insert("InnerShellts".to_string(), format!("{thickness_mm}"));
-                props.insert("h_dj".to_string(), ghpv_prop("夹套内径", format!("{inner_diameter_mm}")));
-                props.insert("i_tj".to_string(), ghpv_prop("夹套壁厚", format!("{thickness_mm}")));
-                props.insert("ia_Hj".to_string(), ghpv_prop("夹套长度", format!("{length_mm}")));
+                props.insert(
+                    "h_dj".to_string(),
+                    ghpv_prop("夹套内径", format!("{inner_diameter_mm}")),
+                );
+                props.insert(
+                    "i_tj".to_string(),
+                    ghpv_prop("夹套壁厚", format!("{thickness_mm}")),
+                );
+                props.insert(
+                    "ia_Hj".to_string(),
+                    ghpv_prop("夹套长度", format!("{length_mm}")),
+                );
                 1210
             }
             Some(1260) => {
@@ -163,9 +200,18 @@ pub(super) fn build_ghpv_main_subnode(
                 contrast.insert("Tees_t0".to_string(), format!("{thickness_mm}"));
                 contrast.insert("Tees_t1".to_string(), format!("{thickness_mm}"));
                 contrast.insert("Tees_c1".to_string(), format!("{length_mm}"));
-                props.insert("id1".to_string(), ghpv_prop("内径", format!("{inner_diameter_mm}")));
-                props.insert("thk1".to_string(), ghpv_prop("壁厚", format!("{thickness_mm}")));
-                props.insert("length1".to_string(), ghpv_prop("长度", format!("{length_mm}")));
+                props.insert(
+                    "id1".to_string(),
+                    ghpv_prop("内径", format!("{inner_diameter_mm}")),
+                );
+                props.insert(
+                    "thk1".to_string(),
+                    ghpv_prop("壁厚", format!("{thickness_mm}")),
+                );
+                props.insert(
+                    "length1".to_string(),
+                    ghpv_prop("长度", format!("{length_mm}")),
+                );
                 1260
             }
             Some(1270) => {
@@ -175,18 +221,33 @@ pub(super) fn build_ghpv_main_subnode(
                 1270
             }
             _ => {
-                contrast.insert("f_shelldiameter".to_string(), format!("{inner_diameter_mm}"));
+                contrast.insert(
+                    "f_shelldiameter".to_string(),
+                    format!("{inner_diameter_mm}"),
+                );
                 contrast.insert("g_shellthickness".to_string(), format!("{thickness_mm}"));
                 contrast.insert("h_shelllength".to_string(), format!("{length_mm}"));
                 contrast.insert("shellID".to_string(), format!("{inner_diameter_mm}"));
                 contrast.insert("shellTHK".to_string(), format!("{thickness_mm}"));
                 contrast.insert("shellLength".to_string(), format!("{length_mm}"));
-                props.insert("f_shelldiameter".to_string(), ghpv_prop("筒体直径(mm)", format!("{inner_diameter_mm}")));
-                props.insert("g_shellthickness".to_string(), ghpv_prop("筒体厚度(mm)", format!("{thickness_mm}")));
-                props.insert("h_shelllength".to_string(), ghpv_prop("筒体长度(mm)", format!("{length_mm}")));
+                props.insert(
+                    "f_shelldiameter".to_string(),
+                    ghpv_prop("筒体直径(mm)", format!("{inner_diameter_mm}")),
+                );
+                props.insert(
+                    "g_shellthickness".to_string(),
+                    ghpv_prop("筒体厚度(mm)", format!("{thickness_mm}")),
+                );
+                props.insert(
+                    "h_shelllength".to_string(),
+                    ghpv_prop("筒体长度(mm)", format!("{length_mm}")),
+                );
                 props.insert(
                     "m_Specification".to_string(),
-                    ghpv_prop("规格描述", format!("DN{inner_diameter_mm:.0}X{thickness_mm:.0} L={length_mm:.0}")),
+                    ghpv_prop(
+                        "规格描述",
+                        format!("DN{inner_diameter_mm:.0}X{thickness_mm:.0} L={length_mm:.0}"),
+                    ),
                 );
                 1070
             }
@@ -203,9 +264,15 @@ pub(super) fn build_ghpv_main_subnode(
             if orig_pt == Some(1280) {
                 contrast.insert("Jkehab_dj".to_string(), format!("{inner_diameter_mm}"));
                 contrast.insert("Jkehab_detn".to_string(), format!("{thickness_mm}"));
-                contrast.insert("Jkehab_minthk".to_string(), format!("{min_formed_thickness_mm}"));
+                contrast.insert(
+                    "Jkehab_minthk".to_string(),
+                    format!("{min_formed_thickness_mm}"),
+                );
                 contrast.insert("Jkehab_hj".to_string(), format!("{straight_flange_mm}"));
-                contrast.insert("isOverturn".to_string(), if *flipped { "1" } else { "0" }.to_string());
+                contrast.insert(
+                    "isOverturn".to_string(),
+                    if *flipped { "1" } else { "0" }.to_string(),
+                );
                 contrast.insert("ellipstandard".to_string(), standard.clone());
                 1280
             } else {
@@ -213,21 +280,54 @@ pub(super) fn build_ghpv_main_subnode(
                 contrast.insert("EHType".to_string(), "EHA".to_string());
                 contrast.insert("head_diameter".to_string(), format!("{inner_diameter_mm}"));
                 contrast.insert("head_nominal_thk".to_string(), format!("{thickness_mm}"));
-                contrast.insert("headthkBFforming".to_string(), format!("{blank_thickness_mm}"));
-                contrast.insert("head_min_thk".to_string(), format!("{min_formed_thickness_mm}"));
+                contrast.insert(
+                    "headthkBFforming".to_string(),
+                    format!("{blank_thickness_mm}"),
+                );
+                contrast.insert(
+                    "head_min_thk".to_string(),
+                    format!("{min_formed_thickness_mm}"),
+                );
                 contrast.insert("ellipskirtlen".to_string(), format!("{straight_flange_mm}"));
                 contrast.insert("EHCurvedHeight".to_string(), format!("{curve_h}"));
-                contrast.insert("EHInnherSumHeight".to_string(), format!("{}", curve_h + straight_flange_mm));
+                contrast.insert(
+                    "EHInnherSumHeight".to_string(),
+                    format!("{}", curve_h + straight_flange_mm),
+                );
                 contrast.insert("ellipstandard".to_string(), standard.clone());
-                contrast.insert("isOverturn".to_string(), if *flipped { "1" } else { "0" }.to_string());
+                contrast.insert(
+                    "isOverturn".to_string(),
+                    if *flipped { "1" } else { "0" }.to_string(),
+                );
                 props.insert("EHType".to_string(), ghpv_prop("封头类型", "EHA"));
-                props.insert("head_diameter".to_string(), ghpv_prop("封头内径", format!("{inner_diameter_mm}")));
-                props.insert("head_nominal_thk".to_string(), ghpv_prop("名义厚度", format!("{thickness_mm}")));
-                props.insert("headthkBFforming".to_string(), ghpv_prop("投料厚度", format!("{blank_thickness_mm}")));
-                props.insert("head_min_thk".to_string(), ghpv_prop("最小成型厚度", format!("{min_formed_thickness_mm}")));
-                props.insert("ellipskirtlen".to_string(), ghpv_prop("直边高度", format!("{straight_flange_mm}")));
-                props.insert("ellipheight".to_string(), ghpv_prop("曲面深度", format!("{curve_h}")));
-                props.insert("ellipstandard".to_string(), ghpv_prop("封头标准", standard.clone()));
+                props.insert(
+                    "head_diameter".to_string(),
+                    ghpv_prop("封头内径", format!("{inner_diameter_mm}")),
+                );
+                props.insert(
+                    "head_nominal_thk".to_string(),
+                    ghpv_prop("名义厚度", format!("{thickness_mm}")),
+                );
+                props.insert(
+                    "headthkBFforming".to_string(),
+                    ghpv_prop("投料厚度", format!("{blank_thickness_mm}")),
+                );
+                props.insert(
+                    "head_min_thk".to_string(),
+                    ghpv_prop("最小成型厚度", format!("{min_formed_thickness_mm}")),
+                );
+                props.insert(
+                    "ellipskirtlen".to_string(),
+                    ghpv_prop("直边高度", format!("{straight_flange_mm}")),
+                );
+                props.insert(
+                    "ellipheight".to_string(),
+                    ghpv_prop("曲面深度", format!("{curve_h}")),
+                );
+                props.insert(
+                    "ellipstandard".to_string(),
+                    ghpv_prop("封头标准", standard.clone()),
+                );
                 1020
             }
         }
@@ -250,13 +350,22 @@ pub(super) fn build_ghpv_main_subnode(
             contrast.insert("head_nominal_thk".to_string(), format!("{thickness_mm}"));
             contrast.insert("head_min_thk".to_string(), format!("{thickness_mm}"));
             contrast.insert("head_sr".to_string(), format!("{crown_radius_mm}"));
-            contrast.insert("knuckle_radius_mm".to_string(), format!("{knuckle_radius_mm}"));
+            contrast.insert(
+                "knuckle_radius_mm".to_string(),
+                format!("{knuckle_radius_mm}"),
+            );
             contrast.insert("ellipskirtlen".to_string(), format!("{straight_flange_mm}"));
-            contrast.insert("isOverturn".to_string(), if *flipped { "1" } else { "0" }.to_string());
+            contrast.insert(
+                "isOverturn".to_string(),
+                if *flipped { "1" } else { "0" }.to_string(),
+            );
             contrast.insert("head_kind".to_string(), hk.to_string());
             contrast.insert("pv_kind".to_string(), "SphericalDishedHead".to_string());
             props.insert("stand".to_string(), ghpv_prop("执行标准", standard.clone()));
-            user_def.insert("pv_kind".to_string(), serde_json::json!("SphericalDishedHead"));
+            user_def.insert(
+                "pv_kind".to_string(),
+                serde_json::json!("SphericalDishedHead"),
+            );
             1030
         }
         MainComponentKind::Cone {
@@ -275,10 +384,22 @@ pub(super) fn build_ghpv_main_subnode(
             contrast.insert("cone_t".to_string(), format!("{thickness_mm}"));
             contrast.insert("cone_H".to_string(), format!("{length_mm}"));
             contrast.insert("cone_overturn".to_string(), overturn.to_string());
-            props.insert("i_cone_d_".to_string(), ghpv_prop("小端内径", format!("{small_d}")));
-            props.insert("j_cone_D".to_string(), ghpv_prop("大端内径", format!("{large_d}")));
-            props.insert("k_cone_t".to_string(), ghpv_prop("厚度", format!("{thickness_mm}")));
-            props.insert("l_cone_H".to_string(), ghpv_prop("锥体总长", format!("{length_mm}")));
+            props.insert(
+                "i_cone_d_".to_string(),
+                ghpv_prop("小端内径", format!("{small_d}")),
+            );
+            props.insert(
+                "j_cone_D".to_string(),
+                ghpv_prop("大端内径", format!("{large_d}")),
+            );
+            props.insert(
+                "k_cone_t".to_string(),
+                ghpv_prop("厚度", format!("{thickness_mm}")),
+            );
+            props.insert(
+                "l_cone_H".to_string(),
+                ghpv_prop("锥体总长", format!("{length_mm}")),
+            );
             1010
         }
         MainComponentKind::EquipmentFlange {
@@ -298,13 +419,34 @@ pub(super) fn build_ghpv_main_subnode(
             contrast.insert("bdflfacetype".to_string(), facing.clone());
             contrast.insert("bdflstddn".to_string(), format!("{inner_diameter_mm:.0}"));
             contrast.insert("flange_overturn".to_string(), overturn_str.to_string());
-            props.insert("p_Bdflid".to_string(), ghpv_prop("法兰内径", format!("{inner_diameter_mm}")));
-            props.insert("q_Bdflod".to_string(), ghpv_prop("法兰外径", format!("{outer_diameter_mm}")));
-            props.insert("s_TotalHeight".to_string(), ghpv_prop("法兰总高", format!("{height_mm}")));
-            props.insert("j_Bdflstdpn".to_string(), ghpv_prop("公称压力", format!("{pn_mpa}")));
-            props.insert("n_Bdflfacetype".to_string(), ghpv_prop("法兰密封面", facing.clone()));
-            props.insert("bolt_count".to_string(), ghpv_prop("螺栓数量", format!("{bolt_count}")));
-            props.insert("flange_overturn".to_string(), ghpv_prop("法兰反向", overturn_str));
+            props.insert(
+                "p_Bdflid".to_string(),
+                ghpv_prop("法兰内径", format!("{inner_diameter_mm}")),
+            );
+            props.insert(
+                "q_Bdflod".to_string(),
+                ghpv_prop("法兰外径", format!("{outer_diameter_mm}")),
+            );
+            props.insert(
+                "s_TotalHeight".to_string(),
+                ghpv_prop("法兰总高", format!("{height_mm}")),
+            );
+            props.insert(
+                "j_Bdflstdpn".to_string(),
+                ghpv_prop("公称压力", format!("{pn_mpa}")),
+            );
+            props.insert(
+                "n_Bdflfacetype".to_string(),
+                ghpv_prop("法兰密封面", facing.clone()),
+            );
+            props.insert(
+                "bolt_count".to_string(),
+                ghpv_prop("螺栓数量", format!("{bolt_count}")),
+            );
+            props.insert(
+                "flange_overturn".to_string(),
+                ghpv_prop("法兰反向", overturn_str),
+            );
             1040
         }
         MainComponentKind::Gasket {
@@ -316,9 +458,18 @@ pub(super) fn build_ghpv_main_subnode(
             contrast.insert("gbfl_msg_gakd1".to_string(), format!("{inner_diameter_mm}"));
             contrast.insert("gbfl_msg_gakd2".to_string(), format!("{outer_diameter_mm}"));
             contrast.insert("gbfl_msg_gakthk1".to_string(), format!("{thickness_mm}"));
-            props.insert("h_GasketDN".to_string(), ghpv_prop("垫片公称直径", format!("{inner_diameter_mm}")));
-            props.insert("gasket_od".to_string(), ghpv_prop("垫片外径", format!("{outer_diameter_mm}")));
-            props.insert("gasket_thk".to_string(), ghpv_prop("垫片厚度", format!("{thickness_mm}")));
+            props.insert(
+                "h_GasketDN".to_string(),
+                ghpv_prop("垫片公称直径", format!("{inner_diameter_mm}")),
+            );
+            props.insert(
+                "gasket_od".to_string(),
+                ghpv_prop("垫片外径", format!("{outer_diameter_mm}")),
+            );
+            props.insert(
+                "gasket_thk".to_string(),
+                ghpv_prop("垫片厚度", format!("{thickness_mm}")),
+            );
             1050
         }
         MainComponentKind::Tubesheet {
@@ -342,14 +493,32 @@ pub(super) fn build_ghpv_main_subnode(
             contrast.insert("j_".to_string(), format!("{thickness_mm}"));
             if pt == 1120 {
                 contrast.insert("tbsh_disstarttoend".to_string(), format!("{thickness_mm}"));
-                props.insert("uc_".to_string(), ghpv_prop("起始点到结束点距", format!("{thickness_mm}")));
+                props.insert(
+                    "uc_".to_string(),
+                    ghpv_prop("起始点到结束点距", format!("{thickness_mm}")),
+                );
             }
-            props.insert("k_".to_string(), ghpv_prop("管板外径", format!("{outer_diameter_mm}")));
-            props.insert("j_".to_string(), ghpv_prop("管板厚度", format!("{thickness_mm}")));
-            props.insert("hole_count".to_string(), ghpv_prop("钻孔数量", format!("{hole_count}")));
+            props.insert(
+                "k_".to_string(),
+                ghpv_prop("管板外径", format!("{outer_diameter_mm}")),
+            );
+            props.insert(
+                "j_".to_string(),
+                ghpv_prop("管板厚度", format!("{thickness_mm}")),
+            );
+            props.insert(
+                "hole_count".to_string(),
+                ghpv_prop("钻孔数量", format!("{hole_count}")),
+            );
             let mut sub_props = HashMap::new();
-            sub_props.insert("k_".to_string(), ghpv_prop("管板外径", format!("{outer_diameter_mm}")));
-            sub_props.insert("j_".to_string(), ghpv_prop("管板厚度", format!("{thickness_mm}")));
+            sub_props.insert(
+                "k_".to_string(),
+                ghpv_prop("管板外径", format!("{outer_diameter_mm}")),
+            );
+            sub_props.insert(
+                "j_".to_string(),
+                ghpv_prop("管板厚度", format!("{thickness_mm}")),
+            );
             children = Some(vec![GhpvNode {
                 id: Some(format!("node-ts-body-{}", mc.id)),
                 name: Some(mc.name.clone()),
@@ -372,9 +541,18 @@ pub(super) fn build_ghpv_main_subnode(
             contrast.insert("fh_Dc".to_string(), format!("{outer_diameter_mm}"));
             contrast.insert("fh_deth".to_string(), format!("{thickness_mm}"));
             contrast.insert("fh_dets".to_string(), format!("{thickness_mm}"));
-            contrast.insert("fh_detailed".to_string(), format!("Φ{outer_diameter_mm:.0}X{thickness_mm:.0}"));
-            props.insert("k_".to_string(), ghpv_prop("外径", format!("{outer_diameter_mm}")));
-            props.insert("ia_flatHeadthk".to_string(), ghpv_prop("平盖厚度", format!("{thickness_mm}")));
+            contrast.insert(
+                "fh_detailed".to_string(),
+                format!("Φ{outer_diameter_mm:.0}X{thickness_mm:.0}"),
+            );
+            props.insert(
+                "k_".to_string(),
+                ghpv_prop("外径", format!("{outer_diameter_mm}")),
+            );
+            props.insert(
+                "ia_flatHeadthk".to_string(),
+                ghpv_prop("平盖厚度", format!("{thickness_mm}")),
+            );
             1130
         }
         MainComponentKind::Skirt {
@@ -393,22 +571,71 @@ pub(super) fn build_ghpv_main_subnode(
             contrast.insert("skirt_id".to_string(), format!("{bottom_diameter_mm}"));
             contrast.insert("skirt_topid".to_string(), format!("{top_diameter_mm}"));
             contrast.insert("skirt_baseod".to_string(), format!("{base_ring_od_mm}"));
-            contrast.insert("skirt_basebcd".to_string(), format!("{anchor_bolt_circle_mm}"));
-            contrast.insert("skirt_anchorboltquantity".to_string(), format!("{anchor_bolt_count}"));
+            contrast.insert(
+                "skirt_basebcd".to_string(),
+                format!("{anchor_bolt_circle_mm}"),
+            );
+            contrast.insert(
+                "skirt_anchorboltquantity".to_string(),
+                format!("{anchor_bolt_count}"),
+            );
             contrast.insert("skirt_anchorboltsize".to_string(), anchor_bolt_size.clone());
-            props.insert("f_Type".to_string(), ghpv_prop("裙座类型", if (top_diameter_mm - bottom_diameter_mm).abs() > 1.0 { "锥壳" } else { "筒体" }));
-            props.insert("g_ID".to_string(), ghpv_prop("裙座内径ID", format!("{bottom_diameter_mm}")));
-            props.insert("h_topID".to_string(), ghpv_prop("上部内径TD", format!("{top_diameter_mm}")));
-            props.insert("i_SkirtH".to_string(), ghpv_prop("裙座高度", format!("{height_mm}")));
-            props.insert("j_SkirtTHK".to_string(), ghpv_prop("裙座厚度", format!("{thickness_mm}")));
-            props.insert("overlap_bottom_head".to_string(), ghpv_prop("搭接下封头", if *overlap_bottom_head { "1" } else { "0" }));
-            props.insert("q_basePlateOD".to_string(), ghpv_prop("基础环外径", format!("{base_ring_od_mm}")));
-            props.insert("r_basePlateTHK".to_string(), ghpv_prop("基础环厚度", format!("{base_ring_thickness_mm}")));
-            props.insert("n_boltNumber".to_string(), ghpv_prop("地脚螺栓数量", format!("{anchor_bolt_count}")));
-            props.insert("m_boltSize".to_string(), ghpv_prop("地脚螺栓规格", anchor_bolt_size.clone()));
-            props.insert("o_BCD".to_string(), ghpv_prop("地脚螺栓分布圆", format!("{anchor_bolt_circle_mm}")));
+            props.insert(
+                "f_Type".to_string(),
+                ghpv_prop(
+                    "裙座类型",
+                    if (top_diameter_mm - bottom_diameter_mm).abs() > 1.0 {
+                        "锥壳"
+                    } else {
+                        "筒体"
+                    },
+                ),
+            );
+            props.insert(
+                "g_ID".to_string(),
+                ghpv_prop("裙座内径ID", format!("{bottom_diameter_mm}")),
+            );
+            props.insert(
+                "h_topID".to_string(),
+                ghpv_prop("上部内径TD", format!("{top_diameter_mm}")),
+            );
+            props.insert(
+                "i_SkirtH".to_string(),
+                ghpv_prop("裙座高度", format!("{height_mm}")),
+            );
+            props.insert(
+                "j_SkirtTHK".to_string(),
+                ghpv_prop("裙座厚度", format!("{thickness_mm}")),
+            );
+            props.insert(
+                "overlap_bottom_head".to_string(),
+                ghpv_prop("搭接下封头", if *overlap_bottom_head { "1" } else { "0" }),
+            );
+            props.insert(
+                "q_basePlateOD".to_string(),
+                ghpv_prop("基础环外径", format!("{base_ring_od_mm}")),
+            );
+            props.insert(
+                "r_basePlateTHK".to_string(),
+                ghpv_prop("基础环厚度", format!("{base_ring_thickness_mm}")),
+            );
+            props.insert(
+                "n_boltNumber".to_string(),
+                ghpv_prop("地脚螺栓数量", format!("{anchor_bolt_count}")),
+            );
+            props.insert(
+                "m_boltSize".to_string(),
+                ghpv_prop("地脚螺栓规格", anchor_bolt_size.clone()),
+            );
+            props.insert(
+                "o_BCD".to_string(),
+                ghpv_prop("地脚螺栓分布圆", format!("{anchor_bolt_circle_mm}")),
+            );
             if !chair_spec.chair_type.trim().is_empty() {
-                props.insert("l_boltSeatType".to_string(), ghpv_prop("螺栓座型式", chair_spec.chair_type.clone()));
+                props.insert(
+                    "l_boltSeatType".to_string(),
+                    ghpv_prop("螺栓座型式", chair_spec.chair_type.clone()),
+                );
             }
             1080
         }
@@ -420,12 +647,27 @@ pub(super) fn build_ghpv_main_subnode(
         } => {
             contrast.insert("Tank_ID".to_string(), format!("{diameter_mm}"));
             contrast.insert("tkbt_D".to_string(), format!("{diameter_mm}"));
-            contrast.insert("tkbt_BottomTHK".to_string(), format!("{plate_thickness_mm}"));
-            contrast.insert("tkbt_AnnularTHK".to_string(), format!("{annular_ring_thickness_mm}"));
+            contrast.insert(
+                "tkbt_BottomTHK".to_string(),
+                format!("{plate_thickness_mm}"),
+            );
+            contrast.insert(
+                "tkbt_AnnularTHK".to_string(),
+                format!("{annular_ring_thickness_mm}"),
+            );
             contrast.insert("tkbt_ratio".to_string(), format!("{slope_ratio}"));
-            props.insert("f_bottomD".to_string(), ghpv_prop("罐底直径", format!("{diameter_mm}")));
-            props.insert("thk".to_string(), ghpv_prop("厚度", format!("{plate_thickness_mm}")));
-            props.insert("k_ratio".to_string(), ghpv_prop("坡度", format!("{slope_ratio}")));
+            props.insert(
+                "f_bottomD".to_string(),
+                ghpv_prop("罐底直径", format!("{diameter_mm}")),
+            );
+            props.insert(
+                "thk".to_string(),
+                ghpv_prop("厚度", format!("{plate_thickness_mm}")),
+            );
+            props.insert(
+                "k_ratio".to_string(),
+                ghpv_prop("坡度", format!("{slope_ratio}")),
+            );
             1170
         }
         MainComponentKind::TankRoof {
@@ -437,9 +679,18 @@ pub(super) fn build_ghpv_main_subnode(
             contrast.insert("TankRoof_Dome_D1".to_string(), format!("{diameter_mm}"));
             contrast.insert("TankRoof_Dome_H".to_string(), format!("{rise_height_mm}"));
             contrast.insert("TankRoof_thk".to_string(), format!("{thickness_mm}"));
-            props.insert("ID".to_string(), ghpv_prop("储罐内径", format!("{diameter_mm}")));
-            props.insert("thk".to_string(), ghpv_prop("厚度", format!("{thickness_mm}")));
-            props.insert("Height".to_string(), ghpv_prop("拱高", format!("{rise_height_mm}")));
+            props.insert(
+                "ID".to_string(),
+                ghpv_prop("储罐内径", format!("{diameter_mm}")),
+            );
+            props.insert(
+                "thk".to_string(),
+                ghpv_prop("厚度", format!("{thickness_mm}")),
+            );
+            props.insert(
+                "Height".to_string(),
+                ghpv_prop("拱高", format!("{rise_height_mm}")),
+            );
             props.insert(
                 "TankRoof_Type".to_string(),
                 ghpv_prop(
@@ -457,12 +708,24 @@ pub(super) fn build_ghpv_main_subnode(
             thickness_mm,
             petal_bands,
         } => {
-            contrast.insert("f_shelldiameter".to_string(), format!("{inner_diameter_mm}"));
+            contrast.insert(
+                "f_shelldiameter".to_string(),
+                format!("{inner_diameter_mm}"),
+            );
             contrast.insert("g_shellthickness".to_string(), format!("{thickness_mm}"));
             contrast.insert("pv_kind".to_string(), "SphereShell".to_string());
-            props.insert("f_shelldiameter".to_string(), ghpv_prop("筒体直径(mm)", format!("{inner_diameter_mm}")));
-            props.insert("g_shellthickness".to_string(), ghpv_prop("筒体厚度(mm)", format!("{thickness_mm}")));
-            props.insert("petal_bands".to_string(), ghpv_prop("瓜瓣带数", format!("{petal_bands}")));
+            props.insert(
+                "f_shelldiameter".to_string(),
+                ghpv_prop("筒体直径(mm)", format!("{inner_diameter_mm}")),
+            );
+            props.insert(
+                "g_shellthickness".to_string(),
+                ghpv_prop("筒体厚度(mm)", format!("{thickness_mm}")),
+            );
+            props.insert(
+                "petal_bands".to_string(),
+                ghpv_prop("瓜瓣带数", format!("{petal_bands}")),
+            );
             user_def.insert("pv_kind".to_string(), serde_json::json!("SphereShell"));
             1030
         }
@@ -477,17 +740,32 @@ pub(super) fn build_ghpv_main_subnode(
             standard,
         } => {
             contrast.insert("expan_dns".to_string(), format!("{inner_diameter_mm}"));
-            contrast.insert("expan_do".to_string(), format!("{}", inner_diameter_mm + 2.0 * wave_height_mm));
+            contrast.insert(
+                "expan_do".to_string(),
+                format!("{}", inner_diameter_mm + 2.0 * wave_height_mm),
+            );
             contrast.insert("expan_s".to_string(), format!("{thickness_mm}"));
             contrast.insert("expan_total_length".to_string(), format!("{length_mm}"));
             contrast.insert("expan_nb".to_string(), format!("{wave_count}"));
             contrast.insert("expan_h".to_string(), format!("{wave_height_mm}"));
             contrast.insert("expan_p".to_string(), format!("{wave_pitch_mm}"));
             contrast.insert("expan_standard".to_string(), standard.clone());
-            props.insert("o_expan_total_length".to_string(), ghpv_prop("总长", format!("{length_mm}")));
-            props.insert("h_expan_nb".to_string(), ghpv_prop("波数", format!("{wave_count}")));
-            props.insert("ply_count".to_string(), ghpv_prop("层数", format!("{ply_count}")));
-            props.insert("p_expan_standard".to_string(), ghpv_prop("执行标准", standard.clone()));
+            props.insert(
+                "o_expan_total_length".to_string(),
+                ghpv_prop("总长", format!("{length_mm}")),
+            );
+            props.insert(
+                "h_expan_nb".to_string(),
+                ghpv_prop("波数", format!("{wave_count}")),
+            );
+            props.insert(
+                "ply_count".to_string(),
+                ghpv_prop("层数", format!("{ply_count}")),
+            );
+            props.insert(
+                "p_expan_standard".to_string(),
+                ghpv_prop("执行标准", standard.clone()),
+            );
             1110
         }
     };
@@ -527,14 +805,23 @@ pub(super) fn build_ghpv_attachment_node(
     contrast.insert("hasValue".to_string(), "1".to_string());
 
     let density_t_m3 = att.density_kg_m3 / 1000.0;
-    props.insert("Material".to_string(), ghpv_prop("材料", att.material.clone()));
+    props.insert(
+        "Material".to_string(),
+        ghpv_prop("材料", att.material.clone()),
+    );
     props.insert(
         "MaterialDensity".to_string(),
         ghpv_prop("材料密度", format!("{density_t_m3:.3}")),
     );
-    props.insert("PartName".to_string(), ghpv_prop("零件名称", att.name.clone()));
+    props.insert(
+        "PartName".to_string(),
+        ghpv_prop("零件名称", att.name.clone()),
+    );
     if !effective_std.trim().is_empty() {
-        props.insert("stand".to_string(), ghpv_prop("执行标准", effective_std.to_string()));
+        props.insert(
+            "stand".to_string(),
+            ghpv_prop("执行标准", effective_std.to_string()),
+        );
         contrast.insert("standard".to_string(), effective_std.to_string());
     }
     if let Some(rmk) = clean_user_remark(&att.mfg.remark) {
@@ -570,19 +857,40 @@ pub(super) fn build_ghpv_attachment_node(
             contrast.insert("att_gbfl_alf".to_string(), format!("{angle_deg}"));
             contrast.insert("att_gbfl_outl".to_string(), format!("{net_l1}"));
             contrast.insert("att_gbfl_startl".to_string(), format!("{axial_offset_mm}"));
-            contrast.insert("att_gbfl_reintp".to_string(), if *has_repad { "1" } else { "0" }.to_string());
-            contrast.insert("center_projection_mm".to_string(), format!("{projection_mm}"));
+            contrast.insert(
+                "att_gbfl_reintp".to_string(),
+                if *has_repad { "1" } else { "0" }.to_string(),
+            );
+            contrast.insert(
+                "center_projection_mm".to_string(),
+                format!("{projection_mm}"),
+            );
             if is_parent_head {
-                contrast.insert("elliptical_head_L4".to_string(), format!("{axial_offset_mm}"));
+                contrast.insert(
+                    "elliptical_head_L4".to_string(),
+                    format!("{axial_offset_mm}"),
+                );
             }
-            contrast.insert("att_gbfl_inl".to_string(), format!("{}", flange_spec.internal_projection_mm));
-            contrast.insert("att_gbfl_e".to_string(), format!("{}", flange_spec.eccentricity_mm));
+            contrast.insert(
+                "att_gbfl_inl".to_string(),
+                format!("{}", flange_spec.internal_projection_mm),
+            );
+            contrast.insert(
+                "att_gbfl_e".to_string(),
+                format!("{}", flange_spec.eccentricity_mm),
+            );
             if (flange_spec.tilt_angle_deg - 90.0).abs() > 0.1 {
-                contrast.insert("att_gbfl_tilt".to_string(), format!("{}", flange_spec.tilt_angle_deg));
+                contrast.insert(
+                    "att_gbfl_tilt".to_string(),
+                    format!("{}", flange_spec.tilt_angle_deg),
+                );
             }
             contrast.insert("att_gbfl_stand".to_string(), flange_spec.standard.clone());
             contrast.insert("att_gbfl_tpandface".to_string(), tp_face);
-            contrast.insert("is_manholes".to_string(), if *is_manhole { "1" } else { "0" }.to_string());
+            contrast.insert(
+                "is_manholes".to_string(),
+                if *is_manhole { "1" } else { "0" }.to_string(),
+            );
             contrast.insert(
                 "att_gbfl_withbl".to_string(),
                 if flange_spec.has_effective_blind_flange(*is_manhole) {
@@ -594,9 +902,17 @@ pub(super) fn build_ghpv_attachment_node(
             );
             contrast.insert(
                 "pv_mating_fasteners".to_string(),
-                if flange_spec.has_mating_fasteners { "1" } else { "0" }.to_string(),
+                if flange_spec.has_mating_fasteners {
+                    "1"
+                } else {
+                    "0"
+                }
+                .to_string(),
             );
-            contrast.insert("att_gbfl_eblowna".to_string(), if flange_spec.has_elbow { "1" } else { "0" }.to_string());
+            contrast.insert(
+                "att_gbfl_eblowna".to_string(),
+                if flange_spec.has_elbow { "1" } else { "0" }.to_string(),
+            );
             if let Some(cl) = flange_spec.class_rating {
                 contrast.insert("att_gbfl_cl".to_string(), format!("{cl}"));
             }
@@ -604,15 +920,36 @@ pub(super) fn build_ghpv_attachment_node(
                 contrast.insert("flange_mt".to_string(), flange_spec.flange_material.clone());
             }
             if !flange_spec.repad_material.trim().is_empty() {
-                contrast.insert("ReinforcingPad_mt".to_string(), flange_spec.repad_material.clone());
+                contrast.insert(
+                    "ReinforcingPad_mt".to_string(),
+                    flange_spec.repad_material.clone(),
+                );
             }
             props.insert("dn".to_string(), ghpv_prop("DN", format!("{dn_mm}")));
             props.insert("pn".to_string(), ghpv_prop("PN", pn_str));
-            props.insert("alf".to_string(), ghpv_prop("管口方位", format!("{angle_deg}")));
-            props.insert("L1".to_string(), ghpv_prop("外伸长度L1", format!("{net_l1}")));
-            props.insert("L2".to_string(), ghpv_prop("内伸长度", format!("{}", flange_spec.internal_projection_mm)));
-            props.insert("thk".to_string(), ghpv_prop("接管壁厚", format!("{wall_thickness_mm}")));
-            props.insert("att_gbfl_reintp".to_string(), ghpv_prop("带补强圈", if *has_repad { "1" } else { "0" }));
+            props.insert(
+                "alf".to_string(),
+                ghpv_prop("管口方位", format!("{angle_deg}")),
+            );
+            props.insert(
+                "L1".to_string(),
+                ghpv_prop("外伸长度L1", format!("{net_l1}")),
+            );
+            props.insert(
+                "L2".to_string(),
+                ghpv_prop(
+                    "内伸长度",
+                    format!("{}", flange_spec.internal_projection_mm),
+                ),
+            );
+            props.insert(
+                "thk".to_string(),
+                ghpv_prop("接管壁厚", format!("{wall_thickness_mm}")),
+            );
+            props.insert(
+                "att_gbfl_reintp".to_string(),
+                ghpv_prop("带补强圈", if *has_repad { "1" } else { "0" }),
+            );
             3030
         }
         AttachmentKind::Saddle {
@@ -626,12 +963,37 @@ pub(super) fn build_ghpv_attachment_node(
             contrast.insert("az_coverang".to_string(), format!("{wrap_angle_deg}"));
             contrast.insert("az_h".to_string(), format!("{center_height_mm}"));
             contrast.insert("az_b4".to_string(), format!("{width_mm}"));
-            contrast.insert("az_fixorslide".to_string(), if spec.is_sliding { "1" } else { "0" }.to_string());
-            props.insert("p_SaddleLoc".to_string(), ghpv_prop("鞍座定位尺寸", format!("{axial_offset_mm}")));
-            props.insert("j_BaseplateWidth".to_string(), ghpv_prop("底板宽度", format!("{width_mm}")));
-            props.insert("center_h".to_string(), ghpv_prop("鞍座中心高", format!("{center_height_mm}")));
-            props.insert("wrap_angle".to_string(), ghpv_prop("包角", format!("{wrap_angle_deg}")));
-            props.insert("saddle_type".to_string(), ghpv_prop("鞍座型式", format!("{}-{}", spec.saddle_type, if spec.is_sliding { "S" } else { "F" })));
+            contrast.insert(
+                "az_fixorslide".to_string(),
+                if spec.is_sliding { "1" } else { "0" }.to_string(),
+            );
+            props.insert(
+                "p_SaddleLoc".to_string(),
+                ghpv_prop("鞍座定位尺寸", format!("{axial_offset_mm}")),
+            );
+            props.insert(
+                "j_BaseplateWidth".to_string(),
+                ghpv_prop("底板宽度", format!("{width_mm}")),
+            );
+            props.insert(
+                "center_h".to_string(),
+                ghpv_prop("鞍座中心高", format!("{center_height_mm}")),
+            );
+            props.insert(
+                "wrap_angle".to_string(),
+                ghpv_prop("包角", format!("{wrap_angle_deg}")),
+            );
+            props.insert(
+                "saddle_type".to_string(),
+                ghpv_prop(
+                    "鞍座型式",
+                    format!(
+                        "{}-{}",
+                        spec.saddle_type,
+                        if spec.is_sliding { "S" } else { "F" }
+                    ),
+                ),
+            );
             3050
         }
         AttachmentKind::TubeBundle {
@@ -653,17 +1015,24 @@ pub(super) fn build_ghpv_attachment_node(
             disabled_tube_indices,
             tie_rod_tube_indices,
         } => {
-            let eff_wt = pv_model::effective_tube_wall_thickness_mm(*tube_od_mm, *tube_wall_thickness_mm);
+            let eff_wt =
+                pv_model::effective_tube_wall_thickness_mm(*tube_od_mm, *tube_wall_thickness_mm);
             contrast.insert("tube_od".to_string(), format!("{tube_od_mm}"));
             contrast.insert("tube_thk".to_string(), format!("{tube_wall_thickness_mm}"));
             contrast.insert("tube_pitch".to_string(), format!("{pitch_mm}"));
             contrast.insert("bem_tube_len".to_string(), format!("{length_mm}"));
-            contrast.insert("tubelimitcircle".to_string(), format!("{outer_limit_dia_mm}"));
+            contrast.insert(
+                "tubelimitcircle".to_string(),
+                format!("{outer_limit_dia_mm}"),
+            );
             contrast.insert("baffle_count".to_string(), format!("{baffle_count}"));
             contrast.insert("BaffleA_number".to_string(), format!("{baffle_count}"));
             contrast.insert("tierod_number".to_string(), format!("{tie_rod_count}"));
             contrast.insert("tie_od".to_string(), format!("{tie_rod_dia_mm}"));
-            contrast.insert("tblayouts".to_string(), tube_layout_pattern_label(*layout_pattern).to_string());
+            contrast.insert(
+                "tblayouts".to_string(),
+                tube_layout_pattern_label(*layout_pattern).to_string(),
+            );
             contrast.insert(
                 "TubeType".to_string(),
                 match bundle_kind {
@@ -672,11 +1041,23 @@ pub(super) fn build_ghpv_attachment_node(
                 }
                 .to_string(),
             );
-            contrast.insert("baffle_cut_ratio".to_string(), format!("{baffle_cut_ratio}"));
-            contrast.insert("pass_partition_lanes".to_string(), format!("{pass_partition_lanes}"));
-            contrast.insert("u_bend_min_radius_mm".to_string(), format!("{u_bend_min_radius_mm}"));
+            contrast.insert(
+                "baffle_cut_ratio".to_string(),
+                format!("{baffle_cut_ratio}"),
+            );
+            contrast.insert(
+                "pass_partition_lanes".to_string(),
+                format!("{pass_partition_lanes}"),
+            );
+            contrast.insert(
+                "u_bend_min_radius_mm".to_string(),
+                format!("{u_bend_min_radius_mm}"),
+            );
             contrast.insert("axial_start".to_string(), format!("{axial_start_mm}"));
-            contrast.insert("center_exclude_dia_mm".to_string(), format!("{center_exclude_dia_mm}"));
+            contrast.insert(
+                "center_exclude_dia_mm".to_string(),
+                format!("{center_exclude_dia_mm}"),
+            );
             if !disabled_tube_indices.is_empty() || !tie_rod_tube_indices.is_empty() {
                 user_def.insert(
                     "pv_tube_overrides".to_string(),
@@ -689,13 +1070,34 @@ pub(super) fn build_ghpv_attachment_node(
 
             let mut tube_props = HashMap::new();
             tube_props.insert("PartName".to_string(), ghpv_prop("零件名称", "换热管"));
-            tube_props.insert("f_TubeOd".to_string(), ghpv_prop("换热管直径", format!("{tube_od_mm}")));
-            tube_props.insert("f_TubeThk".to_string(), ghpv_prop("换热管壁厚", format!("{eff_wt}")));
-            tube_props.insert("g_TubeThk".to_string(), ghpv_prop("换热管厚度", format!("{eff_wt}")));
-            tube_props.insert("h_TubeLength".to_string(), ghpv_prop("直管长度", format!("{length_mm}")));
-            tube_props.insert("pitch".to_string(), ghpv_prop("管心距", format!("{pitch_mm}")));
-            tube_props.insert("baffle_count".to_string(), ghpv_prop("折流板数", format!("{baffle_count}")));
-            tube_props.insert("outer_limit_dia_mm".to_string(), ghpv_prop("布管限定圆", format!("{outer_limit_dia_mm}")));
+            tube_props.insert(
+                "f_TubeOd".to_string(),
+                ghpv_prop("换热管直径", format!("{tube_od_mm}")),
+            );
+            tube_props.insert(
+                "f_TubeThk".to_string(),
+                ghpv_prop("换热管壁厚", format!("{eff_wt}")),
+            );
+            tube_props.insert(
+                "g_TubeThk".to_string(),
+                ghpv_prop("换热管厚度", format!("{eff_wt}")),
+            );
+            tube_props.insert(
+                "h_TubeLength".to_string(),
+                ghpv_prop("直管长度", format!("{length_mm}")),
+            );
+            tube_props.insert(
+                "pitch".to_string(),
+                ghpv_prop("管心距", format!("{pitch_mm}")),
+            );
+            tube_props.insert(
+                "baffle_count".to_string(),
+                ghpv_prop("折流板数", format!("{baffle_count}")),
+            );
+            tube_props.insert(
+                "outer_limit_dia_mm".to_string(),
+                ghpv_prop("布管限定圆", format!("{outer_limit_dia_mm}")),
+            );
             children = Some(vec![GhpvNode {
                 id: Some(format!("node-tube-{}", att.id)),
                 name: Some("换热管".to_string()),
@@ -727,9 +1129,22 @@ pub(super) fn build_ghpv_attachment_node(
             contrast.insert("leg_num".to_string(), format!("{count}"));
             contrast.insert("leg_toweldline".to_string(), format!("{axial_offset_mm}"));
             contrast.insert("leg_startangle".to_string(), format!("{start_angle_deg}"));
-            contrast.insert("leg_withPad".to_string(), if *has_repad { "1" } else { "0" }.to_string());
-            contrast.insert("LegType".to_string(), match leg_type { LegType::TypeC => "C", LegType::TypeA => "A" }.to_string());
-            props.insert("section_size".to_string(), ghpv_prop("型材规格", format!("{section_size_mm}")));
+            contrast.insert(
+                "leg_withPad".to_string(),
+                if *has_repad { "1" } else { "0" }.to_string(),
+            );
+            contrast.insert(
+                "LegType".to_string(),
+                match leg_type {
+                    LegType::TypeC => "C",
+                    LegType::TypeA => "A",
+                }
+                .to_string(),
+            );
+            props.insert(
+                "section_size".to_string(),
+                ghpv_prop("型材规格", format!("{section_size_mm}")),
+            );
             3010
         }
         AttachmentKind::SupportLug {
@@ -739,9 +1154,15 @@ pub(super) fn build_ghpv_attachment_node(
             slotted_hole,
         } => {
             contrast.insert("ear_lug_position".to_string(), format!("{axial_offset_mm}"));
-            contrast.insert("ear_lug_start_angle".to_string(), format!("{start_angle_deg}"));
+            contrast.insert(
+                "ear_lug_start_angle".to_string(),
+                format!("{start_angle_deg}"),
+            );
             contrast.insert("ear_lug_count".to_string(), format!("{count}"));
-            contrast.insert("slotted_hole".to_string(), if *slotted_hole { "1" } else { "0" }.to_string());
+            contrast.insert(
+                "slotted_hole".to_string(),
+                if *slotted_hole { "1" } else { "0" }.to_string(),
+            );
             3020
         }
         AttachmentKind::LiftingLug {
@@ -758,7 +1179,11 @@ pub(super) fn build_ghpv_attachment_node(
                     LiftingLugKind::TrunnionShaft => 3110,
                     LiftingLugKind::TailLug => 3350,
                     LiftingLugKind::TopPlate => {
-                        if att.name.contains("吊柱") { 3090 } else { 3000 }
+                        if att.name.contains("吊柱") {
+                            3090
+                        } else {
+                            3000
+                        }
                     }
                     LiftingLugKind::PlateSide => 3060,
                 },
@@ -771,11 +1196,20 @@ pub(super) fn build_ghpv_attachment_node(
                     contrast.insert("hp_angle".to_string(), format!("{start_angle_deg}"));
                     contrast.insert("h_StartAngle".to_string(), format!("{start_angle_deg}"));
                     contrast.insert("Tplug_maxlength".to_string(), format!("{projection_mm}"));
-                    props.insert("h_StartAngle".to_string(), ghpv_prop("起始角度", format!("{start_angle_deg}")));
-                    props.insert("Tplug_maxlength".to_string(), ghpv_prop("外伸长度", format!("{projection_mm}")));
+                    props.insert(
+                        "h_StartAngle".to_string(),
+                        ghpv_prop("起始角度", format!("{start_angle_deg}")),
+                    );
+                    props.insert(
+                        "Tplug_maxlength".to_string(),
+                        ghpv_prop("外伸长度", format!("{projection_mm}")),
+                    );
                 }
                 3090 => {
-                    contrast.insert("davit_liftingweight".to_string(), format!("{}", rated_load_ton * 1000.0));
+                    contrast.insert(
+                        "davit_liftingweight".to_string(),
+                        format!("{}", rated_load_ton * 1000.0),
+                    );
                     contrast.insert("davit_l".to_string(), format!("{axial_offset_mm}"));
                     contrast.insert("davit_rotaang".to_string(), format!("{start_angle_deg}"));
                     contrast.insert("davit_r".to_string(), format!("{projection_mm}"));
@@ -805,9 +1239,18 @@ pub(super) fn build_ghpv_attachment_node(
                     contrast.insert("sp_l2".to_string(), format!("{projection_mm}"));
                 }
             }
-            props.insert("i_LiftingWeight".to_string(), ghpv_prop("单个吊重(吨)", format!("{rated_load_ton}")));
-            props.insert("axial_offset".to_string(), ghpv_prop("轴向位置", format!("{axial_offset_mm}")));
-            props.insert("start_angle".to_string(), ghpv_prop("起始角度", format!("{start_angle_deg}")));
+            props.insert(
+                "i_LiftingWeight".to_string(),
+                ghpv_prop("单个吊重(吨)", format!("{rated_load_ton}")),
+            );
+            props.insert(
+                "axial_offset".to_string(),
+                ghpv_prop("轴向位置", format!("{axial_offset_mm}")),
+            );
+            props.insert(
+                "start_angle".to_string(),
+                ghpv_prop("起始角度", format!("{start_angle_deg}")),
+            );
             pt
         }
         AttachmentKind::StiffeningRing {
@@ -823,7 +1266,15 @@ pub(super) fn build_ghpv_attachment_node(
             };
             contrast.insert("sr_size".to_string(), sz.clone());
             contrast.insert("sr_E".to_string(), format!("{axial_offset_mm}"));
-            contrast.insert("sr_location".to_string(), if section.on_inside { "筒体内侧" } else { "筒体外侧" }.to_string());
+            contrast.insert(
+                "sr_location".to_string(),
+                if section.on_inside {
+                    "筒体内侧"
+                } else {
+                    "筒体外侧"
+                }
+                .to_string(),
+            );
             props.insert("g_size".to_string(), ghpv_prop("规格", sz));
             3070
         }
@@ -839,7 +1290,11 @@ pub(super) fn build_ghpv_attachment_node(
             let pt = match orig_pt {
                 Some(p @ (3160 | 3310 | 3370 | 3430 | 3510)) => p,
                 _ if extra.sub_mode == "HORIZ_BRACKET" => {
-                    if att.name.contains("支耳") { 3510 } else { 3310 }
+                    if att.name.contains("支耳") {
+                        3510
+                    } else {
+                        3310
+                    }
                 }
                 _ if att.name.contains("基础模板") => 3370,
                 _ if att.name.contains("螺栓座") => 3430,
@@ -858,23 +1313,44 @@ pub(super) fn build_ghpv_attachment_node(
                     let y2 = extra.bracket_y_mm + span_y * 0.5;
                     contrast.insert("HCPS_Y1".to_string(), format!("{y1}"));
                     contrast.insert("HCPS_Y2".to_string(), format!("{y2}"));
-                    props.insert("h_lc".to_string(), ghpv_prop("定位", format!("{axial_offset_mm}")));
-                    props.insert("i_H".to_string(), ghpv_prop("高度", format!("{support_height_mm}")));
-                    props.insert("j_W".to_string(), ghpv_prop("宽度", format!("{base_width_mm}")));
+                    props.insert(
+                        "h_lc".to_string(),
+                        ghpv_prop("定位", format!("{axial_offset_mm}")),
+                    );
+                    props.insert(
+                        "i_H".to_string(),
+                        ghpv_prop("高度", format!("{support_height_mm}")),
+                    );
+                    props.insert(
+                        "j_W".to_string(),
+                        ghpv_prop("宽度", format!("{base_width_mm}")),
+                    );
                 }
                 3370 => {
                     contrast.insert("basict_boltNum".to_string(), format!("{count}"));
-                    contrast.insert("basict_bottomHeight".to_string(), format!("{support_height_mm}"));
+                    contrast.insert(
+                        "basict_bottomHeight".to_string(),
+                        format!("{support_height_mm}"),
+                    );
                     contrast.insert("basict_lsAngle".to_string(), format!("{start_angle_deg}"));
-                    props.insert("i_boltnum".to_string(), ghpv_prop("螺栓数量", format!("{count}")));
-                    props.insert("l_bottomHeight".to_string(), ghpv_prop("底座高度", format!("{support_height_mm}")));
+                    props.insert(
+                        "i_boltnum".to_string(),
+                        ghpv_prop("螺栓数量", format!("{count}")),
+                    );
+                    props.insert(
+                        "l_bottomHeight".to_string(),
+                        ghpv_prop("底座高度", format!("{support_height_mm}")),
+                    );
                 }
                 3430 => {
                     contrast.insert("Tkskirt_boltnumb".to_string(), format!("{count}"));
                     contrast.insert("Tkskirt_l1".to_string(), format!("{support_height_mm}"));
                     contrast.insert("Tkskirt_a".to_string(), format!("{base_width_mm}"));
                     contrast.insert("Tkskirt_OOA".to_string(), format!("{start_angle_deg}"));
-                    contrast.insert("Tkskirt_isPad".to_string(), if *has_repad { "1" } else { "0" }.to_string());
+                    contrast.insert(
+                        "Tkskirt_isPad".to_string(),
+                        if *has_repad { "1" } else { "0" }.to_string(),
+                    );
                 }
                 _ => {
                     contrast.insert("h".to_string(), format!("{support_height_mm}"));
@@ -884,8 +1360,14 @@ pub(super) fn build_ghpv_attachment_node(
                     contrast.insert("startangle".to_string(), format!("{start_angle_deg}"));
                     contrast.insert("m_bs_startangle".to_string(), format!("{start_angle_deg}"));
                     contrast.insert("bcd".to_string(), format!("{axial_offset_mm}"));
-                    props.insert("l_bs_h".to_string(), ghpv_prop("支座高度", format!("{support_height_mm}")));
-                    props.insert("m_bs_startangle".to_string(), ghpv_prop("起始角度", format!("{start_angle_deg}")));
+                    props.insert(
+                        "l_bs_h".to_string(),
+                        ghpv_prop("支座高度", format!("{support_height_mm}")),
+                    );
+                    props.insert(
+                        "m_bs_startangle".to_string(),
+                        ghpv_prop("起始角度", format!("{start_angle_deg}")),
+                    );
                 }
             }
             pt
@@ -922,17 +1404,40 @@ pub(super) fn build_ghpv_attachment_node(
                 contrast.insert("stairEndAngle".to_string(), format!("{end_ang}"));
                 contrast.insert(
                     "stairDirection".to_string(),
-                    if ls.ccw_spiral { "逆时针" } else { "顺时针" }.to_string(),
+                    if ls.ccw_spiral {
+                        "逆时针"
+                    } else {
+                        "顺时针"
+                    }
+                    .to_string(),
                 );
                 if ls.slope_or_span_hint > 1.0 {
-                    contrast.insert("stairRiseAngle".to_string(), format!("{}", ls.slope_or_span_hint));
+                    contrast.insert(
+                        "stairRiseAngle".to_string(),
+                        format!("{}", ls.slope_or_span_hint),
+                    );
                 }
                 contrast.insert("stairWidth".to_string(), format!("{width_mm}"));
-                contrast.insert("topPlatformHeight".to_string(), format!("{end_elevation_mm}"));
-                props.insert("stairEntranceAngle".to_string(), ghpv_prop("入口角度", format!("{angle_deg}")));
-                props.insert("stairEndAngle".to_string(), ghpv_prop("结束角度", format!("{end_ang}")));
-                props.insert("stairWidth".to_string(), ghpv_prop("梯宽", format!("{width_mm}")));
-                props.insert("topPlatformHeight".to_string(), ghpv_prop("顶平台标高", format!("{end_elevation_mm}")));
+                contrast.insert(
+                    "topPlatformHeight".to_string(),
+                    format!("{end_elevation_mm}"),
+                );
+                props.insert(
+                    "stairEntranceAngle".to_string(),
+                    ghpv_prop("入口角度", format!("{angle_deg}")),
+                );
+                props.insert(
+                    "stairEndAngle".to_string(),
+                    ghpv_prop("结束角度", format!("{end_ang}")),
+                );
+                props.insert(
+                    "stairWidth".to_string(),
+                    ghpv_prop("梯宽", format!("{width_mm}")),
+                );
+                props.insert(
+                    "topPlatformHeight".to_string(),
+                    ghpv_prop("顶平台标高", format!("{end_elevation_mm}")),
+                );
                 3401
             } else if is_horiz {
                 // 卧式直梯：已在导入阶段将标高转为相对轴线坐标，故导出时基准标高写 0 并保留 Xp/Yp/Direction
@@ -943,10 +1448,19 @@ pub(super) fn build_ghpv_attachment_node(
                 contrast.insert("ec_Yp".to_string(), format!("{}", ls.horiz_y_mm));
                 let dir_code = if ls.horiz_dir < 0 { "3" } else { "1" };
                 contrast.insert("ed_Direction".to_string(), dir_code.to_string());
-                contrast.insert("ld_isHavePCH".to_string(), if *has_safety_cage { "1" } else { "0" }.to_string());
+                contrast.insert(
+                    "ld_isHavePCH".to_string(),
+                    if *has_safety_cage { "1" } else { "0" }.to_string(),
+                );
                 props.insert("f_startEl".to_string(), ghpv_prop("基准标高", "0"));
-                props.insert("g_startHeight".to_string(), ghpv_prop("起始标高", format!("{start_elevation_mm}")));
-                props.insert("h_endHeight".to_string(), ghpv_prop("结束标高", format!("{end_elevation_mm}")));
+                props.insert(
+                    "g_startHeight".to_string(),
+                    ghpv_prop("起始标高", format!("{start_elevation_mm}")),
+                );
+                props.insert(
+                    "h_endHeight".to_string(),
+                    ghpv_prop("结束标高", format!("{end_elevation_mm}")),
+                );
                 3270
             } else {
                 // 立式塔器直梯：还原全塔绝对标高 parent_world_w + local
@@ -959,16 +1473,34 @@ pub(super) fn build_ghpv_attachment_node(
                 contrast.insert("ld_Angle".to_string(), format!("{angle_deg}"));
                 contrast.insert("ed_angle".to_string(), format!("{angle_deg}"));
                 contrast.insert("ld_W".to_string(), format!("{width_mm}"));
-                contrast.insert("ld_isHavePCH".to_string(), if *has_safety_cage { "1" } else { "0" }.to_string());
+                contrast.insert(
+                    "ld_isHavePCH".to_string(),
+                    if *has_safety_cage { "1" } else { "0" }.to_string(),
+                );
                 if ls.start_shell_radius_mm > 50.0 {
-                    contrast.insert("ld_startod".to_string(), format!("{}", ls.start_shell_radius_mm * 2.0));
+                    contrast.insert(
+                        "ld_startod".to_string(),
+                        format!("{}", ls.start_shell_radius_mm * 2.0),
+                    );
                 }
                 if ls.end_shell_radius_mm > 50.0 {
-                    contrast.insert("ld_endod".to_string(), format!("{}", ls.end_shell_radius_mm * 2.0));
+                    contrast.insert(
+                        "ld_endod".to_string(),
+                        format!("{}", ls.end_shell_radius_mm * 2.0),
+                    );
                 }
-                props.insert("g_startHeight".to_string(), ghpv_prop("起始标高", format!("{abs_start}")));
-                props.insert("h_endHeight".to_string(), ghpv_prop("结束标高", format!("{abs_end}")));
-                props.insert("ed_angle".to_string(), ghpv_prop("起始角度", format!("{angle_deg}")));
+                props.insert(
+                    "g_startHeight".to_string(),
+                    ghpv_prop("起始标高", format!("{abs_start}")),
+                );
+                props.insert(
+                    "h_endHeight".to_string(),
+                    ghpv_prop("结束标高", format!("{abs_end}")),
+                );
+                props.insert(
+                    "ed_angle".to_string(),
+                    ghpv_prop("起始角度", format!("{angle_deg}")),
+                );
                 3240
             }
         }
@@ -999,8 +1531,14 @@ pub(super) fn build_ghpv_attachment_node(
                     );
                     contrast.insert("HCP_platformInformation".to_string(), info);
                 }
-                props.insert("f_Distance".to_string(), ghpv_prop("平台标高", format!("{elevation_mm}")));
-                props.insert("i_W".to_string(), ghpv_prop("实际宽度", format!("{width_mm}")));
+                props.insert(
+                    "f_Distance".to_string(),
+                    ghpv_prop("平台标高", format!("{elevation_mm}")),
+                );
+                props.insert(
+                    "i_W".to_string(),
+                    ghpv_prop("实际宽度", format!("{width_mm}")),
+                );
                 3520
             } else {
                 let abs_elev = parent_world_w + elevation_mm;
@@ -1012,7 +1550,10 @@ pub(super) fn build_ghpv_attachment_node(
                     contrast.insert("ed_angle".to_string(), format!("{raw_start}"));
                     contrast.insert("eda_endAngle".to_string(), format!("{start_angle_deg}"));
                     contrast.insert("ld_plate_StartAngle".to_string(), format!("{raw_start}"));
-                    contrast.insert("ld_plate_endAngle".to_string(), format!("{start_angle_deg}"));
+                    contrast.insert(
+                        "ld_plate_endAngle".to_string(),
+                        format!("{start_angle_deg}"),
+                    );
                 } else if in_type.contains("两侧") && *sweep_angle_deg < 359.0 {
                     let mid = (start_angle_deg + sweep_angle_deg * 0.5).rem_euclid(360.0);
                     let end1 = (start_angle_deg + sweep_angle_deg).rem_euclid(360.0);
@@ -1021,13 +1562,22 @@ pub(super) fn build_ghpv_attachment_node(
                     contrast.insert("edb_endAangle2".to_string(), format!("{start_angle_deg}"));
                     contrast.insert("ld_plate_StartAngle".to_string(), format!("{mid}"));
                     contrast.insert("ld_plate_endAngle".to_string(), format!("{end1}"));
-                    contrast.insert("ld_plate_endAngle2".to_string(), format!("{start_angle_deg}"));
+                    contrast.insert(
+                        "ld_plate_endAngle2".to_string(),
+                        format!("{start_angle_deg}"),
+                    );
                 } else {
                     let end1 = start_angle_deg + sweep_angle_deg;
                     contrast.insert("ed_angle".to_string(), format!("{start_angle_deg}"));
                     contrast.insert("eda_endAngle".to_string(), format!("{end1}"));
-                    contrast.insert("ld_plate_StartAngle".to_string(), format!("{start_angle_deg}"));
-                    contrast.insert("ld_plate_endAngle".to_string(), format!("{}", end_ang_clamp(end1)));
+                    contrast.insert(
+                        "ld_plate_StartAngle".to_string(),
+                        format!("{start_angle_deg}"),
+                    );
+                    contrast.insert(
+                        "ld_plate_endAngle".to_string(),
+                        format!("{}", end_ang_clamp(end1)),
+                    );
                 }
                 contrast.insert("i_W".to_string(), format!("{width_mm}"));
                 contrast.insert("ld_hrHeight".to_string(), format!("{guardrail_height_mm}"));
@@ -1042,17 +1592,29 @@ pub(super) fn build_ghpv_attachment_node(
                     contrast.insert("hc_height".to_string(), format!("{abs_elev}"));
                     contrast.insert("ld_topW1".to_string(), format!("{width_mm}"));
                     if ps.top_inner_radius_mm > 50.0 {
-                        contrast.insert("ld_topR1".to_string(), format!("{}", ps.top_inner_radius_mm));
+                        contrast.insert(
+                            "ld_topR1".to_string(),
+                            format!("{}", ps.top_inner_radius_mm),
+                        );
                         contrast.insert("f_R1".to_string(), format!("{}", ps.top_inner_radius_mm));
                     }
-                    props.insert("hc_height".to_string(), ghpv_prop("顶平台标高", format!("{abs_elev}")));
+                    props.insert(
+                        "hc_height".to_string(),
+                        ghpv_prop("顶平台标高", format!("{abs_elev}")),
+                    );
                     props.insert("g_W1".to_string(), ghpv_prop("宽度", format!("{width_mm}")));
                     3260
                 } else {
                     contrast.insert("g_startHeight".to_string(), format!("{abs_elev}"));
                     contrast.insert("ld_plateStartHeight".to_string(), format!("{abs_elev}"));
-                    props.insert("g_startHeight".to_string(), ghpv_prop("平台标高", format!("{abs_elev}")));
-                    props.insert("i_W".to_string(), ghpv_prop("实际宽度", format!("{width_mm}")));
+                    props.insert(
+                        "g_startHeight".to_string(),
+                        ghpv_prop("平台标高", format!("{abs_elev}")),
+                    );
+                    props.insert(
+                        "i_W".to_string(),
+                        ghpv_prop("实际宽度", format!("{width_mm}")),
+                    );
                     3250
                 }
             }
@@ -1066,10 +1628,25 @@ pub(super) fn build_ghpv_attachment_node(
         } => {
             contrast.insert("insu_count".to_string(), format!("{ring_count}"));
             contrast.insert("insu_detsi".to_string(), format!("{ring_width_mm}"));
-            props.insert("axial_start".to_string(), ghpv_prop("起始标高", format!("{axial_start_mm}")));
-            props.insert("ring_count".to_string(), ghpv_prop("圈数", format!("{ring_count}")));
-            props.insert("ring_spacing".to_string(), ghpv_prop("圈间距", format!("{ring_spacing_mm}")));
-            props.insert("g_size".to_string(), ghpv_prop("规格", format!("-{ring_width_mm:.0}x{ring_thickness_mm:.0}")));
+            props.insert(
+                "axial_start".to_string(),
+                ghpv_prop("起始标高", format!("{axial_start_mm}")),
+            );
+            props.insert(
+                "ring_count".to_string(),
+                ghpv_prop("圈数", format!("{ring_count}")),
+            );
+            props.insert(
+                "ring_spacing".to_string(),
+                ghpv_prop("圈间距", format!("{ring_spacing_mm}")),
+            );
+            props.insert(
+                "g_size".to_string(),
+                ghpv_prop(
+                    "规格",
+                    format!("-{ring_width_mm:.0}x{ring_thickness_mm:.0}"),
+                ),
+            );
             3320
         }
         AttachmentKind::ExternalJacketOrCoil {
@@ -1102,16 +1679,34 @@ pub(super) fn build_ghpv_attachment_node(
                 contrast.insert("coil_inside".to_string(), "1".to_string());
             }
             if extra.coil_inlet_angle_deg.abs() > 1e-4 {
-                contrast.insert("coil_a1".to_string(), format!("{}", extra.coil_inlet_angle_deg));
+                contrast.insert(
+                    "coil_a1".to_string(),
+                    format!("{}", extra.coil_inlet_angle_deg),
+                );
             }
             if extra.coil_outlet_angle_deg.abs() > 1e-4 {
-                contrast.insert("coil_a2".to_string(), format!("{}", extra.coil_outlet_angle_deg));
+                contrast.insert(
+                    "coil_a2".to_string(),
+                    format!("{}", extra.coil_outlet_angle_deg),
+                );
             }
-            props.insert("ine".to_string(), ghpv_prop("入口定位", format!("{axial_start_mm}")));
+            props.insert(
+                "ine".to_string(),
+                ghpv_prop("入口定位", format!("{axial_start_mm}")),
+            );
             props.insert("oute".to_string(), ghpv_prop("出口定位", format!("{e2}")));
-            props.insert("pipeD".to_string(), ghpv_prop("管径", format!("{gap_or_pipe_dn_mm}")));
-            props.insert("pipet".to_string(), ghpv_prop("壁厚", format!("{wall_thickness_mm}")));
-            props.insert("pipeDistance".to_string(), ghpv_prop("螺距", format!("{coil_pitch_mm}")));
+            props.insert(
+                "pipeD".to_string(),
+                ghpv_prop("管径", format!("{gap_or_pipe_dn_mm}")),
+            );
+            props.insert(
+                "pipet".to_string(),
+                ghpv_prop("壁厚", format!("{wall_thickness_mm}")),
+            );
+            props.insert(
+                "pipeDistance".to_string(),
+                ghpv_prop("螺距", format!("{coil_pitch_mm}")),
+            );
             3390
         }
         AttachmentKind::InternalBaffleOrPipe {
@@ -1143,7 +1738,10 @@ pub(super) fn build_ghpv_attachment_node(
                     contrast.insert("Partition_DN".to_string(), format!("{size_mm:.0}"));
                     contrast.insert("Partition_T1".to_string(), format!("{thickness_mm}"));
                     if extra.channel_width_mm > 10.0 {
-                        contrast.insert("Partition_L".to_string(), format!("{}", extra.channel_width_mm));
+                        contrast.insert(
+                            "Partition_L".to_string(),
+                            format!("{}", extra.channel_width_mm),
+                        );
                     }
                     3200
                 }
@@ -1154,21 +1752,38 @@ pub(super) fn build_ghpv_attachment_node(
                     3150
                 }
                 InternalBaffleKind::InternalSlopeLadder => {
-                    contrast.insert("InsideLadder_startL".to_string(), format!("{axial_offset_mm}"));
-                    contrast.insert("InsideLadder_alf".to_string(), format!("{}", extra.slope_deg));
+                    contrast.insert(
+                        "InsideLadder_startL".to_string(),
+                        format!("{axial_offset_mm}"),
+                    );
+                    contrast.insert(
+                        "InsideLadder_alf".to_string(),
+                        format!("{}", extra.slope_deg),
+                    );
                     contrast.insert("DInsideLadder_W1".to_string(), format!("{size_mm}"));
                     contrast.insert("InsideLadder_MT".to_string(), format!("{thickness_mm}"));
                     3460
                 }
                 InternalBaffleKind::JacketHelicalBaffle | InternalBaffleKind::HelicalGuideVane => {
-                    let len = if extra.channel_width_mm > 50.0 { extra.channel_width_mm } else { 2000.0 };
-                    let pitch = if extra.pitch_mm > 10.0 { extra.pitch_mm } else { 150.0 };
+                    let len = if extra.channel_width_mm > 50.0 {
+                        extra.channel_width_mm
+                    } else {
+                        2000.0
+                    };
+                    let pitch = if extra.pitch_mm > 10.0 {
+                        extra.pitch_mm
+                    } else {
+                        150.0
+                    };
                     contrast.insert("SpiralBaffle_startang".to_string(), format!("{angle_deg}"));
                     contrast.insert("SpiralBaffle_B".to_string(), format!("{size_mm}"));
                     contrast.insert("SpiralBaffle_T".to_string(), format!("{thickness_mm}"));
                     contrast.insert("SpiralBaffle_L".to_string(), format!("{len}"));
                     contrast.insert("SpiralBaffle_p".to_string(), format!("{pitch}"));
-                    contrast.insert("SpiralBaffle_isclockwise".to_string(), if extra.coil_inside { "1" } else { "0" }.to_string());
+                    contrast.insert(
+                        "SpiralBaffle_isclockwise".to_string(),
+                        if extra.coil_inside { "1" } else { "0" }.to_string(),
+                    );
                     3550
                 }
                 InternalBaffleKind::ShellOverflowBaffle | InternalBaffleKind::CenterStandpipe => {
@@ -1179,7 +1794,11 @@ pub(super) fn build_ghpv_attachment_node(
                     3640
                 }
                 InternalBaffleKind::LongitudinalBaffle => {
-                    let len = if extra.channel_width_mm > 50.0 { extra.channel_width_mm } else { 3000.0 };
+                    let len = if extra.channel_width_mm > 50.0 {
+                        extra.channel_width_mm
+                    } else {
+                        3000.0
+                    };
                     contrast.insert("ltb_loc".to_string(), format!("{axial_offset_mm}"));
                     contrast.insert("ltb_W1".to_string(), format!("{size_mm}"));
                     contrast.insert("ltb_T1".to_string(), format!("{thickness_mm}"));
@@ -1204,7 +1823,10 @@ pub(super) fn build_ghpv_attachment_node(
                 3180
             }
             TowerInternalKind::StructuredPacking | TowerInternalKind::SieveTray => {
-                contrast.insert("m_Packing_tostartP".to_string(), format!("{axial_start_mm}"));
+                contrast.insert(
+                    "m_Packing_tostartP".to_string(),
+                    format!("{axial_start_mm}"),
+                );
                 contrast.insert("Packing_H".to_string(), format!("{layer_thickness_mm}"));
                 contrast.insert("layer_count".to_string(), format!("{layer_count}"));
                 contrast.insert("tray_spacing".to_string(), format!("{tray_spacing_mm}"));
@@ -1247,7 +1869,10 @@ pub(super) fn build_ghpv_attachment_node(
             contrast.insert("CSG_start".to_string(), format!("{axial_offset_mm}"));
             contrast.insert("CSG_assemblyX".to_string(), format!("{projection_mm}"));
             if *glass_kind == SightGlassKind::Oblong {
-                user_def.insert("pv_sight_slot_mm".to_string(), serde_json::json!(slot_length_mm));
+                user_def.insert(
+                    "pv_sight_slot_mm".to_string(),
+                    serde_json::json!(slot_length_mm),
+                );
             }
             3600
         }
@@ -1259,7 +1884,8 @@ pub(super) fn build_ghpv_attachment_node(
             pn_mpa,
             ..
         } => {
-            let net_l1 = parent_radius_mm.map_or(*projection_mm, |r| (*projection_mm - r).max(100.0));
+            let net_l1 =
+                parent_radius_mm.map_or(*projection_mm, |r| (*projection_mm - r).max(100.0));
             let pn_str = format_ghpv_nozzle_pn(*pn_mpa, None);
             contrast.insert("sso_dns".to_string(), format!("{dn_mm:.0}"));
             contrast.insert("sso_pn".to_string(), pn_str);
@@ -1281,7 +1907,10 @@ pub(super) fn build_ghpv_attachment_node(
         | AttachmentKind::CathodicAnode { .. }
         | AttachmentKind::DrainAndVentSet { .. }
         | AttachmentKind::CustomPart { .. } => {
-            props.insert("spec".to_string(), ghpv_prop("规格描述", att.kind.spec_description()));
+            props.insert(
+                "spec".to_string(),
+                ghpv_prop("规格描述", att.kind.spec_description()),
+            );
             if let Ok(raw_json) = serde_json::to_value(&att.kind) {
                 user_def.insert("pv_att_kind_ext".to_string(), raw_json);
             }

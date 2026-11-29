@@ -184,11 +184,17 @@ fn isolate_mode_enters_ghosts_hides_and_exits_cleanly() {
     let base = [0.2, 0.5, 0.8, 1.0];
 
     assert!(!state.is_isolated());
-    assert_eq!(apply_isolate_visual(base, other_id, &state.isolate), Some(base));
+    assert_eq!(
+        apply_isolate_visual(base, other_id, &state.isolate),
+        Some(base)
+    );
 
     state.enter_isolate([target_id], IsolateMode::GhostTransparent);
     assert!(state.is_isolated());
-    assert_eq!(apply_isolate_visual(base, target_id, &state.isolate), Some(base));
+    assert_eq!(
+        apply_isolate_visual(base, target_id, &state.isolate),
+        Some(base)
+    );
     let ghost = apply_isolate_visual(base, other_id, &state.isolate);
     assert!(ghost.is_some());
     if let Some(rgba) = ghost {
@@ -200,7 +206,10 @@ fn isolate_mode_enters_ghosts_hides_and_exits_cleanly() {
 
     state.exit_isolate();
     assert!(!state.is_isolated());
-    assert_eq!(apply_isolate_visual(base, other_id, &state.isolate), Some(base));
+    assert_eq!(
+        apply_isolate_visual(base, other_id, &state.isolate),
+        Some(base)
+    );
 }
 
 #[test]
@@ -219,10 +228,24 @@ fn parallel_cpu_rasterizer_matches_serial_output_and_normal_matrix_shading() {
     };
     state.camera.fit_aabb(&scene.total_aabb);
 
-    let img_serial =
-        raster::render_headless_image_with_parallel(&scene, &state, WorkMode::Design, None, 320, 200, false);
-    let img_parallel =
-        raster::render_headless_image_with_parallel(&scene, &state, WorkMode::Design, None, 320, 200, true);
+    let img_serial = raster::render_headless_image_with_parallel(
+        &scene,
+        &state,
+        WorkMode::Design,
+        None,
+        320,
+        200,
+        false,
+    );
+    let img_parallel = raster::render_headless_image_with_parallel(
+        &scene,
+        &state,
+        WorkMode::Design,
+        None,
+        320,
+        200,
+        true,
+    );
     assert_eq!(img_serial.dimensions(), img_parallel.dimensions());
 
     let mut diff_pixels = 0usize;
@@ -237,18 +260,27 @@ fn parallel_cpu_rasterizer_matches_serial_output_and_normal_matrix_shading() {
             diff_pixels += 1;
         }
     }
-    assert_eq!(
-        diff_pixels, 0,
-        "串行与并行软光栅像素应逐字节 100% 精确一致"
-    );
+    assert_eq!(diff_pixels, 0, "串行与并行软光栅像素应逐字节 100% 精确一致");
 
     // 验证非均匀缩放实例化网格（X/Y=10, Z=3000）光照不受错误的 xform.transpose() 歪曲
     let unit_box = SharedMesh::new(CadMesh {
         vertices: vec![
-            MeshVertex { position: [-1.0, -1.0, 1.0], normal: [0.0, 0.0, 1.0] },
-            MeshVertex { position: [1.0, -1.0, 1.0], normal: [0.0, 0.0, 1.0] },
-            MeshVertex { position: [1.0, 1.0, 1.0], normal: [0.0, 0.0, 1.0] },
-            MeshVertex { position: [-1.0, 1.0, 1.0], normal: [0.0, 0.0, 1.0] },
+            MeshVertex {
+                position: [-1.0, -1.0, 1.0],
+                normal: [0.0, 0.0, 1.0],
+            },
+            MeshVertex {
+                position: [1.0, -1.0, 1.0],
+                normal: [0.0, 0.0, 1.0],
+            },
+            MeshVertex {
+                position: [1.0, 1.0, 1.0],
+                normal: [0.0, 0.0, 1.0],
+            },
+            MeshVertex {
+                position: [-1.0, 1.0, 1.0],
+                normal: [0.0, 0.0, 1.0],
+            },
         ],
         indices: vec![0, 1, 2, 0, 2, 3],
         ..Default::default()
@@ -305,7 +337,10 @@ fn parallel_cpu_rasterizer_matches_serial_output_and_normal_matrix_shading() {
             200,
         ) {
             assert_eq!(lod.indices.len() / 3, 28);
-            assert!(lod.is_watertight_closed(), "CPU 8 边轻量 LOD 网格必须严格水密闭合");
+            assert!(
+                lod.is_watertight_closed(),
+                "CPU 8 边轻量 LOD 网格必须严格水密闭合"
+            );
         }
     }
 }
@@ -332,7 +367,11 @@ fn perf_baseline_engine_and_cpu_raster() {
         }
     }
     let scene = evaluate_document(&doc);
-    let tubes: usize = scene.instanced_batches.iter().map(|b| b.instances.len()).sum();
+    let tubes: usize = scene
+        .instanced_batches
+        .iter()
+        .map(|b| b.instances.len())
+        .sum();
     let mut state = ViewportState {
         display_mode: DisplayMode::XrayShell,
         ..Default::default()

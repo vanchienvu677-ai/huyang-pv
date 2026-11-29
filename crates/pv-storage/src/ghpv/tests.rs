@@ -57,7 +57,11 @@ fn node(
     })
 }
 
-fn chain(name: &str, main: serde_json::Value, attachments: Vec<serde_json::Value>) -> serde_json::Value {
+fn chain(
+    name: &str,
+    main: serde_json::Value,
+    attachments: Vec<serde_json::Value>,
+) -> serde_json::Value {
     let mut children = vec![main];
     children.extend(attachments);
     serde_json::json!({ "name": name, "partType": 1000, "kind": 1, "children": children })
@@ -121,7 +125,11 @@ fn real_keys_document() -> serde_json::Value {
                 ("q_basePlateOD", "4380"),
                 ("r_basePlateTHK", "40"),
             ],
-            &[("skirt_topid", "3000"), ("skirt_baseod", "4380"), ("skirt_basebcd", "4230")],
+            &[
+                ("skirt_topid", "3000"),
+                ("skirt_baseod", "4380"),
+                ("skirt_basebcd", "4230"),
+            ],
             vec![],
         ),
         vec![],
@@ -132,7 +140,14 @@ fn real_keys_document() -> serde_json::Value {
         3,
         "N1",
         "NozzleFlange",
-        &[("dn", "50"), ("pn", "600"), ("stand", "HG/T 20615-2009"), ("L1", "1815"), ("L2", "0"), ("alf", "115")],
+        &[
+            ("dn", "50"),
+            ("pn", "600"),
+            ("stand", "HG/T 20615-2009"),
+            ("L1", "1815"),
+            ("L2", "0"),
+            ("alf", "115"),
+        ],
         &[
             ("sso_dns", "50"),
             ("sso_pn", "600"),
@@ -183,7 +198,11 @@ fn real_keys_document() -> serde_json::Value {
             2,
             "筒体1",
             "Shell",
-            &[("f_shelldiameter", "3000"), ("g_shellthickness", "44"), ("h_shelllength", "8000")],
+            &[
+                ("f_shelldiameter", "3000"),
+                ("g_shellthickness", "44"),
+                ("h_shelllength", "8000"),
+            ],
             &[],
             vec![],
         ),
@@ -196,8 +215,19 @@ fn real_keys_document() -> serde_json::Value {
             2,
             "设备法兰1",
             "EquipmentFlange",
-            &[("p_Bdflid", "500"), ("q_Bdflod", "640"), ("s_TotalHeight", "100"), ("j_Bdflstdpn", "1.0"), ("n_Bdflfacetype", "RF")],
-            &[("bdflboltnumb", "36"), ("bdflid", "500"), ("bdflod", "640"), ("bdflthk", "100")],
+            &[
+                ("p_Bdflid", "500"),
+                ("q_Bdflod", "640"),
+                ("s_TotalHeight", "100"),
+                ("j_Bdflstdpn", "1.0"),
+                ("n_Bdflfacetype", "RF"),
+            ],
+            &[
+                ("bdflboltnumb", "36"),
+                ("bdflid", "500"),
+                ("bdflod", "640"),
+                ("bdflthk", "100"),
+            ],
             vec![],
         ),
         vec![],
@@ -210,7 +240,13 @@ fn real_keys_document() -> serde_json::Value {
             "平盖1",
             "FlatHead",
             &[],
-            &[("fh_deth", "12"), ("fh_Dc", "1200"), ("fh_Tp", "0"), ("fh_Dp", "0"), ("fh_detailed", "Φ1200X12")],
+            &[
+                ("fh_deth", "12"),
+                ("fh_Dc", "1200"),
+                ("fh_Tp", "0"),
+                ("fh_Dp", "0"),
+                ("fh_detailed", "Φ1200X12"),
+            ],
             vec![],
         ),
         vec![],
@@ -223,7 +259,11 @@ fn real_keys_document() -> serde_json::Value {
             "罐底1",
             "TankBottom",
             &[("f_bottomD", "3620")],
-            &[("tkbt_D", "3620"), ("tkbt_BottomTHK", "10"), ("tkbt_AnnularTHK", "9")],
+            &[
+                ("tkbt_D", "3620"),
+                ("tkbt_BottomTHK", "10"),
+                ("tkbt_AnnularTHK", "9"),
+            ],
             vec![],
         ),
         vec![],
@@ -236,7 +276,11 @@ fn real_keys_document() -> serde_json::Value {
             "罐壁1",
             "TankShell",
             &[("ID", "3500"), ("Height", "4485"), ("thkList", "8*8")],
-            &[("tankShell_thki", "10"), ("tankShell_TankID", "3500"), ("tankShell_PalteH", "4485")],
+            &[
+                ("tankShell_thki", "10"),
+                ("tankShell_TankID", "3500"),
+                ("tankShell_PalteH", "4485"),
+            ],
             vec![],
         ),
         vec![],
@@ -249,7 +293,12 @@ fn real_keys_document() -> serde_json::Value {
             "罐顶1",
             "TankRoof",
             &[],
-            &[("TankRoof_Dome_D1", "3500"), ("TankRoof_Type", "锥顶-不带肋"), ("TankRoof_Dome_t1", "8"), ("TankRoof_Dome_t2", "6")],
+            &[
+                ("TankRoof_Dome_D1", "3500"),
+                ("TankRoof_Type", "锥顶-不带肋"),
+                ("TankRoof_Dome_t1", "8"),
+                ("TankRoof_Dome_t2", "6"),
+            ],
             vec![],
         ),
         vec![],
@@ -270,36 +319,67 @@ fn real_keys_document() -> serde_json::Value {
             ("TubeType", "直管"),
         ],
         vec![
-            node(1000, 6, "换热管", "", &[("f_TubeOd", "19.05"), ("h_TubeLength", "3048")], &[], vec![]),
+            node(
+                1000,
+                6,
+                "换热管",
+                "",
+                &[("f_TubeOd", "19.05"), ("h_TubeLength", "3048")],
+                &[],
+                vec![],
+            ),
             node(1000, 6, "折流板", "", &[("g_BaffleTHK", "8")], &[], vec![]),
         ],
     );
     let tubesheet = chain(
         "固定管板2",
-        node(1090, 2, "固定管板2", "TubeSheet", &[("uc_", "69")], &[("k_", "880"), ("tube_holes_number", "0")], vec![]),
+        node(
+            1090,
+            2,
+            "固定管板2",
+            "TubeSheet",
+            &[("uc_", "69")],
+            &[("k_", "880"), ("tube_holes_number", "0")],
+            vec![],
+        ),
         vec![tube_layout],
     );
     let welded = chain(
         "焊接管板1",
-        node(1120, 2, "焊接管板1", "WeldedTubeSheet", &[("uc_", "115")], &[("wts_d1", "2200"), ("tube_holes_number", "1557")], vec![]),
+        node(
+            1120,
+            2,
+            "焊接管板1",
+            "WeldedTubeSheet",
+            &[("uc_", "115")],
+            &[("wts_d1", "2200"), ("tube_holes_number", "1557")],
+            vec![],
+        ),
         vec![],
     );
     document(vec![
-        skirt, shell, eq_flange, flat_cover, tank_bottom, tank_shell, tank_roof, tubesheet, welded,
+        skirt,
+        shell,
+        eq_flange,
+        flat_cover,
+        tank_bottom,
+        tank_shell,
+        tank_roof,
+        tubesheet,
+        welded,
     ])
 }
 
 fn parse_node(value: serde_json::Value) -> Result<GhpvNode, StorageError> {
-    serde_json::from_value(value).map_err(|e| StorageError::Deserialize(format!("夹具节点解析失败: {e}")))
+    serde_json::from_value(value)
+        .map_err(|e| StorageError::Deserialize(format!("夹具节点解析失败: {e}")))
 }
 
 fn field_defaulted(report: &GhpvImportReport, chain: &str) -> usize {
     report
         .warnings
         .iter()
-        .filter(|w| {
-            w.kind == GhpvImportWarningKind::FieldDefaulted && w.node_path.contains(chain)
-        })
+        .filter(|w| w.kind == GhpvImportWarningKind::FieldDefaulted && w.node_path.contains(chain))
         .count()
 }
 
@@ -311,44 +391,115 @@ fn ghpv_real_keys_take_precedence_over_defaults() -> Result<(), StorageError> {
     let ap = &doc.assemblies[0];
 
     // 裙座：T104-1 真值 4380 / 4230 / 40 / 32，螺栓座型式取 l_boltSeatType
-    let skirt = ap.main_chain.iter().find(|mc| mc.name == "裙座1")
+    let skirt = ap
+        .main_chain
+        .iter()
+        .find(|mc| mc.name == "裙座1")
         .ok_or_else(|| StorageError::Ghpv("缺少裙座1".into()))?;
     let MainComponentKind::Skirt {
-        bottom_diameter_mm, top_diameter_mm, thickness_mm, height_mm, base_ring_od_mm,
-        base_ring_thickness_mm, anchor_bolt_count, anchor_bolt_size, anchor_bolt_circle_mm, chair_spec, ..
-    } = &skirt.kind else {
+        bottom_diameter_mm,
+        top_diameter_mm,
+        thickness_mm,
+        height_mm,
+        base_ring_od_mm,
+        base_ring_thickness_mm,
+        anchor_bolt_count,
+        anchor_bolt_size,
+        anchor_bolt_circle_mm,
+        chair_spec,
+        ..
+    } = &skirt.kind
+    else {
         return Err(StorageError::Ghpv("裙座1 应为 Skirt".into()));
     };
-    assert_eq!(*base_ring_od_mm, 4380.0, "基础环外径应为 q_basePlateOD 真值 4380");
-    assert_eq!(*anchor_bolt_circle_mm, 4230.0, "地脚螺栓分布圆应为 o_BCD 真值 4230");
-    assert_eq!(*base_ring_thickness_mm, 40.0, "基础环厚度应为 r_basePlateTHK 真值 40");
-    assert_eq!(*anchor_bolt_count, 32, "地脚螺栓数量应为 n_boltNumber 真值 32");
-    assert_eq!((*bottom_diameter_mm, *top_diameter_mm, *thickness_mm, *height_mm), (4000.0, 3000.0, 30.0, 5040.0));
+    assert_eq!(
+        *base_ring_od_mm, 4380.0,
+        "基础环外径应为 q_basePlateOD 真值 4380"
+    );
+    assert_eq!(
+        *anchor_bolt_circle_mm, 4230.0,
+        "地脚螺栓分布圆应为 o_BCD 真值 4230"
+    );
+    assert_eq!(
+        *base_ring_thickness_mm, 40.0,
+        "基础环厚度应为 r_basePlateTHK 真值 40"
+    );
+    assert_eq!(
+        *anchor_bolt_count, 32,
+        "地脚螺栓数量应为 n_boltNumber 真值 32"
+    );
+    assert_eq!(
+        (
+            *bottom_diameter_mm,
+            *top_diameter_mm,
+            *thickness_mm,
+            *height_mm
+        ),
+        (4000.0, 3000.0, 30.0, 5040.0)
+    );
     assert_eq!(anchor_bolt_size, "M56×5.5");
-    assert_eq!(chair_spec.chair_type, "圈座", "螺栓座型式应取 l_boltSeatType");
+    assert_eq!(
+        chair_spec.chair_type, "圈座",
+        "螺栓座型式应取 l_boltSeatType"
+    );
 
     // 接管：法兰标准/型式/密封面/Class/内伸/偏心/盲板/弯头/法兰材料
-    let shell = ap.main_chain.iter().find(|mc| mc.name == "筒体1")
+    let shell = ap
+        .main_chain
+        .iter()
+        .find(|mc| mc.name == "筒体1")
         .ok_or_else(|| StorageError::Ghpv("缺少筒体1".into()))?;
-    let n1 = shell.attachments.iter().find(|att| att.name == "N1")
+    let n1 = shell
+        .attachments
+        .iter()
+        .find(|att| att.name == "N1")
         .ok_or_else(|| StorageError::Ghpv("缺少 N1".into()))?;
-    let AttachmentKind::Nozzle { dn_mm, pn_mpa, flange_spec, angle_deg, .. } = &n1.kind else {
+    let AttachmentKind::Nozzle {
+        dn_mm,
+        pn_mpa,
+        flange_spec,
+        angle_deg,
+        ..
+    } = &n1.kind
+    else {
         return Err(StorageError::Ghpv("N1 应为 Nozzle".into()));
     };
     assert_eq!(*dn_mm, 50.0);
-    assert!((*pn_mpa - 600.0 * 0.006_895).abs() < 1e-9, "Class 600 按既有近似换算");
+    assert!(
+        (*pn_mpa - 600.0 * 0.006_895).abs() < 1e-9,
+        "Class 600 按既有近似换算"
+    );
     assert_eq!(*angle_deg, 115.0);
-    assert_eq!(flange_spec.standard, "HG/T 20615-2009", "法兰标准应取 att_gbfl_stand");
-    assert_eq!(flange_spec.flange_type, "WN", "法兰型式应取 att_gbfl_tpandface 前半");
-    assert_eq!(flange_spec.facing, "RF", "密封面应取 att_gbfl_tpandface 后半");
-    assert_eq!(flange_spec.class_rating, Some(600), "Class 等级应取 sso_pn=600");
+    assert_eq!(
+        flange_spec.standard, "HG/T 20615-2009",
+        "法兰标准应取 att_gbfl_stand"
+    );
+    assert_eq!(
+        flange_spec.flange_type, "WN",
+        "法兰型式应取 att_gbfl_tpandface 前半"
+    );
+    assert_eq!(
+        flange_spec.facing, "RF",
+        "密封面应取 att_gbfl_tpandface 后半"
+    );
+    assert_eq!(
+        flange_spec.class_rating,
+        Some(600),
+        "Class 等级应取 sso_pn=600"
+    );
     assert_eq!(flange_spec.internal_projection_mm, 0.0);
     assert_eq!(flange_spec.eccentricity_mm, 0.0);
     assert!(!flange_spec.has_blind_flange);
     assert!(!flange_spec.has_elbow);
-    assert_eq!(flange_spec.flange_material, "16Mn", "法兰材料应取 flange_mt");
+    assert_eq!(
+        flange_spec.flange_material, "16Mn",
+        "法兰材料应取 flange_mt"
+    );
 
-    let n2 = shell.attachments.iter().find(|att| att.name == "N2")
+    let n2 = shell
+        .attachments
+        .iter()
+        .find(|att| att.name == "N2")
         .ok_or_else(|| StorageError::Ghpv("缺少 N2".into()))?;
     let AttachmentKind::Nozzle { flange_spec, .. } = &n2.kind else {
         return Err(StorageError::Ghpv("N2 应为 Nozzle".into()));
@@ -357,64 +508,162 @@ fn ghpv_real_keys_take_precedence_over_defaults() -> Result<(), StorageError> {
     assert_eq!(flange_spec.flange_type, "WN", "大直径B系列 前缀应被剥离");
     assert_eq!(flange_spec.facing, "FF");
     assert_eq!(flange_spec.class_rating, Some(300));
-    assert_eq!(flange_spec.internal_projection_mm, 300.0, "内伸应取 att_gbfl_inl");
+    assert_eq!(
+        flange_spec.internal_projection_mm, 300.0,
+        "内伸应取 att_gbfl_inl"
+    );
     assert_eq!(flange_spec.eccentricity_mm, 600.0, "偏心应取 att_gbfl_e");
     assert!(flange_spec.has_blind_flange, "盲板应取 att_gbfl_withbl=1");
     assert!(flange_spec.has_elbow, "弯头应取 att_gbfl_eblowna=1");
-    assert_eq!(flange_spec.repad_material, "Q345R", "补强圈材料应取 ReinforcingPad_mt");
+    assert_eq!(
+        flange_spec.repad_material, "Q345R",
+        "补强圈材料应取 ReinforcingPad_mt"
+    );
 
     // 设备法兰：螺栓数取 bdflboltnumb
-    let eq = ap.main_chain.iter().find(|mc| mc.name == "设备法兰1")
+    let eq = ap
+        .main_chain
+        .iter()
+        .find(|mc| mc.name == "设备法兰1")
         .ok_or_else(|| StorageError::Ghpv("缺少设备法兰1".into()))?;
-    let MainComponentKind::EquipmentFlange { inner_diameter_mm, outer_diameter_mm, height_mm: h, bolt_count, pn_mpa, .. } = &eq.kind else {
+    let MainComponentKind::EquipmentFlange {
+        inner_diameter_mm,
+        outer_diameter_mm,
+        height_mm: h,
+        bolt_count,
+        pn_mpa,
+        ..
+    } = &eq.kind
+    else {
         return Err(StorageError::Ghpv("设备法兰1 应为 EquipmentFlange".into()));
     };
     assert_eq!(*bolt_count, 36, "螺栓数应取 bdflboltnumb");
-    assert_eq!((*inner_diameter_mm, *outer_diameter_mm, *h), (500.0, 640.0, 100.0));
+    assert_eq!(
+        (*inner_diameter_mm, *outer_diameter_mm, *h),
+        (500.0, 640.0, 100.0)
+    );
     assert_eq!(*pn_mpa, 1.0);
 
     // 平盖：fh_deth/fh_Dc（fh_Tp/fh_Dp 为 0，不可用）
-    let cover = ap.main_chain.iter().find(|mc| mc.name == "平盖1")
+    let cover = ap
+        .main_chain
+        .iter()
+        .find(|mc| mc.name == "平盖1")
         .ok_or_else(|| StorageError::Ghpv("缺少平盖1".into()))?;
-    let MainComponentKind::FlatCover { outer_diameter_mm, thickness_mm } = &cover.kind else {
+    let MainComponentKind::FlatCover {
+        outer_diameter_mm,
+        thickness_mm,
+    } = &cover.kind
+    else {
         return Err(StorageError::Ghpv("平盖1 应为 FlatCover".into()));
     };
-    assert_eq!((*outer_diameter_mm, *thickness_mm), (1200.0, 12.0), "平盖应取 fh_Dc/fh_deth");
+    assert_eq!(
+        (*outer_diameter_mm, *thickness_mm),
+        (1200.0, 12.0),
+        "平盖应取 fh_Dc/fh_deth"
+    );
 
     // 罐底 / 罐壁 / 罐顶
-    let bottom = ap.main_chain.iter().find(|mc| mc.name == "罐底1")
+    let bottom = ap
+        .main_chain
+        .iter()
+        .find(|mc| mc.name == "罐底1")
         .ok_or_else(|| StorageError::Ghpv("缺少罐底1".into()))?;
-    let MainComponentKind::TankBottom { diameter_mm, plate_thickness_mm, annular_ring_thickness_mm, .. } = &bottom.kind else {
+    let MainComponentKind::TankBottom {
+        diameter_mm,
+        plate_thickness_mm,
+        annular_ring_thickness_mm,
+        ..
+    } = &bottom.kind
+    else {
         return Err(StorageError::Ghpv("罐底1 应为 TankBottom".into()));
     };
-    assert_eq!((*diameter_mm, *plate_thickness_mm, *annular_ring_thickness_mm), (3620.0, 10.0, 9.0), "罐底应取 tkbt_D/BottomTHK/AnnularTHK");
-    let tshell = ap.main_chain.iter().find(|mc| mc.name == "罐壁1")
+    assert_eq!(
+        (
+            *diameter_mm,
+            *plate_thickness_mm,
+            *annular_ring_thickness_mm
+        ),
+        (3620.0, 10.0, 9.0),
+        "罐底应取 tkbt_D/BottomTHK/AnnularTHK"
+    );
+    let tshell = ap
+        .main_chain
+        .iter()
+        .find(|mc| mc.name == "罐壁1")
         .ok_or_else(|| StorageError::Ghpv("缺少罐壁1".into()))?;
-    let MainComponentKind::Cylinder { inner_diameter_mm: id, thickness_mm: t, length_mm: l } = &tshell.kind else {
+    let MainComponentKind::Cylinder {
+        inner_diameter_mm: id,
+        thickness_mm: t,
+        length_mm: l,
+    } = &tshell.kind
+    else {
         return Err(StorageError::Ghpv("罐壁1 应为 Cylinder".into()));
     };
-    assert_eq!((*id, *t, *l), (3500.0, 10.0, 4485.0), "罐壁厚度应回退 tankShell_thki（thkList=8*8 解析失败）");
-    let roof = ap.main_chain.iter().find(|mc| mc.name == "罐顶1")
+    assert_eq!(
+        (*id, *t, *l),
+        (3500.0, 10.0, 4485.0),
+        "罐壁厚度应回退 tankShell_thki（thkList=8*8 解析失败）"
+    );
+    let roof = ap
+        .main_chain
+        .iter()
+        .find(|mc| mc.name == "罐顶1")
         .ok_or_else(|| StorageError::Ghpv("缺少罐顶1".into()))?;
-    let MainComponentKind::TankRoof { diameter_mm: rd, roof_kind, .. } = &roof.kind else {
+    let MainComponentKind::TankRoof {
+        diameter_mm: rd,
+        roof_kind,
+        ..
+    } = &roof.kind
+    else {
         return Err(StorageError::Ghpv("罐顶1 应为 TankRoof".into()));
     };
     assert_eq!(*rd, 3500.0, "罐顶内径应取 TankRoof_Dome_D1");
-    assert!(matches!(roof_kind, TankRoofKind::Cone), "TankRoof_Type=锥顶-不带肋 应映射 Cone");
+    assert!(
+        matches!(roof_kind, TankRoofKind::Cone),
+        "TankRoof_Type=锥顶-不带肋 应映射 Cone"
+    );
 
     // 管板 / 管排
-    let ts = ap.main_chain.iter().find(|mc| mc.name == "固定管板2")
+    let ts = ap
+        .main_chain
+        .iter()
+        .find(|mc| mc.name == "固定管板2")
         .ok_or_else(|| StorageError::Ghpv("缺少固定管板2".into()))?;
-    let MainComponentKind::Tubesheet { outer_diameter_mm, thickness_mm: tth, tube_od_mm, tube_pitch_mm, hole_count } = &ts.kind else {
+    let MainComponentKind::Tubesheet {
+        outer_diameter_mm,
+        thickness_mm: tth,
+        tube_od_mm,
+        tube_pitch_mm,
+        hole_count,
+    } = &ts.kind
+    else {
         return Err(StorageError::Ghpv("固定管板2 应为 Tubesheet".into()));
     };
     assert_eq!((*outer_diameter_mm, *tth), (880.0, 69.0));
     assert_eq!(*tube_od_mm, 19.05, "换热管外径应取同链管排 tube_od");
     assert_eq!(*tube_pitch_mm, 25.4, "管心距应取同链管排 tube_pitch");
-    assert_eq!(*hole_count, 559, "孔数应回退同链管排 f_tubeNumber（tube_holes_number=0）");
-    let tube_att = ts.attachments.iter().find(|att| att.name == "管排2")
+    assert_eq!(
+        *hole_count, 559,
+        "孔数应回退同链管排 f_tubeNumber（tube_holes_number=0）"
+    );
+    let tube_att = ts
+        .attachments
+        .iter()
+        .find(|att| att.name == "管排2")
         .ok_or_else(|| StorageError::Ghpv("缺少管排2".into()))?;
-    let AttachmentKind::TubeBundle { tube_od_mm: bod, pitch_mm, length_mm, outer_limit_dia_mm, tie_rod_count, tie_rod_dia_mm, layout_pattern, bundle_kind, .. } = &tube_att.kind else {
+    let AttachmentKind::TubeBundle {
+        tube_od_mm: bod,
+        pitch_mm,
+        length_mm,
+        outer_limit_dia_mm,
+        tie_rod_count,
+        tie_rod_dia_mm,
+        layout_pattern,
+        bundle_kind,
+        ..
+    } = &tube_att.kind
+    else {
         return Err(StorageError::Ghpv("管排2 应为 TubeBundle".into()));
     };
     assert_eq!((*bod, *pitch_mm, *length_mm), (19.05, 25.4, 3048.0));
@@ -428,7 +677,9 @@ fn ghpv_real_keys_take_precedence_over_defaults() -> Result<(), StorageError> {
     let skirt_defaults: Vec<&str> = report
         .warnings
         .iter()
-        .filter(|w| w.kind == GhpvImportWarningKind::FieldDefaulted && w.node_path.contains("/裙座1"))
+        .filter(|w| {
+            w.kind == GhpvImportWarningKind::FieldDefaulted && w.node_path.contains("/裙座1")
+        })
         .map(|w| w.detail.as_str())
         .collect();
     assert_eq!(
@@ -436,42 +687,87 @@ fn ghpv_real_keys_take_precedence_over_defaults() -> Result<(), StorageError> {
         1,
         "裙座应仅剩搭接下封头一项默认值告警，实际: {skirt_defaults:?}"
     );
-    assert!(skirt_defaults[0].contains("搭接下封头"), "实际: {}", skirt_defaults[0]);
+    assert!(
+        skirt_defaults[0].contains("搭接下封头"),
+        "实际: {}",
+        skirt_defaults[0]
+    );
     for chain_name in ["/筒体1", "/设备法兰1", "/平盖1", "/罐底1", "/罐壁1"] {
         let defaults: Vec<&str> = report
             .warnings
             .iter()
-            .filter(|w| w.kind == GhpvImportWarningKind::FieldDefaulted && w.node_path.contains(chain_name))
+            .filter(|w| {
+                w.kind == GhpvImportWarningKind::FieldDefaulted && w.node_path.contains(chain_name)
+            })
             .map(|w| w.detail.as_str())
             .collect();
-        assert!(defaults.is_empty(), "{chain_name} 字段应全部命中真实键，实际: {defaults:?}");
+        assert!(
+            defaults.is_empty(),
+            "{chain_name} 字段应全部命中真实键，实际: {defaults:?}"
+        );
     }
     // 固定管板2 / 管排2：管板与管排参数全部命中；仅折流板数为数据中本就缺失（Baffle*_number 全空）的默认值
     let ts_defaults: Vec<&str> = report
         .warnings
         .iter()
-        .filter(|w| w.kind == GhpvImportWarningKind::FieldDefaulted && w.node_path.contains("/固定管板2"))
+        .filter(|w| {
+            w.kind == GhpvImportWarningKind::FieldDefaulted && w.node_path.contains("/固定管板2")
+        })
         .map(|w| w.detail.as_str())
         .collect();
-    assert_eq!(ts_defaults.len(), 1, "固定管板2 链应仅剩折流板数默认值告警，实际: {ts_defaults:?}");
-    assert!(ts_defaults[0].contains("折流板数"), "实际: {}", ts_defaults[0]);
-    assert!(field_defaulted(&report, "/焊接管板1") >= 2, "无管排兄弟的管板应报出换热管参数默认值");
-    assert_eq!(report.count_by_kind(GhpvImportWarningKind::UnknownPartType), 0);
-    assert_eq!(report.stats.detail_node_count_dropped, 3, "螺母1/换热管/折流板 三个明细节点应计入丢弃");
-    assert!(report.stats.brep_shape_count_dropped == 7, "夹具 geometry.shapeCount 应计入统计");
+    assert_eq!(
+        ts_defaults.len(),
+        1,
+        "固定管板2 链应仅剩折流板数默认值告警，实际: {ts_defaults:?}"
+    );
+    assert!(
+        ts_defaults[0].contains("折流板数"),
+        "实际: {}",
+        ts_defaults[0]
+    );
+    assert!(
+        field_defaulted(&report, "/焊接管板1") >= 2,
+        "无管排兄弟的管板应报出换热管参数默认值"
+    );
+    assert_eq!(
+        report.count_by_kind(GhpvImportWarningKind::UnknownPartType),
+        0
+    );
+    assert_eq!(
+        report.stats.detail_node_count_dropped, 3,
+        "螺母1/换热管/折流板 三个明细节点应计入丢弃"
+    );
+    assert!(
+        report.stats.brep_shape_count_dropped == 7,
+        "夹具 geometry.shapeCount 应计入统计"
+    );
     Ok(())
 }
 
 /// R6-2：未知 partType 不伪装——占位几何 + 构件名后缀 + 告警
 #[test]
 fn ghpv_unknown_part_types_keep_placeholder_and_warn() -> Result<(), StorageError> {
-    let doc_json = document(vec![
-        chain(
+    let doc_json = document(vec![chain(
+        "神秘件",
+        node(
+            1999,
+            2,
             "神秘件",
-            node(1999, 2, "神秘件", "Mystery", &[], &[("f_shelldiameter", "400")], vec![]),
-            vec![node(3999, 3, "水1", "Liquid", &[("H", "325")], &[("liq_height", "325")], vec![])],
+            "Mystery",
+            &[],
+            &[("f_shelldiameter", "400")],
+            vec![],
         ),
-    ]);
+        vec![node(
+            3999,
+            3,
+            "水1",
+            "Liquid",
+            &[("H", "325")],
+            &[("liq_height", "325")],
+            vec![],
+        )],
+    )]);
     let bytes = fixture_zip(doc_json)?;
     let (doc, report) = parse_ghpv_bytes_with_report(&bytes, "未知类型样例")?;
     let mc = &doc.assemblies[0].main_chain[0];
@@ -479,18 +775,38 @@ fn ghpv_unknown_part_types_keep_placeholder_and_warn() -> Result<(), StorageErro
         mc.name, "神秘件[未识别 partType=1999 partKey=Mystery]",
         "主构件名应带未识别后缀"
     );
-    assert!(matches!(mc.kind, MainComponentKind::Cylinder { inner_diameter_mm: 1000.0, thickness_mm: 14.0, length_mm: 500.0 }), "未知主构件保留占位筒体 Ø1000×14×500");
+    assert!(
+        matches!(
+            mc.kind,
+            MainComponentKind::Cylinder {
+                inner_diameter_mm: 1000.0,
+                thickness_mm: 14.0,
+                length_mm: 500.0
+            }
+        ),
+        "未知主构件保留占位筒体 Ø1000×14×500"
+    );
     let att = mc
         .attachments
         .iter()
         .find(|a| a.name.starts_with("水1"))
         .ok_or_else(|| StorageError::Ghpv("缺少占位附件".into()))?;
-    assert_eq!(att.name, "水1[未识别 partType=3999 partKey=Liquid]", "附件名应带未识别后缀");
+    assert_eq!(
+        att.name, "水1[未识别 partType=3999 partKey=Liquid]",
+        "附件名应带未识别后缀"
+    );
     let AttachmentKind::Nozzle { dn_mm, pn_mpa, .. } = &att.kind else {
         return Err(StorageError::Ghpv("未知附件应为占位 Nozzle".into()));
     };
-    assert_eq!((*dn_mm, *pn_mpa), (50.0, 2.5), "未知附件保留占位 DN50 PN2.5");
-    assert_eq!(report.count_by_kind(GhpvImportWarningKind::UnknownPartType), 2);
+    assert_eq!(
+        (*dn_mm, *pn_mpa),
+        (50.0, 2.5),
+        "未知附件保留占位 DN50 PN2.5"
+    );
+    assert_eq!(
+        report.count_by_kind(GhpvImportWarningKind::UnknownPartType),
+        2
+    );
     assert_eq!(report.stats.unknown_main_count, 1);
     assert_eq!(report.stats.unknown_attachment_count, 1);
     Ok(())
@@ -501,24 +817,54 @@ fn ghpv_unknown_part_types_keep_placeholder_and_warn() -> Result<(), StorageErro
 fn ghpv_metadata_roundtrip_preserves_itemno_and_header() -> Result<(), StorageError> {
     let bytes = fixture_zip(document(vec![chain(
         "筒体1",
-        node(1070, 2, "筒体1", "Shell", &[("f_shelldiameter", "1000"), ("g_shellthickness", "6"), ("h_shelllength", "2200")], &[], vec![]),
+        node(
+            1070,
+            2,
+            "筒体1",
+            "Shell",
+            &[
+                ("f_shelldiameter", "1000"),
+                ("g_shellthickness", "6"),
+                ("h_shelllength", "2200"),
+            ],
+            &[],
+            vec![],
+        ),
         vec![],
     )]))?;
     let (doc, report) = parse_ghpv_bytes_with_report(&bytes, "文件名stem")?;
-    assert_eq!(doc.meta.equipment_tag, "文件名stem", "equipment_tag 仍取文件名（既有行为不变）");
+    assert_eq!(
+        doc.meta.equipment_tag, "文件名stem",
+        "equipment_tag 仍取文件名（既有行为不变）"
+    );
     assert_eq!(
         doc.meta.extra_params.get("GHPV.itemno"),
         Some(&"3100-D-8040".to_string()),
         "itemno 应保留于 GHPV.itemno"
     );
-    assert_eq!(doc.meta.extra_params.get("GHPV.appVersion"), Some(&"2.0.0".to_string()));
-    assert_eq!(doc.meta.extra_params.get("GHPV.createdBy"), Some(&"GHPV v2.0".to_string()));
-    assert_eq!(doc.meta.extra_params.get("GHPV.created"), Some(&"2026-10-02T08:45:21".to_string()));
-    assert_eq!(doc.meta.extra_params.get("GHPV.modified"), Some(&"2026-10-02T09:11:51".to_string()));
-    assert!(report
-        .warnings
-        .iter()
-        .any(|w| w.kind == GhpvImportWarningKind::MetadataOverwritten && w.detail.contains("3100-D-8040")));
+    assert_eq!(
+        doc.meta.extra_params.get("GHPV.appVersion"),
+        Some(&"2.0.0".to_string())
+    );
+    assert_eq!(
+        doc.meta.extra_params.get("GHPV.createdBy"),
+        Some(&"GHPV v2.0".to_string())
+    );
+    assert_eq!(
+        doc.meta.extra_params.get("GHPV.created"),
+        Some(&"2026-10-02T08:45:21".to_string())
+    );
+    assert_eq!(
+        doc.meta.extra_params.get("GHPV.modified"),
+        Some(&"2026-10-02T09:11:51".to_string())
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.kind == GhpvImportWarningKind::MetadataOverwritten
+                && w.detail.contains("3100-D-8040"))
+    );
 
     // 导出 → 读回 document.json 校验，不被导出文件名覆盖
     let exported = export_ghpv_bytes(&doc)?;
@@ -531,7 +877,10 @@ fn ghpv_metadata_roundtrip_preserves_itemno_and_header() -> Result<(), StorageEr
         .map_err(|e| StorageError::Io(format!("读取导出包失败: {e}")))?;
     let parsed: serde_json::Value = serde_json::from_str(&json_text)
         .map_err(|e| StorageError::Deserialize(format!("导出包解析失败: {e}")))?;
-    assert_eq!(parsed["root"]["contrast"]["itemno"], "3100-D-8040", "导出 itemno 应读回 GHPV.itemno");
+    assert_eq!(
+        parsed["root"]["contrast"]["itemno"], "3100-D-8040",
+        "导出 itemno 应读回 GHPV.itemno"
+    );
     assert_eq!(parsed["header"]["appVersion"], "2.0.0");
     assert_eq!(parsed["header"]["createdBy"], "GHPV v2.0");
     assert_eq!(parsed["header"]["created"], "2026-10-02T08:45:21");
@@ -540,7 +889,10 @@ fn ghpv_metadata_roundtrip_preserves_itemno_and_header() -> Result<(), StorageEr
     // 再导入（换默认标题）→ GHPV.* 仍在，导出幂等
     let (back, _) = parse_ghpv_bytes_with_report(&exported, "另一个文件名")?;
     assert_eq!(back.meta.equipment_tag, "另一个文件名");
-    assert_eq!(back.meta.extra_params.get("GHPV.itemno"), Some(&"3100-D-8040".to_string()));
+    assert_eq!(
+        back.meta.extra_params.get("GHPV.itemno"),
+        Some(&"3100-D-8040".to_string())
+    );
     let re_exported = export_ghpv_bytes(&back)?;
     let mut zip2 = ZipArchive::new(Cursor::new(&re_exported))
         .map_err(|e| StorageError::Ghpv(format!("打开二次导出失败: {e}")))?;
@@ -549,7 +901,10 @@ fn ghpv_metadata_roundtrip_preserves_itemno_and_header() -> Result<(), StorageEr
         .map_err(|e| StorageError::Ghpv(format!("二次导出缺 document.json: {e}")))?
         .read_to_string(&mut json2)
         .map_err(|e| StorageError::Io(format!("读取二次导出失败: {e}")))?;
-    assert!(json2.contains("\"itemno\": \"3100-D-8040\""), "二次导出仍应保留 itemno");
+    assert!(
+        json2.contains("\"itemno\": \"3100-D-8040\""),
+        "二次导出仍应保留 itemno"
+    );
     Ok(())
 }
 
@@ -597,10 +952,22 @@ fn ghpv_known_part_type_constants_cover_converter_arms() -> Result<(), StorageEr
 /// `att_gbfl_tpandface` 拆分（含「大直径B系列」前缀）
 #[test]
 fn ghpv_split_flange_type_and_face_variants() {
-    assert_eq!(split_flange_type_and_face("WN+RF"), Some(("WN".to_string(), "RF".to_string())));
-    assert_eq!(split_flange_type_and_face("大直径B系列WN+RF"), Some(("WN".to_string(), "RF".to_string())));
-    assert_eq!(split_flange_type_and_face("LWN+FF"), Some(("LWN".to_string(), "FF".to_string())));
-    assert_eq!(split_flange_type_and_face("PL+MFM"), Some(("PL".to_string(), "MFM".to_string())));
+    assert_eq!(
+        split_flange_type_and_face("WN+RF"),
+        Some(("WN".to_string(), "RF".to_string()))
+    );
+    assert_eq!(
+        split_flange_type_and_face("大直径B系列WN+RF"),
+        Some(("WN".to_string(), "RF".to_string()))
+    );
+    assert_eq!(
+        split_flange_type_and_face("LWN+FF"),
+        Some(("LWN".to_string(), "FF".to_string()))
+    );
+    assert_eq!(
+        split_flange_type_and_face("PL+MFM"),
+        Some(("PL".to_string(), "MFM".to_string()))
+    );
     assert_eq!(split_flange_type_and_face("WN"), None);
     assert_eq!(split_flange_type_and_face("+RF"), None);
 }
@@ -668,7 +1035,10 @@ fn ghpv_custom_assembly_frames_roundtrip_losslessly() -> Result<(), StorageError
         .ok_or_else(|| StorageError::Ghpv("水平旋转卧式应保留 custom_frame".into()))?;
     assert!((f2.axis_dir[0] - 0.4983).abs() < 1e-3);
     assert!((f2.axis_dir[1] + 0.867).abs() < 1e-3);
-    assert!((f2.zero_angle_dir[2] - 1.0).abs() < 1e-3, "卧式 0° 必须指向 +Z");
+    assert!(
+        (f2.zero_angle_dir[2] - 1.0).abs() < 1e-3,
+        "卧式 0° 必须指向 +Z"
+    );
 
     // 导出后再导入：ax3_Dir / ax3_XDir 与 custom_frame 均无损保留
     let exported = export_ghpv_bytes(&doc)?;
@@ -699,7 +1069,11 @@ fn ghpv_leading_flipped_head_tangent_alignment_is_idempotent() -> Result<(), Sto
         2,
         "椭圆封头1",
         "EllipHead",
-        &[("head_diameter", "1000"), ("head_nominal_thk", "10"), ("ellipskirtlen", "25")],
+        &[
+            ("head_diameter", "1000"),
+            ("head_nominal_thk", "10"),
+            ("ellipskirtlen", "25"),
+        ],
         &[("isOverturn", "1")],
         vec![],
     );
@@ -709,7 +1083,11 @@ fn ghpv_leading_flipped_head_tangent_alignment_is_idempotent() -> Result<(), Sto
         2,
         "筒体1",
         "Shell",
-        &[("f_shelldiameter", "1000"), ("g_shellthickness", "10"), ("h_shelllength", "3000")],
+        &[
+            ("f_shelldiameter", "1000"),
+            ("g_shellthickness", "10"),
+            ("h_shelllength", "3000"),
+        ],
         &[],
         vec![],
     );
@@ -766,12 +1144,21 @@ fn ghpv_nozzle_l2_inner_projection_does_not_hijack_axial_startl() -> Result<(), 
         "L11B",
         "NozzleFlange",
         &[("dn", "80"), ("pn", "600")],
-        &[("att_gbfl_startl", "41060"), ("att_gbfl_alf", "160"), ("att_gbfl_outl", "1815"), ("sso_dns", "80"), ("sso_pn", "600")],
+        &[
+            ("att_gbfl_startl", "41060"),
+            ("att_gbfl_alf", "160"),
+            ("att_gbfl_outl", "1815"),
+            ("sso_dns", "80"),
+            ("sso_pn", "600"),
+        ],
         vec![],
     );
     // 高惠原生 JSON 中 additionalData.L2 中文名是「内伸长度」且值为 0
     if let Some(ad) = l11b["additionalData"].as_object_mut() {
-        ad.insert("L2".to_string(), serde_json::json!({ "name": "内伸长度", "value": "0" }));
+        ad.insert(
+            "L2".to_string(),
+            serde_json::json!({ "name": "内伸长度", "value": "0" }),
+        );
     }
     let doc_json = document(vec![chain(
         "筒体1",
@@ -780,7 +1167,11 @@ fn ghpv_nozzle_l2_inner_projection_does_not_hijack_axial_startl() -> Result<(), 
             2,
             "筒体1",
             "Shell",
-            &[("f_shelldiameter", "3000"), ("g_shellthickness", "44"), ("h_shelllength", "57620")],
+            &[
+                ("f_shelldiameter", "3000"),
+                ("g_shellthickness", "44"),
+                ("h_shelllength", "57620"),
+            ],
             &[],
             vec![],
         ),
@@ -789,10 +1180,18 @@ fn ghpv_nozzle_l2_inner_projection_does_not_hijack_axial_startl() -> Result<(), 
     let bytes = fixture_zip(doc_json)?;
     let (doc, report) = parse_ghpv_bytes_with_report(&bytes, "L2-FIX")?;
     let att = &doc.assemblies[0].main_chain[0].attachments[0];
-    let AttachmentKind::Nozzle { axial_offset_mm, flange_spec, .. } = &att.kind else {
+    let AttachmentKind::Nozzle {
+        axial_offset_mm,
+        flange_spec,
+        ..
+    } = &att.kind
+    else {
         return Err(StorageError::Ghpv("L11B 应为 Nozzle".into()));
     };
-    assert_eq!(*axial_offset_mm, 41060.0, "接管轴向定位不得被 L2=0(内伸长度) 劫持");
+    assert_eq!(
+        *axial_offset_mm, 41060.0,
+        "接管轴向定位不得被 L2=0(内伸长度) 劫持"
+    );
     assert_eq!(flange_spec.internal_projection_mm, 0.0);
     assert!(
         !report.warnings.iter().any(|w| {
@@ -804,7 +1203,8 @@ fn ghpv_nozzle_l2_inner_projection_does_not_hijack_axial_startl() -> Result<(), 
 }
 
 #[test]
-fn ghpv_explicit_design_pressure_not_overwritten_and_meta_attachments_handled() -> Result<(), StorageError> {
+fn ghpv_explicit_design_pressure_not_overwritten_and_meta_attachments_handled()
+-> Result<(), StorageError> {
     let eq = chain(
         "设备法兰1",
         node(
@@ -812,20 +1212,81 @@ fn ghpv_explicit_design_pressure_not_overwritten_and_meta_attachments_handled() 
             2,
             "设备法兰1",
             "EquipmentFlange",
-            &[("p_Bdflid", "1000"), ("q_Bdflod", "1150"), ("s_TotalHeight", "120"), ("j_Bdflstdpn", "1.6")],
+            &[
+                ("p_Bdflid", "1000"),
+                ("q_Bdflod", "1150"),
+                ("s_TotalHeight", "120"),
+                ("j_Bdflstdpn", "1.6"),
+            ],
             &[],
             vec![],
         ),
         vec![],
     );
-    let liq = node(3570, 3, "水1", "Liquid", &[("H", "1200")], &[("liq_name", "水"), ("liq_height", "1200"), ("liq_density", "1.0")], vec![]);
-    let insul = node(3580, 3, "INSUL1", "Insulation", &[], &[("insul_thk", "50"), ("insul_density", "0.16")], vec![]);
-    let lvl = node(3660, 3, "液位1", "Liquidlevel", &[], &[("Lqdl_hhll", "1800"), ("Lqdl_nll", "1300")], vec![]);
-    let weld = node(3130, 3, "焊缝1", "WeldedJoint", &[("g_sunLength", "23.4")], &[], vec![]);
-    let sg = node(3600, 3, "视镜1", "CircularSightGlass", &[], &[("CSG_DN", "150"), ("CSG_PN", "0.6"), ("CSG_angle", "90")], vec![]);
+    let liq = node(
+        3570,
+        3,
+        "水1",
+        "Liquid",
+        &[("H", "1200")],
+        &[
+            ("liq_name", "水"),
+            ("liq_height", "1200"),
+            ("liq_density", "1.0"),
+        ],
+        vec![],
+    );
+    let insul = node(
+        3580,
+        3,
+        "INSUL1",
+        "Insulation",
+        &[],
+        &[("insul_thk", "50"), ("insul_density", "0.16")],
+        vec![],
+    );
+    let lvl = node(
+        3660,
+        3,
+        "液位1",
+        "Liquidlevel",
+        &[],
+        &[("Lqdl_hhll", "1800"), ("Lqdl_nll", "1300")],
+        vec![],
+    );
+    let weld = node(
+        3130,
+        3,
+        "焊缝1",
+        "WeldedJoint",
+        &[("g_sunLength", "23.4")],
+        &[],
+        vec![],
+    );
+    let sg = node(
+        3600,
+        3,
+        "视镜1",
+        "CircularSightGlass",
+        &[],
+        &[("CSG_DN", "150"), ("CSG_PN", "0.6"), ("CSG_angle", "90")],
+        vec![],
+    );
     let shell = chain(
         "筒体1",
-        node(1070, 2, "筒体1", "Shell", &[("f_shelldiameter", "1000"), ("g_shellthickness", "10"), ("h_shelllength", "2000")], &[], vec![]),
+        node(
+            1070,
+            2,
+            "筒体1",
+            "Shell",
+            &[
+                ("f_shelldiameter", "1000"),
+                ("g_shellthickness", "10"),
+                ("h_shelllength", "2000"),
+            ],
+            &[],
+            vec![],
+        ),
         vec![liq, insul, lvl, weld, sg],
     );
     let mut root_json = document(vec![eq, shell]);
@@ -848,32 +1309,66 @@ fn ghpv_explicit_design_pressure_not_overwritten_and_meta_attachments_handled() 
     });
     let bytes = fixture_zip(root_json)?;
     let (doc, report) = parse_ghpv_bytes_with_report(&bytes, "E-101")?;
-    assert!((doc.meta.design_pressure_a_mpa - 0.6).abs() < 1e-6, "显式 DesignPressureA=0.6 不得被 PN=1.6 覆盖");
-    assert!((doc.meta.weld_joint_efficiency - 0.85).abs() < 1e-6, "JOINTEFFA 复合字符串应解析出 0.85");
-    assert_eq!(doc.meta.extra_params.get("基本风压Po(Pa)").map(String::as_str), Some("850"));
-    assert_eq!(doc.meta.extra_params.get("地面粗糙度类别").map(String::as_str), Some("A类"));
-    assert_eq!(doc.meta.extra_params.get("保温层厚度(mm)").map(String::as_str), Some("50"));
-    assert_eq!(doc.meta.extra_params.get("焊接规程").map(String::as_str), Some("NB/T 47015-2023"));
+    assert!(
+        (doc.meta.design_pressure_a_mpa - 0.6).abs() < 1e-6,
+        "显式 DesignPressureA=0.6 不得被 PN=1.6 覆盖"
+    );
+    assert!(
+        (doc.meta.weld_joint_efficiency - 0.85).abs() < 1e-6,
+        "JOINTEFFA 复合字符串应解析出 0.85"
+    );
+    assert_eq!(
+        doc.meta
+            .extra_params
+            .get("基本风压Po(Pa)")
+            .map(String::as_str),
+        Some("850")
+    );
+    assert_eq!(
+        doc.meta
+            .extra_params
+            .get("地面粗糙度类别")
+            .map(String::as_str),
+        Some("A类")
+    );
+    assert_eq!(
+        doc.meta
+            .extra_params
+            .get("保温层厚度(mm)")
+            .map(String::as_str),
+        Some("50")
+    );
+    assert_eq!(
+        doc.meta.extra_params.get("焊接规程").map(String::as_str),
+        Some("NB/T 47015-2023")
+    );
     assert!(doc.meta.extra_params.contains_key("高惠.工作液位.水1"));
     assert!(doc.meta.extra_params.contains_key("高惠.五级液位(mm)"));
     assert!(doc.meta.extra_params.contains_key("高惠.焊缝汇总.焊缝1"));
     // 元数据型附件不应变成虚假接管，筒体上仅保留视镜1
     let shell_atts = &doc.assemblies[0].main_chain[1].attachments;
     assert_eq!(shell_atts.len(), 1);
-    assert!(matches!(shell_atts[0].kind, AttachmentKind::SightGlass { dn_mm, .. } if (dn_mm - 150.0).abs() < 1e-6));
-    assert_eq!(report.count_by_kind(GhpvImportWarningKind::UnknownPartType), 0);
+    assert!(
+        matches!(shell_atts[0].kind, AttachmentKind::SightGlass { dn_mm, .. } if (dn_mm - 150.0).abs() < 1e-6)
+    );
+    assert_eq!(
+        report.count_by_kind(GhpvImportWarningKind::UnknownPartType),
+        0
+    );
     assert!(
         !report
             .warnings
             .iter()
-            .any(|w| w.kind == GhpvImportWarningKind::MetadataOverwritten && w.detail.contains("设计压力")),
+            .any(|w| w.kind == GhpvImportWarningKind::MetadataOverwritten
+                && w.detail.contains("设计压力")),
         "显式 DesignPressureA 存在时不得报设计压力覆盖告警"
     );
     Ok(())
 }
 
 #[test]
-fn ghpv_right_entry_platform_computes_correct_sweep_and_inside_ladder_stays_internal() -> Result<(), StorageError> {
+fn ghpv_right_entry_platform_computes_correct_sweep_and_inside_ladder_stays_internal()
+-> Result<(), StorageError> {
     let pf_right = node(
         3250,
         3,
@@ -910,7 +1405,11 @@ fn ghpv_right_entry_platform_computes_correct_sweep_and_inside_ladder_stays_inte
             2,
             "筒体1",
             "Shell",
-            &[("f_shelldiameter", "2200"), ("g_shellthickness", "16"), ("h_shelllength", "8000")],
+            &[
+                ("f_shelldiameter", "2200"),
+                ("g_shellthickness", "16"),
+                ("h_shelllength", "8000"),
+            ],
             &[],
             vec![],
         ),
@@ -927,7 +1426,11 @@ fn ghpv_right_entry_platform_computes_correct_sweep_and_inside_ladder_stays_inte
     else {
         return Err(StorageError::Ghpv("PF2 应为 Platform".into()));
     };
-    assert_eq!((*start_angle_deg, *sweep_angle_deg), (135.0, 90.0), "右侧进平台包角不得反向计算成 270°");
+    assert_eq!(
+        (*start_angle_deg, *sweep_angle_deg),
+        (135.0, 90.0),
+        "右侧进平台包角不得反向计算成 270°"
+    );
     assert!(
         matches!(
             atts[1].kind,
@@ -958,7 +1461,11 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
             2,
             "椭圆封头2",
             "EllipHead",
-            &[("head_diameter", "2000"), ("head_nominal_thk", "16"), ("ellipskirtlen", "25")],
+            &[
+                ("head_diameter", "2000"),
+                ("head_nominal_thk", "16"),
+                ("ellipskirtlen", "25"),
+            ],
             &[],
             vec![],
         ),
@@ -968,7 +1475,11 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
             "N6",
             "NozzleFlange",
             &[("dn", "100"), ("pn", "25"), ("L1", "666"), ("alf", "270")],
-            &[("att_gbfl_outl", "666"), ("att_gbfl_e", "600"), ("att_gbfl_alf", "270")],
+            &[
+                ("att_gbfl_outl", "666"),
+                ("att_gbfl_e", "600"),
+                ("att_gbfl_alf", "270"),
+            ],
             vec![],
         )],
     );
@@ -979,7 +1490,11 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
             2,
             "筒体1",
             "Shell",
-            &[("f_shelldiameter", "2000"), ("g_shellthickness", "16"), ("h_shelllength", "3800")],
+            &[
+                ("f_shelldiameter", "2000"),
+                ("g_shellthickness", "16"),
+                ("h_shelllength", "3800"),
+            ],
             &[],
             vec![],
         ),
@@ -990,7 +1505,13 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
                 "侧壁式吊耳1",
                 "SideLug",
                 &[],
-                &[("sp_LiftingLoad", "10"), ("sp_shh", "3800"), ("sp_h", "200"), ("sp_start_angle", "0"), ("sp_l2", "197")],
+                &[
+                    ("sp_LiftingLoad", "10"),
+                    ("sp_shh", "3800"),
+                    ("sp_h", "200"),
+                    ("sp_start_angle", "0"),
+                    ("sp_l2", "197"),
+                ],
                 vec![],
             ),
             node(
@@ -999,7 +1520,11 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
                 "顶鞍座1",
                 "Saddle",
                 &[("p_SaddleLoc", "600"), ("j_BaseplateWidth", "170")],
-                &[("az_angle", "0"), ("az_coverang", "120"), ("g_Specification", "BI 273-F")],
+                &[
+                    ("az_angle", "0"),
+                    ("az_coverang", "120"),
+                    ("g_Specification", "BI 273-F"),
+                ],
                 vec![],
             ),
             node(
@@ -1010,7 +1535,10 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
                 &[("f_Distance", "700")],
                 &[
                     ("HCP_H", "700"),
-                    ("HCP_platformInformation", "0|750|1*4000|750|1*4000|-750|1*0|-750|1"),
+                    (
+                        "HCP_platformInformation",
+                        "0|750|1*4000|750|1*4000|-750|1*0|-750|1",
+                    ),
                     ("ld_hrHeight", "1190"),
                 ],
                 vec![],
@@ -1020,7 +1548,11 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
                 3,
                 "L1",
                 "Ladder",
-                &[("g_startHeight", "0"), ("h_endHeight", "3000"), ("ed_angle", "90")],
+                &[
+                    ("g_startHeight", "0"),
+                    ("h_endHeight", "3000"),
+                    ("ed_angle", "90"),
+                ],
                 &[("ld_W", "500"), ("ld_isHavePCH", "0")],
                 vec![],
             ),
@@ -1030,7 +1562,15 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
                 "A型支腿1",
                 "Leg",
                 &[],
-                &[("LegType", "C"), ("leg_H0", "950"), ("leg_num", "6"), ("leg_aq", "200"), ("leg_toweldline", "50"), ("leg_startangle", "30"), ("leg_withPad", "1")],
+                &[
+                    ("LegType", "C"),
+                    ("leg_H0", "950"),
+                    ("leg_num", "6"),
+                    ("leg_aq", "200"),
+                    ("leg_toweldline", "50"),
+                    ("leg_startangle", "30"),
+                    ("leg_withPad", "1"),
+                ],
                 vec![],
             ),
             node(
@@ -1039,7 +1579,11 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
                 "耳座1",
                 "EarLug",
                 &[],
-                &[("ear_lug_position", "2350"), ("ear_lug_count", "2"), ("ear_lug_start_angle", "90")],
+                &[
+                    ("ear_lug_position", "2350"),
+                    ("ear_lug_count", "2"),
+                    ("ear_lug_start_angle", "90"),
+                ],
                 vec![],
             ),
         ],
@@ -1077,10 +1621,25 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
     assert_eq!(doc.meta.material_preset.shell_plate, "S30408");
     assert_eq!(doc.meta.material_preset.flange_forging, "16MnⅢ");
     assert_eq!(doc.meta.material_preset.internal_part, "S31603");
-    assert_eq!(doc.meta.extra_params.get("保温层厚度(mm)").map(String::as_str), Some("60"));
-    assert_eq!(doc.meta.extra_params.get("场地类别").map(String::as_str), Some("Ⅱ类"));
-    assert_eq!(doc.meta.extra_params.get("充装系数").map(String::as_str), Some("0.88"));
-    assert_eq!(doc.meta.extra_params.get("介质特性").map(String::as_str), Some("轻度危害，易爆"));
+    assert_eq!(
+        doc.meta
+            .extra_params
+            .get("保温层厚度(mm)")
+            .map(String::as_str),
+        Some("60")
+    );
+    assert_eq!(
+        doc.meta.extra_params.get("场地类别").map(String::as_str),
+        Some("Ⅱ类")
+    );
+    assert_eq!(
+        doc.meta.extra_params.get("充装系数").map(String::as_str),
+        Some("0.88")
+    );
+    assert_eq!(
+        doc.meta.extra_params.get("介质特性").map(String::as_str),
+        Some("轻度危害，易爆")
+    );
 
     // 2. 封头接管 N6 不误加母壳半径 (1016)
     let n6 = &doc.assemblies[0].main_chain[0].attachments[0];
@@ -1107,7 +1666,10 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
     ));
     assert!(matches!(
         atts[3].kind,
-        AttachmentKind::Ladder { has_safety_cage: false, .. }
+        AttachmentKind::Ladder {
+            has_safety_cage: false,
+            ..
+        }
     ));
     assert!(matches!(
         atts[4].kind,
@@ -1121,9 +1683,24 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
     ));
 
     // 审计：上述附件均已命中真实高惠键，不应再报对应字段默认/护栏高度/安全笼假定常数
-    assert!(!report.warnings.iter().any(|w| w.detail.contains("平台护栏高度固定 1050")));
-    assert!(!report.warnings.iter().any(|w| w.detail.contains("吊耳定位/角度/外伸")));
-    assert!(!report.warnings.iter().any(|w| w.detail.contains("梯子角度或安全笼")));
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|w| w.detail.contains("平台护栏高度固定 1050"))
+    );
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|w| w.detail.contains("吊耳定位/角度/外伸"))
+    );
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|w| w.detail.contains("梯子角度或安全笼"))
+    );
 
     // 导出往返保留顶鞍座 0° / 护栏 1190 / 梯子无安全笼 / 主材预设
     let exported = export_ghpv_bytes(&doc)?;
@@ -1138,7 +1715,13 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
         AttachmentKind::Platform { guardrail_height_mm, is_horizontal_vessel: true, .. }
             if (guardrail_height_mm - 1190.0).abs() < 1e-6
     ));
-    assert!(matches!(back_atts[3].kind, AttachmentKind::Ladder { has_safety_cage: false, .. }));
+    assert!(matches!(
+        back_atts[3].kind,
+        AttachmentKind::Ladder {
+            has_safety_cage: false,
+            ..
+        }
+    ));
 
     // 端盖/平盖 (1130) 与罐顶 (1190) 轴向接管导入导出对称保持外伸不误加/扣母壳半径
     let cover_head = chain(
@@ -1169,7 +1752,10 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
             2,
             "罐顶1",
             "TankRoof",
-            &[("TankRoof_Dome_D1", "2400"), ("TankRoof_Type", "自支撑拱顶")],
+            &[
+                ("TankRoof_Dome_D1", "2400"),
+                ("TankRoof_Type", "自支撑拱顶"),
+            ],
             &[],
             vec![],
         ),
@@ -1211,7 +1797,8 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
 }
 
 #[test]
-fn roundtrip_preserves_skew_tilt_user_params_and_node_design_cond() -> Result<(), Box<dyn std::error::Error>> {
+fn roundtrip_preserves_skew_tilt_user_params_and_node_design_cond()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut doc = pv_model::presets::preset_3e_128_kettle_exchanger();
     doc.meta
         .extra_params
@@ -1248,7 +1835,10 @@ fn roundtrip_preserves_skew_tilt_user_params_and_node_design_cond() -> Result<()
     let (back, _) = parse_ghpv_bytes_with_report(&ghpv_bytes, "ROUNDTRIP-EX")?;
 
     assert_eq!(
-        back.meta.extra_params.get("__user.项目装置").map(String::as_str),
+        back.meta
+            .extra_params
+            .get("__user.项目装置")
+            .map(String::as_str),
         Some("120万吨加氢裂化")
     );
     let back_mc_id = back.assemblies[0].main_chain[mc_idx].id;
@@ -1277,9 +1867,8 @@ fn is_valid_ghpv_point3(val: Option<&serde_json::Value>) -> bool {
             .into_iter()
             .all(|axis| obj.get(axis).and_then(serde_json::Value::as_f64).is_some());
     }
-    v.as_array().is_some_and(|arr| {
-        arr.len() == 3 && arr.iter().all(|item| item.as_f64().is_some())
-    })
+    v.as_array()
+        .is_some_and(|arr| arr.len() == 3 && arr.iter().all(|item| item.as_f64().is_some()))
 }
 
 fn validate_native_node_json(
@@ -1299,7 +1888,9 @@ fn validate_native_node_json(
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default();
         if pk.is_empty() {
-            return Err(format!("{file_tag} 节点 {node_name} (pt={pt:?}) 缺少 partKey"));
+            return Err(format!(
+                "{file_tag} 节点 {node_name} (pt={pt:?}) 缺少 partKey"
+            ));
         }
         let guid = node
             .get("partGUID")
@@ -1437,40 +2028,46 @@ fn ghpv_native_export_schema_contract_and_roundtrip() -> Result<(), Box<dyn std:
     }
 
     let custom_id = doc.alloc_id();
-    doc.assemblies[0].main_chain[mc_idx].attachments.push(pv_model::Attachment {
-        id: custom_id,
-        name: "现场控制箱".to_string(),
-        kind: AttachmentKind::CustomPart {
-            part_no: "STD-BOX-99".to_string(),
-            shape: pv_model::CustomPartShape::Box {
-                length_mm: 240.0,
-                width_mm: 180.0,
-                height_mm: 120.0,
+    doc.assemblies[0].main_chain[mc_idx]
+        .attachments
+        .push(pv_model::Attachment {
+            id: custom_id,
+            name: "现场控制箱".to_string(),
+            kind: AttachmentKind::CustomPart {
+                part_no: "STD-BOX-99".to_string(),
+                shape: pv_model::CustomPartShape::Box {
+                    length_mm: 240.0,
+                    width_mm: 180.0,
+                    height_mm: 120.0,
+                },
+                axial_offset_mm: 600.0,
+                angle_deg: 45.0,
+                radial_offset_mm: 0.0,
+                rot_deg: [0.0; 3],
+                override_weight_kg: Some(15.5),
+                is_purchased: true,
+                remark: "外购仪表箱".to_string(),
             },
-            axial_offset_mm: 600.0,
-            angle_deg: 45.0,
-            radial_offset_mm: 0.0,
-            rot_deg: [0.0; 3],
-            override_weight_kg: Some(15.5),
-            is_purchased: true,
-            remark: "外购仪表箱".to_string(),
-        },
-        material: "Q235B".to_string(),
-        density_kg_m3: 7850.0,
-        visual: pv_model::PartVisual::rgb(90, 140, 200),
-        mfg: pv_model::MfgStatus::default(),
-    });
+            material: "Q235B".to_string(),
+            density_kg_m3: 7850.0,
+            visual: pv_model::PartVisual::rgb(90, 140, 200),
+            mfg: pv_model::MfgStatus::default(),
+        });
 
     let fake_png = b"\x89PNG\r\n\x1a\nNATIVE_PREVIEW_TEST_BYTES";
     let ghpv_bytes = export_ghpv_bytes_with_preview(&doc, Some(fake_png))?;
 
     let mut archive = ZipArchive::new(Cursor::new(&ghpv_bytes))?;
     let mut png_bytes = Vec::new();
-    archive.by_name("preview/viewport.png")?.read_to_end(&mut png_bytes)?;
+    archive
+        .by_name("preview/viewport.png")?
+        .read_to_end(&mut png_bytes)?;
     assert_eq!(png_bytes.as_slice(), fake_png);
 
     let mut json_raw = String::new();
-    archive.by_name("document.json")?.read_to_string(&mut json_raw)?;
+    archive
+        .by_name("document.json")?
+        .read_to_string(&mut json_raw)?;
     assert!(
         !json_raw.contains("\"customData\""),
         "原生导出不得再输出 customData 字段"
@@ -1481,13 +2078,12 @@ fn ghpv_native_export_schema_contract_and_roundtrip() -> Result<(), Box<dyn std:
     );
 
     let root_val: serde_json::Value = serde_json::from_str(&json_raw)?;
-    assert_eq!(
-        root_val["geometry"]["format"].as_str(),
-        Some("none")
-    );
+    assert_eq!(root_val["geometry"]["format"].as_str(), Some("none"));
     assert_eq!(root_val["geometry"]["shapeCount"].as_u64(), Some(0));
 
-    let root_node = root_val.get("root").ok_or("缺少 document.json 顶层 root 节点")?;
+    let root_node = root_val
+        .get("root")
+        .ok_or("缺少 document.json 顶层 root 节点")?;
     let root_ct = root_node["contrast"]
         .as_object()
         .ok_or("缺少 root.contrast")?;
@@ -1522,19 +2118,29 @@ fn ghpv_native_export_schema_contract_and_roundtrip() -> Result<(), Box<dyn std:
 
     let tb_node = find_first_node_by_pt(assemblies, 3140).ok_or("缺少管束(3140)节点")?;
     let tb_ct = tb_node["contrast"].as_object().ok_or("管束缺少 contrast")?;
-    for key in ["tubelimitcircle", "bem_tube_len", "tube_thk", "BaffleA_number"] {
+    for key in [
+        "tubelimitcircle",
+        "bem_tube_len",
+        "tube_thk",
+        "BaffleA_number",
+    ] {
         assert!(tb_ct.contains_key(key), "管束 contrast 缺少 {key}");
     }
 
     let noz_node = find_first_node_by_pt(assemblies, 3030).ok_or("缺少接管(3030)节点")?;
-    let noz_ct = noz_node["contrast"].as_object().ok_or("接管缺少 contrast")?;
+    let noz_ct = noz_node["contrast"]
+        .as_object()
+        .ok_or("接管缺少 contrast")?;
     for key in ["att_gbfl_alf", "att_gbfl_reintp", "center_projection_mm"] {
         assert!(noz_ct.contains_key(key), "接管 contrast 缺少 {key}");
     }
 
     let (back, _) = parse_ghpv_bytes_with_report(&ghpv_bytes, "NATIVE-RT")?;
     assert_eq!(
-        back.meta.extra_params.get("__user.工程项目").map(String::as_str),
+        back.meta
+            .extra_params
+            .get("__user.工程项目")
+            .map(String::as_str),
         Some("百万吨乙烯装置")
     );
     let back_mc_id = back.assemblies[0].main_chain[mc_idx].id;
@@ -1560,11 +2166,12 @@ fn ghpv_native_export_schema_contract_and_roundtrip() -> Result<(), Box<dyn std:
 }
 
 #[test]
-fn ghpv_all_reference_models_export_native_schema_preserved() -> Result<(), Box<dyn std::error::Error>> {
+fn ghpv_all_reference_models_export_native_schema_preserved()
+-> Result<(), Box<dyn std::error::Error>> {
     use std::io::Read;
 
-    let ref_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../高惠资料/2.1模型参考");
+    let ref_dir =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../高惠资料/2.1模型参考");
     if !ref_dir.is_dir() {
         return Ok(());
     }
@@ -1754,17 +2361,38 @@ fn nozzle_mating_fasteners_and_manhole_blind_roundtrip() -> Result<(), Box<dyn s
     let bytes = export_ghpv_bytes(&doc)?;
     let (back, _) = parse_ghpv_bytes_with_report(&bytes, "FASTENER-GHPV-RT")?;
     let back_shell = &back.assemblies[0].main_chain[0];
-    let back_n1 = back_shell.attachments.iter().find(|a| a.name == "N1").ok_or("缺少 N1")?;
-    let AttachmentKind::Nozzle { flange_spec: n1_fs, is_manhole: n1_mh, .. } = &back_n1.kind else {
+    let back_n1 = back_shell
+        .attachments
+        .iter()
+        .find(|a| a.name == "N1")
+        .ok_or("缺少 N1")?;
+    let AttachmentKind::Nozzle {
+        flange_spec: n1_fs,
+        is_manhole: n1_mh,
+        ..
+    } = &back_n1.kind
+    else {
         return Err("N1 应为接管".into());
     };
     assert!(!n1_mh);
     assert!(!n1_fs.has_blind_flange);
-    assert!(n1_fs.has_mating_fasteners, "pv_mating_fasteners 应完整往返保真");
+    assert!(
+        n1_fs.has_mating_fasteners,
+        "pv_mating_fasteners 应完整往返保真"
+    );
     assert!(n1_fs.has_effective_gasket_and_bolts(*n1_mh));
 
-    let back_m1 = back_shell.attachments.iter().find(|a| a.name == "M1").ok_or("缺少 M1")?;
-    let AttachmentKind::Nozzle { flange_spec: m1_fs, is_manhole: m1_mh, .. } = &back_m1.kind else {
+    let back_m1 = back_shell
+        .attachments
+        .iter()
+        .find(|a| a.name == "M1")
+        .ok_or("缺少 M1")?;
+    let AttachmentKind::Nozzle {
+        flange_spec: m1_fs,
+        is_manhole: m1_mh,
+        ..
+    } = &back_m1.kind
+    else {
         return Err("M1 应为接管".into());
     };
     assert!(*m1_mh);
@@ -1774,7 +2402,8 @@ fn nozzle_mating_fasteners_and_manhole_blind_roundtrip() -> Result<(), Box<dyn s
 }
 
 #[test]
-fn ghpv_rejects_solidcraft_sc_archive_with_clear_message() -> Result<(), Box<dyn std::error::Error>> {
+fn ghpv_rejects_solidcraft_sc_archive_with_clear_message() -> Result<(), Box<dyn std::error::Error>>
+{
     use std::io::Write;
     use zip::write::SimpleFileOptions;
 

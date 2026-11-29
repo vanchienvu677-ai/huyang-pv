@@ -150,10 +150,22 @@ fn uniforms_match_wgsl_16byte_alignment() {
 #[test]
 fn mesh_watertight_check_distinguishes_closed_box_from_open_sheet() {
     let tet_verts = vec![
-        MeshVertex { position: [0.0, 0.0, 0.0], normal: [0.0, 0.0, -1.0] },
-        MeshVertex { position: [10.0, 0.0, 0.0], normal: [0.0, 0.0, -1.0] },
-        MeshVertex { position: [0.0, 10.0, 0.0], normal: [0.0, 0.0, -1.0] },
-        MeshVertex { position: [0.0, 0.0, 10.0], normal: [0.0, 0.0, 1.0] },
+        MeshVertex {
+            position: [0.0, 0.0, 0.0],
+            normal: [0.0, 0.0, -1.0],
+        },
+        MeshVertex {
+            position: [10.0, 0.0, 0.0],
+            normal: [0.0, 0.0, -1.0],
+        },
+        MeshVertex {
+            position: [0.0, 10.0, 0.0],
+            normal: [0.0, 0.0, -1.0],
+        },
+        MeshVertex {
+            position: [0.0, 0.0, 10.0],
+            normal: [0.0, 0.0, 1.0],
+        },
     ];
     let tet_closed = pv_geom::SharedMesh::new(pv_geom::CadMesh {
         vertices: tet_verts.clone(),
@@ -214,23 +226,54 @@ fn isolate_mode_invalidates_render_key_and_oom_clamps_target() {
     let scene = pv_kernel::evaluate_document(&doc);
     let mut vp = ViewportState::default();
     let clip_eqs = vp.active_clip_equations(&scene.total_aabb);
-    let key_normal =
-        compute_render_key(&scene, [800, 600], 2.0, &vp, WorkMode::Design, None, &clip_eqs);
+    let key_normal = compute_render_key(
+        &scene,
+        [800, 600],
+        2.0,
+        &vp,
+        WorkMode::Design,
+        None,
+        &clip_eqs,
+    );
 
     if let Some(first_part) = scene.parts.first() {
-        vp.enter_isolate([first_part.node_id], pv_viewport::IsolateMode::GhostTransparent);
-        let key_ghost =
-            compute_render_key(&scene, [800, 600], 2.0, &vp, WorkMode::Design, None, &clip_eqs);
+        vp.enter_isolate(
+            [first_part.node_id],
+            pv_viewport::IsolateMode::GhostTransparent,
+        );
+        let key_ghost = compute_render_key(
+            &scene,
+            [800, 600],
+            2.0,
+            &vp,
+            WorkMode::Design,
+            None,
+            &clip_eqs,
+        );
         assert_ne!(key_normal, key_ghost, "进入幽灵隔离态应使静态帧指纹失效");
 
         vp.enter_isolate([first_part.node_id], pv_viewport::IsolateMode::Hidden);
-        let key_hidden =
-            compute_render_key(&scene, [800, 600], 2.0, &vp, WorkMode::Design, None, &clip_eqs);
+        let key_hidden = compute_render_key(
+            &scene,
+            [800, 600],
+            2.0,
+            &vp,
+            WorkMode::Design,
+            None,
+            &clip_eqs,
+        );
         assert_ne!(key_ghost, key_hidden, "切换隐藏隔离态应使静态帧指纹失效");
 
         vp.exit_isolate();
-        let key_restored =
-            compute_render_key(&scene, [800, 600], 2.0, &vp, WorkMode::Design, None, &clip_eqs);
+        let key_restored = compute_render_key(
+            &scene,
+            [800, 600],
+            2.0,
+            &vp,
+            WorkMode::Design,
+            None,
+            &clip_eqs,
+        );
         assert_eq!(key_normal, key_restored, "退出隔离态后帧指纹应精确还原");
     }
 
@@ -250,7 +293,8 @@ fn mesh_uid_buffer_pool_prevents_aba_stale_reuse() {
     let Some((adapter, device, _queue)) = shared_test_gpu() else {
         return;
     };
-    let mut res = GpuCadResources::new_with_adapter(adapter, device, wgpu::TextureFormat::Bgra8Unorm);
+    let mut res =
+        GpuCadResources::new_with_adapter(adapter, device, wgpu::TextureFormat::Bgra8Unorm);
 
     let make_scene = |rev: u64, size: f32| -> EvaluatedScene {
         let mut s = EvaluatedScene {
@@ -259,9 +303,18 @@ fn mesh_uid_buffer_pool_prevents_aba_stale_reuse() {
         };
         let mesh = pv_geom::SharedMesh::new(pv_geom::CadMesh {
             vertices: vec![
-                MeshVertex { position: [0.0, 0.0, 0.0], normal: [0.0, 0.0, 1.0] },
-                MeshVertex { position: [size, 0.0, 0.0], normal: [0.0, 0.0, 1.0] },
-                MeshVertex { position: [0.0, size, 0.0], normal: [0.0, 0.0, 1.0] },
+                MeshVertex {
+                    position: [0.0, 0.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                },
+                MeshVertex {
+                    position: [size, 0.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                },
+                MeshVertex {
+                    position: [0.0, size, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                },
             ],
             indices: vec![0, 1, 2],
             ..Default::default()
@@ -298,7 +351,10 @@ fn mesh_uid_buffer_pool_prevents_aba_stale_reuse() {
     let rebuilds_2 = res.last_frame_stats().buffer_rebuilds;
 
     assert!(uid1.is_some() && uid2.is_some());
-    assert_ne!(uid1, uid2, "新建 SharedMesh 必须分配全新单调 uid 避免 ABA 碰撞");
+    assert_ne!(
+        uid1, uid2,
+        "新建 SharedMesh 必须分配全新单调 uid 避免 ABA 碰撞"
+    );
     assert!(rebuilds_2 > rebuilds_1, "不同 uid 的网格不能误命中旧缓存池");
 }
 
@@ -308,7 +364,8 @@ fn headless_wgpu_shader_and_stencil_section_cap_render_cleanly() {
         return;
     };
 
-    let mut res = GpuCadResources::new_with_adapter(adapter, device, wgpu::TextureFormat::Bgra8Unorm);
+    let mut res =
+        GpuCadResources::new_with_adapter(adapter, device, wgpu::TextureFormat::Bgra8Unorm);
     assert!(res.sample_count() == 4 || res.sample_count() == 1);
     let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
     let scene = pv_kernel::evaluate_document(&doc);
@@ -367,9 +424,8 @@ fn headless_wgpu_shader_and_stencil_section_cap_render_cleanly() {
     assert_eq!(res.last_frame_stats().draw_calls, 0);
 
     let render_and_read = |res: &mut GpuCadResources, vp_ref: &ViewportState, label: &str| {
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some(label),
-        });
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
         res.render_offscreen(
             device,
             queue,
@@ -395,9 +451,7 @@ fn headless_wgpu_shader_and_stencil_section_cap_render_cleanly() {
             .iter()
             .zip(b.as_chunks::<4>().0.iter())
             .filter(|(pa, pb)| {
-                pa[0].abs_diff(pb[0]) > 4
-                    || pa[1].abs_diff(pb[1]) > 4
-                    || pa[2].abs_diff(pb[2]) > 4
+                pa[0].abs_diff(pb[0]) > 4 || pa[1].abs_diff(pb[1]) > 4 || pa[2].abs_diff(pb[2]) > 4
             })
             .count()
     };
@@ -458,9 +512,16 @@ fn headless_wgpu_shader_and_stencil_section_cap_render_cleanly() {
     // 验证半透明幽灵隔离态 + 剖切时 Pass 4 复用 section_inst_buf 剔除已切管子
     if let Some(shell_part) = scene.parts.iter().find(|p| p.is_shell) {
         let mut vp_ghost = vp_nocap;
-        vp_ghost.enter_isolate([shell_part.node_id], pv_viewport::IsolateMode::GhostTransparent);
+        vp_ghost.enter_isolate(
+            [shell_part.node_id],
+            pv_viewport::IsolateMode::GhostTransparent,
+        );
         let _ = render_and_read(&mut res, &vp_ghost, "gpu_ghost_section_clip");
-        let total_tubes: u32 = scene.instanced_batches.iter().map(|b| b.instances.len() as u32).sum();
+        let total_tubes: u32 = scene
+            .instanced_batches
+            .iter()
+            .map(|b| b.instances.len() as u32)
+            .sum();
         assert!(
             res.last_frame_stats().instanced_tubes < total_tubes,
             "半透明隔离态结合剖切应复用 section_inst_buf 剪枝被切实例: drawn={} vs total={total_tubes}",
@@ -482,7 +543,8 @@ fn high_res_multi_entity_nested_section_renders_cleanly() {
         ..Default::default()
     };
     let scene = pv_kernel::evaluate_document(&doc);
-    let mut res = GpuCadResources::new_with_adapter(adapter, device, wgpu::TextureFormat::Bgra8Unorm);
+    let mut res =
+        GpuCadResources::new_with_adapter(adapter, device, wgpu::TextureFormat::Bgra8Unorm);
     let mut vp = ViewportState::default();
     vp.camera.fit_aabb(&scene.total_aabb);
     vp.camera.yaw += 0.35;
@@ -557,7 +619,17 @@ fn high_res_multi_entity_nested_section_renders_cleanly() {
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("high_res_nested_variant"),
         });
-        res.render_offscreen(device, queue, &mut enc, sc, vp_cfg, WorkMode::Design, None, size, 2.0);
+        res.render_offscreen(
+            device,
+            queue,
+            &mut enc,
+            sc,
+            vp_cfg,
+            WorkMode::Design,
+            None,
+            size,
+            2.0,
+        );
         queue.submit(Some(enc.finish()));
         let _ = device.poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -571,9 +643,7 @@ fn high_res_multi_entity_nested_section_renders_cleanly() {
             .iter()
             .zip(b.as_chunks::<4>().0.iter())
             .filter(|(pa, pb)| {
-                pa[0].abs_diff(pb[0]) > 8
-                    || pa[1].abs_diff(pb[1]) > 8
-                    || pa[2].abs_diff(pb[2]) > 8
+                pa[0].abs_diff(pb[0]) > 8 || pa[1].abs_diff(pb[1]) > 8 || pa[2].abs_diff(pb[2]) > 8
             })
             .count()
     };
@@ -704,7 +774,8 @@ fn perf_baseline_gpu_render() {
         }
     }
     let mut scene = pv_kernel::evaluate_document(&heavy_doc);
-    let mut res = GpuCadResources::new_with_adapter(&adapter, &device, wgpu::TextureFormat::Bgra8Unorm);
+    let mut res =
+        GpuCadResources::new_with_adapter(&adapter, &device, wgpu::TextureFormat::Bgra8Unorm);
     let mut vp = ViewportState::default();
     vp.camera.fit_aabb(&scene.total_aabb);
     let px_size = [1600, 1000];
@@ -713,18 +784,45 @@ fn perf_baseline_gpu_render() {
     let mut enc0 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("perf_first"),
     });
-    res.render_offscreen(&device, &queue, &mut enc0, &scene, &vp, WorkMode::Design, None, px_size, 2.0);
+    res.render_offscreen(
+        &device,
+        &queue,
+        &mut enc0,
+        &scene,
+        &vp,
+        WorkMode::Design,
+        None,
+        px_size,
+        2.0,
+    );
     queue.submit(Some(enc0.finish()));
-    let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+    let _ = device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    });
     let first_ms = t_first.elapsed().as_secs_f64() * 1000.0;
 
     let t_orbit = std::time::Instant::now();
     for _ in 0..20 {
         vp.camera.yaw += 0.05;
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        res.render_offscreen(&device, &queue, &mut enc, &scene, &vp, WorkMode::Design, None, px_size, 2.0);
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        res.render_offscreen(
+            &device,
+            &queue,
+            &mut enc,
+            &scene,
+            &vp,
+            WorkMode::Design,
+            None,
+            px_size,
+            2.0,
+        );
         queue.submit(Some(enc.finish()));
-        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
     }
     let orbit20_ms = t_orbit.elapsed().as_secs_f64() * 1000.0;
 
@@ -744,10 +842,17 @@ fn perf_baseline_gpu_render() {
         2.0,
     );
     queue.submit(Some(enc_rev_uncut.finish()));
-    let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+    let _ = device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    });
     let rev_bump_uncut_ms = t_rev_uncut.elapsed().as_secs_f64() * 1000.0;
 
-    vp.tri_clip.x = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
+    vp.tri_clip.x = pv_viewport::AxisClipPlane {
+        enabled: true,
+        ratio: 0.5,
+        invert: false,
+    };
     vp.show_section_cap = true;
     vp.show_section_hatch = true;
     let t_sec = std::time::Instant::now();
@@ -755,10 +860,24 @@ fn perf_baseline_gpu_render() {
     let mut last_tubes = 0u32;
     for _ in 0..20 {
         vp.camera.yaw += 0.05;
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        res.render_offscreen(&device, &queue, &mut enc, &scene, &vp, WorkMode::Design, None, px_size, 2.0);
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        res.render_offscreen(
+            &device,
+            &queue,
+            &mut enc,
+            &scene,
+            &vp,
+            WorkMode::Design,
+            None,
+            px_size,
+            2.0,
+        );
         queue.submit(Some(enc.finish()));
-        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
         let st = res.last_frame_stats();
         last_calls = st.draw_calls;
         last_tubes = st.instanced_tubes;
@@ -767,22 +886,54 @@ fn perf_baseline_gpu_render() {
 
     let t_rev = std::time::Instant::now();
     scene.revision += 1;
-    let mut enc_rev = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-    res.render_offscreen(&device, &queue, &mut enc_rev, &scene, &vp, WorkMode::Design, None, px_size, 2.0);
+    let mut enc_rev =
+        device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    res.render_offscreen(
+        &device,
+        &queue,
+        &mut enc_rev,
+        &scene,
+        &vp,
+        WorkMode::Design,
+        None,
+        px_size,
+        2.0,
+    );
     queue.submit(Some(enc_rev.finish()));
-    let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+    let _ = device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: None,
+    });
     let rev_bump_ms = t_rev.elapsed().as_secs_f64() * 1000.0;
 
     vp.tri_clip.x.enabled = false;
-    vp.tri_clip.y = pv_viewport::AxisClipPlane { enabled: true, ratio: 0.5, invert: false };
+    vp.tri_clip.y = pv_viewport::AxisClipPlane {
+        enabled: true,
+        ratio: 0.5,
+        invert: false,
+    };
     let t_sec_y = std::time::Instant::now();
     let mut last_y_tubes = 0u32;
     for _ in 0..20 {
         vp.camera.yaw += 0.05;
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        res.render_offscreen(&device, &queue, &mut enc, &scene, &vp, WorkMode::Design, None, px_size, 2.0);
+        let mut enc =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        res.render_offscreen(
+            &device,
+            &queue,
+            &mut enc,
+            &scene,
+            &vp,
+            WorkMode::Design,
+            None,
+            px_size,
+            2.0,
+        );
         queue.submit(Some(enc.finish()));
-        let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+        let _ = device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
         last_y_tubes = res.last_frame_stats().instanced_tubes;
     }
     let sec_y20_ms = t_sec_y.elapsed().as_secs_f64() * 1000.0;

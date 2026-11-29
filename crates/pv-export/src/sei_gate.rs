@@ -32,7 +32,9 @@ pub const SKETCH_WATERMARK_TEXT: &str = "仅供技术方案交流，严禁用于
 pub const MIN_LICENSE_NO_LEN: usize = 8;
 
 /// SEC-28：设计文件四级责任签署角色（对应 GB/T 10609.1 标题栏签字格）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 pub enum DesignSignRole {
     /// 设计（编制人）
     Design,
@@ -237,10 +239,8 @@ impl SeiComplianceGate {
 
         let missing = self.missing_roles();
         if !missing.is_empty() {
-            let (zh, en): (Vec<&str>, Vec<&str>) = missing
-                .iter()
-                .map(|r| (r.label_zh(), r.label_en()))
-                .unzip();
+            let (zh, en): (Vec<&str>, Vec<&str>) =
+                missing.iter().map(|r| (r.label_zh(), r.label_en())).unzip();
             let joined_zh = zh.join("/");
             let joined_en = en.join("/");
             match lang {
@@ -298,7 +298,11 @@ pub fn draw_sketch_watermark(
     let mut row = 0usize;
     let mut y = step_y * 0.5;
     while y < h + step_y {
-        let x_off = if row.is_multiple_of(2) { 0.0 } else { step_x * 0.5 };
+        let x_off = if row.is_multiple_of(2) {
+            0.0
+        } else {
+            step_x * 0.5
+        };
         let mut x = x_off;
         while x < w + step_x {
             sheet.add_text(
@@ -362,10 +366,7 @@ mod tests {
         for role in DesignSignRole::ALL {
             let mut partial = gate.clone();
             partial.signatures.retain(|e| e.role != role);
-            assert!(
-                !partial.is_blueprint(),
-                "缺少 {role:?} 签署时不得判为蓝图"
-            );
+            assert!(!partial.is_blueprint(), "缺少 {role:?} 签署时不得判为蓝图");
             assert_eq!(partial.watermark_text(), Some(SKETCH_WATERMARK_TEXT));
         }
         // 许可证缺失同样退回草图
@@ -402,7 +403,8 @@ mod tests {
     #[test]
     fn later_signature_supersedes_earlier_one() {
         let mut gate = fully_signed();
-        gate.signatures.push(signed_entry(DesignSignRole::Design, "李娜"));
+        gate.signatures
+            .push(signed_entry(DesignSignRole::Design, "李娜"));
         let effective = gate.effective_signatures();
         let design = effective.iter().find(|e| e.role == DesignSignRole::Design);
         assert!(design.is_some(), "应有设计签署");
@@ -443,8 +445,8 @@ mod tests {
         assert!(signed.iter().any(|l| l.contains("存证校验")));
         assert!(!signed.iter().any(|l| l.contains("工程草图")));
 
-        let sketch = SeiComplianceGate::unsigned()
-            .traceability_lines(crate::dxf::DrawingLanguage::Chinese);
+        let sketch =
+            SeiComplianceGate::unsigned().traceability_lines(crate::dxf::DrawingLanguage::Chinese);
         assert!(sketch.iter().any(|l| l.contains("未登记")));
         assert!(
             sketch
@@ -456,8 +458,12 @@ mod tests {
     /// 双语与英文标签不应出现中文-only 串，避免图面乱码。
     #[test]
     fn traceability_lines_respect_language() {
-        let en = SeiComplianceGate::unsigned().traceability_lines(crate::dxf::DrawingLanguage::English);
+        let en =
+            SeiComplianceGate::unsigned().traceability_lines(crate::dxf::DrawingLanguage::English);
         assert!(en.iter().any(|l| l.contains("SEI Design License")));
-        assert!(!en.iter().any(|l| l.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))));
+        assert!(
+            !en.iter()
+                .any(|l| l.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)))
+        );
     }
 }

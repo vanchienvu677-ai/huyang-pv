@@ -16,8 +16,15 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             ..
         } => {
             let mut out = Vec::with_capacity(6);
-            let pipe_lbl = if *is_manhole { "人孔筒节" } else { "接管" };
-            let mut pipe_desc = format!("Φ{dn_mm:.0}×{wall_thickness_mm:.1} H={projection_mm:.0} {}", att.material);
+            let pipe_lbl = if *is_manhole {
+                "人孔筒节"
+            } else {
+                "接管"
+            };
+            let mut pipe_desc = format!(
+                "Φ{dn_mm:.0}×{wall_thickness_mm:.1} H={projection_mm:.0} {}",
+                att.material
+            );
             if flange_spec.internal_projection_mm > 1.0 {
                 pipe_desc.push_str(&format!(" L2={:.0}", flange_spec.internal_projection_mm));
             }
@@ -50,7 +57,11 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
                     if let Some(m) = mh_rec {
                         format!("{} {p_str} {} {fmat}", m.standard, m.facing)
                     } else {
-                        format!("{} {p_str} {} {fmat}", flange_spec.short_standard_label(), flange_spec.facing)
+                        format!(
+                            "{} {p_str} {} {fmat}",
+                            flange_spec.short_standard_label(),
+                            flange_spec.facing
+                        )
                     },
                 ));
                 if flange_spec.has_effective_gasket_and_bolts(*is_manhole) {
@@ -80,7 +91,10 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
                         pv_standards::StandardsCatalog::find_flange(
                             std_enum,
                             ft_enum,
-                            flange_spec.class_rating.map(f64::from).unwrap_or(*pn_mpa * 10.0),
+                            flange_spec
+                                .class_rating
+                                .map(f64::from)
+                                .unwrap_or(*pn_mpa * 10.0),
                             dn_mm.round(),
                         )
                         .map(|f| format!("×{} {} ({p_str})", f.bolt_count, f.bolt_spec))
@@ -108,7 +122,13 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
                 out.push(("补强圈", format!("NB/T 11025 DN{dn_mm:.0} {rmat}")));
             }
             if flange_spec.has_elbow {
-                out.push(("90°弯头", format!("GB/T 12459 DN{dn_mm:.0}×{wall_thickness_mm:.1} {}", att.material)));
+                out.push((
+                    "90°弯头",
+                    format!(
+                        "GB/T 12459 DN{dn_mm:.0}×{wall_thickness_mm:.1} {}",
+                        att.material
+                    ),
+                ));
             }
             out
         }
@@ -124,7 +144,11 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             } else {
                 spec.saddle_type.trim()
             };
-            let end_lbl = if spec.is_sliding { "滑动端S" } else { "固定端F" };
+            let end_lbl = if spec.is_sliding {
+                "滑动端S"
+            } else {
+                "固定端F"
+            };
             let web_lbl = if spec.web_on_left { "居左" } else { "居右" };
             let rmat = if spec.repad_material.trim().is_empty() {
                 att.material.as_str()
@@ -132,10 +156,22 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
                 spec.repad_material.trim()
             };
             vec![
-                ("垫板", format!("{stype}型 包角>{:.0}° {rmat}", wrap_angle_deg + 12.0)),
-                ("腹板", format!("{web_lbl} H={center_height_mm:.0}mm {}", att.material)),
-                ("筋板", format!("包角{wrap_angle_deg:.0}° 肋板组 {}", att.material)),
-                ("底板", format!("{end_lbl} 宽{width_mm:.0}mm {}", att.material)),
+                (
+                    "垫板",
+                    format!("{stype}型 包角>{:.0}° {rmat}", wrap_angle_deg + 12.0),
+                ),
+                (
+                    "腹板",
+                    format!("{web_lbl} H={center_height_mm:.0}mm {}", att.material),
+                ),
+                (
+                    "筋板",
+                    format!("包角{wrap_angle_deg:.0}° 肋板组 {}", att.material),
+                ),
+                (
+                    "底板",
+                    format!("{end_lbl} 宽{width_mm:.0}mm {}", att.material),
+                ),
             ]
         }
         AttachmentKind::SupportLeg {
@@ -146,7 +182,13 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             ..
         } => {
             let mut out = vec![
-                ("型钢腿柱", format!("×{count} H={leg_height_mm:.0} 规格{section_size_mm:.0} {}", att.material)),
+                (
+                    "型钢腿柱",
+                    format!(
+                        "×{count} H={leg_height_mm:.0} 规格{section_size_mm:.0} {}",
+                        att.material
+                    ),
+                ),
                 ("底板/盖板", format!("×{count} 地脚连接底板")),
             ];
             if *has_repad {
@@ -162,7 +204,10 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             ..
         } => {
             let mut out = vec![
-                ("支座本体", format!("×{count} H={support_height_mm:.0} 底板宽{base_width_mm:.0}")),
+                (
+                    "支座本体",
+                    format!("×{count} H={support_height_mm:.0} 底板宽{base_width_mm:.0}"),
+                ),
                 ("筋板/底板", format!("×{count} {}", att.material)),
             ];
             if *has_repad {
@@ -170,9 +215,20 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             }
             out
         }
-        AttachmentKind::SupportLug { count, slotted_hole, .. } => vec![
+        AttachmentKind::SupportLug {
+            count,
+            slotted_hole,
+            ..
+        } => vec![
             ("耳座本体", format!("×{count} {}", att.material)),
-            ("底板/地脚孔", if *slotted_hole { "长圆孔防热胀".to_string() } else { "标准圆孔".to_string() }),
+            (
+                "底板/地脚孔",
+                if *slotted_hole {
+                    "长圆孔防热胀".to_string()
+                } else {
+                    "标准圆孔".to_string()
+                },
+            ),
         ],
         AttachmentKind::TubeBundle {
             tube_od_mm,
@@ -183,10 +239,8 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             tie_rod_count,
             ..
         } => {
-            let wt = pv_model::effective_tube_wall_thickness_mm(
-                *tube_od_mm,
-                *tube_wall_thickness_mm,
-            );
+            let wt =
+                pv_model::effective_tube_wall_thickness_mm(*tube_od_mm, *tube_wall_thickness_mm);
             vec![
                 (
                     "换热管组",
@@ -196,7 +250,10 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
                     ),
                 ),
                 ("折流板组", format!("×{baffle_count} 块弓形折流板")),
-                ("拉杆/定距管", format!("×{tie_rod_count} 组拉杆+定距管+螺母")),
+                (
+                    "拉杆/定距管",
+                    format!("×{tie_rod_count} 组拉杆+定距管+螺母"),
+                ),
             ]
         }
         AttachmentKind::Platform {
@@ -207,20 +264,31 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             ..
         } => {
             let bracket_count = ((sweep_angle_deg / 35.0).ceil() as u32).clamp(2, 16);
-            let bracket_code = if *width_mm >= 1200.0 { "CTJ-15-1b" } else { "XTJ-10-2b" };
+            let bracket_code = if *width_mm >= 1200.0 {
+                "CTJ-15-1b"
+            } else {
+                "XTJ-10-2b"
+            };
             vec![
                 (
                     "平台格栅/花纹板",
                     format!(
                         "{} 宽 {width_mm:.0} mm",
-                        if *is_horizontal_vessel { "卧式钢格栅" } else { "扇形格栅板" }
+                        if *is_horizontal_vessel {
+                            "卧式钢格栅"
+                        } else {
+                            "扇形格栅板"
+                        }
                     ),
                 ),
                 (
                     "托架组",
                     format!("×{bracket_count} 副 ({bracket_code} 托架梁+垫板+M16螺栓)"),
                 ),
-                ("扶手/护栏", format!("护栏高 {guardrail_height_mm:.0} mm + 踢脚板")),
+                (
+                    "扶手/护栏",
+                    format!("护栏高 {guardrail_height_mm:.0} mm + 踢脚板"),
+                ),
             ]
         }
         AttachmentKind::Ladder {
@@ -233,14 +301,28 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             let climb_h = (end_elevation_mm - start_elevation_mm).abs().max(300.0);
             let rung_count = (climb_h / 300.0).ceil() as u32;
             let mut out = vec![
-                ("梯梁/边梁", format!("×2 宽 {width_mm:.0} mm EL{start_elevation_mm:.0}~{end_elevation_mm:.0}")),
+                (
+                    "梯梁/边梁",
+                    format!(
+                        "×2 宽 {width_mm:.0} mm EL{start_elevation_mm:.0}~{end_elevation_mm:.0}"
+                    ),
+                ),
                 ("踏棍组", format!("×{rung_count} 根 Φ20 踏棍 @300")),
             ];
             if *has_safety_cage {
                 let hoop_count = ((climb_h - 2000.0).max(600.0) / 800.0).ceil() as u32 + 1;
-                out.push(("安全护笼", format!("护笼箍×{hoop_count} + 竖杆×6 (HG/T 21543)")));
+                out.push((
+                    "安全护笼",
+                    format!("护笼箍×{hoop_count} + 竖杆×6 (HG/T 21543)"),
+                ));
             }
-            out.push(("固定支耳", format!("×{} 对壳体支撑耳", ((climb_h / 2000.0).ceil() as u32).max(2))));
+            out.push((
+                "固定支耳",
+                format!(
+                    "×{} 对壳体支撑耳",
+                    ((climb_h / 2000.0).ceil() as u32).max(2)
+                ),
+            ));
             out
         }
         AttachmentKind::LevelGauge {
@@ -250,8 +332,21 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             is_magnetic,
             ..
         } => vec![
-            ("上/下引出管", format!("×2 DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material)),
-            ("液位计本体", format!("{} C={center_distance_mm:.0}mm", if *is_magnetic { "磁翻板" } else { "玻璃板" })),
+            (
+                "上/下引出管",
+                format!("×2 DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material),
+            ),
+            (
+                "液位计本体",
+                format!(
+                    "{} C={center_distance_mm:.0}mm",
+                    if *is_magnetic {
+                        "磁翻板"
+                    } else {
+                        "玻璃板"
+                    }
+                ),
+            ),
         ],
         AttachmentKind::SafetyReliefDevice {
             device_kind,
@@ -260,7 +355,10 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             ..
         } => vec![
             ("进口接管/法兰", format!("DN{dn_mm:.0} {}", att.material)),
-            (device_kind.label(), format!("整定 Pset={set_pressure_mpa:.2} MPa")),
+            (
+                device_kind.label(),
+                format!("整定 Pset={set_pressure_mpa:.2} MPa"),
+            ),
         ],
         AttachmentKind::BreatherAndArrestor {
             dn_mm,
@@ -278,7 +376,13 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             column_od_mm,
             drop_height_mm,
         } => vec![
-            ("赤道支柱钢管", format!("×{count} Φ{column_od_mm:.0} H={drop_height_mm:.0} {}", att.material)),
+            (
+                "赤道支柱钢管",
+                format!(
+                    "×{count} Φ{column_od_mm:.0} H={drop_height_mm:.0} {}",
+                    att.material
+                ),
+            ),
             ("底板/地脚螺栓", format!("×{count} 柱脚底板与锚栓")),
             ("柱间拉杆", format!("×{count} 交叉防风抗震拉杆")),
         ],
@@ -289,7 +393,13 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             clip_height_mm,
             azimuths_deg,
         } => vec![
-            ("预焊支耳/卡子", format!("×{count} {clip_width_mm:.0}×{clip_height_mm:.0} {}", att.material)),
+            (
+                "预焊支耳/卡子",
+                format!(
+                    "×{count} {clip_width_mm:.0}×{clip_height_mm:.0} {}",
+                    att.material
+                ),
+            ),
             (
                 "安装纬带",
                 if azimuths_deg.is_empty() {
@@ -310,8 +420,17 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             thickness_mm,
             ..
         } => vec![
-            ("螺旋破风板条", format!("{starts}头 宽{width_mm:.0}×厚{thickness_mm:.0} {}", att.material)),
-            ("覆罩与螺距", format!("覆罩高 H={height_mm:.0} / 螺距 P={pitch_mm:.0}")),
+            (
+                "螺旋破风板条",
+                format!(
+                    "{starts}头 宽{width_mm:.0}×厚{thickness_mm:.0} {}",
+                    att.material
+                ),
+            ),
+            (
+                "覆罩与螺距",
+                format!("覆罩高 H={height_mm:.0} / 螺距 P={pitch_mm:.0}"),
+            ),
         ],
         AttachmentKind::Handhole {
             dn_mm,
@@ -319,8 +438,18 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             is_quick_open,
             ..
         } => vec![
-            ("手孔筒节", format!("DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material)),
-            ("手孔盖/紧固件", if *is_quick_open { "回转盖快开".to_string() } else { "标准法兰盖".to_string() }),
+            (
+                "手孔筒节",
+                format!("DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material),
+            ),
+            (
+                "手孔盖/紧固件",
+                if *is_quick_open {
+                    "回转盖快开".to_string()
+                } else {
+                    "标准法兰盖".to_string()
+                },
+            ),
         ],
         AttachmentKind::SightGlass {
             glass_kind,
@@ -328,7 +457,10 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             pn_mpa,
             ..
         } => vec![
-            ("视镜法兰/接管", format!("DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material)),
+            (
+                "视镜法兰/接管",
+                format!("DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material),
+            ),
             ("视镜玻璃组件", format!("{} 视窗", glass_kind.label())),
         ],
         AttachmentKind::ExternalJacketOrCoil {
@@ -336,9 +468,10 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             jacket_length_mm,
             gap_or_pipe_dn_mm,
             ..
-        } => vec![
-            (jacket_kind.label(), format!("覆盖长 L={jacket_length_mm:.0} 规格{gap_or_pipe_dn_mm:.0}")),
-        ],
+        } => vec![(
+            jacket_kind.label(),
+            format!("覆盖长 L={jacket_length_mm:.0} 规格{gap_or_pipe_dn_mm:.0}"),
+        )],
         AttachmentKind::AgitatorAssembly {
             shaft_diameter_mm,
             shaft_length_mm,
@@ -348,8 +481,17 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             ..
         } => vec![
             ("驱动电机/机架", format!("{motor_power_kw:.1} kW 顶置驱动")),
-            ("搅拌轴", format!("Φ{shaft_diameter_mm:.0}×L{shaft_length_mm:.0} {}", att.material)),
-            ("搅拌桨叶", format!("Φ{impeller_diameter_mm:.0} ×{impeller_stages} 层")),
+            (
+                "搅拌轴",
+                format!(
+                    "Φ{shaft_diameter_mm:.0}×L{shaft_length_mm:.0} {}",
+                    att.material
+                ),
+            ),
+            (
+                "搅拌桨叶",
+                format!("Φ{impeller_diameter_mm:.0} ×{impeller_stages} 层"),
+            ),
         ],
         AttachmentKind::DrainAndVentSet {
             dn_mm,
@@ -357,7 +499,10 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             has_siphon_or_elbow,
             ..
         } => {
-            let mut out = vec![("接管/法兰", format!("DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material))];
+            let mut out = vec![(
+                "接管/法兰",
+                format!("DN{dn_mm:.0} PN{pn_mpa:.1} {}", att.material),
+            )];
             if *has_siphon_or_elbow {
                 out.push(("90°弯头/虹吸管", format!("DN{dn_mm:.0} 引出管")));
             }
@@ -370,8 +515,17 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             ring_thickness_mm,
             ..
         } => vec![
-            ("保温支承圈组", format!("×{ring_count} 圈 间距{ring_spacing_mm:.0}mm")),
-            ("环板截面", format!("{ring_width_mm:.0}×{ring_thickness_mm:.0} mm {}", att.material)),
+            (
+                "保温支承圈组",
+                format!("×{ring_count} 圈 间距{ring_spacing_mm:.0}mm"),
+            ),
+            (
+                "环板截面",
+                format!(
+                    "{ring_width_mm:.0}×{ring_thickness_mm:.0} mm {}",
+                    att.material
+                ),
+            ),
         ],
         AttachmentKind::StiffeningRing {
             height_mm,
@@ -391,7 +545,10 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             has_ground_lug,
             ..
         } => {
-            let mut out = vec![("设备铭牌座", format!("210×140 外伸{:.0}mm", *insulation_thickness_mm + 45.0))];
+            let mut out = vec![(
+                "设备铭牌座",
+                format!("210×140 外伸{:.0}mm", *insulation_thickness_mm + 45.0),
+            )];
             if *has_ground_lug {
                 out.push(("静电接地极", "M10 成套接地端子".to_string()));
             }
@@ -418,9 +575,13 @@ pub(super) fn main_component_sub_parts(
             anchor_bolt_circle_mm,
             ..
         } => {
-            let mut out = vec![
-                ("裙座筒体", format!("Φ{top_diameter_mm:.0}/{bottom_diameter_mm:.0}×{thickness_mm:.0} H={height_mm:.0} {}", mc.material)),
-            ];
+            let mut out = vec![(
+                "裙座筒体",
+                format!(
+                    "Φ{top_diameter_mm:.0}/{bottom_diameter_mm:.0}×{thickness_mm:.0} H={height_mm:.0} {}",
+                    mc.material
+                ),
+            )];
             if *base_ring_od_mm > 1.0 || *anchor_bolt_count > 0 {
                 out.push((
                     "螺栓座（基础环/筋板/盖板）",
@@ -457,8 +618,14 @@ pub(super) fn main_component_sub_parts(
             tube_pitch_mm,
             hole_count,
         } => vec![
-            ("管板锻件本体", format!("Φ{outer_diameter_mm:.0}×{thickness_mm:.0} {}", mc.material)),
-            ("换热管孔阵列", format!("{hole_count} 孔 Φ{tube_od_mm:.0} @ P={tube_pitch_mm:.0}")),
+            (
+                "管板锻件本体",
+                format!("Φ{outer_diameter_mm:.0}×{thickness_mm:.0} {}", mc.material),
+            ),
+            (
+                "换热管孔阵列",
+                format!("{hole_count} 孔 Φ{tube_od_mm:.0} @ P={tube_pitch_mm:.0}"),
+            ),
         ],
         MainComponentKind::TankBottom {
             diameter_mm,
@@ -466,25 +633,38 @@ pub(super) fn main_component_sub_parts(
             annular_ring_thickness_mm,
             ..
         } => vec![
-            ("中幅板", format!("Φ{diameter_mm:.0}×{plate_thickness_mm:.0} {}", mc.material)),
-            ("边缘弓形板", format!("δ={annular_ring_thickness_mm:.0}mm 环形边缘板")),
+            (
+                "中幅板",
+                format!("Φ{diameter_mm:.0}×{plate_thickness_mm:.0} {}", mc.material),
+            ),
+            (
+                "边缘弓形板",
+                format!("δ={annular_ring_thickness_mm:.0}mm 环形边缘板"),
+            ),
         ],
         MainComponentKind::TankRoof {
             diameter_mm,
             thickness_mm,
             rise_height_mm,
             ..
-        } => vec![
-            ("罐顶板组", format!("Φ{diameter_mm:.0}×{thickness_mm:.0} 拱/锥高{rise_height_mm:.0} {}", mc.material)),
-        ],
+        } => vec![(
+            "罐顶板组",
+            format!(
+                "Φ{diameter_mm:.0}×{thickness_mm:.0} 拱/锥高{rise_height_mm:.0} {}",
+                mc.material
+            ),
+        )],
         MainComponentKind::SphereShell {
             inner_diameter_mm,
             thickness_mm,
             petal_bands,
-        } => vec![
-            ("球壳瓜瓣分带", format!("Di={inner_diameter_mm:.0}×{thickness_mm:.0} 共{petal_bands}带 {}", mc.material)),
-        ],
+        } => vec![(
+            "球壳瓜瓣分带",
+            format!(
+                "Di={inner_diameter_mm:.0}×{thickness_mm:.0} 共{petal_bands}带 {}",
+                mc.material
+            ),
+        )],
         _ => Vec::new(),
     }
 }
-

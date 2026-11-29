@@ -97,7 +97,8 @@ fn full_spec(kind: EquipmentKind) -> DesignSpec {
             },
         ],
         supports: match kind {
-            EquipmentKind::HorizontalVessel | EquipmentKind::FixedHeatExchanger
+            EquipmentKind::HorizontalVessel
+            | EquipmentKind::FixedHeatExchanger
             | EquipmentKind::UTubeHeatExchanger => Some(SupportsSpec {
                 kind: SupportKind::Saddle,
                 count: 2,
@@ -130,8 +131,7 @@ fn all_seven_kinds_round_trip_clean() -> Result<(), String> {
     ];
     for kind in kinds {
         let spec = full_spec(kind);
-        let plan =
-            plan_spec(&spec).map_err(|e| format!("{kind:?} 计划失败: {e:?}"))?;
+        let plan = plan_spec(&spec).map_err(|e| format!("{kind:?} 计划失败: {e:?}"))?;
         let mut engine = pv_engine::PvEngine::new();
         let before_tabs = engine.tabs.len();
         let (tab_idx, _receipts) =
@@ -140,8 +140,8 @@ fn all_seven_kinds_round_trip_clean() -> Result<(), String> {
             return Err(format!("{kind:?} 应新建一个标签页"));
         }
         let doc = engine.tabs[tab_idx].doc.clone();
-        let actual = extract_spec(&doc, Some(kind))
-            .map_err(|e| format!("{kind:?} 反提失败: {e:?}"))?;
+        let actual =
+            extract_spec(&doc, Some(kind)).map_err(|e| format!("{kind:?} 反提失败: {e:?}"))?;
         let diffs = diff_specs(&spec, &actual);
         if !diffs.is_empty() {
             return Err(format!("{kind:?} round-trip 差异: {diffs:?}"));
@@ -163,7 +163,10 @@ fn plan_rejects_out_of_wizard_domain() {
 fn failure_closes_created_tab() {
     let mut engine = pv_engine::PvEngine::new();
     let before = engine.tabs.len();
-    let plan = vec![BuildStep::Dispatch(Box::new(pv_engine::EngineCommand::NewEmptyDocument)), BuildStep::LocateCylinderShell];
+    let plan = vec![
+        BuildStep::Dispatch(Box::new(pv_engine::EngineCommand::NewEmptyDocument)),
+        BuildStep::LocateCylinderShell,
+    ];
     let spec = full_spec(EquipmentKind::VerticalVessel);
     let result = run_plan(&mut engine, &plan, &spec);
     assert!(result.is_err(), "空文档无圆筒，定位必须失败");
@@ -194,7 +197,10 @@ fn meta_merge_preserves_wizard_design_code() -> Result<(), String> {
 /// 所以这里直接断言父构件名。
 #[test]
 fn heat_exchanger_nozzles_attach_to_main_shell() -> Result<(), String> {
-    for kind in [EquipmentKind::FixedHeatExchanger, EquipmentKind::UTubeHeatExchanger] {
+    for kind in [
+        EquipmentKind::FixedHeatExchanger,
+        EquipmentKind::UTubeHeatExchanger,
+    ] {
         let spec = full_spec(kind);
         let plan = plan_spec(&spec).map_err(|e| format!("计划失败: {e:?}"))?;
         let mut engine = pv_engine::PvEngine::new();
@@ -230,10 +236,11 @@ fn refine_loop_caps_at_three_rounds_and_cleans_tabs() -> Result<(), String> {
     let mut engine = pv_engine::PvEngine::new();
     let before = engine.tabs.len();
     let refinements = std::cell::Cell::new(0);
-    let never_fixes = |s: &DesignSpec, _r: &pv_engine::selfcheck::SelfcheckReport| -> Option<DesignSpec> {
-        refinements.set(refinements.get() + 1);
-        Some(s.clone())
-    };
+    let never_fixes =
+        |s: &DesignSpec, _r: &pv_engine::selfcheck::SelfcheckReport| -> Option<DesignSpec> {
+            refinements.set(refinements.get() + 1);
+            Some(s.clone())
+        };
     let final_report = pv_engine::selfcheck::build_with_refine(&mut engine, &spec, &never_fixes)
         .map_err(|e| format!("构建失败: {e:?}"))?;
     assert_eq!(
@@ -242,7 +249,11 @@ fn refine_loop_caps_at_three_rounds_and_cleans_tabs() -> Result<(), String> {
         "3 轮构建上限对应恰调用 2 次回灌"
     );
     assert!(!final_report.converged);
-    assert_eq!(engine.tabs.len(), before + 1, "只应留下最后一次构建的标签页");
+    assert_eq!(
+        engine.tabs.len(),
+        before + 1,
+        "只应留下最后一次构建的标签页"
+    );
     Ok(())
 }
 
@@ -254,18 +265,19 @@ fn refine_loop_converges_when_fix_is_effective() -> Result<(), String> {
     let mut engine = pv_engine::PvEngine::new();
     let before = engine.tabs.len();
     let refinements = std::cell::Cell::new(0);
-    let fixes = |s: &DesignSpec, _r: &pv_engine::selfcheck::SelfcheckReport| -> Option<DesignSpec> {
-        refinements.set(refinements.get() + 1);
-        let mut next = s.clone();
-        for n in &mut next.nozzles {
-            if let Some(p) = n.projection_mm.as_mut()
-                && p.value < 0.0
-            {
-                p.value = 150.0;
+    let fixes =
+        |s: &DesignSpec, _r: &pv_engine::selfcheck::SelfcheckReport| -> Option<DesignSpec> {
+            refinements.set(refinements.get() + 1);
+            let mut next = s.clone();
+            for n in &mut next.nozzles {
+                if let Some(p) = n.projection_mm.as_mut()
+                    && p.value < 0.0
+                {
+                    p.value = 150.0;
+                }
             }
-        }
-        Some(next)
-    };
+            Some(next)
+        };
     let report = pv_engine::selfcheck::build_with_refine(&mut engine, &spec, &fixes)
         .map_err(|e| format!("构建失败: {e:?}"))?;
     assert_eq!(refinements.get(), 1);

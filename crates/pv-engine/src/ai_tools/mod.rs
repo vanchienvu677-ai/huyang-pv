@@ -642,9 +642,18 @@ mod tests {
         };
 
         // 1. skill_reference & list_commands & describe_command
-        let skill = dispatch_ai_tool(&mut engine, "skill_reference", &json!({ "topic": "overview" }), &ctx)
-            .map_err(|(_, m)| m)?;
-        assert!(skill.payload["overview"].as_str().is_some_and(|s| s.contains("inspect_design")));
+        let skill = dispatch_ai_tool(
+            &mut engine,
+            "skill_reference",
+            &json!({ "topic": "overview" }),
+            &ctx,
+        )
+        .map_err(|(_, m)| m)?;
+        assert!(
+            skill.payload["overview"]
+                .as_str()
+                .is_some_and(|s| s.contains("inspect_design"))
+        );
 
         let cmds = dispatch_ai_tool(
             &mut engine,
@@ -665,8 +674,13 @@ mod tests {
         assert!(desc.payload["engine_command_variant_schema"].is_object());
 
         // 2. inspect_design 携带 selection 与 undo_depth
-        let insp = dispatch_ai_tool(&mut engine, "inspect_design", &json!({ "bodies": "names" }), &ctx)
-            .map_err(|(_, m)| m)?;
+        let insp = dispatch_ai_tool(
+            &mut engine,
+            "inspect_design",
+            &json!({ "bodies": "names" }),
+            &ctx,
+        )
+        .map_err(|(_, m)| m)?;
         assert!(insp.payload["selection"].is_object());
         assert_eq!(insp.payload["undo_depth"].as_u64(), Some(0));
         let orig_wt = insp.payload["summary"]["dry_weight_kg"]
@@ -677,7 +691,11 @@ mod tests {
         // 3. measure：单机概览与两构件间最小净距/中心距
         let meas_all = dispatch_ai_tool(&mut engine, "measure", &json!({ "summary": true }), &ctx)
             .map_err(|(_, m)| m)?;
-        assert!(meas_all.payload["total"]["dry_weight_kg"].as_f64().is_some());
+        assert!(
+            meas_all.payload["total"]["dry_weight_kg"]
+                .as_f64()
+                .is_some()
+        );
 
         let tab = engine.current().ok_or("缺少激活文档")?;
         let mut att_names: Vec<String> = tab
@@ -703,7 +721,12 @@ mod tests {
         }
 
         // 4. check_parameters：试改设计压力并精确无痕还原
-        let orig_p = engine.current().ok_or("no tab")?.doc.meta.design_pressure_a_mpa;
+        let orig_p = engine
+            .current()
+            .ok_or("no tab")?
+            .doc
+            .meta
+            .design_pressure_a_mpa;
         let cp = dispatch_ai_tool(
             &mut engine,
             "check_parameters",
@@ -712,8 +735,16 @@ mod tests {
         )
         .map_err(|(_, m)| m)?;
         assert_eq!(cp.payload["restored"].as_bool(), Some(true));
-        let after_p = engine.current().ok_or("no tab")?.doc.meta.design_pressure_a_mpa;
-        assert!((after_p - orig_p).abs() < 1e-9, "check_parameters 后原文档压力应精准还原");
+        let after_p = engine
+            .current()
+            .ok_or("no tab")?
+            .doc
+            .meta
+            .design_pressure_a_mpa;
+        assert!(
+            (after_p - orig_p).abs() < 1e-9,
+            "check_parameters 后原文档压力应精准还原"
+        );
 
         // 5. batch：失败自动回滚不留脏状态，且 expect 超差时返回错误
         let before_nodes = engine.current().ok_or("no tab")?.doc.total_node_count();
@@ -731,9 +762,18 @@ mod tests {
         );
         assert!(fail_batch.is_err());
         let err_str = fail_batch.err().map(|(_, m)| m).unwrap_or_default();
-        assert!(err_str.contains("\"rolled_back\": true"), "失败批量应回滚: {err_str}");
-        assert_eq!(engine.current().ok_or("no tab")?.doc.total_node_count(), before_nodes);
-        assert!(engine.current().ok_or("no tab")?.doc.checkpoints.is_empty(), "回滚后检查点应还原为空");
+        assert!(
+            err_str.contains("\"rolled_back\": true"),
+            "失败批量应回滚: {err_str}"
+        );
+        assert_eq!(
+            engine.current().ok_or("no tab")?.doc.total_node_count(),
+            before_nodes
+        );
+        assert!(
+            engine.current().ok_or("no tab")?.doc.checkpoints.is_empty(),
+            "回滚后检查点应还原为空"
+        );
 
         let expect_fail = dispatch_ai_tool(
             &mut engine,
@@ -746,7 +786,11 @@ mod tests {
         );
         assert!(expect_fail.is_err());
         assert!(
-            expect_fail.err().map(|(_, m)| m).unwrap_or_default().contains("mismatch"),
+            expect_fail
+                .err()
+                .map(|(_, m)| m)
+                .unwrap_or_default()
+                .contains("mismatch"),
             "expect 偏差应报告 mismatch"
         );
 

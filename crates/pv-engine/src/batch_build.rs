@@ -60,7 +60,11 @@ impl BatchBuildReport {
         );
         for item in &self.items {
             let status = if item.ok { "成功" } else { "失败" };
-            let conv = if item.converged { "通过" } else { "待复核" };
+            let conv = if item.converged {
+                "通过"
+            } else {
+                "待复核"
+            };
             let _ = writeln!(
                 out,
                 "{},{},{},{},{},{},{:.1},{:.1},{},{},{}",
@@ -99,7 +103,9 @@ fn user_val<T>(value: T) -> Sourced<T> {
 fn eng_default<T>(value: T) -> Sourced<T> {
     Sourced {
         value,
-        provenance: Provenance::EngineeringDefault { needs_confirm: true },
+        provenance: Provenance::EngineeringDefault {
+            needs_confirm: true,
+        },
     }
 }
 
@@ -134,7 +140,9 @@ impl EquipmentListCols {
             if k.is_empty() {
                 continue;
             }
-            if cols.tag.is_none() && (k.contains("位号") || k == "tag" || k.contains("equipment_tag")) {
+            if cols.tag.is_none()
+                && (k.contains("位号") || k == "tag" || k.contains("equipment_tag"))
+            {
                 cols.tag = Some(idx);
             } else if cols.name.is_none() && (k.contains("名称") || k == "name") {
                 cols.name = Some(idx);
@@ -170,7 +178,10 @@ impl EquipmentListCols {
             {
                 cols.temp = Some(idx);
             } else if cols.material.is_none()
-                && (k.contains("材料") || k.contains("材质") || k.contains("主材") || k == "material")
+                && (k.contains("材料")
+                    || k.contains("材质")
+                    || k.contains("主材")
+                    || k == "material")
             {
                 cols.material = Some(idx);
             } else if cols.medium.is_none() && (k.contains("介质") || k == "medium") {
@@ -210,7 +221,8 @@ fn infer_equipment_kind(kind_text: &str, name_text: &str, tag_text: &str) -> Equ
     if combined.contains("U形管") || combined.contains("U型管") {
         return EquipmentKind::UTubeHeatExchanger;
     }
-    if combined.contains("换热器") || combined.contains("冷凝器") || combined.contains("再沸器") {
+    if combined.contains("换热器") || combined.contains("冷凝器") || combined.contains("再沸器")
+    {
         return EquipmentKind::FixedHeatExchanger;
     }
     if combined.contains("喷淋塔") {
@@ -222,7 +234,8 @@ fn infer_equipment_kind(kind_text: &str, name_text: &str, tag_text: &str) -> Equ
     if combined.contains("常压") && (combined.contains("储罐") || combined.contains("储槽")) {
         return EquipmentKind::AtmosphericStorageTank;
     }
-    if combined.contains("立式") || combined.contains("反应釜") || combined.contains("缓冲罐") {
+    if combined.contains("立式") || combined.contains("反应釜") || combined.contains("缓冲罐")
+    {
         return EquipmentKind::VerticalVessel;
     }
     if combined.contains("卧式") || combined.contains("储罐") || combined.contains("储槽") {
@@ -242,10 +255,7 @@ fn infer_equipment_kind(kind_text: &str, name_text: &str, tag_text: &str) -> Equ
 
 /// 从二维表格行解析「设备一览表」，每行生成一台 `BatchSpecEntry`
 #[must_use]
-pub fn parse_equipment_list_rows(
-    rows: &[Vec<String>],
-    source_prefix: &str,
-) -> Vec<BatchSpecEntry> {
+pub fn parse_equipment_list_rows(rows: &[Vec<String>], source_prefix: &str) -> Vec<BatchSpecEntry> {
     let Some((hdr_idx, cols)) = rows
         .iter()
         .enumerate()
@@ -281,11 +291,7 @@ pub fn parse_equipment_list_rows(
             .unwrap_or_else(|| eng_default((di * 0.01).ceil().max(6.0)));
         let mat = {
             let m = text_cell(row, cols.material);
-            if m.is_empty() {
-                "Q345R".to_string()
-            } else {
-                m
-            }
+            if m.is_empty() { "Q345R".to_string() } else { m }
         };
         let pressure = parse_f64_cell(row, cols.pressure)
             .map(user_val)
@@ -486,7 +492,10 @@ pub fn is_batch_condition_file(path: &Path) -> bool {
         .and_then(|s| s.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    matches!(ext.as_str(), "xlsx" | "docx" | "csv" | "tsv" | "json" | "txt" | "md")
+    matches!(
+        ext.as_str(),
+        "xlsx" | "docx" | "csv" | "tsv" | "json" | "txt" | "md"
+    )
 }
 
 /// 从单个文件（任意支持格式）提取 1 台或多台设备规格

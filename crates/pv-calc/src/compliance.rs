@@ -47,7 +47,8 @@ pub fn infer_medium_hazard_group(doc: &PvDocument) -> MediumHazardGroup {
         .map(|s| s.trim())
         .filter(|s| !s.is_empty() && *s != "/");
     if let Some(p) = prop {
-        if p.contains("无毒不易爆") || p.contains("无毒非易燃") || p.contains("非易燃无毒") {
+        if p.contains("无毒不易爆") || p.contains("无毒非易燃") || p.contains("非易燃无毒")
+        {
             return MediumHazardGroup::Group2General;
         }
         // 按 TSG 21-2016 附件 A：第一组为极度危害、高度危害、易爆介质及液化气体（非易爆的中度危害属第二组）
@@ -67,9 +68,36 @@ pub fn infer_medium_hazard_group(doc: &PvDocument) -> MediumHazardGroup {
         || med.contains("氯化钙")
         || med.contains("氯化镁");
     if [
-        "氨", "硫化氢", "h2s", "h2", "苯", "一氧化碳", "甲醇", "乙醇", "甲烷", "乙烷",
-        "丙烷", "丁烷", "液化石油气", "液化气", "煤气", "lpg", "盐酸", "hcl", "氰", "光气",
-        "环氧乙烷", "乙烯", "丙烯", "天然气", "可燃", "易爆", "极度", "高度", "nh3", "cl2",
+        "氨",
+        "硫化氢",
+        "h2s",
+        "h2",
+        "苯",
+        "一氧化碳",
+        "甲醇",
+        "乙醇",
+        "甲烷",
+        "乙烷",
+        "丙烷",
+        "丁烷",
+        "液化石油气",
+        "液化气",
+        "煤气",
+        "lpg",
+        "盐酸",
+        "hcl",
+        "氰",
+        "光气",
+        "环氧乙烷",
+        "乙烯",
+        "丙烯",
+        "天然气",
+        "可燃",
+        "易爆",
+        "极度",
+        "高度",
+        "nh3",
+        "cl2",
     ]
     .iter()
     .any(|kw| med.contains(kw))
@@ -80,8 +108,26 @@ pub fn infer_medium_hazard_group(doc: &PvDocument) -> MediumHazardGroup {
     }
 
     if [
-        "水", "蒸汽", "氮气", "空气", "烟气", "废气", "烧碱", "氢氧化钠", "盐水", "乙二醇",
-        "导热油", "循环油", "润滑油", "二氧化碳", "co2", "n2", "air", "h2o", "脱硫", "浆液",
+        "水",
+        "蒸汽",
+        "氮气",
+        "空气",
+        "烟气",
+        "废气",
+        "烧碱",
+        "氢氧化钠",
+        "盐水",
+        "乙二醇",
+        "导热油",
+        "循环油",
+        "润滑油",
+        "二氧化碳",
+        "co2",
+        "n2",
+        "air",
+        "h2o",
+        "脱硫",
+        "浆液",
         "粉粒料",
     ]
     .iter()
@@ -110,7 +156,9 @@ pub enum MediumPhase {
 }
 
 /// 压力容器法定类别（TSG 21-2016）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum VesselCategory {
     /// 不属于 TSG 21 管辖范围（常压容器、纯外压真空容器或低温满液气相空间 < 0.03 m³）
@@ -219,9 +267,13 @@ impl Tsg21Classifier {
                 reason: {
                     // 全部调用点目前以设计压力充当工作压力位（模型未单独录入工作压力）：
                     // 两者相同时如实写"设计压力"，不得把设计压力的数值说成工作压力
-                    let same = (input.working_pressure_mpa - input.design_pressure_mpa).abs() < 1e-9;
+                    let same =
+                        (input.working_pressure_mpa - input.design_pressure_mpa).abs() < 1e-9;
                     let (label, shown) = if same {
-                        ("设计压力（模型未单独录入工作压力）", input.design_pressure_mpa)
+                        (
+                            "设计压力（模型未单独录入工作压力）",
+                            input.design_pressure_mpa,
+                        )
                     } else {
                         ("工作压力", input.working_pressure_mpa)
                     };
@@ -516,7 +568,8 @@ impl StrengthEstimator {
         let denom = raw_denom.max(1.0);
         let calc = (design_pressure_mpa.max(0.0) * inner_diameter_mm.max(0.0)) / denom;
         let design = calc + corrosion_allowance_mm.max(0.0);
-        let nominal = Self::round_up_plate_thickness((design + mill_tolerance_mm.max(0.0)).max(6.0));
+        let nominal =
+            Self::round_up_plate_thickness((design + mill_tolerance_mm.max(0.0)).max(6.0));
         ThicknessEstimationResult {
             calculated_thickness_mm: calc,
             design_thickness_mm: design,
@@ -566,7 +619,8 @@ impl StrengthEstimator {
         let denom = raw_denom.max(1.0);
         let calc = (design_pressure_mpa.max(0.0) * inner_diameter_mm.max(0.0)) / denom;
         let design = calc + corrosion_allowance_mm.max(0.0);
-        let nominal = Self::round_up_plate_thickness((design + mill_tolerance_mm.max(0.0)).max(6.0));
+        let nominal =
+            Self::round_up_plate_thickness((design + mill_tolerance_mm.max(0.0)).max(6.0));
         ThicknessEstimationResult {
             calculated_thickness_mm: calc,
             design_thickness_mm: design,
@@ -678,7 +732,9 @@ impl PressureTestBasis {
         match self {
             Self::GbT150Vessel => "GB/T 150.1-2024 《压力容器 第1部分：通用要求》",
             Self::HgT2650JacketedHeatExchanger => "HG/T 2650-2016 《套管式换热器》",
-            Self::GbT20801Piping => "GB/T 20801.5-2020 《压力管道规范 工业管道 第5部分：检验与试验》",
+            Self::GbT20801Piping => {
+                "GB/T 20801.5-2020 《压力管道规范 工业管道 第5部分：检验与试验》"
+            }
             Self::GbT20801HighPressureHydrogen => {
                 "GB/T 20801.5-2020 《压力管道规范 工业管道 第5部分：检验与试验》（附录A 高压氢气管道）"
             }
@@ -883,9 +939,7 @@ impl PressureTestEngine {
                 hydraulic_mpa: round2(basis.hydraulic_factor() * p_mag),
                 liquid_static_head_mpa: static_head_mpa,
                 hydraulic_bottom_mpa: round2(basis.hydraulic_factor() * p_mag + static_head_mpa),
-                pneumatic_mpa: basis
-                    .pneumatic_factor()
-                    .map(|f| round2(f * p_mag)),
+                pneumatic_mpa: basis.pneumatic_factor().map(|f| round2(f * p_mag)),
                 is_atmospheric: false,
                 is_external: true,
             };
@@ -1020,14 +1074,17 @@ mod tests {
 
     #[test]
     fn vacuum_stability_and_thickness_estimation() {
-        let thk = StrengthEstimator::estimate_cylinder_thickness(1.6, 1400.0, 170.0, 0.85, 2.0, 0.3);
+        let thk =
+            StrengthEstimator::estimate_cylinder_thickness(1.6, 1400.0, 170.0, 0.85, 2.0, 0.3);
         assert!(thk.calculated_thickness_mm > 7.5 && thk.calculated_thickness_mm < 8.5);
         assert_eq!(thk.recommended_nominal_mm, 12.0);
-        assert!(thk.applicability_note.is_none(), "常规工况应在公式适用范围内");
-
-        let vac = StrengthEstimator::check_vacuum_external_pressure(
-            1420.0, 9.2, 2650.0, 0.1, 190_000.0,
+        assert!(
+            thk.applicability_note.is_none(),
+            "常规工况应在公式适用范围内"
         );
+
+        let vac =
+            StrengthEstimator::check_vacuum_external_pressure(1420.0, 9.2, 2650.0, 0.1, 190_000.0);
         assert!(vac.is_stable);
     }
 
@@ -1035,31 +1092,50 @@ mod tests {
     #[test]
     fn cylinder_formula_flags_out_of_applicability() {
         // 0.4 × 170 × 0.85 = 57.8 MPa
-        let ok = StrengthEstimator::estimate_cylinder_thickness(57.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
+        let ok =
+            StrengthEstimator::estimate_cylinder_thickness(57.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
         assert!(ok.applicability_note.is_none());
-        let thick_wall = StrengthEstimator::estimate_cylinder_thickness(60.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
-        assert!(thick_wall.applicability_note.as_deref().is_some_and(|n| n.contains("0.4")));
+        let thick_wall =
+            StrengthEstimator::estimate_cylinder_thickness(60.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
+        assert!(
+            thick_wall
+                .applicability_note
+                .as_deref()
+                .is_some_and(|n| n.contains("0.4"))
+        );
         // 2 × 170 × 0.85 = 289 MPa → 300 MPa 无解
-        let no_solution = StrengthEstimator::estimate_cylinder_thickness(300.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
-        assert!(no_solution.applicability_note.as_deref().is_some_and(|n| n.contains("无解")));
+        let no_solution =
+            StrengthEstimator::estimate_cylinder_thickness(300.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
+        assert!(
+            no_solution
+                .applicability_note
+                .as_deref()
+                .is_some_and(|n| n.contains("无解"))
+        );
     }
 
     /// 审核 P0-4 回归：椭圆封头分母 ≤ 0 时标注无解，常规工况不标注
     #[test]
     fn elliptical_head_formula_flags_no_solution() {
-        let ok = StrengthEstimator::estimate_elliptical_head_thickness(1.6, 1400.0, 170.0, 0.85, 2.0, 0.3);
+        let ok = StrengthEstimator::estimate_elliptical_head_thickness(
+            1.6, 1400.0, 170.0, 0.85, 2.0, 0.3,
+        );
         assert!(ok.applicability_note.is_none());
-        let bad = StrengthEstimator::estimate_elliptical_head_thickness(600.0, 1400.0, 170.0, 0.85, 2.0, 0.3);
+        let bad = StrengthEstimator::estimate_elliptical_head_thickness(
+            600.0, 1400.0, 170.0, 0.85, 2.0, 0.3,
+        );
         assert!(bad.applicability_note.is_some());
     }
 
     /// 审核回归：NaN 压力、零许用应力、零焊缝系数均必须标注无效输入且不得产出 NaN；常压 0 MPa 正常放行
     #[test]
     fn thickness_formulas_reject_nan_and_non_positive_strength_inputs() {
-        let atm_cyl = StrengthEstimator::estimate_cylinder_thickness(0.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
+        let atm_cyl =
+            StrengthEstimator::estimate_cylinder_thickness(0.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
         assert!(atm_cyl.applicability_note.is_none());
-        let atm_head =
-            StrengthEstimator::estimate_elliptical_head_thickness(0.0, 1000.0, 170.0, 0.85, 0.0, 0.0);
+        let atm_head = StrengthEstimator::estimate_elliptical_head_thickness(
+            0.0, 1000.0, 170.0, 0.85, 0.0, 0.0,
+        );
         assert!(atm_head.applicability_note.is_none());
 
         for res in [
@@ -1067,12 +1143,22 @@ mod tests {
             StrengthEstimator::estimate_cylinder_thickness(1.0, 1000.0, 0.0, 0.85, 0.0, 0.0),
             StrengthEstimator::estimate_cylinder_thickness(1.0, 1000.0, 170.0, 0.0, 0.0, 0.0),
             StrengthEstimator::estimate_elliptical_head_thickness(
-                f64::NAN, 1000.0, 170.0, 0.85, 0.0, 0.0,
+                f64::NAN,
+                1000.0,
+                170.0,
+                0.85,
+                0.0,
+                0.0,
             ),
             StrengthEstimator::estimate_elliptical_head_thickness(1.0, 1000.0, 0.0, 0.85, 0.0, 0.0),
-            StrengthEstimator::estimate_elliptical_head_thickness(1.0, 1000.0, 170.0, 0.0, 0.0, 0.0),
+            StrengthEstimator::estimate_elliptical_head_thickness(
+                1.0, 1000.0, 170.0, 0.0, 0.0, 0.0,
+            ),
         ] {
-            assert!(res.applicability_note.is_some(), "无效参数必须标注适用性说明");
+            assert!(
+                res.applicability_note.is_some(),
+                "无效参数必须标注适用性说明"
+            );
             assert!(res.calculated_thickness_mm.is_finite());
             assert!(res.design_thickness_mm.is_finite());
             assert!(res.recommended_nominal_mm.is_finite());
@@ -1094,7 +1180,10 @@ mod tests {
 
         doc.meta.extra_params.clear();
         doc.meta.medium = "特种液体 (第二组)".to_string();
-        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+        assert_eq!(
+            infer_medium_hazard_group(&doc),
+            MediumHazardGroup::Group2General
+        );
 
         // 2. 高惠介质特性优先级
         doc.meta.extra_params.clear();
@@ -1102,7 +1191,10 @@ mod tests {
         doc.meta
             .extra_params
             .insert("介质特性".to_string(), "无毒不易爆".to_string());
-        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+        assert_eq!(
+            infer_medium_hazard_group(&doc),
+            MediumHazardGroup::Group2General
+        );
 
         doc.meta
             .extra_params
@@ -1130,22 +1222,34 @@ mod tests {
         );
 
         doc.meta.medium = "工业水".to_string();
-        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+        assert_eq!(
+            infer_medium_hazard_group(&doc),
+            MediumHazardGroup::Group2General
+        );
 
         doc.meta.medium = "30% 氢氧化钠".to_string();
-        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+        assert_eq!(
+            infer_medium_hazard_group(&doc),
+            MediumHazardGroup::Group2General
+        );
 
         // 无毒氯化物盐水与非易爆中度危害不得误判为第一组
         doc.meta.medium = "氯化钠盐水".to_string();
         doc.meta
             .extra_params
             .insert("介质特性".to_string(), "中度危害".to_string());
-        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+        assert_eq!(
+            infer_medium_hazard_group(&doc),
+            MediumHazardGroup::Group2General
+        );
         doc.meta.extra_params.clear();
 
         // 4. 兜底：空或 "/" → Group2；未知非空介质 fail-safe → Group1
         doc.meta.medium = "/".to_string();
-        assert_eq!(infer_medium_hazard_group(&doc), MediumHazardGroup::Group2General);
+        assert_eq!(
+            infer_medium_hazard_group(&doc),
+            MediumHazardGroup::Group2General
+        );
 
         doc.meta.medium = "某专有有机中间体 X-99".to_string();
         assert_eq!(

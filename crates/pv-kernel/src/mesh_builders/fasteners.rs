@@ -118,7 +118,8 @@ pub(crate) fn make_hex_prism(across_flats_mm: f32, height_mm: f32) -> CadMesh {
                 normal: [0.0, 0.0, -1.0],
             },
         ]);
-        mesh.indices.extend_from_slice(&[base_b, base_b + 1, base_b + 2]);
+        mesh.indices
+            .extend_from_slice(&[base_b, base_b + 1, base_b + 2]);
 
         // 顶面六边形三角扇（法向 +Z）
         let base_t = mesh.vertices.len() as u32;
@@ -136,7 +137,8 @@ pub(crate) fn make_hex_prism(across_flats_mm: f32, height_mm: f32) -> CadMesh {
                 normal: [0.0, 0.0, 1.0],
             },
         ]);
-        mesh.indices.extend_from_slice(&[base_t, base_t + 1, base_t + 2]);
+        mesh.indices
+            .extend_from_slice(&[base_t, base_t + 1, base_t + 2]);
 
         // 18 条六角螺母轮廓硬边（底 6 + 顶 6 + 竖棱 6）
         mesh.edge_positions.extend_from_slice(&[
@@ -445,16 +447,27 @@ pub(crate) fn make_standard_hex_bolt_assembly(
     let bolt_r = d * 0.5;
     // M10 按 GB/T 5783-2016 / GB/T 6170-2015 / GB/T 97.1-2002 / GB/T 93-1987 精确查表；其余规格走标准表
     let (hex_s, head_k, nut_m, washer_od, washer_t, spring_od, spring_t) = if d_u32 == 10 {
-        (16.0_f32, 6.4_f32, 8.4_f32, 20.0_f32, 2.0_f32, 18.1_f32, 2.6_f32)
+        (
+            16.0_f32, 6.4_f32, 8.4_f32, 20.0_f32, 2.0_f32, 18.1_f32, 2.6_f32,
+        )
     } else {
         let (s, m, wod, wt) = lookup_nut_washer_dims(d_u32, false);
-        (s, (d * 0.64).max(5.0), m, wod, wt, (wod * 0.90).max(d + 4.0), (wt * 1.2).max(2.0))
+        (
+            s,
+            (d * 0.64).max(5.0),
+            m,
+            wod,
+            wt,
+            (wod * 0.90).max(d + 4.0),
+            (wt * 1.2).max(2.0),
+        )
     };
 
     let z_lo = grip_z0.min(grip_z1);
     let z_hi = grip_z0.max(grip_z1);
     let pitch = standard_thread_pitch_mm(d_u32);
-    let min_len = (z_hi - z_lo) + 2.0 * washer_t + spring_t + nut_m + (2.5 * pitch).clamp(3.0, 10.0);
+    let min_len =
+        (z_hi - z_lo) + 2.0 * washer_t + spring_t + nut_m + (2.5 * pitch).clamp(3.0, 10.0);
     let shank_len = bolt_len_mm.max(min_len);
     let shank_z0 = z_lo - washer_t;
 
@@ -468,7 +481,10 @@ pub(crate) fn make_standard_hex_bolt_assembly(
 
     // 2. 螺栓杆身
     let shank = make_solid_cylinder(bolt_r, shank_len, 12);
-    mesh.append_transformed(&shank, Mat4::from_translation(Vec3::new(0.0, 0.0, shank_z0)));
+    mesh.append_transformed(
+        &shank,
+        Mat4::from_translation(Vec3::new(0.0, 0.0, shank_z0)),
+    );
 
     // 3. 上下两件平垫圈（GB/T 97.1-2002）
     let w_ro = (washer_od * 0.5).max(bolt_r + 2.5);
@@ -482,7 +498,16 @@ pub(crate) fn make_standard_hex_bolt_assembly(
     let sp_ro = (spring_od * 0.5).max(bolt_r + 2.0);
     let sp_ri = (bolt_r + 0.4).min(sp_ro - 1.0);
     let sp_z0 = z_hi + washer_t;
-    let spring = make_hollow_frustum(sp_ri, sp_ro, sp_ri, sp_ro, sp_z0, sp_z0 + spring_t, 16, true);
+    let spring = make_hollow_frustum(
+        sp_ri,
+        sp_ro,
+        sp_ri,
+        sp_ro,
+        sp_z0,
+        sp_z0 + spring_t,
+        16,
+        true,
+    );
     mesh.append_transformed(&spring, Mat4::IDENTITY);
 
     // 5. 1 型六角螺母（GB/T 6170-2015）

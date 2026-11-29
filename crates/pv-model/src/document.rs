@@ -630,9 +630,15 @@ impl PvDocument {
                 if mc.id == node_id {
                     found = true;
                     match &mut mc.kind {
-                        MainComponentKind::EllipticalHead { standard: cur_std, .. }
-                        | MainComponentKind::SphericalDishedHead { standard: cur_std, .. }
-                        | MainComponentKind::ExpansionJoint { standard: cur_std, .. } => {
+                        MainComponentKind::EllipticalHead {
+                            standard: cur_std, ..
+                        }
+                        | MainComponentKind::SphericalDishedHead {
+                            standard: cur_std, ..
+                        }
+                        | MainComponentKind::ExpansionJoint {
+                            standard: cur_std, ..
+                        } => {
                             cur_std.clear();
                             cur_std.push_str(trimmed);
                         }
@@ -711,7 +717,9 @@ impl PvDocument {
     /// 写入主构件的工程汇总快照（用于快速汇总与历史重量偏差对比）
     pub fn set_computed_snapshot(&mut self, node_id: NodeId, snap: &ComponentComputedSnapshot) {
         if let Ok(json) = serde_json::to_string(snap) {
-            self.meta.extra_params.insert(format!("__snap.{node_id}"), json);
+            self.meta
+                .extra_params
+                .insert(format!("__snap.{node_id}"), json);
         }
     }
 
@@ -857,7 +865,9 @@ impl PvDocument {
     /// 将企业数据配置写入当前文档并同步 `company_name` / `design_code`
     pub fn set_enterprise_profile(&mut self, prof: &EnterpriseProfile) {
         if let Ok(json) = serde_json::to_string(prof) {
-            self.meta.extra_params.insert("__enterprise".to_string(), json);
+            self.meta
+                .extra_params
+                .insert("__enterprise".to_string(), json);
         }
         if !prof.company_name.trim().is_empty() {
             self.meta.company_name = prof.company_name.trim().to_string();
@@ -1013,8 +1023,7 @@ mod hidden_count_tests {
         );
 
         let json = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
-        let restored: crate::PvDocument =
-            serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        let restored: crate::PvDocument = serde_json::from_str(&json).map_err(|e| e.to_string())?;
         assert_eq!(restored.get_main_extra_meta(node_id), meta);
 
         // 全空结构体写回后应清理侧表键，保持模型精简
@@ -1028,4 +1037,3 @@ mod hidden_count_tests {
         Ok(())
     }
 }
-

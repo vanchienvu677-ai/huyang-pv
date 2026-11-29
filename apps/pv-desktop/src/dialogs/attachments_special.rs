@@ -35,7 +35,11 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let btn = if is_edit {
+                "保存修改"
+            } else {
+                "确定挂载"
+            };
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_1",
@@ -56,34 +60,60 @@ pub(super) fn try_show_special_attachment_dialog(
                         ui.vertical(|ui| {
                             ui.set_width(370.0);
                             gh_group_box(ui, "支承圈布设参数", |ui| {
-                                Grid::new("isr_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                    ui.label("名称:");
-                                    ui.text_edit_singleline(name);
-                                    ui.end_row();
-                                    ui.label("材料:");
-                                    material_picker_ui(ui, "isr_mat", material, shell_mat.as_deref(), 130.0);
-                                    ui.end_row();
-                                    ui.label("首圈标高(mm):");
-                                    ui.add(egui::DragValue::new(axial_start_mm).range(0.0..=20000.0).speed(20.0));
-                                    ui.end_row();
-                                    ui.label("圈数 / 圈间距(mm):");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(ring_count).range(1..=32));
-                                        ui.label("间距:");
-                                        ui.add(egui::DragValue::new(ring_spacing_mm).range(400.0..=4500.0).speed(50.0));
+                                Grid::new("isr_form")
+                                    .num_columns(2)
+                                    .spacing([8.0, 5.0])
+                                    .show(ui, |ui| {
+                                        ui.label("名称:");
+                                        ui.text_edit_singleline(name);
+                                        ui.end_row();
+                                        ui.label("材料:");
+                                        material_picker_ui(
+                                            ui,
+                                            "isr_mat",
+                                            material,
+                                            shell_mat.as_deref(),
+                                            130.0,
+                                        );
+                                        ui.end_row();
+                                        ui.label("首圈标高(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(axial_start_mm)
+                                                .range(0.0..=20000.0)
+                                                .speed(20.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("圈数 / 圈间距(mm):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(ring_count).range(1..=32));
+                                            ui.label("间距:");
+                                            ui.add(
+                                                egui::DragValue::new(ring_spacing_mm)
+                                                    .range(400.0..=4500.0)
+                                                    .speed(50.0),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        ui.label("外伸宽 / 圈厚(mm):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(ring_width_mm)
+                                                    .range(30.0..=200.0)
+                                                    .speed(5.0),
+                                            );
+                                            ui.label("厚:");
+                                            ui.add(
+                                                egui::DragValue::new(ring_thickness_mm)
+                                                    .range(4.0..=20.0)
+                                                    .speed(1.0),
+                                            );
+                                        });
+                                        ui.end_row();
                                     });
-                                    ui.end_row();
-                                    ui.label("外伸宽 / 圈厚(mm):");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(ring_width_mm).range(30.0..=200.0).speed(5.0));
-                                        ui.label("厚:");
-                                        ui.add(egui::DragValue::new(ring_thickness_mm).range(4.0..=20.0).speed(1.0));
-                                    });
-                                    ui.end_row();
-                                });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 175.0), egui::Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(235.0, 175.0), egui::Sense::hover());
                         diagrams::draw_insulation_ring_diagram(
                             ui.painter(),
                             rect,
@@ -94,24 +124,43 @@ pub(super) fn try_show_special_attachment_dialog(
                         );
                     });
                     ui.add_space(4.0);
-                    gh_bottom_summary_bar(ui, "支承圈计算摘要", &[
-                        ("总圈数", format!("{ring_count} 圈"), false),
-                        ("截面规格", format!("{ring_width_mm:.0}×{ring_thickness_mm:.0} mm"), false),
-                        ("估算总重", format!("{total_mass:.1} kg"), true),
-                        ("焊缝形式", "间断 E 类角焊缝".to_string(), false),
-                    ]);
+                    gh_bottom_summary_bar(
+                        ui,
+                        "支承圈计算摘要",
+                        &[
+                            ("总圈数", format!("{ring_count} 圈"), false),
+                            (
+                                "截面规格",
+                                format!("{ring_width_mm:.0}×{ring_thickness_mm:.0} mm"),
+                                false,
+                            ),
+                            ("估算总重", format!("{total_mass:.1} kg"), true),
+                            ("焊缝形式", "间断 E 类角焊缝".to_string(), false),
+                        ],
+                    );
                     let mut errors = Vec::new();
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
                     }
                     can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
                 },
-                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, btn, can_confirm_cell.get()),
+                |ui| {
+                    dialog_footer_checked_buttons_ui(
+                        ui,
+                        is_edit,
+                        false,
+                        btn,
+                        can_confirm_cell.get(),
+                    )
+                },
             )
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = AttachmentKind::InsulationSupportRing {
                     axial_start_mm: *axial_start_mm,
                     ring_count: *ring_count,
@@ -126,7 +175,11 @@ pub(super) fn try_show_special_attachment_dialog(
                         material: material.clone(),
                         kind,
                     });
-                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                } else if let Some(pid) = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app))
+                {
                     submit_cmd = Some(EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: name.clone(),
@@ -153,7 +206,11 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let btn = if is_edit {
+                "保存修改"
+            } else {
+                "确定挂载"
+            };
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_2",
@@ -163,45 +220,76 @@ pub(super) fn try_show_special_attachment_dialog(
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
-                    let est_mass_kg = (*size_mm / 1000.0).powi(2) * (*thickness_mm / 1000.0) * 7850.0;
+                    let est_mass_kg =
+                        (*size_mm / 1000.0).powi(2) * (*thickness_mm / 1000.0) * 7850.0;
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(395.0);
                             gh_group_box(ui, "防冲/导流内件参数", |ui| {
-                                Grid::new("baffle_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                    ui.label("内件型式:");
-                                    ui.horizontal_wrapped(|ui| {
-                                        for bk in InternalBaffleKind::ALL {
-                                            if ui.radio_value(baffle_kind, bk, bk.label()).clicked() && edit_id.is_none() {
-                                                *name = bk.label().to_string();
+                                Grid::new("baffle_form")
+                                    .num_columns(2)
+                                    .spacing([8.0, 5.0])
+                                    .show(ui, |ui| {
+                                        ui.label("内件型式:");
+                                        ui.horizontal_wrapped(|ui| {
+                                            for bk in InternalBaffleKind::ALL {
+                                                if ui
+                                                    .radio_value(baffle_kind, bk, bk.label())
+                                                    .clicked()
+                                                    && edit_id.is_none()
+                                                {
+                                                    *name = bk.label().to_string();
+                                                }
                                             }
-                                        }
+                                        });
+                                        ui.end_row();
+                                        ui.label("名称:");
+                                        ui.text_edit_singleline(name);
+                                        ui.end_row();
+                                        ui.label("材料:");
+                                        material_picker_ui(
+                                            ui,
+                                            "baf_mat",
+                                            material,
+                                            shell_mat.as_deref(),
+                                            130.0,
+                                        );
+                                        ui.end_row();
+                                        ui.label("轴向位置 / 方位°:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(axial_offset_mm)
+                                                    .range(0.0..=20000.0)
+                                                    .speed(20.0),
+                                            );
+                                            ui.label("°:");
+                                            ui.add(
+                                                egui::DragValue::new(angle_deg)
+                                                    .range(0.0..=360.0)
+                                                    .speed(5.0),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        ui.label("特征尺寸 / 厚度(mm):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(size_mm)
+                                                    .range(80.0..=2500.0)
+                                                    .speed(10.0),
+                                            );
+                                            ui.label("厚:");
+                                            ui.add(
+                                                egui::DragValue::new(thickness_mm)
+                                                    .range(4.0..=24.0)
+                                                    .speed(1.0),
+                                            );
+                                        });
+                                        ui.end_row();
                                     });
-                                    ui.end_row();
-                                    ui.label("名称:");
-                                    ui.text_edit_singleline(name);
-                                    ui.end_row();
-                                    ui.label("材料:");
-                                    material_picker_ui(ui, "baf_mat", material, shell_mat.as_deref(), 130.0);
-                                    ui.end_row();
-                                    ui.label("轴向位置 / 方位°:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
-                                        ui.label("°:");
-                                        ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
-                                    });
-                                    ui.end_row();
-                                    ui.label("特征尺寸 / 厚度(mm):");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(size_mm).range(80.0..=2500.0).speed(10.0));
-                                        ui.label("厚:");
-                                        ui.add(egui::DragValue::new(thickness_mm).range(4.0..=24.0).speed(1.0));
-                                    });
-                                    ui.end_row();
-                                });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 175.0), egui::Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(235.0, 175.0), egui::Sense::hover());
                         diagrams::draw_internal_baffle_diagram(
                             ui.painter(),
                             rect,
@@ -212,19 +300,29 @@ pub(super) fn try_show_special_attachment_dialog(
                         );
                     });
                     ui.add_space(4.0);
-                    gh_bottom_summary_bar(ui, "内件核算摘要", &[
-                        ("型式", baffle_kind.label().to_string(), true),
-                        ("特征尺寸", format!("{size_mm:.0}×{thickness_mm:.0} mm"), false),
-                        ("估算重", format!("{est_mass_kg:.1} kg"), false),
-                        ("提示", "按 X 键透视壳内对位".to_string(), false),
-                    ]);
+                    gh_bottom_summary_bar(
+                        ui,
+                        "内件核算摘要",
+                        &[
+                            ("型式", baffle_kind.label().to_string(), true),
+                            (
+                                "特征尺寸",
+                                format!("{size_mm:.0}×{thickness_mm:.0} mm"),
+                                false,
+                            ),
+                            ("估算重", format!("{est_mass_kg:.1} kg"), false),
+                            ("提示", "按 X 键透视壳内对位".to_string(), false),
+                        ],
+                    );
                     let mut errors = Vec::new();
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
                     }
                     can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
                 },
-                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get()),
+                |ui| {
+                    dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get())
+                },
             )
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
@@ -249,7 +347,11 @@ pub(super) fn try_show_special_attachment_dialog(
                         material: material.clone(),
                         kind,
                     });
-                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                } else if let Some(pid) = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app))
+                {
                     submit_cmd = Some(EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: name.clone(),
@@ -278,13 +380,19 @@ pub(super) fn try_show_special_attachment_dialog(
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let matched_brk = BRACKET_SUPPORT_STANDARDS.iter().min_by(|a, b| {
-                let ea = (a.height_mm - *support_height_mm).abs() + (a.base_plate_w_mm - *base_width_mm).abs();
-                let eb = (b.height_mm - *support_height_mm).abs() + (b.base_plate_w_mm - *base_width_mm).abs();
+                let ea = (a.height_mm - *support_height_mm).abs()
+                    + (a.base_plate_w_mm - *base_width_mm).abs();
+                let eb = (b.height_mm - *support_height_mm).abs()
+                    + (b.base_plate_w_mm - *base_width_mm).abs();
                 ea.total_cmp(&eb)
             });
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let btn = if is_edit {
+                "保存修改"
+            } else {
+                "确定挂载"
+            };
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_3",
@@ -402,7 +510,10 @@ pub(super) fn try_show_special_attachment_dialog(
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = AttachmentKind::BracketSupport {
                     count: *count,
                     support_height_mm: *support_height_mm,
@@ -418,7 +529,11 @@ pub(super) fn try_show_special_attachment_dialog(
                         material: material.clone(),
                         kind,
                     });
-                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                } else if let Some(pid) = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app))
+                {
                     submit_cmd = Some(EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: name.clone(),
@@ -462,7 +577,11 @@ pub(super) fn try_show_special_attachment_dialog(
             let std_rd = StandardsCatalog::find_rupture_disc(dn_u, pn_bar_u);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let btn = if is_edit {
+                "保存修改"
+            } else {
+                "确定挂载"
+            };
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_4",
@@ -623,7 +742,11 @@ pub(super) fn try_show_special_attachment_dialog(
                         material: material.clone(),
                         kind,
                     });
-                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                } else if let Some(pid) = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app))
+                {
                     submit_cmd = Some(EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: name.clone(),
@@ -654,7 +777,11 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let btn = if is_edit {
+                "保存修改"
+            } else {
+                "确定挂载"
+            };
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_5",
@@ -670,50 +797,85 @@ pub(super) fn try_show_special_attachment_dialog(
                         0
                     };
                     let parent_di = pctx.as_ref().map(|p| p.parent_di_mm).unwrap_or(1400.0);
-                    let heat_area_m2 = std::f64::consts::PI * (parent_di / 1000.0) * (*jacket_length_mm / 1000.0);
+                    let heat_area_m2 =
+                        std::f64::consts::PI * (parent_di / 1000.0) * (*jacket_length_mm / 1000.0);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(405.0);
                             gh_group_box(ui, "夹套/盘管结构参数", |ui| {
-                                Grid::new("jk_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                    ui.label("夹套型式:");
-                                    ui.horizontal_wrapped(|ui| {
-                                        for jk in JacketKind::ALL {
-                                            if ui.radio_value(jacket_kind, jk, jk.label()).clicked() && edit_id.is_none() {
-                                                *name = jk.label().to_string();
+                                Grid::new("jk_form")
+                                    .num_columns(2)
+                                    .spacing([8.0, 5.0])
+                                    .show(ui, |ui| {
+                                        ui.label("夹套型式:");
+                                        ui.horizontal_wrapped(|ui| {
+                                            for jk in JacketKind::ALL {
+                                                if ui
+                                                    .radio_value(jacket_kind, jk, jk.label())
+                                                    .clicked()
+                                                    && edit_id.is_none()
+                                                {
+                                                    *name = jk.label().to_string();
+                                                }
                                             }
+                                        });
+                                        ui.end_row();
+                                        ui.label("名称:");
+                                        ui.text_edit_singleline(name);
+                                        ui.end_row();
+                                        ui.label("材料:");
+                                        material_picker_ui(
+                                            ui,
+                                            "jk_mat",
+                                            material,
+                                            shell_mat.as_deref(),
+                                            130.0,
+                                        );
+                                        ui.end_row();
+                                        ui.label("起始标高 / 覆盖长:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(axial_start_mm)
+                                                    .range(0.0..=20000.0)
+                                                    .speed(20.0),
+                                            );
+                                            ui.label("L:");
+                                            ui.add(
+                                                egui::DragValue::new(jacket_length_mm)
+                                                    .range(200.0..=20000.0)
+                                                    .speed(50.0),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        ui.label("间隙或半管DN / 壁厚:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(gap_or_pipe_dn_mm)
+                                                    .range(25.0..=180.0)
+                                                    .speed(5.0),
+                                            );
+                                            ui.label("δ:");
+                                            ui.add(
+                                                egui::DragValue::new(wall_thickness_mm)
+                                                    .range(4.0..=30.0)
+                                                    .speed(0.5),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        if *jacket_kind == JacketKind::HalfPipeCoil {
+                                            ui.label("半管螺距(mm):");
+                                            ui.add(
+                                                egui::DragValue::new(coil_pitch_mm)
+                                                    .range(80.0..=500.0)
+                                                    .speed(10.0),
+                                            );
+                                            ui.end_row();
                                         }
                                     });
-                                    ui.end_row();
-                                    ui.label("名称:");
-                                    ui.text_edit_singleline(name);
-                                    ui.end_row();
-                                    ui.label("材料:");
-                                    material_picker_ui(ui, "jk_mat", material, shell_mat.as_deref(), 130.0);
-                                    ui.end_row();
-                                    ui.label("起始标高 / 覆盖长:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(axial_start_mm).range(0.0..=20000.0).speed(20.0));
-                                        ui.label("L:");
-                                        ui.add(egui::DragValue::new(jacket_length_mm).range(200.0..=20000.0).speed(50.0));
-                                    });
-                                    ui.end_row();
-                                    ui.label("间隙或半管DN / 壁厚:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(gap_or_pipe_dn_mm).range(25.0..=180.0).speed(5.0));
-                                        ui.label("δ:");
-                                        ui.add(egui::DragValue::new(wall_thickness_mm).range(4.0..=30.0).speed(0.5));
-                                    });
-                                    ui.end_row();
-                                    if *jacket_kind == JacketKind::HalfPipeCoil {
-                                        ui.label("半管螺距(mm):");
-                                        ui.add(egui::DragValue::new(coil_pitch_mm).range(80.0..=500.0).speed(10.0));
-                                        ui.end_row();
-                                    }
-                                });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 190.0), egui::Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(235.0, 190.0), egui::Sense::hover());
                         diagrams::draw_jacket_coil_diagram(
                             ui.painter(),
                             rect,
@@ -725,24 +887,47 @@ pub(super) fn try_show_special_attachment_dialog(
                         );
                     });
                     ui.add_space(4.0);
-                    gh_bottom_summary_bar(ui, "换热夹套摘要", &[
-                        ("型式", jacket_kind.label().to_string(), true),
-                        ("覆盖面积", format!("{heat_area_m2:.2} m²"), true),
-                        ("圈数", if turns > 0 { format!("约 {turns} 圈") } else { "整体/蜂窝".to_string() }, false),
-                        ("壁厚", format!("δ{wall_thickness_mm:.1} mm"), false),
-                    ]);
+                    gh_bottom_summary_bar(
+                        ui,
+                        "换热夹套摘要",
+                        &[
+                            ("型式", jacket_kind.label().to_string(), true),
+                            ("覆盖面积", format!("{heat_area_m2:.2} m²"), true),
+                            (
+                                "圈数",
+                                if turns > 0 {
+                                    format!("约 {turns} 圈")
+                                } else {
+                                    "整体/蜂窝".to_string()
+                                },
+                                false,
+                            ),
+                            ("壁厚", format!("δ{wall_thickness_mm:.1} mm"), false),
+                        ],
+                    );
                     let mut errors = Vec::new();
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
                     }
                     can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
                 },
-                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, btn, can_confirm_cell.get()),
+                |ui| {
+                    dialog_footer_checked_buttons_ui(
+                        ui,
+                        is_edit,
+                        false,
+                        btn,
+                        can_confirm_cell.get(),
+                    )
+                },
             )
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = AttachmentKind::ExternalJacketOrCoil {
                     jacket_kind: *jacket_kind,
                     axial_start_mm: *axial_start_mm,
@@ -758,7 +943,11 @@ pub(super) fn try_show_special_attachment_dialog(
                         material: material.clone(),
                         kind,
                     });
-                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                } else if let Some(pid) = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app))
+                {
                     submit_cmd = Some(EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: name.clone(),
@@ -786,7 +975,11 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let btn = if is_edit {
+                "保存修改"
+            } else {
+                "确定挂载"
+            };
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_6",
@@ -869,7 +1062,10 @@ pub(super) fn try_show_special_attachment_dialog(
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = AttachmentKind::AgitatorAssembly {
                     shaft_diameter_mm: *shaft_diameter_mm,
                     shaft_length_mm: *shaft_length_mm,
@@ -885,7 +1081,11 @@ pub(super) fn try_show_special_attachment_dialog(
                         material: material.clone(),
                         kind,
                     });
-                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                } else if let Some(pid) = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app))
+                {
                     submit_cmd = Some(EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: name.clone(),
@@ -912,7 +1112,11 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let btn = if is_edit {
+                "保存修改"
+            } else {
+                "确定挂载"
+            };
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_7",
@@ -925,51 +1129,87 @@ pub(super) fn try_show_special_attachment_dialog(
                     let std_flg = pv_standards::FlangeCatalog::find_20592_wn(10.0, *dn_mm)
                         .or_else(|| pv_standards::FlangeCatalog::find_20592_pl(10.0, *dn_mm));
                     let std_ba = StandardsCatalog::find_breather_arrestor(
-                        if *has_flame_arrestor { "COMBINED" } else { "BREATHER" },
+                        if *has_flame_arrestor {
+                            "COMBINED"
+                        } else {
+                            "BREATHER"
+                        },
                         dn_mm.round().max(50.0) as u32,
                     );
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(405.0);
                             gh_group_box(ui, "呼吸阀与阻火器选型", |ui| {
-                                Grid::new("bv_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                    ui.label("位号:");
-                                    ui.text_edit_singleline(name);
-                                    ui.end_row();
-                                    ui.label("材料:");
-                                    material_picker_ui(ui, "bv_mat", material, shell_mat.as_deref(), 130.0);
-                                    ui.end_row();
-                                    ui.label("常用 DN 速选:");
-                                    ui.horizontal_wrapped(|ui| {
-                                        for d in [50.0, 80.0, 100.0, 150.0, 200.0, 250.0] {
-                                            let active = (*dn_mm - d).abs() < 1.0;
-                                            if ui.selectable_label(active, format!("DN{d:.0}")).clicked() {
-                                                *dn_mm = d;
+                                Grid::new("bv_form")
+                                    .num_columns(2)
+                                    .spacing([8.0, 5.0])
+                                    .show(ui, |ui| {
+                                        ui.label("位号:");
+                                        ui.text_edit_singleline(name);
+                                        ui.end_row();
+                                        ui.label("材料:");
+                                        material_picker_ui(
+                                            ui,
+                                            "bv_mat",
+                                            material,
+                                            shell_mat.as_deref(),
+                                            130.0,
+                                        );
+                                        ui.end_row();
+                                        ui.label("常用 DN 速选:");
+                                        ui.horizontal_wrapped(|ui| {
+                                            for d in [50.0, 80.0, 100.0, 150.0, 200.0, 250.0] {
+                                                let active = (*dn_mm - d).abs() < 1.0;
+                                                if ui
+                                                    .selectable_label(active, format!("DN{d:.0}"))
+                                                    .clicked()
+                                                {
+                                                    *dn_mm = d;
+                                                }
                                             }
-                                        }
+                                        });
+                                        ui.end_row();
+                                        ui.label("通径 DN / 外伸 H:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(dn_mm)
+                                                    .range(50.0..=350.0)
+                                                    .speed(10.0),
+                                            );
+                                            ui.label("H:");
+                                            ui.add(
+                                                egui::DragValue::new(projection_mm)
+                                                    .range(250.0..=4500.0)
+                                                    .speed(10.0),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        ui.label("轴向距 / 方位°:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(axial_offset_mm)
+                                                    .range(0.0..=20000.0)
+                                                    .speed(20.0),
+                                            );
+                                            ui.label("°:");
+                                            ui.add(
+                                                egui::DragValue::new(angle_deg)
+                                                    .range(0.0..=360.0)
+                                                    .speed(5.0),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        ui.label("成套阻火器:");
+                                        ui.checkbox(
+                                            has_flame_arrestor,
+                                            "底部串联波纹板阻火器（易燃介质标配）",
+                                        );
+                                        ui.end_row();
                                     });
-                                    ui.end_row();
-                                    ui.label("通径 DN / 外伸 H:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(dn_mm).range(50.0..=350.0).speed(10.0));
-                                        ui.label("H:");
-                                        ui.add(egui::DragValue::new(projection_mm).range(250.0..=4500.0).speed(10.0));
-                                    });
-                                    ui.end_row();
-                                    ui.label("轴向距 / 方位°:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
-                                        ui.label("°:");
-                                        ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
-                                    });
-                                    ui.end_row();
-                                    ui.label("成套阻火器:");
-                                    ui.checkbox(has_flame_arrestor, "底部串联波纹板阻火器（易燃介质标配）");
-                                    ui.end_row();
-                                });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 195.0), egui::Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(235.0, 195.0), egui::Sense::hover());
                         diagrams::draw_breather_arrestor_diagram(
                             ui.painter(),
                             rect,
@@ -980,19 +1220,65 @@ pub(super) fn try_show_special_attachment_dialog(
                     });
                     ui.add_space(4.0);
                     if let Some(ba) = std_ba {
-                        gh_bottom_summary_bar(ui, &format!("标准成套选型 {}", ba.standard), &[
-                            ("规格", format!("DN{} ({})", ba.dn_mm, if *has_flame_arrestor { "呼吸阀+阻火器" } else { "呼吸阀" }), true),
-                            ("外形尺寸", format!("Φ{:.0}×H{:.0} mm", ba.outer_dia_mm, ba.total_height_mm), false),
-                            ("参考单重", format!("{:.1} kg", ba.unit_weight_kg), true),
-                        ]);
+                        gh_bottom_summary_bar(
+                            ui,
+                            &format!("标准成套选型 {}", ba.standard),
+                            &[
+                                (
+                                    "规格",
+                                    format!(
+                                        "DN{} ({})",
+                                        ba.dn_mm,
+                                        if *has_flame_arrestor {
+                                            "呼吸阀+阻火器"
+                                        } else {
+                                            "呼吸阀"
+                                        }
+                                    ),
+                                    true,
+                                ),
+                                (
+                                    "外形尺寸",
+                                    format!(
+                                        "Φ{:.0}×H{:.0} mm",
+                                        ba.outer_dia_mm, ba.total_height_mm
+                                    ),
+                                    false,
+                                ),
+                                ("参考单重", format!("{:.1} kg", ba.unit_weight_kg), true),
+                            ],
+                        );
                         ui.add_space(3.0);
                     }
                     if let Some(f) = std_flg {
-                        gh_bottom_summary_bar(ui, "配对法兰 HG/T 20592 PN10", &[
-                            ("外径/中心圆", format!("D={:.0} K={:.0}", f.flange_od, f.bolt_circle), true),
-                            ("螺栓孔", format!("{}-Φ{:.0} ({})", f.bolt_count, f.bolt_hole_dia, f.bolt_spec), false),
-                            ("法兰厚/重", format!("C={:.0} / {:.1}kg", f.flange_thickness, f.mass_kg.unwrap_or(0.0)), false),
-                        ]);
+                        gh_bottom_summary_bar(
+                            ui,
+                            "配对法兰 HG/T 20592 PN10",
+                            &[
+                                (
+                                    "外径/中心圆",
+                                    format!("D={:.0} K={:.0}", f.flange_od, f.bolt_circle),
+                                    true,
+                                ),
+                                (
+                                    "螺栓孔",
+                                    format!(
+                                        "{}-Φ{:.0} ({})",
+                                        f.bolt_count, f.bolt_hole_dia, f.bolt_spec
+                                    ),
+                                    false,
+                                ),
+                                (
+                                    "法兰厚/重",
+                                    format!(
+                                        "C={:.0} / {:.1}kg",
+                                        f.flange_thickness,
+                                        f.mass_kg.unwrap_or(0.0)
+                                    ),
+                                    false,
+                                ),
+                            ],
+                        );
                     }
                     let mut errors = Vec::new();
                     if name.trim().is_empty() {
@@ -1000,7 +1286,9 @@ pub(super) fn try_show_special_attachment_dialog(
                     }
                     can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
                 },
-                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get()),
+                |ui| {
+                    dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get())
+                },
             )
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
@@ -1025,7 +1313,11 @@ pub(super) fn try_show_special_attachment_dialog(
                         material: material.clone(),
                         kind,
                     });
-                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                } else if let Some(pid) = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app))
+                {
                     submit_cmd = Some(EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: name.clone(),
@@ -1055,7 +1347,11 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let btn = if is_edit {
+                "保存修改"
+            } else {
+                "确定挂载"
+            };
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_8",
@@ -1070,34 +1366,60 @@ pub(super) fn try_show_special_attachment_dialog(
                         ui.vertical(|ui| {
                             ui.set_width(375.0);
                             gh_group_box(ui, "牺牲阳极参数配置", |ui| {
-                                Grid::new("ca_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                    ui.label("名称 / 合金牌号:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::TextEdit::singleline(name).desired_width(120.0));
-                                        ui.add(egui::TextEdit::singleline(material).desired_width(72.0));
+                                Grid::new("ca_form")
+                                    .num_columns(2)
+                                    .spacing([8.0, 5.0])
+                                    .show(ui, |ui| {
+                                        ui.label("名称 / 合金牌号:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(name)
+                                                    .desired_width(120.0),
+                                            );
+                                            ui.add(
+                                                egui::TextEdit::singleline(material)
+                                                    .desired_width(72.0),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        ui.label("数量 / 单块重(kg):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(count).range(1..=32));
+                                            ui.label("单重:");
+                                            ui.add(
+                                                egui::DragValue::new(unit_weight_kg)
+                                                    .range(2.0..=50.0)
+                                                    .speed(1.0),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        ui.label("单块长度(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(anode_length_mm)
+                                                .range(150.0..=1200.0)
+                                                .speed(20.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("起始标高 / 间距:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(axial_start_mm)
+                                                    .range(0.0..=20000.0)
+                                                    .speed(20.0),
+                                            );
+                                            ui.label("间距:");
+                                            ui.add(
+                                                egui::DragValue::new(axial_spacing_mm)
+                                                    .range(100.0..=3000.0)
+                                                    .speed(20.0),
+                                            );
+                                        });
+                                        ui.end_row();
                                     });
-                                    ui.end_row();
-                                    ui.label("数量 / 单块重(kg):");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(count).range(1..=32));
-                                        ui.label("单重:");
-                                        ui.add(egui::DragValue::new(unit_weight_kg).range(2.0..=50.0).speed(1.0));
-                                    });
-                                    ui.end_row();
-                                    ui.label("单块长度(mm):");
-                                    ui.add(egui::DragValue::new(anode_length_mm).range(150.0..=1200.0).speed(20.0));
-                                    ui.end_row();
-                                    ui.label("起始标高 / 间距:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(axial_start_mm).range(0.0..=20000.0).speed(20.0));
-                                        ui.label("间距:");
-                                        ui.add(egui::DragValue::new(axial_spacing_mm).range(100.0..=3000.0).speed(20.0));
-                                    });
-                                    ui.end_row();
-                                });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 170.0), egui::Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(235.0, 170.0), egui::Sense::hover());
                         diagrams::draw_cathodic_anode_diagram(
                             ui.painter(),
                             rect,
@@ -1107,24 +1429,39 @@ pub(super) fn try_show_special_attachment_dialog(
                         );
                     });
                     ui.add_space(4.0);
-                    gh_bottom_summary_bar(ui, "阴极保护摘要", &[
-                        ("合金牌号", material.clone(), false),
-                        ("块数", format!("{count} 块"), false),
-                        ("阳极总净重", format!("{total_kg:.1} kg"), true),
-                        ("布设间距", format!("{axial_spacing_mm:.0} mm"), false),
-                    ]);
+                    gh_bottom_summary_bar(
+                        ui,
+                        "阴极保护摘要",
+                        &[
+                            ("合金牌号", material.clone(), false),
+                            ("块数", format!("{count} 块"), false),
+                            ("阳极总净重", format!("{total_kg:.1} kg"), true),
+                            ("布设间距", format!("{axial_spacing_mm:.0} mm"), false),
+                        ],
+                    );
                     let mut errors = Vec::new();
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
                     }
                     can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
                 },
-                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, btn, can_confirm_cell.get()),
+                |ui| {
+                    dialog_footer_checked_buttons_ui(
+                        ui,
+                        is_edit,
+                        false,
+                        btn,
+                        can_confirm_cell.get(),
+                    )
+                },
             )
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
                 close_clicked = true;
-            } else if matches!(act, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose) {
+            } else if matches!(
+                act,
+                DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+            ) {
                 let kind = AttachmentKind::CathodicAnode {
                     count: *count,
                     anode_length_mm: *anode_length_mm,
@@ -1139,7 +1476,11 @@ pub(super) fn try_show_special_attachment_dialog(
                         material: material.clone(),
                         kind,
                     });
-                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                } else if let Some(pid) = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app))
+                {
                     submit_cmd = Some(EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: name.clone(),
@@ -1167,7 +1508,11 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let btn = if is_edit {
+                "保存修改"
+            } else {
+                "确定挂载"
+            };
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_9",
@@ -1177,57 +1522,102 @@ pub(super) fn try_show_special_attachment_dialog(
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
-                    let std_flg = pv_standards::FlangeCatalog::find_20592_wn((*pn_mpa * 10.0).max(2.5), *dn_mm);
+                    let std_flg = pv_standards::FlangeCatalog::find_20592_wn(
+                        (*pn_mpa * 10.0).max(2.5),
+                        *dn_mm,
+                    );
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(405.0);
                             gh_group_box(ui, "排净/放空接管规格与定位", |ui| {
-                                Grid::new("dv_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                    ui.label("位号:");
-                                    ui.text_edit_singleline(name);
-                                    ui.end_row();
-                                    ui.label("材料:");
-                                    material_picker_ui(ui, "dv_mat", material, shell_mat.as_deref(), 130.0);
-                                    ui.end_row();
-                                    ui.label("常用 DN 速选:");
-                                    ui.horizontal_wrapped(|ui| {
-                                        for d in [20.0, 25.0, 40.0, 50.0, 80.0] {
-                                            let active = (*dn_mm - d).abs() < 1.0;
-                                            if ui.selectable_label(active, format!("DN{d:.0}")).clicked() {
-                                                *dn_mm = d;
+                                Grid::new("dv_form")
+                                    .num_columns(2)
+                                    .spacing([8.0, 5.0])
+                                    .show(ui, |ui| {
+                                        ui.label("位号:");
+                                        ui.text_edit_singleline(name);
+                                        ui.end_row();
+                                        ui.label("材料:");
+                                        material_picker_ui(
+                                            ui,
+                                            "dv_mat",
+                                            material,
+                                            shell_mat.as_deref(),
+                                            130.0,
+                                        );
+                                        ui.end_row();
+                                        ui.label("常用 DN 速选:");
+                                        ui.horizontal_wrapped(|ui| {
+                                            for d in [20.0, 25.0, 40.0, 50.0, 80.0] {
+                                                let active = (*dn_mm - d).abs() < 1.0;
+                                                if ui
+                                                    .selectable_label(active, format!("DN{d:.0}"))
+                                                    .clicked()
+                                                {
+                                                    *dn_mm = d;
+                                                }
                                             }
-                                        }
-                                    });
-                                    ui.end_row();
-                                    ui.label("通径 DN / PN:");
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.add(egui::DragValue::new(dn_mm).range(15.0..=150.0).speed(5.0));
-                                        ui.label("PN:");
-                                        ui.add(egui::DragValue::new(pn_mpa).range(0.25..=16.0).speed(0.1));
-                                        for p in [1.0, 1.6, 2.5, 4.0] {
-                                            if ui.selectable_label((*pn_mpa - p).abs() < 0.05, format!("{p}")).clicked() {
-                                                *pn_mpa = p;
+                                        });
+                                        ui.end_row();
+                                        ui.label("通径 DN / PN:");
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(dn_mm)
+                                                    .range(15.0..=150.0)
+                                                    .speed(5.0),
+                                            );
+                                            ui.label("PN:");
+                                            ui.add(
+                                                egui::DragValue::new(pn_mpa)
+                                                    .range(0.25..=16.0)
+                                                    .speed(0.1),
+                                            );
+                                            for p in [1.0, 1.6, 2.5, 4.0] {
+                                                if ui
+                                                    .selectable_label(
+                                                        (*pn_mpa - p).abs() < 0.05,
+                                                        format!("{p}"),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    *pn_mpa = p;
+                                                }
                                             }
-                                        }
+                                        });
+                                        ui.end_row();
+                                        ui.label("外伸高度 H(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(projection_mm)
+                                                .range(200.0..=4000.0)
+                                                .speed(10.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("轴向距 / 方位°:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(axial_offset_mm)
+                                                    .range(0.0..=20000.0)
+                                                    .speed(20.0),
+                                            );
+                                            ui.label("°:");
+                                            ui.add(
+                                                egui::DragValue::new(angle_deg)
+                                                    .range(0.0..=360.0)
+                                                    .speed(5.0),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        ui.label("90° 排净弯管:");
+                                        ui.checkbox(
+                                            has_siphon_or_elbow,
+                                            "附加底部 90° 引出弯管 / 虹吸管",
+                                        );
+                                        ui.end_row();
                                     });
-                                    ui.end_row();
-                                    ui.label("外伸高度 H(mm):");
-                                    ui.add(egui::DragValue::new(projection_mm).range(200.0..=4000.0).speed(10.0));
-                                    ui.end_row();
-                                    ui.label("轴向距 / 方位°:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
-                                        ui.label("°:");
-                                        ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
-                                    });
-                                    ui.end_row();
-                                    ui.label("90° 排净弯管:");
-                                    ui.checkbox(has_siphon_or_elbow, "附加底部 90° 引出弯管 / 虹吸管");
-                                    ui.end_row();
-                                });
                             });
                         });
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 200.0), egui::Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(235.0, 200.0), egui::Sense::hover());
                         let is_vent = name.contains("放空") || name.contains("排气");
                         diagrams::draw_drain_vent_diagram(
                             ui.painter(),
@@ -1240,11 +1630,35 @@ pub(super) fn try_show_special_attachment_dialog(
                     });
                     ui.add_space(4.0);
                     if let Some(f) = std_flg {
-                        gh_bottom_summary_bar(ui, "配对管法兰 HG/T 20592 WN", &[
-                            ("外径/中心圆", format!("D={:.0} K={:.0}", f.flange_od, f.bolt_circle), true),
-                            ("螺栓孔", format!("{}-Φ{:.0} ({})", f.bolt_count, f.bolt_hole_dia, f.bolt_spec), false),
-                            ("厚/总高/重", format!("C={:.0} H={:.0} {:.1}kg", f.flange_thickness, f.total_height, f.mass_kg.unwrap_or(0.0)), false),
-                        ]);
+                        gh_bottom_summary_bar(
+                            ui,
+                            "配对管法兰 HG/T 20592 WN",
+                            &[
+                                (
+                                    "外径/中心圆",
+                                    format!("D={:.0} K={:.0}", f.flange_od, f.bolt_circle),
+                                    true,
+                                ),
+                                (
+                                    "螺栓孔",
+                                    format!(
+                                        "{}-Φ{:.0} ({})",
+                                        f.bolt_count, f.bolt_hole_dia, f.bolt_spec
+                                    ),
+                                    false,
+                                ),
+                                (
+                                    "厚/总高/重",
+                                    format!(
+                                        "C={:.0} H={:.0} {:.1}kg",
+                                        f.flange_thickness,
+                                        f.total_height,
+                                        f.mass_kg.unwrap_or(0.0)
+                                    ),
+                                    false,
+                                ),
+                            ],
+                        );
                     }
                     let mut errors = Vec::new();
                     if name.trim().is_empty() {
@@ -1252,7 +1666,9 @@ pub(super) fn try_show_special_attachment_dialog(
                     }
                     can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
                 },
-                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get()),
+                |ui| {
+                    dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get())
+                },
             )
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
@@ -1278,7 +1694,11 @@ pub(super) fn try_show_special_attachment_dialog(
                         material: material.clone(),
                         kind,
                     });
-                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                } else if let Some(pid) = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app))
+                {
                     submit_cmd = Some(EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: name.clone(),
@@ -1326,7 +1746,11 @@ pub(super) fn try_show_special_attachment_dialog(
             };
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit { "保存修改" } else { "确定挂载" };
+            let btn = if is_edit {
+                "保存修改"
+            } else {
+                "确定挂载"
+            };
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_10",
@@ -1452,7 +1876,9 @@ pub(super) fn try_show_special_attachment_dialog(
                         length_mm: *length_mm,
                     },
                     2 => pv_model::CustomPartShape::RevolvedProfile {
-                        profile_rz_mm: pv_model::CustomPartShape::parse_revolved_profile_text(profile_text),
+                        profile_rz_mm: pv_model::CustomPartShape::parse_revolved_profile_text(
+                            profile_text,
+                        ),
                     },
                     _ => pv_model::CustomPartShape::ExternalMesh {
                         mesh_path: mesh_path.trim().to_string(),
@@ -1477,7 +1903,11 @@ pub(super) fn try_show_special_attachment_dialog(
                         material: material.clone(),
                         kind,
                     });
-                } else if let Some(pid) = pctx.as_ref().map(|p| p.parent_id).or_else(|| resolve_target_main_id(app)) {
+                } else if let Some(pid) = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app))
+                {
                     submit_cmd = Some(EngineCommand::AttachToMain {
                         parent_main_id: pid,
                         name: name.clone(),

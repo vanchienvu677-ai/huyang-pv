@@ -53,7 +53,9 @@ impl<T: Default> Default for Sourced<T> {
 }
 
 /// 设备型式（首版收敛为可 round-trip 的 7 种；球罐/料仓待 v2 扩 ShellKind）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub enum EquipmentKind {
     /// 立式压力容器（向导）
     #[default]
@@ -381,18 +383,27 @@ pub fn validate_spec(spec: &DesignSpec) -> Vec<SpecIssue> {
         spec.shell.straight_length_mm.value,
         spec.shell.thickness_mm.value,
     );
-    let range_check = |issues: &mut Vec<SpecIssue>, path: &str, v: f64, range: (f64, f64), wizard: bool| {
-        if !v.is_finite() || v <= 0.0 {
-            push(issues, path, SpecIssueCategory::OutOfRange, format!("{path} 必须为正数"));
-        } else if wizard && (v < range.0 || v > range.1) {
-            push(
-                issues,
-                path,
-                SpecIssueCategory::OutOfRange,
-                format!("{path}={v} 超出向导几何域 [{},{}]，须改型式或调整参数", range.0, range.1),
-            );
-        }
-    };
+    let range_check =
+        |issues: &mut Vec<SpecIssue>, path: &str, v: f64, range: (f64, f64), wizard: bool| {
+            if !v.is_finite() || v <= 0.0 {
+                push(
+                    issues,
+                    path,
+                    SpecIssueCategory::OutOfRange,
+                    format!("{path} 必须为正数"),
+                );
+            } else if wizard && (v < range.0 || v > range.1) {
+                push(
+                    issues,
+                    path,
+                    SpecIssueCategory::OutOfRange,
+                    format!(
+                        "{path}={v} 超出向导几何域 [{},{}]，须改型式或调整参数",
+                        range.0, range.1
+                    ),
+                );
+            }
+        };
     range_check(&mut issues, "shell.di_mm", di, WIZARD_DI_RANGE_MM, wizard);
     range_check(
         &mut issues,
@@ -492,7 +503,8 @@ pub fn parse_spec_json(text: &str) -> Result<DesignSpec, String> {
 
 pub mod extract;
 pub use extract::{
-    ExtractError, diff_specs, extract_spec, primary_shell_id, spec_score_map, tbd_paths, value_matches,
+    ExtractError, diff_specs, extract_spec, primary_shell_id, spec_score_map, tbd_paths,
+    value_matches,
 };
 
 /// 反提/比对产生的单条字段差异

@@ -25,7 +25,6 @@ fn palette_visible_default() -> bool {
     true
 }
 
-
 /// 列出全部已注册命令（供命令面板搜索与未来 MCP `list_commands`）
 #[must_use]
 pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
@@ -832,4 +831,3 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
     ]
 }
-

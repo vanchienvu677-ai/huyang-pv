@@ -34,42 +34,258 @@ pub struct ElbowSpec {
 
 /// GB/T 12459-2017 表 2（长半径）与表 5（短半径），按 DN 升序，共 36 行
 pub const ELBOW_SPECS: &[ElbowSpec] = &[
-    ElbowSpec { dn_mm: 15, od_series_i_mm: 21.3, od_series_ii_mm: 18.0, long_radius_a_mm: 38.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 20, od_series_i_mm: 26.9, od_series_ii_mm: 25.0, long_radius_a_mm: 38.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 25, od_series_i_mm: 33.7, od_series_ii_mm: 32.0, long_radius_a_mm: 38.0, short_radius_a_mm: 25.0 },
-    ElbowSpec { dn_mm: 32, od_series_i_mm: 42.4, od_series_ii_mm: 38.0, long_radius_a_mm: 48.0, short_radius_a_mm: 32.0 },
-    ElbowSpec { dn_mm: 40, od_series_i_mm: 48.3, od_series_ii_mm: 45.0, long_radius_a_mm: 57.0, short_radius_a_mm: 38.0 },
-    ElbowSpec { dn_mm: 50, od_series_i_mm: 60.3, od_series_ii_mm: 57.0, long_radius_a_mm: 76.0, short_radius_a_mm: 51.0 },
-    ElbowSpec { dn_mm: 65, od_series_i_mm: 73.0, od_series_ii_mm: 76.0, long_radius_a_mm: 95.0, short_radius_a_mm: 64.0 },
-    ElbowSpec { dn_mm: 80, od_series_i_mm: 88.9, od_series_ii_mm: 89.0, long_radius_a_mm: 114.0, short_radius_a_mm: 76.0 },
-    ElbowSpec { dn_mm: 90, od_series_i_mm: 101.6, od_series_ii_mm: 0.0, long_radius_a_mm: 133.0, short_radius_a_mm: 89.0 },
-    ElbowSpec { dn_mm: 100, od_series_i_mm: 114.3, od_series_ii_mm: 108.0, long_radius_a_mm: 152.0, short_radius_a_mm: 102.0 },
-    ElbowSpec { dn_mm: 125, od_series_i_mm: 141.3, od_series_ii_mm: 133.0, long_radius_a_mm: 190.0, short_radius_a_mm: 127.0 },
-    ElbowSpec { dn_mm: 150, od_series_i_mm: 168.3, od_series_ii_mm: 159.0, long_radius_a_mm: 229.0, short_radius_a_mm: 152.0 },
-    ElbowSpec { dn_mm: 200, od_series_i_mm: 219.1, od_series_ii_mm: 219.0, long_radius_a_mm: 305.0, short_radius_a_mm: 203.0 },
-    ElbowSpec { dn_mm: 250, od_series_i_mm: 273.0, od_series_ii_mm: 273.0, long_radius_a_mm: 381.0, short_radius_a_mm: 254.0 },
-    ElbowSpec { dn_mm: 300, od_series_i_mm: 323.9, od_series_ii_mm: 325.0, long_radius_a_mm: 457.0, short_radius_a_mm: 305.0 },
-    ElbowSpec { dn_mm: 350, od_series_i_mm: 355.6, od_series_ii_mm: 377.0, long_radius_a_mm: 533.0, short_radius_a_mm: 356.0 },
-    ElbowSpec { dn_mm: 400, od_series_i_mm: 406.4, od_series_ii_mm: 426.0, long_radius_a_mm: 610.0, short_radius_a_mm: 406.0 },
-    ElbowSpec { dn_mm: 450, od_series_i_mm: 457.0, od_series_ii_mm: 480.0, long_radius_a_mm: 686.0, short_radius_a_mm: 457.0 },
-    ElbowSpec { dn_mm: 500, od_series_i_mm: 508.0, od_series_ii_mm: 530.0, long_radius_a_mm: 762.0, short_radius_a_mm: 508.0 },
-    ElbowSpec { dn_mm: 550, od_series_i_mm: 559.0, od_series_ii_mm: 0.0, long_radius_a_mm: 838.0, short_radius_a_mm: 559.0 },
-    ElbowSpec { dn_mm: 600, od_series_i_mm: 610.0, od_series_ii_mm: 630.0, long_radius_a_mm: 914.0, short_radius_a_mm: 610.0 },
-    ElbowSpec { dn_mm: 650, od_series_i_mm: 660.0, od_series_ii_mm: 0.0, long_radius_a_mm: 991.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 700, od_series_i_mm: 711.0, od_series_ii_mm: 720.0, long_radius_a_mm: 1067.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 750, od_series_i_mm: 762.0, od_series_ii_mm: 0.0, long_radius_a_mm: 1143.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 800, od_series_i_mm: 813.0, od_series_ii_mm: 820.0, long_radius_a_mm: 1219.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 850, od_series_i_mm: 864.0, od_series_ii_mm: 0.0, long_radius_a_mm: 1295.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 900, od_series_i_mm: 914.0, od_series_ii_mm: 0.0, long_radius_a_mm: 1372.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 950, od_series_i_mm: 965.0, od_series_ii_mm: 0.0, long_radius_a_mm: 1448.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 1000, od_series_i_mm: 1016.0, od_series_ii_mm: 0.0, long_radius_a_mm: 1524.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 1050, od_series_i_mm: 1067.0, od_series_ii_mm: 0.0, long_radius_a_mm: 1600.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 1100, od_series_i_mm: 1118.0, od_series_ii_mm: 0.0, long_radius_a_mm: 1676.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 1150, od_series_i_mm: 1168.0, od_series_ii_mm: 0.0, long_radius_a_mm: 1753.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 1200, od_series_i_mm: 1219.0, od_series_ii_mm: 0.0, long_radius_a_mm: 1829.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 1300, od_series_i_mm: 1321.0, od_series_ii_mm: 0.0, long_radius_a_mm: 1981.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 1400, od_series_i_mm: 1422.0, od_series_ii_mm: 0.0, long_radius_a_mm: 2134.0, short_radius_a_mm: 0.0 },
-    ElbowSpec { dn_mm: 1500, od_series_i_mm: 1524.0, od_series_ii_mm: 0.0, long_radius_a_mm: 2286.0, short_radius_a_mm: 0.0 },
+    ElbowSpec {
+        dn_mm: 15,
+        od_series_i_mm: 21.3,
+        od_series_ii_mm: 18.0,
+        long_radius_a_mm: 38.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 20,
+        od_series_i_mm: 26.9,
+        od_series_ii_mm: 25.0,
+        long_radius_a_mm: 38.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 25,
+        od_series_i_mm: 33.7,
+        od_series_ii_mm: 32.0,
+        long_radius_a_mm: 38.0,
+        short_radius_a_mm: 25.0,
+    },
+    ElbowSpec {
+        dn_mm: 32,
+        od_series_i_mm: 42.4,
+        od_series_ii_mm: 38.0,
+        long_radius_a_mm: 48.0,
+        short_radius_a_mm: 32.0,
+    },
+    ElbowSpec {
+        dn_mm: 40,
+        od_series_i_mm: 48.3,
+        od_series_ii_mm: 45.0,
+        long_radius_a_mm: 57.0,
+        short_radius_a_mm: 38.0,
+    },
+    ElbowSpec {
+        dn_mm: 50,
+        od_series_i_mm: 60.3,
+        od_series_ii_mm: 57.0,
+        long_radius_a_mm: 76.0,
+        short_radius_a_mm: 51.0,
+    },
+    ElbowSpec {
+        dn_mm: 65,
+        od_series_i_mm: 73.0,
+        od_series_ii_mm: 76.0,
+        long_radius_a_mm: 95.0,
+        short_radius_a_mm: 64.0,
+    },
+    ElbowSpec {
+        dn_mm: 80,
+        od_series_i_mm: 88.9,
+        od_series_ii_mm: 89.0,
+        long_radius_a_mm: 114.0,
+        short_radius_a_mm: 76.0,
+    },
+    ElbowSpec {
+        dn_mm: 90,
+        od_series_i_mm: 101.6,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 133.0,
+        short_radius_a_mm: 89.0,
+    },
+    ElbowSpec {
+        dn_mm: 100,
+        od_series_i_mm: 114.3,
+        od_series_ii_mm: 108.0,
+        long_radius_a_mm: 152.0,
+        short_radius_a_mm: 102.0,
+    },
+    ElbowSpec {
+        dn_mm: 125,
+        od_series_i_mm: 141.3,
+        od_series_ii_mm: 133.0,
+        long_radius_a_mm: 190.0,
+        short_radius_a_mm: 127.0,
+    },
+    ElbowSpec {
+        dn_mm: 150,
+        od_series_i_mm: 168.3,
+        od_series_ii_mm: 159.0,
+        long_radius_a_mm: 229.0,
+        short_radius_a_mm: 152.0,
+    },
+    ElbowSpec {
+        dn_mm: 200,
+        od_series_i_mm: 219.1,
+        od_series_ii_mm: 219.0,
+        long_radius_a_mm: 305.0,
+        short_radius_a_mm: 203.0,
+    },
+    ElbowSpec {
+        dn_mm: 250,
+        od_series_i_mm: 273.0,
+        od_series_ii_mm: 273.0,
+        long_radius_a_mm: 381.0,
+        short_radius_a_mm: 254.0,
+    },
+    ElbowSpec {
+        dn_mm: 300,
+        od_series_i_mm: 323.9,
+        od_series_ii_mm: 325.0,
+        long_radius_a_mm: 457.0,
+        short_radius_a_mm: 305.0,
+    },
+    ElbowSpec {
+        dn_mm: 350,
+        od_series_i_mm: 355.6,
+        od_series_ii_mm: 377.0,
+        long_radius_a_mm: 533.0,
+        short_radius_a_mm: 356.0,
+    },
+    ElbowSpec {
+        dn_mm: 400,
+        od_series_i_mm: 406.4,
+        od_series_ii_mm: 426.0,
+        long_radius_a_mm: 610.0,
+        short_radius_a_mm: 406.0,
+    },
+    ElbowSpec {
+        dn_mm: 450,
+        od_series_i_mm: 457.0,
+        od_series_ii_mm: 480.0,
+        long_radius_a_mm: 686.0,
+        short_radius_a_mm: 457.0,
+    },
+    ElbowSpec {
+        dn_mm: 500,
+        od_series_i_mm: 508.0,
+        od_series_ii_mm: 530.0,
+        long_radius_a_mm: 762.0,
+        short_radius_a_mm: 508.0,
+    },
+    ElbowSpec {
+        dn_mm: 550,
+        od_series_i_mm: 559.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 838.0,
+        short_radius_a_mm: 559.0,
+    },
+    ElbowSpec {
+        dn_mm: 600,
+        od_series_i_mm: 610.0,
+        od_series_ii_mm: 630.0,
+        long_radius_a_mm: 914.0,
+        short_radius_a_mm: 610.0,
+    },
+    ElbowSpec {
+        dn_mm: 650,
+        od_series_i_mm: 660.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 991.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 700,
+        od_series_i_mm: 711.0,
+        od_series_ii_mm: 720.0,
+        long_radius_a_mm: 1067.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 750,
+        od_series_i_mm: 762.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 1143.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 800,
+        od_series_i_mm: 813.0,
+        od_series_ii_mm: 820.0,
+        long_radius_a_mm: 1219.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 850,
+        od_series_i_mm: 864.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 1295.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 900,
+        od_series_i_mm: 914.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 1372.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 950,
+        od_series_i_mm: 965.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 1448.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 1000,
+        od_series_i_mm: 1016.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 1524.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 1050,
+        od_series_i_mm: 1067.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 1600.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 1100,
+        od_series_i_mm: 1118.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 1676.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 1150,
+        od_series_i_mm: 1168.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 1753.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 1200,
+        od_series_i_mm: 1219.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 1829.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 1300,
+        od_series_i_mm: 1321.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 1981.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 1400,
+        od_series_i_mm: 1422.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 2134.0,
+        short_radius_a_mm: 0.0,
+    },
+    ElbowSpec {
+        dn_mm: 1500,
+        od_series_i_mm: 1524.0,
+        od_series_ii_mm: 0.0,
+        long_radius_a_mm: 2286.0,
+        short_radius_a_mm: 0.0,
+    },
 ];
 
 /// 按公称直径 DN（整数）检索标准弯头规格；表外规格返回 `None`
@@ -107,8 +323,9 @@ mod tests {
 
     /// 与 [`ELBOW_SPECS`] 逐行对应的英制公称尺寸 NPS（in），取自表 2 / 表 5 的“公称尺寸”栏
     const NPS_IN: [f64; 36] = [
-        0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0,
-        26.0, 28.0, 30.0, 32.0, 34.0, 36.0, 38.0, 40.0, 42.0, 44.0, 46.0, 48.0, 52.0, 56.0, 60.0,
+        0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0,
+        18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 32.0, 34.0, 36.0, 38.0, 40.0, 42.0, 44.0, 46.0,
+        48.0, 52.0, 56.0, 60.0,
     ];
 
     /// GB/T 12459-2017 表 2 / 表 5 的 DN 与中心至端面尺寸 A（mm），逐行转录，短半径不作规定的记为 0
@@ -172,8 +389,14 @@ mod tests {
     fn table_matches_gb_t_12459_tables_2_and_5() {
         for (e, (dn, long_radius, short_radius)) in ELBOW_SPECS.iter().zip(STANDARD_ROWS) {
             assert_eq!(e.dn_mm, dn, "DN 行错位");
-            assert_eq!(e.long_radius_a_mm, long_radius, "DN{dn} 长半径 A 与表 2 不符");
-            assert_eq!(e.short_radius_a_mm, short_radius, "DN{dn} 短半径 A 与表 5 不符");
+            assert_eq!(
+                e.long_radius_a_mm, long_radius,
+                "DN{dn} 长半径 A 与表 2 不符"
+            );
+            assert_eq!(
+                e.short_radius_a_mm, short_radius,
+                "DN{dn} 短半径 A 与表 5 不符"
+            );
         }
     }
 

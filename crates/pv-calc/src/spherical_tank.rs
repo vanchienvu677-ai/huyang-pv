@@ -91,11 +91,13 @@ impl SphericalTankEngine {
     pub fn calculate(input: &SphericalTankInput) -> SphericalTankCalcResult {
         let di = input.inner_diameter_mm.max(2000.0);
         let p = input.design_pressure_mpa.max(0.0);
-        let denom = (4.0 * input.allowable_stress_mpa.max(80.0) * input.joint_efficiency.clamp(0.5, 1.0)
-            - p)
-            .max(1.0);
+        let denom =
+            (4.0 * input.allowable_stress_mpa.max(80.0) * input.joint_efficiency.clamp(0.5, 1.0)
+                - p)
+                .max(1.0);
         let calc_thk = (p * di) / denom;
-        let req_thk = calc_thk + input.corrosion_allowance_mm.max(0.0) + input.mill_tolerance_mm.max(0.0);
+        let req_thk =
+            calc_thk + input.corrosion_allowance_mm.max(0.0) + input.mill_tolerance_mm.max(0.0);
         let nom_thk = StrengthEstimator::round_up_plate_thickness(req_thk.max(12.0));
 
         let ri_m = di / 2000.0;
@@ -132,7 +134,11 @@ impl SphericalTankEngine {
             let max_cos = if lat_lo <= 0.0 && lat_hi >= 0.0 {
                 1.0
             } else {
-                lat_lo.to_radians().cos().max(lat_hi.to_radians().cos()).max(0.2)
+                lat_lo
+                    .to_radians()
+                    .cos()
+                    .max(lat_hi.to_radians().cos())
+                    .max(0.2)
             };
             let max_lat_arc = (2.0 * PI * r_mid_mm * max_cos) / f64::from(cnt);
             // 球带面积占比 = 0.5 * (sin(hi) - sin(lo))
@@ -164,7 +170,9 @@ impl SphericalTankEngine {
     /// 导出瓜瓣尺寸 CSV 文本（供 Excel 打开排料）
     #[must_use]
     pub fn export_petals_csv(result: &SphericalTankCalcResult) -> String {
-        let mut out = String::from("带区,片数,纬度下界(°),纬度上界(°),经向弧长(mm),最大纬向弧宽(mm),单瓣重(kg)\n");
+        let mut out = String::from(
+            "带区,片数,纬度下界(°),纬度上界(°),经向弧长(mm),最大纬向弧宽(mm),单瓣重(kg)\n",
+        );
         for b in &result.bands {
             out.push_str(&format!(
                 "{},{},{:.1},{:.1},{:.1},{:.1},{:.1}\n",

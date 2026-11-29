@@ -18,9 +18,7 @@ use crate::ai_agent::{
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_engine::EngineCommand;
 use pv_engine::ai_tools::{AiToolContext, dispatch_ai_tool};
-use pv_model::{
-    AttachmentKind, MainComponentKind, NozzleFlangeSpec, PartVisual, SaddleDetailSpec,
-};
+use pv_model::{AttachmentKind, MainComponentKind, NozzleFlangeSpec, PartVisual, SaddleDetailSpec};
 use pv_ui_kit::theme;
 use serde_json::json;
 use std::collections::HashMap;
@@ -223,7 +221,11 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                 }
             }
         };
-        ui.label(RichText::new(format!("[{mode_lbl}]")).size(9.8).color(mode_color));
+        ui.label(
+            RichText::new(format!("[{mode_lbl}]"))
+                .size(9.8)
+                .color(mode_color),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             if ui.small_button("设置").clicked() {
@@ -244,9 +246,15 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
             {
                 app.ai_modeling.detached_window = true;
             }
-            if ui.small_button("新建").on_hover_text("清空当前对话并开启新会话").clicked() {
+            if ui
+                .small_button("新建")
+                .on_hover_text("清空当前对话并开启新会话")
+                .clicked()
+            {
                 if let Some(runner) = app.ai_modeling.agent_runner.take() {
-                    runner.cancel_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                    runner
+                        .cancel_flag
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
                 }
                 if let Some(sess) = &app.ai_modeling.acp_session {
                     if app.ai_modeling.acp_busy {
@@ -779,7 +787,11 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
         });
 
     if let Some(detail) = logged_feedback {
-        match crate::ai_file_ingest::append_ai_failure_log("user_flagged_issue", "ai_chat_card", &detail) {
+        match crate::ai_file_ingest::append_ai_failure_log(
+            "user_flagged_issue",
+            "ai_chat_card",
+            &detail,
+        ) {
             Ok(path) => {
                 app.engine.status_message = format!("已沉淀本条建模偏差至 {path}");
             }
@@ -847,7 +859,8 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
     }
     let ai_picker_busy = app.ai_modeling.picker.is_busy();
     if ai_picker_busy {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(120));
     }
     if app.ai_modeling.show_attach_bar {
         ui.add_space(3.0);
@@ -915,8 +928,7 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
     }
 
     ui.add_space(3.0);
-    let is_agent_running =
-        app.ai_modeling.pending_progress.is_some() || app.ai_modeling.acp_busy;
+    let is_agent_running = app.ai_modeling.pending_progress.is_some() || app.ai_modeling.acp_busy;
     if is_agent_running {
         let progress = app
             .ai_modeling
@@ -1034,7 +1046,13 @@ fn export_ai_report_markdown(app: &mut PvStudioApp) {
         .unwrap_or("vessel");
     let safe_tag: String = raw_tag
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let tag = if safe_tag.trim_matches('_').is_empty() {
         "vessel".to_string()
@@ -1043,7 +1061,11 @@ fn export_ai_report_markdown(app: &mut PvStudioApp) {
     };
     let mut md = format!("# AI 工艺建模执行与核查报告 ({tag})\n\n");
     for (idx, m) in app.ai_modeling.messages.iter().enumerate() {
-        let role = if m.is_user { "工程师指令" } else { "AI 工艺建模" };
+        let role = if m.is_user {
+            "工程师指令"
+        } else {
+            "AI 工艺建模"
+        };
         let _ = writeln!(md, "## {}. {}\n\n{}\n", idx + 1, role, m.summary);
         if !m.executed_steps.is_empty() {
             let _ = writeln!(md, "### 执行明细");
@@ -1097,7 +1119,8 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         if matches!(lower.as_str(), "撤销" | "上一步" | "undo") {
             if let Some(tx) = undo_tx.take() {
                 any_mutated |= mutated_model;
-                app.engine.commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
+                app.engine
+                    .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
             let tctx = AiToolContext {
                 workspace_root: Some(&ws_root),
@@ -1116,7 +1139,8 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         if matches!(lower.as_str(), "重做" | "下一步" | "redo") {
             if let Some(tx) = undo_tx.take() {
                 any_mutated |= mutated_model;
-                app.engine.commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
+                app.engine
+                    .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
             let tctx = AiToolContext {
                 workspace_root: Some(&ws_root),
@@ -1137,19 +1161,29 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         if line.contains("保存检查点") || line.contains("创建检查点") {
             if let Some(tx) = undo_tx.take() {
                 any_mutated |= mutated_model;
-                app.engine.commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
+                app.engine
+                    .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
             let label = line
                 .replace("保存检查点", "")
                 .replace("创建检查点", "")
                 .trim()
                 .to_string();
-            let label = if label.is_empty() { "AI检查点".to_string() } else { label };
+            let label = if label.is_empty() {
+                "AI检查点".to_string()
+            } else {
+                label
+            };
             let tctx = AiToolContext {
                 workspace_root: Some(&ws_root),
                 allow_disk_io: false,
             };
-            match dispatch_ai_tool(&mut app.engine, "save_checkpoint", &json!({ "label": label }), &tctx) {
+            match dispatch_ai_tool(
+                &mut app.engine,
+                "save_checkpoint",
+                &json!({ "label": label }),
+                &tctx,
+            ) {
                 Ok(r) => executed.push(r.summary_line),
                 Err((_c, e)) => review.push(format!("保存检查点失败：{e}")),
             }
@@ -1159,14 +1193,22 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         if line.contains("恢复检查点") {
             if let Some(tx) = undo_tx.take() {
                 any_mutated |= mutated_model;
-                app.engine.commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
+                app.engine
+                    .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
-            let idx = extract_last_number(line).map(|v| v.max(0.0) as usize).unwrap_or(0);
+            let idx = extract_last_number(line)
+                .map(|v| v.max(0.0) as usize)
+                .unwrap_or(0);
             let tctx = AiToolContext {
                 workspace_root: Some(&ws_root),
                 allow_disk_io: false,
             };
-            match dispatch_ai_tool(&mut app.engine, "restore_checkpoint", &json!({ "index": idx }), &tctx) {
+            match dispatch_ai_tool(
+                &mut app.engine,
+                "restore_checkpoint",
+                &json!({ "index": idx }),
+                &tctx,
+            ) {
                 Ok(r) => {
                     executed.push(r.summary_line);
                     any_mutated = true;
@@ -1181,7 +1223,8 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         if line.contains("试算") {
             if let Some(tx) = undo_tx.take() {
                 any_mutated |= mutated_model;
-                app.engine.commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
+                app.engine
+                    .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
             let trial_args = build_offline_trial_check_params(app, line);
             let tctx = AiToolContext {
@@ -1216,18 +1259,28 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                     workspace_root: Some(&ws_root),
                     allow_disk_io: false,
                 };
-                match dispatch_ai_tool(&mut app.engine, "measure", &json!({ "items": [a, b] }), &tctx) {
+                match dispatch_ai_tool(
+                    &mut app.engine,
+                    "measure",
+                    &json!({ "items": [a, b] }),
+                    &tctx,
+                ) {
                     Ok(r) => executed.push(r.summary_line),
                     Err((_c, e)) => review.push(format!("测距失败：{e}")),
                 }
             } else {
-                review.push("请指定两个构件或管口名称进行测距（例如：测量 N1 到 N2 的净距）".to_string());
+                review.push(
+                    "请指定两个构件或管口名称进行测距（例如：测量 N1 到 N2 的净距）".to_string(),
+                );
             }
             continue;
         }
 
         // 1. 全机门禁自检
-        if line.contains("自检") || line.contains("核查") || line.to_ascii_uppercase().contains("DRC") {
+        if line.contains("自检")
+            || line.contains("核查")
+            || line.to_ascii_uppercase().contains("DRC")
+        {
             let issues = app
                 .engine
                 .current()
@@ -1274,7 +1327,8 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 dispatch_atomic_batch(app, "AI 批量删除附属件", cmds);
                 mutated_model = true;
             } else if let Some(sel_id) = app.engine.current().and_then(|t| t.selected_node) {
-                app.engine.dispatch(EngineCommand::DeleteNode { node_id: sel_id });
+                app.engine
+                    .dispatch(EngineCommand::DeleteNode { node_id: sel_id });
                 executed.push(format!("已删除当前选中构件 #{sel_id}（可 Ctrl+Z 撤销）"));
                 deleted += 1;
                 mutated_model = true;
@@ -1317,13 +1371,18 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         }
 
         // 5. 修改壁厚 / 长度 / 口径（如：把筒体壁厚改为 18 / 把 N1 口径改为 DN200）
-        if (line.contains("壁厚") || line.contains("长度") || line.contains("口径") || line.contains("DN"))
+        if (line.contains("壁厚")
+            || line.contains("长度")
+            || line.contains("口径")
+            || line.contains("DN"))
             && (line.contains("改为") || line.contains("设为") || line.contains("调整"))
             && let Some(val) = extract_last_number(line)
         {
             let updated = apply_dimension_change_from_ai(app, line, val, &mut executed);
             if updated == 0 {
-                review.push(format!("「{line}」未找到匹配的构件，请选中目标或指明「筒体/封头/位号」"));
+                review.push(format!(
+                    "「{line}」未找到匹配的构件，请选中目标或指明「筒体/封头/位号」"
+                ));
             } else {
                 mutated_model = true;
             }
@@ -1331,7 +1390,11 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         }
 
         // 6. 轴向平移管口/附属件（优先提取移动动词后的距离值）
-        if (line.contains("移动") || line.contains("左移") || line.contains("右移") || line.contains("上移") || line.contains("下移"))
+        if (line.contains("移动")
+            || line.contains("左移")
+            || line.contains("右移")
+            || line.contains("上移")
+            || line.contains("下移"))
             && let Some(dist) = extract_move_distance(line)
         {
             let sign = if line.contains("左") || line.contains("下") {
@@ -1342,7 +1405,9 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
             let delta = sign * dist;
             let targets = resolve_named_or_selected_attachments(app, line);
             if targets.is_empty() {
-                review.push(format!("「{line}」未匹配到目标位号，请先在树中选中构件或在指令中写明位号（如 N1,N2）"));
+                review.push(format!(
+                    "「{line}」未匹配到目标位号，请先在树中选中构件或在指令中写明位号（如 N1,N2）"
+                ));
             } else {
                 let mut cmds = Vec::new();
                 for (att_id, att_name, att_mat, mut kind) in targets {
@@ -1369,9 +1434,13 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         }
 
         // 7. 增加鞍座
-        if (line.contains("增加") || line.contains("添加") || line.contains("新建")) && line.contains("鞍座") {
+        if (line.contains("增加") || line.contains("添加") || line.contains("新建"))
+            && line.contains("鞍座")
+        {
             let offset_delta = extract_last_number(line).unwrap_or(1000.0);
-            if let Some((pid, base_offset, di, width, h, wrap, spec)) = find_first_saddle_context(app) {
+            if let Some((pid, base_offset, di, width, h, wrap, spec)) =
+                find_first_saddle_context(app)
+            {
                 let new_off = (base_offset + offset_delta).max(100.0);
                 let name = format!("鞍座(AI+{offset_delta:.0})");
                 app.engine.dispatch(EngineCommand::AttachToMain {
@@ -1414,9 +1483,8 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 .unwrap_or_else(|| crate::dialog_helpers::suggest_next_nozzle_tag(app, is_manhole));
             if let Some(pid) = crate::dialogs::resolve_target_main_id(app) {
                 let di = app.suggested_diameter_mm();
-                let rec_proj = (di * 0.5
-                    + pv_engine::recommend_nozzle_projection_mm(dn, 1.6, 0.0))
-                .max(400.0);
+                let rec_proj =
+                    (di * 0.5 + pv_engine::recommend_nozzle_projection_mm(dn, 1.6, 0.0)).max(400.0);
                 app.engine.dispatch(EngineCommand::AttachToMain {
                     parent_main_id: pid,
                     name: tag.clone(),
@@ -1436,8 +1504,12 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                     visual: PartVisual::rgb(78, 178, 186),
                 });
                 mutated_model = true;
-                executed.push(format!("已挂载管口 {tag}（DN{dn:.0}, H={rec_proj:.0}mm, L={axial:.0}mm, {angle:.0}°）"));
-                review.push(format!("待复核：{tag} 接管壁厚与配对法兰压力等级当前按默认值 1.6 MPa 填充"));
+                executed.push(format!(
+                    "已挂载管口 {tag}（DN{dn:.0}, H={rec_proj:.0}mm, L={axial:.0}mm, {angle:.0}°）"
+                ));
+                review.push(format!(
+                    "待复核：{tag} 接管壁厚与配对法兰压力等级当前按默认值 1.6 MPa 填充"
+                ));
             } else {
                 review.push("未找到可挂载管口的主壳体".to_string());
             }
@@ -1452,10 +1524,14 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                     mutated_model = true;
                     executed.push(format!("已将 {updated} 个构件材料更新为 {new_mat}"));
                 } else {
-                    review.push(format!("未找到需要改为 {new_mat} 的目标构件，请先选中构件或写明「全部」"));
+                    review.push(format!(
+                        "未找到需要改为 {new_mat} 的目标构件，请先选中构件或写明「全部」"
+                    ));
                 }
             } else {
-                review.push("未识别到目标材料牌号（如 Q345R / S30408 / S31603 / 16MnIII）".to_string());
+                review.push(
+                    "未识别到目标材料牌号（如 Q345R / S30408 / S31603 / 16MnIII）".to_string(),
+                );
             }
             continue;
         }
@@ -1473,9 +1549,15 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
     let summary = if executed.is_empty() {
         "本次未派发模型修改命令，请查看下方待复核提示。".to_string()
     } else if any_mutated {
-        format!("本次共执行 {} 项操作（模型改动已入栈 Undo，可随时 Ctrl+Z 或点击撤销）。", executed.len())
+        format!(
+            "本次共执行 {} 项操作（模型改动已入栈 Undo，可随时 Ctrl+Z 或点击撤销）。",
+            executed.len()
+        )
     } else {
-        format!("本次已完成 {} 项核查/试算操作（未更改实体几何）。", executed.len())
+        format!(
+            "本次已完成 {} 项核查/试算操作（未更改实体几何）。",
+            executed.len()
+        )
     };
     let msg_idx = app.ai_modeling.messages.len();
     app.ai_modeling.messages.push(AiChatMessage {
@@ -1484,15 +1566,14 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
         executed_steps: executed,
         review_items: review,
     });
-    if any_mutated
-        && let Some(tab) = app.engine.current()
-    {
+    if any_mutated && let Some(tab) = app.engine.current() {
         app.ai_modeling
             .undoable_msg_revisions
             .insert(msg_idx, (tab.tab_uid, tab.scene.revision));
     }
     if any_mutated || msg_idx > 0 {
-        app.agent_activity.record_activity("offline_command", summary, None);
+        app.agent_activity
+            .record_activity("offline_command", summary, None);
     }
 }
 
@@ -1515,7 +1596,8 @@ fn start_llm_agent_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Conte
     ) {
         Ok(runner) => {
             app.ai_modeling.agent_runner = Some(runner);
-            app.ai_modeling.pending_progress = Some("正在联系大模型规划工艺工具调用...".to_string());
+            app.ai_modeling.pending_progress =
+                Some("正在联系大模型规划工艺工具调用...".to_string());
             app.ai_modeling.pending_steps.clear();
             app.ai_modeling.pending_mutated = false;
             app.agent_activity.is_busy = true;
@@ -1616,9 +1698,7 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items,
                 });
-                if mutated
-                    && let Some(tab) = app.engine.current()
-                {
+                if mutated && let Some(tab) = app.engine.current() {
                     app.ai_modeling
                         .undoable_msg_revisions
                         .insert(msg_idx, (tab.tab_uid, tab.scene.revision));
@@ -1639,17 +1719,14 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items: Vec::new(),
                 });
-                if mutated
-                    && let Some(tab) = app.engine.current()
-                {
+                if mutated && let Some(tab) = app.engine.current() {
                     app.ai_modeling
                         .undoable_msg_revisions
                         .insert(msg_idx, (tab.tab_uid, tab.scene.revision));
                 }
                 app.ai_modeling.pending_progress = None;
                 app.agent_activity.is_busy = false;
-                app.agent_activity
-                    .record_activity("llm_stopped", err, None);
+                app.agent_activity.record_activity("llm_stopped", err, None);
                 clear_runner = true;
             }
             AgentEvent::TestConnectionResult(res) => {
@@ -1680,10 +1757,8 @@ fn connect_acp_session(app: &mut PvStudioApp, ctx: &egui::Context) {
     app.ai_modeling.acp_connected = false;
     app.ai_modeling.acp_pending_permission = None;
     app.ai_modeling.acp_first_turn = true;
-    app.ai_modeling.acp_status = format!(
-        "正在启动 {} ...",
-        app.ai_modeling.acp_config.preset.label()
-    );
+    app.ai_modeling.acp_status =
+        format!("正在启动 {} ...", app.ai_modeling.acp_config.preset.label());
 
     match AcpSession::connect(
         &app.ai_modeling.acp_config,
@@ -1694,7 +1769,8 @@ fn connect_acp_session(app: &mut PvStudioApp, ctx: &egui::Context) {
         Ok(session) => {
             app.ai_modeling.acp_session = Some(session);
             app.ai_modeling.acp_busy = true;
-            app.ai_modeling.pending_progress = Some("正在完成 ACP 协议握手与 MCP 挂载...".to_string());
+            app.ai_modeling.pending_progress =
+                Some("正在完成 ACP 协议握手与 MCP 挂载...".to_string());
             app.agent_activity.is_busy = true;
             app.agent_activity
                 .record_activity("acp_connect", "正在连接本机 ACP 代理...", None);
@@ -1828,8 +1904,10 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                 } else {
                     "未找到 pv-cli，仅纯对话模式".to_string()
                 };
-                app.ai_modeling.acp_status =
-                    format!("已连接 {}（会话 {session_id} · {mcp_note}）", app.ai_modeling.acp_agent_label);
+                app.ai_modeling.acp_status = format!(
+                    "已连接 {}（会话 {session_id} · {mcp_note}）",
+                    app.ai_modeling.acp_agent_label
+                );
 
                 if let Some(queued) = app.ai_modeling.acp_queued_prompt.take()
                     && let Some(sess) = &app.ai_modeling.acp_session
@@ -1846,15 +1924,19 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                         });
                     } else {
                         app.ai_modeling.acp_busy = true;
-                        app.ai_modeling.pending_progress = Some("ACP 代理正在分析需求...".to_string());
+                        app.ai_modeling.pending_progress =
+                            Some("ACP 代理正在分析需求...".to_string());
                         app.agent_activity.is_busy = true;
                     }
                 } else {
                     app.ai_modeling.acp_busy = false;
                     app.ai_modeling.pending_progress = None;
                     app.agent_activity.is_busy = false;
-                    app.agent_activity
-                        .record_activity("acp_ready", &app.ai_modeling.acp_status, None);
+                    app.agent_activity.record_activity(
+                        "acp_ready",
+                        &app.ai_modeling.acp_status,
+                        None,
+                    );
                 }
             }
             AcpEvent::AuthStatus { kind, label } => {
@@ -1879,7 +1961,11 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     app.ai_modeling.pending_progress = Some(format!("思考中：{preview}"));
                 }
             }
-            AcpEvent::ToolCall { id: _, title, status } => {
+            AcpEvent::ToolCall {
+                id: _,
+                title,
+                status,
+            } => {
                 let line = format!("[{status}] {title}");
                 if app.ai_modeling.pending_steps.last() != Some(&line) {
                     app.ai_modeling.pending_steps.push(line.clone());
@@ -1914,9 +2000,7 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items: Vec::new(),
                 });
-                if mutated
-                    && let Some(tab) = app.engine.current()
-                {
+                if mutated && let Some(tab) = app.engine.current() {
                     app.ai_modeling
                         .undoable_msg_revisions
                         .insert(msg_idx, (tab.tab_uid, tab.scene.revision));
@@ -1947,9 +2031,7 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items: Vec::new(),
                 });
-                if mutated
-                    && let Some(tab) = app.engine.current()
-                {
+                if mutated && let Some(tab) = app.engine.current() {
                     app.ai_modeling
                         .undoable_msg_revisions
                         .insert(msg_idx, (tab.tab_uid, tab.scene.revision));
@@ -1994,12 +2076,16 @@ fn extract_two_targets_for_measure(app: &PvStudioApp, line: &str) -> Option<(Str
     for ap in &tab.doc.assemblies {
         for mc in &ap.main_chain {
             if contains_tag_token(line, &mc.name) {
-                let pos = upper_line.find(&mc.name.to_ascii_uppercase()).unwrap_or(usize::MAX);
+                let pos = upper_line
+                    .find(&mc.name.to_ascii_uppercase())
+                    .unwrap_or(usize::MAX);
                 hits.push((pos, mc.name.clone()));
             }
             for att in &mc.attachments {
                 if contains_tag_token(line, &att.name) {
-                    let pos = upper_line.find(&att.name.to_ascii_uppercase()).unwrap_or(usize::MAX);
+                    let pos = upper_line
+                        .find(&att.name.to_ascii_uppercase())
+                        .unwrap_or(usize::MAX);
                     hits.push((pos, att.name.clone()));
                 }
             }
@@ -2053,9 +2139,11 @@ fn build_offline_trial_check_params(app: &PvStudioApp, line: &str) -> serde_json
                 .selected_node
                 .and_then(|sid| tab.doc.find_main(sid))
                 .or_else(|| {
-                    tab.doc.assemblies.iter().flat_map(|a| a.main_chain.iter()).find(|m| {
-                        matches!(m.kind, MainComponentKind::Cylinder { .. })
-                    })
+                    tab.doc
+                        .assemblies
+                        .iter()
+                        .flat_map(|a| a.main_chain.iter())
+                        .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
                 });
             if let Some(mc) = target_mc {
                 let mut kind = mc.kind.clone();
@@ -2122,7 +2210,8 @@ fn extract_after_prefix_number(s: &str, prefix: &str) -> Option<f64> {
 }
 
 fn extract_nozzle_tag(s: &str) -> Option<String> {
-    for tok in s.split(|c: char| c.is_whitespace() || matches!(c, ',' | '，' | '、' | '：' | ':')) {
+    for tok in s.split(|c: char| c.is_whitespace() || matches!(c, ',' | '，' | '、' | '：' | ':'))
+    {
         let t = tok.trim();
         let up = t.to_ascii_uppercase();
         let mut chars = t.chars();
@@ -2173,7 +2262,15 @@ fn dispatch_atomic_batch(app: &mut PvStudioApp, label: &str, commands: Vec<Engin
 
 fn extract_move_distance(line: &str) -> Option<f64> {
     for verb in [
-        "往左移动", "往右移动", "往上移动", "往下移动", "左移", "右移", "上移", "下移", "移动",
+        "往左移动",
+        "往右移动",
+        "往上移动",
+        "往下移动",
+        "左移",
+        "右移",
+        "上移",
+        "下移",
+        "移动",
     ] {
         if let Some(val) = extract_after_prefix_number(line, verb) {
             return Some(val);
@@ -2197,7 +2294,10 @@ fn contains_tag_token(haystack_upper: &str, token_upper: &str) -> bool {
         if left_ok && right_ok {
             return true;
         }
-        let step = haystack_upper[idx..].chars().next().map_or(1, char::len_utf8);
+        let step = haystack_upper[idx..]
+            .chars()
+            .next()
+            .map_or(1, char::len_utf8);
         start = idx + step;
     }
     false
@@ -2223,7 +2323,12 @@ fn resolve_named_or_selected_attachments(
                     .trim()
                     .to_ascii_uppercase();
                 if !core.is_empty() && contains_tag_token(&upper, &core) {
-                    matched.push((att.id, att.name.clone(), att.material.clone(), att.kind.clone()));
+                    matched.push((
+                        att.id,
+                        att.name.clone(),
+                        att.material.clone(),
+                        att.kind.clone(),
+                    ));
                 }
             }
         }
@@ -2232,24 +2337,51 @@ fn resolve_named_or_selected_attachments(
         && let Some(sel_id) = tab.selected_node
         && let Some(att) = tab.doc.find_attachment(sel_id)
     {
-        matched.push((att.id, att.name.clone(), att.material.clone(), att.kind.clone()));
+        matched.push((
+            att.id,
+            att.name.clone(),
+            att.material.clone(),
+            att.kind.clone(),
+        ));
     }
     matched
 }
 
 fn shift_attachment_axial(kind: &mut AttachmentKind, delta_mm: f64) -> Option<f64> {
     match kind {
-        AttachmentKind::Nozzle { axial_offset_mm, .. }
-        | AttachmentKind::Saddle { axial_offset_mm, .. }
-        | AttachmentKind::SupportLug { axial_offset_mm, .. }
-        | AttachmentKind::SupportLeg { axial_offset_mm, .. }
-        | AttachmentKind::LiftingLug { axial_offset_mm, .. }
-        | AttachmentKind::SightGlass { axial_offset_mm, .. }
-        | AttachmentKind::LevelGauge { axial_offset_mm, .. }
-        | AttachmentKind::Handhole { axial_offset_mm, .. }
-        | AttachmentKind::StiffeningRing { axial_offset_mm, .. }
-        | AttachmentKind::BracketSupport { axial_offset_mm, .. }
-        | AttachmentKind::CustomPart { axial_offset_mm, .. } => {
+        AttachmentKind::Nozzle {
+            axial_offset_mm, ..
+        }
+        | AttachmentKind::Saddle {
+            axial_offset_mm, ..
+        }
+        | AttachmentKind::SupportLug {
+            axial_offset_mm, ..
+        }
+        | AttachmentKind::SupportLeg {
+            axial_offset_mm, ..
+        }
+        | AttachmentKind::LiftingLug {
+            axial_offset_mm, ..
+        }
+        | AttachmentKind::SightGlass {
+            axial_offset_mm, ..
+        }
+        | AttachmentKind::LevelGauge {
+            axial_offset_mm, ..
+        }
+        | AttachmentKind::Handhole {
+            axial_offset_mm, ..
+        }
+        | AttachmentKind::StiffeningRing {
+            axial_offset_mm, ..
+        }
+        | AttachmentKind::BracketSupport {
+            axial_offset_mm, ..
+        }
+        | AttachmentKind::CustomPart {
+            axial_offset_mm, ..
+        } => {
             *axial_offset_mm = (*axial_offset_mm + delta_mm).max(0.0);
             Some(*axial_offset_mm)
         }
@@ -2271,11 +2403,21 @@ fn set_attachment_angle(kind: &mut AttachmentKind, deg: f64) -> bool {
             *angle_deg = deg;
             true
         }
-        AttachmentKind::SupportLug { start_angle_deg, .. }
-        | AttachmentKind::SupportLeg { start_angle_deg, .. }
-        | AttachmentKind::LiftingLug { start_angle_deg, .. }
-        | AttachmentKind::BracketSupport { start_angle_deg, .. }
-        | AttachmentKind::Platform { start_angle_deg, .. } => {
+        AttachmentKind::SupportLug {
+            start_angle_deg, ..
+        }
+        | AttachmentKind::SupportLeg {
+            start_angle_deg, ..
+        }
+        | AttachmentKind::LiftingLug {
+            start_angle_deg, ..
+        }
+        | AttachmentKind::BracketSupport {
+            start_angle_deg, ..
+        }
+        | AttachmentKind::Platform {
+            start_angle_deg, ..
+        } => {
             *start_angle_deg = deg;
             true
         }
@@ -2453,7 +2595,8 @@ fn apply_material_change_from_ai(app: &mut PvStudioApp, line: &str, new_mat: &st
                         .unwrap_or(&att.name)
                         .trim()
                         .to_ascii_uppercase();
-                    let named_att = !apply_all && !core.is_empty() && contains_tag_token(&upper, &core);
+                    let named_att =
+                        !apply_all && !core.is_empty() && contains_tag_token(&upper, &core);
                     if apply_all || named_att {
                         att_cmds.push(EngineCommand::UpdateAttachment {
                             node_id: att.id,
@@ -2519,7 +2662,10 @@ mod tests {
     #[test]
     fn extract_nozzle_tag_ignores_material_grades() {
         assert_eq!(extract_nozzle_tag("增加接管 Q345R DN150"), None);
-        assert_eq!(extract_nozzle_tag("增加接管 S30408 N5 DN200"), Some("N5".to_string()));
+        assert_eq!(
+            extract_nozzle_tag("增加接管 S30408 N5 DN200"),
+            Some("N5".to_string())
+        );
     }
 
     #[test]
@@ -2543,7 +2689,12 @@ mod tests {
         // 关闭索引 0 的页签后，目标页签索引前移 1 位，但 tab_uid 保持不变，卡片仍可安全撤销本轮
         app.engine.tabs.remove(0);
         app.engine.active_tab = before_len - 1;
-        let bound = app.ai_modeling.undoable_msg_revisions.values().copied().next();
+        let bound = app
+            .ai_modeling
+            .undoable_msg_revisions
+            .values()
+            .copied()
+            .next();
         assert_eq!(bound, Some((target_uid, rev_after)));
         assert!(app.engine.current().is_some_and(|t| {
             bound.is_some_and(|(uid, rev)| t.tab_uid == uid && t.scene.revision == rev)

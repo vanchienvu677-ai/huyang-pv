@@ -145,7 +145,9 @@ pub fn build_liquid_level_mesh(scene: &EvaluatedScene, liquid_level: f32) -> Opt
     if size.z >= size.x.max(size.y) * 1.15 {
         Some(build_vertical_liquid_column(min, max, inset, z_lo, z_surf))
     } else {
-        Some(build_horizontal_liquid_prism(min, max, inset, z_lo, z_hi, z_surf))
+        Some(build_horizontal_liquid_prism(
+            min, max, inset, z_lo, z_hi, z_surf,
+        ))
     }
 }
 
@@ -249,9 +251,19 @@ fn build_horizontal_liquid_prism(
     let dy = max.y - min.y;
     let length_along_x = dx >= dy;
     let (ax_lo, ax_hi, tr_lo, tr_hi) = if length_along_x {
-        (min.x + inset * 2.0, max.x - inset * 2.0, min.y + inset, max.y - inset)
+        (
+            min.x + inset * 2.0,
+            max.x - inset * 2.0,
+            min.y + inset,
+            max.y - inset,
+        )
     } else {
-        (min.y + inset * 2.0, max.y - inset * 2.0, min.x + inset, max.x - inset)
+        (
+            min.y + inset * 2.0,
+            max.y - inset * 2.0,
+            min.x + inset,
+            max.x - inset,
+        )
     };
     let tr_c = (tr_lo + tr_hi) * 0.5;
     let r_tr = ((tr_hi - tr_lo) * 0.5).max(8.0);
@@ -335,9 +347,8 @@ fn build_horizontal_liquid_prism(
             top_base + 2,
             top_base + 3,
         ]);
-        mesh.edge_positions.extend_from_slice(&[
-            p_l0, p_l1, p_l1, p_r1, p_r1, p_r0, p_r0, p_l0,
-        ]);
+        mesh.edge_positions
+            .extend_from_slice(&[p_l0, p_l1, p_l1, p_r1, p_r1, p_r0, p_r0, p_l0]);
     }
 
     // 3. 两端封闭弓形端板
@@ -399,8 +410,7 @@ mod tests {
         assert!(!half_col.indices.is_empty());
         assert!(!half_col.edge_positions.is_empty());
         let aabb_half = half_col.compute_aabb();
-        let full_col = build_liquid_level_mesh(&tower_scene, 0.9)
-            .ok_or("90% 液位应有效")?;
+        let full_col = build_liquid_level_mesh(&tower_scene, 0.9).ok_or("90% 液位应有效")?;
         let aabb_full = full_col.compute_aabb();
         assert!(
             aabb_full.max[2] > aabb_half.max[2] + 500.0,
@@ -413,7 +423,12 @@ mod tests {
             .ok_or("卧式釜式换热器应当生成弓形液柱网格")?;
         assert!(!h_liq.vertices.is_empty());
         assert!(!h_liq.edge_positions.is_empty());
-        assert!(h_liq.vertices.iter().all(|v| v.position.iter().all(|c| c.is_finite())));
+        assert!(
+            h_liq
+                .vertices
+                .iter()
+                .all(|v| v.position.iter().all(|c| c.is_finite()))
+        );
         Ok(())
     }
 
@@ -441,6 +456,9 @@ mod tests {
         let red = apply_clash_highlight([0.5, 0.5, 0.5, 1.0], "N2", &sets, true);
         assert!(red[0] > 0.8 && red[1] < 0.25, "硬碰撞应呈现醒目警示红色");
         let orange = apply_clash_highlight([0.5, 0.5, 0.5, 1.0], "N1", &sets, true);
-        assert!(orange[0] > 0.8 && orange[1] > 0.45 && orange[2] < 0.2, "提醒应呈现警示橙黄");
+        assert!(
+            orange[0] > 0.8 && orange[1] > 0.45 && orange[2] < 0.2,
+            "提醒应呈现警示橙黄"
+        );
     }
 }

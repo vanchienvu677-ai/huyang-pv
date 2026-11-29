@@ -71,18 +71,18 @@ pub struct BenchSummary {
 /// 加载用例目录
 pub fn load_cases(dir: &Path) -> Result<Vec<BenchCase>, String> {
     let mut out = Vec::new();
-    let entries = std::fs::read_dir(dir)
-        .map_err(|e| format!("读基准目录 {} 失败: {e}", dir.display()))?;
+    let entries =
+        std::fs::read_dir(dir).map_err(|e| format!("读基准目录 {} 失败: {e}", dir.display()))?;
     let mut files: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .collect();
     files.sort();
     for f in files {
-        let text = std::fs::read_to_string(&f)
-            .map_err(|e| format!("读 {} 失败: {e}", f.display()))?;
-        let v: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("解析 {} 失败: {e}", f.display()))?;
+        let text =
+            std::fs::read_to_string(&f).map_err(|e| format!("读 {} 失败: {e}", f.display()))?;
+        let v: Value =
+            serde_json::from_str(&text).map_err(|e| format!("解析 {} 失败: {e}", f.display()))?;
         let expected = flatten_json_obj(v.get("expected_spec"));
         let invariants = flatten_json_obj(v.get("invariants"));
         out.push(BenchCase {
@@ -249,19 +249,13 @@ fn run_case(case: &BenchCase, mode: &BenchMode) -> CaseResult {
     let mut inv_pass = 0usize;
     for (key, want) in &case.invariants {
         let got: Option<f64> = match key.as_str() {
-            "nozzle_count" => tab
-                .doc
-                .assemblies
-                .first()
-                .map(|ap| {
-                    ap.main_chain
-                        .iter()
-                        .flat_map(|mc| mc.attachments.iter())
-                        .filter(|a| {
-                            matches!(a.kind, pv_model::AttachmentKind::Nozzle { .. })
-                        })
-                        .count() as f64
-                }),
+            "nozzle_count" => tab.doc.assemblies.first().map(|ap| {
+                ap.main_chain
+                    .iter()
+                    .flat_map(|mc| mc.attachments.iter())
+                    .filter(|a| matches!(a.kind, pv_model::AttachmentKind::Nozzle { .. }))
+                    .count() as f64
+            }),
             "node_count_min" => Some(tab.doc.total_node_count() as f64),
             "instance_count_min" => Some(tab.scene.summary.instance_count as f64),
             "dry_weight_kg_min" => Some(tab.scene.summary.dry_weight_kg),
@@ -271,12 +265,8 @@ fn run_case(case: &BenchCase, mode: &BenchMode) -> CaseResult {
         };
         let passed = match (key.as_str(), got) {
             ("nozzle_count", Some(g)) => Some((g - want.as_f64().unwrap_or(f64::MAX)).abs() < 0.5),
-            ("node_count_min", Some(g)) => {
-                Some(g >= want.as_f64().unwrap_or(0.0))
-            }
-            ("instance_count_min", Some(g)) => {
-                Some(g >= want.as_f64().unwrap_or(0.0))
-            }
+            ("node_count_min", Some(g)) => Some(g >= want.as_f64().unwrap_or(0.0)),
+            ("instance_count_min", Some(g)) => Some(g >= want.as_f64().unwrap_or(0.0)),
             ("dry_weight_kg_min", Some(g)) => Some(g >= want.as_f64().unwrap_or(0.0)),
             ("dry_weight_kg_max", Some(g)) => Some(g <= want.as_f64().unwrap_or(f64::MAX)),
             ("volume_m3_min", Some(g)) => Some(g >= want.as_f64().unwrap_or(0.0)),

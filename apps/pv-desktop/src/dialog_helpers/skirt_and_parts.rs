@@ -84,8 +84,9 @@ pub fn show_skirt_dialog(
 ) -> (DialogAction, Option<EngineCommand>) {
     #[allow(deprecated)]
     let ui_id = egui::Id::new("pv_skirt_5tab_gh_ui");
-    let mut ui_st: SkirtDialogUiState =
-        ctx.data_mut(|d| d.get_temp::<SkirtDialogUiState>(ui_id)).unwrap_or_default();
+    let mut ui_st: SkirtDialogUiState = ctx
+        .data_mut(|d| d.get_temp::<SkirtDialogUiState>(ui_id))
+        .unwrap_or_default();
     let std_id = egui::Id::NULL.with(("pv_skirt_std_hdr", edit_id.unwrap_or(0)));
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
@@ -549,10 +550,11 @@ pub fn show_skirt_dialog(
     )
     .unwrap_or(DialogAction::None);
 
-    let submitted = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose);
-    if submitted
-        && let Some(skirt_id) = edit_id
-    {
+    let submitted = matches!(
+        action,
+        DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+    );
+    if submitted && let Some(skirt_id) = edit_id {
         let skirt_r_out = *bottom_diameter_mm * 0.5 + *thickness_mm;
         if ui_st.add_inspect_hole {
             for idx in 0..ui_st.inspect_count.max(1) {
@@ -565,7 +567,9 @@ pub fn show_skirt_dialog(
                         dn_mm: ui_st.inspect_dn_mm,
                         projection_mm: skirt_r_out + 120.0,
                         wall_thickness_mm: (*thickness_mm).max(10.0),
-                        axial_offset_mm: ui_st.inspect_el_mm.clamp(200.0, (*height_mm - 200.0).max(200.0)),
+                        axial_offset_mm: ui_st
+                            .inspect_el_mm
+                            .clamp(200.0, (*height_mm - 200.0).max(200.0)),
                         angle_deg: ang,
                         has_repad: true,
                         pn_mpa: 0.0,
@@ -586,7 +590,9 @@ pub fn show_skirt_dialog(
                     dn_mm: ui_st.drain_dn_mm,
                     projection_mm: skirt_r_out + 140.0,
                     wall_thickness_mm: 8.0,
-                    axial_offset_mm: ui_st.drain_el_mm.clamp(150.0, (*height_mm - 150.0).max(150.0)),
+                    axial_offset_mm: ui_st
+                        .drain_el_mm
+                        .clamp(150.0, (*height_mm - 150.0).max(150.0)),
                     angle_deg: ui_st.drain_angle_deg,
                     has_repad: false,
                     pn_mpa: 0.0,
@@ -958,7 +964,11 @@ pub fn show_gasket_dialog(
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }
 
-    let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose).then(|| {
+    let cmd = matches!(
+        action,
+        DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+    )
+    .then(|| {
         let kind = MainComponentKind::Gasket {
             inner_diameter_mm: *inner_diameter_mm,
             outer_diameter_mm: (*outer_diameter_mm).max(*inner_diameter_mm + 10.0),
@@ -1038,25 +1048,46 @@ pub fn show_tubesheet_dialog(
                                 material_picker_ui(ui, "ts_mat", material, shell_mat, 130.0);
                                 ui.end_row();
                                 ui.label("管板外径 D(mm):");
-                                ui.add(egui::DragValue::new(outer_diameter_mm).range(250.0..=6000.0).speed(10.0));
+                                ui.add(
+                                    egui::DragValue::new(outer_diameter_mm)
+                                        .range(250.0..=6000.0)
+                                        .speed(10.0),
+                                );
                                 ui.end_row();
                                 ui.label("管板厚度 δ(mm):");
-                                ui.add(egui::DragValue::new(thickness_mm).range(16.0..=400.0).speed(2.0));
+                                ui.add(
+                                    egui::DragValue::new(thickness_mm)
+                                        .range(16.0..=400.0)
+                                        .speed(2.0),
+                                );
                                 ui.end_row();
                                 ui.label("管外径 / 管心距:");
                                 ui.horizontal(|ui| {
-                                    ui.add(egui::DragValue::new(tube_od_mm).range(10.0..=60.0).speed(1.0));
+                                    ui.add(
+                                        egui::DragValue::new(tube_od_mm)
+                                            .range(10.0..=60.0)
+                                            .speed(1.0),
+                                    );
                                     ui.label("/");
-                                    ui.add(egui::DragValue::new(tube_pitch_mm).range(14.0..=90.0).speed(1.0));
+                                    ui.add(
+                                        egui::DragValue::new(tube_pitch_mm)
+                                            .range(14.0..=90.0)
+                                            .speed(1.0),
+                                    );
                                 });
                                 ui.end_row();
                                 ui.label("钻孔数量 (孔):");
-                                ui.add(egui::DragValue::new(hole_count).range(0..=30000).speed(10.0));
+                                ui.add(
+                                    egui::DragValue::new(hole_count)
+                                        .range(0..=30000)
+                                        .speed(10.0),
+                                );
                                 ui.end_row();
                             });
                     });
                 });
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(235.0, 185.0), egui::Sense::hover());
+                let (rect, _) =
+                    ui.allocate_exact_size(Vec2::new(235.0, 185.0), egui::Sense::hover());
                 diagrams::draw_tubesheet_diagram(
                     ui.painter(),
                     rect,
@@ -1069,11 +1100,15 @@ pub fn show_tubesheet_dialog(
             });
 
             ui.add_space(4.0);
-            gh_bottom_summary_bar(ui, "GB/T 151 管板摘要", &[
-                ("实心毛重", format!("{gross_kg:.1} kg"), false),
-                ("开孔净重", format!("{net_kg:.1} kg"), true),
-                ("管桥宽", format!("{min_bridge:.1} mm"), min_bridge < 4.5),
-            ]);
+            gh_bottom_summary_bar(
+                ui,
+                "GB/T 151 管板摘要",
+                &[
+                    ("实心毛重", format!("{gross_kg:.1} kg"), false),
+                    ("开孔净重", format!("{net_kg:.1} kg"), true),
+                    ("管桥宽", format!("{min_bridge:.1} mm"), min_bridge < 4.5),
+                ],
+            );
             let mut errors = Vec::new();
             if name.trim().is_empty() {
                 errors.push("元件名称不能为空".to_string());
@@ -1083,7 +1118,9 @@ pub fn show_tubesheet_dialog(
             }
             let mut warnings = Vec::new();
             if *tube_pitch_mm > *tube_od_mm && min_bridge < 4.5 {
-                warnings.push(format!("管桥宽 {min_bridge:.1} mm 偏窄，注意 GB/T 151 最小管桥要求"));
+                warnings.push(format!(
+                    "管桥宽 {min_bridge:.1} mm 偏窄，注意 GB/T 151 最小管桥要求"
+                ));
             }
             let can_confirm = gh_validation_banner(ui, &errors, &warnings);
             ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("pv_ts_can_confirm"), can_confirm));
@@ -1102,7 +1139,11 @@ pub fn show_tubesheet_dialog(
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }
 
-    let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose).then(|| {
+    let cmd = matches!(
+        action,
+        DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+    )
+    .then(|| {
         let kind = MainComponentKind::Tubesheet {
             outer_diameter_mm: *outer_diameter_mm,
             thickness_mm: *thickness_mm,
@@ -1184,9 +1225,19 @@ pub fn show_flat_cover_dialog(
                                 ui.end_row();
                                 ui.label("外径 Do (mm):");
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.add(egui::DragValue::new(outer_diameter_mm).range(150.0..=6000.0).speed(10.0));
+                                    ui.add(
+                                        egui::DragValue::new(outer_diameter_mm)
+                                            .range(150.0..=6000.0)
+                                            .speed(10.0),
+                                    );
                                     for d in [400.0, 600.0, 800.0, 1000.0, 1200.0] {
-                                        if ui.selectable_label((*outer_diameter_mm - d).abs() < 1.0, format!("{d:.0}")).clicked() {
+                                        if ui
+                                            .selectable_label(
+                                                (*outer_diameter_mm - d).abs() < 1.0,
+                                                format!("{d:.0}"),
+                                            )
+                                            .clicked()
+                                        {
                                             *outer_diameter_mm = d;
                                         }
                                     }
@@ -1194,11 +1245,27 @@ pub fn show_flat_cover_dialog(
                                 ui.end_row();
                                 ui.label("厚度 δn (mm):");
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.add(egui::DragValue::new(thickness_mm).range(8.0..=300.0).speed(1.0));
-                                    if ui.small_button(format!("焊接K=0.25({:.0})", ref_t_weld.ceil())).clicked() {
+                                    ui.add(
+                                        egui::DragValue::new(thickness_mm)
+                                            .range(8.0..=300.0)
+                                            .speed(1.0),
+                                    );
+                                    if ui
+                                        .small_button(format!(
+                                            "焊接K=0.25({:.0})",
+                                            ref_t_weld.ceil()
+                                        ))
+                                        .clicked()
+                                    {
                                         *thickness_mm = (ref_t_weld + 2.0).ceil();
                                     }
-                                    if ui.small_button(format!("螺栓K=0.30({:.0})", ref_t_bolt.ceil())).clicked() {
+                                    if ui
+                                        .small_button(format!(
+                                            "螺栓K=0.30({:.0})",
+                                            ref_t_bolt.ceil()
+                                        ))
+                                        .clicked()
+                                    {
                                         *thickness_mm = (ref_t_bolt + 2.0).ceil();
                                     }
                                 });
@@ -1206,7 +1273,8 @@ pub fn show_flat_cover_dialog(
                             });
                     });
                 });
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 160.0), egui::Sense::hover());
+                let (rect, _) =
+                    ui.allocate_exact_size(Vec2::new(225.0, 160.0), egui::Sense::hover());
                 diagrams::draw_flat_cover_diagram(
                     ui.painter(),
                     rect,
@@ -1216,19 +1284,29 @@ pub fn show_flat_cover_dialog(
                 );
             });
             ui.add_space(4.0);
-            gh_bottom_summary_bar(ui, "GB/T 150.3 平盖摘要", &[
-                ("理论单重", format!("{mass_kg:.1} kg"), true),
-                ("展开面积", format!("{area_m2:.2} m²"), false),
-                ("焊接计厚", format!("≥ {ref_t_weld:.1} mm"), *thickness_mm < ref_t_weld),
-                ("许用应力", format!("[σ]^t={eff_st:.0} MPa"), false),
-            ]);
+            gh_bottom_summary_bar(
+                ui,
+                "GB/T 150.3 平盖摘要",
+                &[
+                    ("理论单重", format!("{mass_kg:.1} kg"), true),
+                    ("展开面积", format!("{area_m2:.2} m²"), false),
+                    (
+                        "焊接计厚",
+                        format!("≥ {ref_t_weld:.1} mm"),
+                        *thickness_mm < ref_t_weld,
+                    ),
+                    ("许用应力", format!("[σ]^t={eff_st:.0} MPa"), false),
+                ],
+            );
             let mut errors = Vec::new();
             if name.trim().is_empty() {
                 errors.push("元件名称不能为空".to_string());
             }
             let mut warnings = Vec::new();
             if *thickness_mm < ref_t_weld {
-                warnings.push(format!("当前厚度 {thickness_mm:.1}mm 低于焊接平盖参考计算厚度 {ref_t_weld:.1}mm"));
+                warnings.push(format!(
+                    "当前厚度 {thickness_mm:.1}mm 低于焊接平盖参考计算厚度 {ref_t_weld:.1}mm"
+                ));
             }
             let can_confirm = gh_validation_banner(ui, &errors, &warnings);
             ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("pv_fc_can_confirm"), can_confirm));
@@ -1247,7 +1325,11 @@ pub fn show_flat_cover_dialog(
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }
 
-    let cmd = matches!(action, DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose).then(|| {
+    let cmd = matches!(
+        action,
+        DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
+    )
+    .then(|| {
         let kind = MainComponentKind::FlatCover {
             outer_diameter_mm: *outer_diameter_mm,
             thickness_mm: *thickness_mm,
@@ -1271,4 +1353,3 @@ pub fn show_flat_cover_dialog(
     });
     (action, cmd)
 }
-

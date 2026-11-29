@@ -10,9 +10,9 @@
 //! 并支持一键导出完整 Markdown 计算书、CSV 明细表、A4 打印 HTML 与可视化公式计算书。
 
 mod render;
-mod tower_wind;
 #[cfg(test)]
 mod tests;
+mod tower_wind;
 
 use crate::compliance::{
     MediumHazardGroup, MediumPhase, PressureTestEngine, PressureTestResult, StrengthEstimator,
@@ -221,8 +221,9 @@ impl TestRatioTracker {
     /// 记入一个受压元件：材料精确命中且应力有效才参与取小，否则如实记为未计入（不以回退值充数）
     fn consider(&mut self, name: &str, material: &str, s20: f64, st: f64, exact: bool) {
         if !exact || !s20.is_finite() || !st.is_finite() || st <= 1.0 {
-            self.uncovered
-                .push(format!("{name}（材料 {material} 未命中许用应力表或超出表覆盖温度/厚度范围）"));
+            self.uncovered.push(format!(
+                "{name}（材料 {material} 未命中许用应力表或超出表覆盖温度/厚度范围）"
+            ));
             return;
         }
         if self.min.is_none_or(|(b, a)| s20 / st < b / a) {
@@ -386,7 +387,13 @@ impl StrengthReportEngine {
                             && eff + 1e-6 >= est.calculated_thickness_mm;
 
                         let od = inner_diameter_mm + 2.0 * thickness_mm;
-                        vacuum_shell_candidates.push((od, eff, *length_mm, e_mpa, mc.name.as_str()));
+                        vacuum_shell_candidates.push((
+                            od,
+                            eff,
+                            *length_mm,
+                            e_mpa,
+                            mc.name.as_str(),
+                        ));
 
                         let std_basis = if is_atmospheric {
                             "NB/T 47003.1-2022 《钢制焊接常压容器》 第5章 圆筒体（含静液柱）"
@@ -394,7 +401,9 @@ impl StrengthReportEngine {
                             "GB/T 150.3-2024 《压力容器 第3部分：设计》 第3章 内压圆筒"
                         };
                         let base_note = if p_hydro_mpa > 1e-4 {
-                            format!("δ = pc·Di/(2[σ]^tφ-pc), pc={p:.3}MPa(含静液柱{p_hydro_mpa:.3})")
+                            format!(
+                                "δ = pc·Di/(2[σ]^tφ-pc), pc={p:.3}MPa(含静液柱{p_hydro_mpa:.3})"
+                            )
                         } else {
                             "δ = p·Di / (2·[σ]^t·φ - p)".to_string()
                         };
@@ -472,9 +481,9 @@ impl StrengthReportEngine {
                             mawp_mpa: (mawp * 1000.0).round() / 1000.0,
                             passed,
                             formula_note: match &est.applicability_note {
-                                Some(n) => format!(
-                                    "⚠ {n}；K=1.0, pc={p:.3}MPa, 最小成形厚 {formed:.1}mm"
-                                ),
+                                Some(n) => {
+                                    format!("⚠ {n}；K=1.0, pc={p:.3}MPa, 最小成形厚 {formed:.1}mm")
+                                }
                                 None => format!("K=1.0, pc={p:.3}MPa, 最小成形厚 {formed:.1}mm"),
                             },
                         });
@@ -490,22 +499,30 @@ impl StrengthReportEngine {
                         let ri = crown_radius_mm.max(inner_diameter_mm * 0.5);
                         let q_factor = (0.5 + ri / inner_diameter_mm.max(1.0)).clamp(1.15, 2.0);
                         let (factor_m, formula_desc) = match head_kind {
-                            SphericalHeadKind::Hemispherical => {
-                                (0.5, "半球形封头(HHA): δ = p·Ri / (2[σ]^tφ - 0.5p)".to_string())
-                            }
+                            SphericalHeadKind::Hemispherical => (
+                                0.5,
+                                "半球形封头(HHA): δ = p·Ri / (2[σ]^tφ - 0.5p)".to_string(),
+                            ),
                             SphericalHeadKind::Torispherical => {
                                 let r = knuckle_radius_mm.max(inner_diameter_mm * 0.06);
                                 let m = 0.25 * (3.0 + (ri / r).sqrt());
-                                (m, format!("碟形封头(THA): M={m:.3}, δ = p·Di·M / (2[σ]^tφ - 0.5p)"))
+                                (
+                                    m,
+                                    format!(
+                                        "碟形封头(THA): M={m:.3}, δ = p·Di·M / (2[σ]^tφ - 0.5p)"
+                                    ),
+                                )
                             }
                             SphericalHeadKind::SphericalCap => (
                                 q_factor,
-                                format!("球冠形封头(SDH): Q={q_factor:.2}, δ = p·Ri·Q / (2[σ]^tφ - 0.5p)"),
+                                format!(
+                                    "球冠形封头(SDH): Q={q_factor:.2}, δ = p·Ri·Q / (2[σ]^tφ - 0.5p)"
+                                ),
                             ),
                         };
                         let raw_denom = 2.0 * st * phi - 0.5 * p;
-                        let formula_invalid_note =
-                            (!raw_denom.is_finite() || raw_denom <= 0.0).then(|| {
+                        let formula_invalid_note = (!raw_denom.is_finite() || raw_denom <= 0.0)
+                            .then(|| {
                                 format!(
                                     "pc={p:.3} MPa 使 2[σ]^tφ-0.5pc ≤ 0，{}公式无解，须另行设计",
                                     head_kind.label()
@@ -518,16 +535,20 @@ impl StrengthReportEngine {
                             1.0
                         };
                         let calc = match head_kind {
-                            SphericalHeadKind::Torispherical => (p * inner_diameter_mm * factor_m) / denom,
+                            SphericalHeadKind::Torispherical => {
+                                (p * inner_diameter_mm * factor_m) / denom
+                            }
                             SphericalHeadKind::SphericalCap => (p * ri * q_factor) / denom,
                             SphericalHeadKind::Hemispherical => (p * ri) / denom,
                         };
                         let design = calc + c2;
-                        let rec = StrengthEstimator::round_up_plate_thickness((design + c1).max(6.0));
+                        let rec =
+                            StrengthEstimator::round_up_plate_thickness((design + c1).max(6.0));
                         let eff = (*thickness_mm - c1 - c2).max(0.0);
                         let mawp = match head_kind {
                             SphericalHeadKind::Torispherical => {
-                                (2.0 * st * phi * eff) / (inner_diameter_mm * factor_m + 0.5 * eff).max(1.0)
+                                (2.0 * st * phi * eff)
+                                    / (inner_diameter_mm * factor_m + 0.5 * eff).max(1.0)
                             }
                             SphericalHeadKind::SphericalCap => {
                                 (2.0 * st * phi * eff) / (ri * q_factor + 0.5 * eff).max(1.0)
@@ -592,13 +613,13 @@ impl StrengthReportEngine {
                         };
                         let calc = (p * d_max) / denom;
                         let design = calc + c2;
-                        let rec = StrengthEstimator::round_up_plate_thickness((design + c1).max(6.0));
+                        let rec =
+                            StrengthEstimator::round_up_plate_thickness((design + c1).max(6.0));
                         let eff = (*thickness_mm - c1 - c2).max(0.0);
                         let mawp = (2.0 * st * phi * eff * cos_a) / (d_max + eff * cos_a).max(1.0);
                         let passed = formula_invalid_note.is_none() && eff + 1e-6 >= calc;
-                        let base_note = format!(
-                            "半顶角 α={alpha_deg:.1}°, δ=p·Dmax/(2cosα([σ]^tφ-0.5p))"
-                        );
+                        let base_note =
+                            format!("半顶角 α={alpha_deg:.1}°, δ=p·Dmax/(2cosα([σ]^tφ-0.5p))");
                         let formula_note = match &formula_invalid_note {
                             Some(n) => format!("⚠ {n}；{base_note}"),
                             None => base_note,
@@ -609,7 +630,9 @@ impl StrengthReportEngine {
                             component_type: "锥形壳体".to_string(),
                             material: mc.material.clone(),
                             material_standard: mat_std.clone(),
-                            standard_basis: "GB/T 150.3-2024 《压力容器 第3部分：设计》 第5章 锥形封头与锥壳".to_string(),
+                            standard_basis:
+                                "GB/T 150.3-2024 《压力容器 第3部分：设计》 第5章 锥形封头与锥壳"
+                                    .to_string(),
                             calc_diameter_mm: d_max,
                             allowable_stress_mpa: st,
                             joint_efficiency: phi,
@@ -631,11 +654,9 @@ impl StrengthReportEngine {
                         primary_sigma_20 = s20;
                         primary_sigma_t = st;
                         let raw_denom = 4.0 * st * phi - p;
-                        let formula_invalid_note =
-                            (!raw_denom.is_finite() || raw_denom <= 0.0).then(|| {
-                                format!(
-                                    "pc={p:.3} MPa 使 4[σ]^tφ-pc ≤ 0，球壳公式无解，须另行设计"
-                                )
+                        let formula_invalid_note = (!raw_denom.is_finite() || raw_denom <= 0.0)
+                            .then(|| {
+                                format!("pc={p:.3} MPa 使 4[σ]^tφ-pc ≤ 0，球壳公式无解，须另行设计")
                             });
                         shell_formula_invalid = formula_invalid_note.is_some();
                         let denom = if raw_denom.is_finite() {
@@ -645,7 +666,8 @@ impl StrengthReportEngine {
                         };
                         let calc = (p * inner_diameter_mm) / denom;
                         let design = calc + c2;
-                        let rec = StrengthEstimator::round_up_plate_thickness((design + c1).max(10.0));
+                        let rec =
+                            StrengthEstimator::round_up_plate_thickness((design + c1).max(10.0));
                         let eff = (*thickness_mm - c1 - c2).max(0.0);
                         let mawp = (4.0 * st * phi * eff) / (inner_diameter_mm + eff).max(1.0);
                         let passed = formula_invalid_note.is_none() && eff + 1e-6 >= calc;
@@ -723,9 +745,14 @@ impl StrengthReportEngine {
                             ..
                         } = &att.kind
                         {
-                            let a_rho = if att.density_kg_m3 > 100.0 { att.density_kg_m3 } else { 7850.0 };
+                            let a_rho = if att.density_kg_m3 > 100.0 {
+                                att.density_kg_m3
+                            } else {
+                                7850.0
+                            };
                             // 母体内径取该受压壳体的计算直径（GB/T 150.3-2024 计算基准）
-                            let parent_di_mm = shell_chk.calc_diameter_mm.max(mc.kind.end_diameter_mm());
+                            let parent_di_mm =
+                                shell_chk.calc_diameter_mm.max(mc.kind.end_diameter_mm());
                             stiffening_rings.push(StiffeningRingInertiaItem {
                                 assembly_name: ap.name.clone(),
                                 name: att.name.clone(),
@@ -738,10 +765,14 @@ impl StrengthReportEngine {
                                 },
                                 height_mm: *height_mm,
                                 thickness_mm: *thickness_mm,
-                                inertia_mm4: section.moment_of_inertia_mm4(*height_mm, *thickness_mm),
+                                inertia_mm4: section
+                                    .moment_of_inertia_mm4(*height_mm, *thickness_mm),
                                 centroid_mm: section.centroid_mm(*height_mm, *thickness_mm),
                                 unit_weight_kg: section.ring_weight_kg(
-                                    parent_di_mm, *height_mm, *thickness_mm, a_rho,
+                                    parent_di_mm,
+                                    *height_mm,
+                                    *thickness_mm,
+                                    a_rho,
                                 ),
                                 count: ring_count_of(att.name.as_str()),
                                 parent_di_mm,
@@ -788,11 +819,11 @@ impl StrengthReportEngine {
                             let noz_eff_t = (wall_thickness_mm - noz_c1 - c2).max(0.0);
 
                             // GB/T 150.3-2024 式(6-2)/(6-7)：接管项采用有效厚度 δet (noz_eff_t)
-                            let req_a = d_op * shell_calc_t
-                                + 2.0 * noz_eff_t * shell_calc_t * (1.0 - fr);
+                            let req_a =
+                                d_op * shell_calc_t + 2.0 * noz_eff_t * shell_calc_t * (1.0 - fr);
                             // GB/T 150.3-2024 式(6-6)：有效补强宽度 B 采用壳体与接管名义厚度
-                            let b_width = (2.0 * d_op)
-                                .max(d_op + 2.0 * mc_nom_thk + 2.0 * wall_thickness_mm);
+                            let b_width =
+                                (2.0 * d_op).max(d_op + 2.0 * mc_nom_thk + 2.0 * wall_thickness_mm);
                             let a1 = ((b_width - d_op) * (shell_eff_t - shell_calc_t)
                                 - 2.0 * noz_eff_t * (shell_eff_t - shell_calc_t) * (1.0 - fr))
                                 .max(0.0);
@@ -840,13 +871,15 @@ impl StrengthReportEngine {
                                     "⚠ pc={p:.3} MPa 使接管壁厚分母 2[σ]^t-pc ≤ 0，接管公式无解，须另行设计"
                                 )
                             } else if shell_formula_invalid {
-                                "⚠ 所属壳体设计条件超出强度公式适用范围，开孔补强结论不成立".to_string()
+                                "⚠ 所属壳体设计条件超出强度公式适用范围，开孔补强结论不成立"
+                                    .to_string()
                             } else if is_oversized_opening {
                                 format!(
                                     "大开孔预警：开孔比 d/Di = {opening_ratio:.2} > 0.50，超出 GB/T 150.3-2024 第6章等面积法适用范围，须按 JB 4732-1995 或有限元应力分析（FEA）进行大开孔专项加强校核。"
                                 )
                             } else if !needs_repad {
-                                "壳体与接管自身有效多余面积已满足等面积法，无需另加补强圈".to_string()
+                                "壳体与接管自身有效多余面积已满足等面积法，无需另加补强圈"
+                                    .to_string()
                             } else if passed {
                                 "已配置补强圈，A1+A2+A3+Ae ≥ A，等面积补强合格".to_string()
                             } else {
@@ -920,9 +953,13 @@ impl StrengthReportEngine {
             vacuum_shell_candidates
                 .iter()
                 .map(|&(od, eff, len, e_mpa, name)| {
-                    let mut r =
-                        StrengthEstimator::check_vacuum_external_pressure(od, eff, len, p_ext, e_mpa);
-                    r.recommendation = format!("最不利壳体「{name}」(Φ{od:.0}×δe{eff:.1}×L{len:.0})：{}", r.recommendation);
+                    let mut r = StrengthEstimator::check_vacuum_external_pressure(
+                        od, eff, len, p_ext, e_mpa,
+                    );
+                    r.recommendation = format!(
+                        "最不利壳体「{name}」(Φ{od:.0}×δe{eff:.1}×L{len:.0})：{}",
+                        r.recommendation
+                    );
                     r
                 })
                 .min_by(|a, b| {

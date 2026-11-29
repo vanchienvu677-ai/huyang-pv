@@ -293,8 +293,9 @@ impl AcpSession {
         if raw_cmd.is_empty() {
             return Err("未指定 ACP 代理可执行命令".to_string());
         }
-        let exe_path = resolve_executable_path(&raw_cmd)
-            .ok_or_else(|| format!("未在本机找到 ACP 命令「{raw_cmd}」，请检查是否已安装或填入完整路径"))?;
+        let exe_path = resolve_executable_path(&raw_cmd).ok_or_else(|| {
+            format!("未在本机找到 ACP 命令「{raw_cmd}」，请检查是否已安装或填入完整路径")
+        })?;
 
         let pv_cli_path = if config.attach_mcp_server {
             resolve_pv_cli_path(workspace_root)
@@ -352,9 +353,10 @@ impl AcpSession {
 
     /// 回传权限审批决定（`None` 表示取消/拒绝）
     pub fn respond_permission(&self, request_id: Value, option_id: Option<String>) {
-        let _ = self
-            .cmd_tx
-            .send(AcpCommand::RespondPermission { request_id, option_id });
+        let _ = self.cmd_tx.send(AcpCommand::RespondPermission {
+            request_id,
+            option_id,
+        });
     }
 }
 
@@ -585,11 +587,7 @@ fn run_acp_worker(
                         }
                     });
                     if send_json_line(&mut stdin, &req).is_ok() {
-                        emit_event(
-                            &event_tx,
-                            &repaint_ctx,
-                            AcpEvent::ModelChanged(model_id),
-                        );
+                        emit_event(&event_tx, &repaint_ctx, AcpEvent::ModelChanged(model_id));
                     }
                 }
                 AcpCommand::ResetSession => {
@@ -900,9 +898,7 @@ fn parse_agent_info(init_resp: &Value, fallback: &str) -> (String, String) {
 
 fn parse_session_models(result: &Value) -> (Option<String>, Vec<AcpModelInfo>) {
     let models_obj = &result["models"];
-    let current = models_obj["currentModelId"]
-        .as_str()
-        .map(str::to_string);
+    let current = models_obj["currentModelId"].as_str().map(str::to_string);
     let list = models_obj["availableModels"]
         .as_array()
         .map(|arr| {
@@ -1138,7 +1134,10 @@ mod tests {
         let resp_ok = build_permission_response(&json!(9), Some("allow"));
         assert_eq!(resp_ok["result"]["outcome"]["optionId"], json!("allow"));
         let resp_cancel = build_permission_response(&json!(9), None);
-        assert_eq!(resp_cancel["result"]["outcome"]["outcome"], json!("cancelled"));
+        assert_eq!(
+            resp_cancel["result"]["outcome"]["outcome"],
+            json!("cancelled")
+        );
     }
 
     #[cfg(unix)]

@@ -56,11 +56,7 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
 
                         if let Some(tab) = app.engine.current_mut() {
                             // 分组 2：呈现模式（正交/透视 + 实体边线 / 线框 / 消隐线框 / 壳体半透明）
-                            ui.label(
-                                RichText::new("呈现")
-                                    .size(10.0)
-                                    .color(theme::TEXT_MUTED),
-                            );
+                            ui.label(RichText::new("呈现").size(10.0).color(theme::TEXT_MUTED));
                             let ortho_lbl = if tab.viewport.camera.orthographic {
                                 "正交"
                             } else {
@@ -128,11 +124,7 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             ui.separator();
 
                             // 分组 3：操作与分析（剖切 / 爆炸抽芯 / 测量 / 三轴 / 标牌 / 重心 / 尺寸 / 批注）
-                            ui.label(
-                                RichText::new("操作")
-                                    .size(10.0)
-                                    .color(theme::TEXT_MUTED),
-                            );
+                            ui.label(RichText::new("操作").size(10.0).color(theme::TEXT_MUTED));
                             // 剖视图图标按钮（弹窗控制 X/Y/Z 独立三向正反向剖切；实时滑块收归右下角「剖视图」停靠抽屉）
                             let tri_cnt = tab.viewport.tri_clip.enabled_count();
                             let clip_active =
@@ -145,7 +137,9 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                 clip_active,
                             );
                             if clip_resp.clicked() {
-                                if tri_cnt == 0 && tab.viewport.clip_axis != pv_viewport::ClipAxis::Off {
+                                if tri_cnt == 0
+                                    && tab.viewport.clip_axis != pv_viewport::ClipAxis::Off
+                                {
                                     let plane = pv_viewport::AxisClipPlane {
                                         enabled: true,
                                         ratio: tab.viewport.clip_ratio.clamp(0.02, 0.98),
@@ -211,8 +205,11 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                     );
                                     if ui
                                         .add(
-                                            egui::Slider::new(&mut tab.viewport.explode_factor, 0.0..=1.0)
-                                                .text("手动爆炸"),
+                                            egui::Slider::new(
+                                                &mut tab.viewport.explode_factor,
+                                                0.0..=1.0,
+                                            )
+                                            .text("手动爆炸"),
                                         )
                                         .changed()
                                     {
@@ -327,7 +324,10 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                         }
                                     });
                                     ui.horizontal(|ui| {
-                                        ui.checkbox(&mut tab.viewport.assembly_anim.looping, "循环");
+                                        ui.checkbox(
+                                            &mut tab.viewport.assembly_anim.looping,
+                                            "循环",
+                                        );
                                         ui.checkbox(
                                             &mut tab.viewport.assembly_anim.orbit_camera,
                                             "镜头环绕",
@@ -456,13 +456,8 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             {
                                 app.engine.dispatch(EngineCommand::AutoAssignColors);
                             }
-                            if toolbar_icon_btn(
-                                ui,
-                                CadIcon::Settings,
-                                "视口与显示设置",
-                                false,
-                            )
-                            .clicked()
+                            if toolbar_icon_btn(ui, CadIcon::Settings, "视口与显示设置", false)
+                                .clicked()
                             {
                                 app.trigger_registered_command(ui.ctx(), "view.config_bg");
                             }
@@ -472,4 +467,3 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
         });
     draw_row_bottom_line(ui, row5.response.rect, theme::BORDER_LIGHT);
 }
-

@@ -118,7 +118,10 @@ pub fn draw_axis_centerline(painter: &Painter, a: Pos2, b: Pos2, color: Color32)
         let seg = if is_dash { 9.0 } else { 2.0 };
         let t1 = (t + seg).min(len);
         painter.line_segment(
-            [pos2(a.x + ux * t, a.y + uy * t), pos2(a.x + ux * t1, a.y + uy * t1)],
+            [
+                pos2(a.x + ux * t, a.y + uy * t),
+                pos2(a.x + ux * t1, a.y + uy * t1),
+            ],
             stroke,
         );
         t = t1 + 3.0;
@@ -213,13 +216,7 @@ pub fn draw_section_hatch_rect(
 }
 
 /// 绘制实心三角角焊缝（常用于平焊法兰、补强圈、支座连接角）
-pub fn draw_weld_fillet(
-    painter: &Painter,
-    corner: Pos2,
-    dx: f32,
-    dy: f32,
-    pal: &DiagramPalette,
-) {
+pub fn draw_weld_fillet(painter: &Painter, corner: Pos2, dx: f32, dy: f32, pal: &DiagramPalette) {
     let pts = vec![
         corner,
         pos2(corner.x + dx, corner.y),
@@ -261,7 +258,11 @@ pub fn draw_dim_h_labeled(
         painter.line_segment([pos2(xb, dim_y), pos2(xb - aw, dim_y + ah)], dim_st);
     }
     if !label.is_empty() {
-        let ty = if label_above { dim_y - 7.5 } else { dim_y + 8.5 };
+        let ty = if label_above {
+            dim_y - 7.5
+        } else {
+            dim_y + 8.5
+        };
         painter.text(
             pos2((xa + xb) * 0.5, ty),
             Align2::CENTER_CENTER,

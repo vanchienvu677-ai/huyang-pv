@@ -72,7 +72,11 @@ pub fn mat4_to_rigid_col_major_f64(m: Mat4) -> [[f64; 4]; 4] {
 
     let y0 = [f64::from(y_raw.x), f64::from(y_raw.y), f64::from(y_raw.z)];
     let xy_dot = x[0] * y0[0] + x[1] * y0[1] + x[2] * y0[2];
-    let mut y = [y0[0] - xy_dot * x[0], y0[1] - xy_dot * x[1], y0[2] - xy_dot * x[2]];
+    let mut y = [
+        y0[0] - xy_dot * x[0],
+        y0[1] - xy_dot * x[1],
+        y0[2] - xy_dot * x[2],
+    ];
     let y_len = (y[0] * y[0] + y[1] * y[1] + y[2] * y[2]).sqrt();
     if y_len > 1e-9 {
         y = [y[0] / y_len, y[1] / y_len, y[2] / y_len];
@@ -96,7 +100,12 @@ pub fn mat4_to_rigid_col_major_f64(m: Mat4) -> [[f64; 4]; 4] {
         [x[0], x[1], x[2], 0.0],
         [y[0], y[1], y[2], 0.0],
         [z[0], z[1], z[2], 0.0],
-        [f64::from(t_raw.x), f64::from(t_raw.y), f64::from(t_raw.z), 1.0],
+        [
+            f64::from(t_raw.x),
+            f64::from(t_raw.y),
+            f64::from(t_raw.z),
+            1.0,
+        ],
     ]
 }
 

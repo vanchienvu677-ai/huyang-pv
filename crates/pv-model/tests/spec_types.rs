@@ -63,7 +63,11 @@ fn wizard_domain_out_of_range_is_rejected() {
     let mut spec = minimal_valid_spec();
     spec.shell.di_mm = sourced(200.0); // < 300
     let issues = validate_spec(&spec);
-    assert!(issues.iter().any(|i| i.is_out_of_range() && i.field_path().contains("di_mm")));
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.is_out_of_range() && i.field_path().contains("di_mm"))
+    );
 
     let mut spec = minimal_valid_spec();
     spec.shell.straight_length_mm = sourced(100.0); // < 500
@@ -94,7 +98,9 @@ fn tbd_value_must_be_listed_by_path() {
     };
     let issues = validate_spec(&spec);
     assert!(
-        issues.iter().any(|i| i.field_path() == "shell.thickness_mm" && i.is_tbd_unlisted()),
+        issues
+            .iter()
+            .any(|i| i.field_path() == "shell.thickness_mm" && i.is_tbd_unlisted()),
         "TBD 值未列入 open_questions 必须按字段路径报问题：{issues:?}"
     );
     // 泛泛一句不指名字段的待澄清，不算罗列（硬规则：拿不到依据就 Tbd 并列入待澄清，严禁静默猜值）
@@ -106,7 +112,9 @@ fn tbd_value_must_be_listed_by_path() {
     spec.sync_open_questions();
     assert!(!validate_spec(&spec).iter().any(|i| i.is_tbd_unlisted()));
     assert!(
-        spec.open_questions.iter().any(|q| q.contains("shell.thickness_mm")),
+        spec.open_questions
+            .iter()
+            .any(|q| q.contains("shell.thickness_mm")),
         "同步后应逐项点名：{:?}",
         spec.open_questions
     );
@@ -128,7 +136,8 @@ fn sync_lists_every_tbd_path_exactly() {
         value: 1.0,
         provenance: Provenance::Tbd,
     });
-    spec.open_questions.push("介质毒性分级待工艺确认".to_string());
+    spec.open_questions
+        .push("介质毒性分级待工艺确认".to_string());
     spec.sync_open_questions();
     let tbd = pv_model::spec::tbd_paths(&spec);
     let mut expected = vec![
@@ -170,7 +179,11 @@ fn heads_at_most_two() {
             material: sourced("Q345R".to_string()),
         });
     }
-    assert!(validate_spec(&spec).iter().any(|i| i.field_path() == "heads.len()"));
+    assert!(
+        validate_spec(&spec)
+            .iter()
+            .any(|i| i.field_path() == "heads.len()")
+    );
 }
 
 /// serde 兼容：JSON round-trip；未知字段容忍（serde 默认）；spec_version 高于当前拒绝
@@ -181,7 +194,10 @@ fn json_round_trip_and_version_gate() {
     assert!(parse_spec_json(&json).is_ok());
     let higher = json.replace("\"spec_version\":1", "\"spec_version\":99");
     let bad = parse_spec_json(&higher);
-    assert!(bad.is_err(), "更高 spec_version 必须拒绝（文件较新请升级）: {bad:?}");
+    assert!(
+        bad.is_err(),
+        "更高 spec_version 必须拒绝（文件较新请升级）: {bad:?}"
+    );
 }
 
 /// 来源标注序列化保真（StandardLookup 带标准号+表号）

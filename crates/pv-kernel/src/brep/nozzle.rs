@@ -1,8 +1,6 @@
 //! SolidCore B-Rep 接管真三维开孔裁剪、全壳型内腔齐平修剪与真贴合马鞍形补强圈构体
 
-use super::primitives::{
-    make_hollow_cylinder_body, make_shell_inner_cavity_body,
-};
+use super::primitives::{make_hollow_cylinder_body, make_shell_inner_cavity_body};
 use super::{ensure_solidcore_session, mat4_to_row_major_f64};
 use glam::{Mat4, Vec3};
 use pv_model::{
@@ -144,53 +142,53 @@ fn compute_nozzle_placement(mc: &MainComponent, att: &Attachment) -> Option<Nozz
         MainComponentKind::FlatCover { .. } | MainComponentKind::Tubesheet { .. }
     );
 
-    let head_axial: Option<(f64, f64, bool)> = if axial_offset_mm.abs() <= 80.0
-        && (is_polar_angle || ecc_r > 1.0 || is_flat_cover)
-    {
-        match &mc.kind {
-            MainComponentKind::EllipticalHead {
-                inner_diameter_mm,
-                thickness_mm,
-                straight_flange_mm,
-                flipped,
-                ..
-            } => {
-                let ro = inner_diameter_mm * 0.5 + thickness_mm;
-                let ho = ro * 0.5;
-                let ratio = (ecc_r / ro.max(1.0)).clamp(0.0, 0.94);
-                let surf_z = straight_flange_mm + ho * (1.0 - ratio * ratio).sqrt();
-                Some((surf_z, mc.kind.axial_advance_mm(), *flipped))
+    let head_axial: Option<(f64, f64, bool)> =
+        if axial_offset_mm.abs() <= 80.0 && (is_polar_angle || ecc_r > 1.0 || is_flat_cover) {
+            match &mc.kind {
+                MainComponentKind::EllipticalHead {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    straight_flange_mm,
+                    flipped,
+                    ..
+                } => {
+                    let ro = inner_diameter_mm * 0.5 + thickness_mm;
+                    let ho = ro * 0.5;
+                    let ratio = (ecc_r / ro.max(1.0)).clamp(0.0, 0.94);
+                    let surf_z = straight_flange_mm + ho * (1.0 - ratio * ratio).sqrt();
+                    Some((surf_z, mc.kind.axial_advance_mm(), *flipped))
+                }
+                MainComponentKind::SphericalDishedHead {
+                    head_kind,
+                    inner_diameter_mm,
+                    thickness_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                    straight_flange_mm,
+                    flipped,
+                    ..
+                } => {
+                    let ro = inner_diameter_mm * 0.5 + thickness_mm;
+                    let dome_h = spherical_head_dome_height_mm(
+                        *head_kind,
+                        *inner_diameter_mm,
+                        *crown_radius_mm,
+                        *knuckle_radius_mm,
+                    );
+                    let ratio = (ecc_r / ro.max(1.0)).clamp(0.0, 0.94);
+                    let surf_z =
+                        straight_flange_mm + (dome_h + thickness_mm) * (1.0 - ratio * ratio).sqrt();
+                    Some((surf_z, mc.kind.axial_advance_mm(), *flipped))
+                }
+                MainComponentKind::FlatCover { thickness_mm, .. }
+                | MainComponentKind::Tubesheet { thickness_mm, .. } => {
+                    Some((*thickness_mm, *thickness_mm, false))
+                }
+                _ => None,
             }
-            MainComponentKind::SphericalDishedHead {
-                head_kind,
-                inner_diameter_mm,
-                thickness_mm,
-                crown_radius_mm,
-                knuckle_radius_mm,
-                straight_flange_mm,
-                flipped,
-                ..
-            } => {
-                let ro = inner_diameter_mm * 0.5 + thickness_mm;
-                let dome_h = spherical_head_dome_height_mm(
-                    *head_kind,
-                    *inner_diameter_mm,
-                    *crown_radius_mm,
-                    *knuckle_radius_mm,
-                );
-                let ratio = (ecc_r / ro.max(1.0)).clamp(0.0, 0.94);
-                let surf_z = straight_flange_mm + (dome_h + thickness_mm) * (1.0 - ratio * ratio).sqrt();
-                Some((surf_z, mc.kind.axial_advance_mm(), *flipped))
-            }
-            MainComponentKind::FlatCover { thickness_mm, .. }
-            | MainComponentKind::Tubesheet { thickness_mm, .. } => {
-                Some((*thickness_mm, *thickness_mm, false))
-            }
-            _ => None,
-        }
-    } else {
-        None
-    };
+        } else {
+            None
+        };
 
     let is_sphere_axial =
         matches!(mc.kind, MainComponentKind::SphereShell { .. }) && is_polar_angle;
@@ -431,7 +429,8 @@ fn build_conformal_repad_body(
             make_hollow_cylinder_body(repad_ri, repad_ro, place.cut_len),
         ) {
             let trans_ann = mat4_to_row_major_f64(
-                place.local_xform * Mat4::from_translation(Vec3::new(0.0, 0.0, place.cut_z0 as f32)),
+                place.local_xform
+                    * Mat4::from_translation(Vec3::new(0.0, 0.0, place.cut_z0 as f32)),
             );
             if annulus.transform(&trans_ann).is_ok()
                 && let Ok(Some(saddle_pad)) = boolean(shell_band, annulus, BooleanOp::Intersect)
@@ -458,7 +457,8 @@ fn build_conformal_repad_body(
         ) && let Ok(Some(sphere_band)) = boolean(outer_s, inner_s, BooleanOp::Subtract)
         {
             let trans_ann = mat4_to_row_major_f64(
-                place.local_xform * Mat4::from_translation(Vec3::new(0.0, 0.0, place.cut_z0 as f32)),
+                place.local_xform
+                    * Mat4::from_translation(Vec3::new(0.0, 0.0, place.cut_z0 as f32)),
             );
             if annulus.transform(&trans_ann).is_ok()
                 && let Ok(Some(saddle_pad)) = boolean(sphere_band, annulus, BooleanOp::Intersect)
@@ -532,7 +532,11 @@ pub fn build_nozzle_bodies(
             } else {
                 pipe
             };
-            out.push((format!("{}_管身", att.name), NozzleSubRole::Pipe, final_pipe));
+            out.push((
+                format!("{}_管身", att.name),
+                NozzleSubRole::Pipe,
+                final_pipe,
+            ));
         }
     }
 
@@ -548,9 +552,7 @@ pub fn build_nozzle_bodies(
     }
 
     // 3. 补强圈（带真三维贴合马鞍曲面交集）
-    if *has_repad
-        && let Some(repad) = build_conformal_repad_body(mc, att, &place, ro, warnings)
-    {
+    if *has_repad && let Some(repad) = build_conformal_repad_body(mc, att, &place, ro, warnings) {
         out.push((format!("{}_补强圈", att.name), NozzleSubRole::Repad, repad));
     }
 

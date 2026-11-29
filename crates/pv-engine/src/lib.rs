@@ -9,23 +9,21 @@
 pub mod ai_tools;
 pub mod batch_build;
 pub mod nozzle_schedule;
-pub mod spec_builder;
-pub mod selfcheck;
 pub mod planner;
+pub mod selfcheck;
+pub mod spec_builder;
 
 pub use pv_calc::{
     ChamberPlotPoint, CoilNozzleConflict, ComponentStrengthCheck, FlangeMatGroup, FormulaReport,
     FormulaSection, FormulaStep, InsulationPaintEstimate, IssueSeverity, LiftingLugCalcInput,
-    LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry, LugHeadKind,
-    MAX_SLING_ANGLE_DEG,
-    MaterialPropertyQueryResult,
-    default_ladder_width_for_standard, guardrail_height_for_standard,
-    MediumHazardGroup, MediumPhase, NozzleReinforcementCheck, PIPE_SCHEDULE_TABLE,
-    PipeScheduleRecord, SiloDesignInput, SiloDetailedInput, SiloDetailedResult, SiloEngine,
-    StrengthCalcReport, StrengthEstimator, StrengthReportEngine, TowerWindSeismicEngine,
-    TowerPlatformBatchConfig, TowerWindSeismicInput, TowerWindSeismicResult, ValidationIssue,
-    check_coil_nozzle_avoidance,
-    estimate_document_insulation_paint, list_gb150_materials, lookup_flange_mawp_20592,
+    LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry, LugHeadKind, MAX_SLING_ANGLE_DEG,
+    MaterialPropertyQueryResult, MediumHazardGroup, MediumPhase, NozzleReinforcementCheck,
+    PIPE_SCHEDULE_TABLE, PipeScheduleRecord, SiloDesignInput, SiloDetailedInput,
+    SiloDetailedResult, SiloEngine, StrengthCalcReport, StrengthEstimator, StrengthReportEngine,
+    TowerPlatformBatchConfig, TowerWindSeismicEngine, TowerWindSeismicInput,
+    TowerWindSeismicResult, ValidationIssue, check_coil_nozzle_avoidance,
+    default_ladder_width_for_standard, estimate_document_insulation_paint,
+    guardrail_height_for_standard, list_gb150_materials, lookup_flange_mawp_20592,
     lookup_gb150_material, lookup_pipe_schedule, recommend_nozzle_projection_mm,
 };
 pub use pv_export::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
@@ -40,20 +38,20 @@ pub use pv_export::{
 pub use pv_fab_quote::{
     BomCategory, CappEngine, CappProcessCard, GrooveAreaBreakdown, GrooveParams, GrooveType,
     MaterialProcurementRow, NozzleGroupSummary, PricingProfile, QuoteEngine, QuoteReport,
-    WeldClass, WeightSource, compute_groove_area, round_cent,
+    WeightSource, WeldClass, compute_groove_area, round_cent,
 };
-use pv_storage::save_pvdoc;
 pub use pv_kernel::{
     brep_viewport_mode, mesh_precision, set_brep_viewport_mode, set_mesh_precision,
     set_smart_brep_auto_upgrade, smart_brep_auto_upgrade,
 };
-pub use pv_storage::{
-    XlsxSheetRows, extract_docx_plain_text, extract_xlsx_plain_text, extract_xlsx_sheets,
-    format_xlsx_sheets_as_text,
-};
 use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, MainComponent, MainComponentKind, MfgStatus,
     NamedCheckpoint, Orientation, PartVisual, PvDocument, ReviewNote, WorkMode, presets,
+};
+use pv_storage::save_pvdoc;
+pub use pv_storage::{
+    XlsxSheetRows, extract_docx_plain_text, extract_xlsx_plain_text, extract_xlsx_sheets,
+    format_xlsx_sheets_as_text,
 };
 use pv_viewport::{DisplayMode, StandardView};
 use schemars::JsonSchema;
@@ -72,10 +70,12 @@ mod wizard;
 pub use ai_tools::command_path_fields;
 pub use commands::EngineCommand;
 pub use delivery_bundle::DeliveryBundleSummary;
-pub use document_tab::{DocumentTab, ReferenceMeshLayer};
 use document_tab::normalize_doc_path_key;
+pub use document_tab::{DocumentTab, ReferenceMeshLayer};
 pub use registry::RegisteredCommand;
-pub use wizard::{BatchNozzleSpec, EquipmentWizardSpec, WizardEquipmentType, parse_nozzle_csv_text};
+pub use wizard::{
+    BatchNozzleSpec, EquipmentWizardSpec, WizardEquipmentType, parse_nozzle_csv_text,
+};
 
 /// 多步顺序修改的原子撤销事务令牌（由 `PvEngine::begin_undo_transaction` 创建并交由 `commit_undo_transaction` 提交）
 pub struct UndoTransactionToken {
@@ -459,7 +459,8 @@ impl PvEngine {
                         tab.doc.dirty = true;
                     }
                     tab.rebuild_scene();
-                    self.status_message = format!("已更新主构件「{name}」，全链坐标与重量已实时刷新");
+                    self.status_message =
+                        format!("已更新主构件「{name}」，全链坐标与重量已实时刷新");
                 }
             }
             EngineCommand::AttachToMain {
@@ -557,7 +558,8 @@ impl PvEngine {
                     self.status_message = match mode {
                         WorkMode::Design => "已切换至「三维建模设计模式」".to_string(),
                         WorkMode::Workshop => {
-                            "已切换至「智能车间制造看板」：已折叠建模功能区，完工构件呈翠绿色".to_string()
+                            "已切换至「智能车间制造看板」：已折叠建模功能区，完工构件呈翠绿色"
+                                .to_string()
                         }
                     };
                 }
@@ -611,12 +613,15 @@ impl PvEngine {
                         tab.rebuild_scene();
                         let count = tab.scene.summary.instance_count;
                         self.status_message = if high_density {
-                            format!("万管 GPU Instancing 压测已开启：当前实例化渲染 {count} 根换热管")
+                            format!(
+                                "万管 GPU Instancing 压测已开启：当前实例化渲染 {count} 根换热管"
+                            )
                         } else {
                             format!("已恢复标准管束密度：{count} 根换热管")
                         };
                     } else {
-                        self.status_message = "当前文档不含换热管束（请切至 3E-128.pvdoc 体验万管渲染）".to_string();
+                        self.status_message =
+                            "当前文档不含换热管束（请切至 3E-128.pvdoc 体验万管渲染）".to_string();
                     }
                 }
             }
@@ -664,7 +669,8 @@ impl PvEngine {
             EngineCommand::RestoreCheckpoint { index } => {
                 if let Some(tab) = self.current_mut()
                     && let Some(cp) = tab.doc.checkpoints.get(index).cloned()
-                    && let Ok(restored) = serde_json::from_str::<Vec<AssemblyPoint>>(&cp.assemblies_json)
+                    && let Ok(restored) =
+                        serde_json::from_str::<Vec<AssemblyPoint>>(&cp.assemblies_json)
                 {
                     tab.push_undo();
                     tab.doc.assemblies = restored;
@@ -760,7 +766,8 @@ impl PvEngine {
                         }
                     }
                     tab.sync_visuals_in_place();
-                    self.status_message = format!("已单独显示子零件：{sub_key}（点击恢复全显可还原）");
+                    self.status_message =
+                        format!("已单独显示子零件：{sub_key}（点击恢复全显可还原）");
                 }
             }
             EngineCommand::SetComponentStandard { node_id, standard } => {
@@ -882,11 +889,9 @@ impl PvEngine {
                 inner_diameter_mm,
                 design_pressure_mpa,
                 band_count,
-            } => self.handle_run_sphere_tank_calc(
-                inner_diameter_mm,
-                design_pressure_mpa,
-                band_count,
-            ),
+            } => {
+                self.handle_run_sphere_tank_calc(inner_diameter_mm, design_pressure_mpa, band_count)
+            }
             EngineCommand::RunSiloCalc {
                 diameter_mm,
                 cylinder_height_mm,
@@ -969,22 +974,26 @@ impl PvEngine {
                     tab.doc.dirty = true;
                     tab.selected_node = Some(id);
                     tab.rebuild_scene();
-                    self.status_message = format!("已在指定位置之前插入主构件「{name}」，后续构件已自动顺推");
+                    self.status_message =
+                        format!("已在指定位置之前插入主构件「{name}」，后续构件已自动顺推");
                 }
             }
             EngineCommand::MoveMainComponent { node_id, move_up } => {
                 if let Some(tab) = self.current_mut() {
                     let loc = tab.doc.assemblies.iter().enumerate().find_map(|(ai, ap)| {
-                        ap.main_chain.iter().position(|m| m.id == node_id).and_then(|idx| {
-                            let dst = if move_up {
-                                idx.checked_sub(1)
-                            } else if idx + 1 < ap.main_chain.len() {
-                                Some(idx + 1)
-                            } else {
-                                None
-                            };
-                            dst.map(|d| (ai, idx, d))
-                        })
+                        ap.main_chain
+                            .iter()
+                            .position(|m| m.id == node_id)
+                            .and_then(|idx| {
+                                let dst = if move_up {
+                                    idx.checked_sub(1)
+                                } else if idx + 1 < ap.main_chain.len() {
+                                    Some(idx + 1)
+                                } else {
+                                    None
+                                };
+                                dst.map(|d| (ai, idx, d))
+                            })
                     });
                     if let Some((ai, src, dst)) = loc {
                         tab.push_undo();
@@ -996,7 +1005,8 @@ impl PvEngine {
                         tab.doc.dirty = true;
                         tab.rebuild_scene();
                         let dir_lbl = if move_up { "前移" } else { "后移" };
-                        self.status_message = format!("已将主构件「{moved_name}」{dir_lbl}一位并重算全链坐标");
+                        self.status_message =
+                            format!("已将主构件「{moved_name}」{dir_lbl}一位并重算全链坐标");
                     }
                 }
             }
@@ -1112,7 +1122,8 @@ impl PvEngine {
                     tab.doc.meta = meta;
                     tab.doc.dirty = true;
                     tab.rebuild_scene();
-                    self.status_message = format!("已更新「{tag}」技术特性表并同步重算三态重量与划类");
+                    self.status_message =
+                        format!("已更新「{tag}」技术特性表并同步重算三态重量与划类");
                 }
             }
             EngineCommand::UpdateMaterialPreset { preset } => {
@@ -1120,11 +1131,15 @@ impl PvEngine {
                     tab.push_undo();
                     let summary = format!(
                         "壳体 {} / 接管 {} / 锻件 {} / 支座 {}",
-                        preset.shell_plate, preset.nozzle_pipe, preset.flange_forging, preset.support_steel
+                        preset.shell_plate,
+                        preset.nozzle_pipe,
+                        preset.flange_forging,
+                        preset.support_steel
                     );
                     tab.doc.meta.material_preset = preset;
                     tab.doc.dirty = true;
-                    self.status_message = format!("已更新设备主材预设（{summary}），后续新建元件将自动继承");
+                    self.status_message =
+                        format!("已更新设备主材预设（{summary}），后续新建元件将自动继承");
                 }
             }
             EngineCommand::SetNodeCladAndDesignCond {
@@ -1220,7 +1235,10 @@ impl PvEngine {
                     self.status_message = format!("已更新企业数据与图纸/BOM 表头配置（{co}）");
                 }
             }
-            EngineCommand::InsertReusableComponent { item, parent_main_id } => {
+            EngineCommand::InsertReusableComponent {
+                item,
+                parent_main_id,
+            } => {
                 self.handle_insert_reusable_component(item, parent_main_id);
             }
             EngineCommand::ApplyMaterialToNode {
@@ -1243,7 +1261,8 @@ impl PvEngine {
                     if let Some(name) = updated {
                         tab.doc.dirty = true;
                         tab.rebuild_scene();
-                        self.status_message = format!("已将「{name}」材料更新为 {material}（ρ={density_kg_m3:.0}）");
+                        self.status_message =
+                            format!("已将「{name}」材料更新为 {material}（ρ={density_kg_m3:.0}）");
                     }
                 }
             }

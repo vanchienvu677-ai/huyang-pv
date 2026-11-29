@@ -95,9 +95,11 @@ impl SiloEngine {
 
         // 仓壁环向拉力壁厚初算（MPa）
         let p_h_mpa = p_h_max_kpa / 1000.0;
-        let calc_thk = (p_h_mpa * input.diameter_mm) / (2.0 * input.allowable_stress_mpa.max(60.0) * 0.85);
-        let recommended_shell_thickness_mm =
-            StrengthEstimator::round_up_plate_thickness((calc_thk + input.wear_allowance_mm.max(0.0)).max(6.0));
+        let calc_thk =
+            (p_h_mpa * input.diameter_mm) / (2.0 * input.allowable_stress_mpa.max(60.0) * 0.85);
+        let recommended_shell_thickness_mm = StrengthEstimator::round_up_plate_thickness(
+            (calc_thk + input.wear_allowance_mm.max(0.0)).max(6.0),
+        );
 
         let hopper_half_angle_deg = ((r1 - r2) / h_hop_m).atan().to_degrees();
 
@@ -160,7 +162,9 @@ impl SiloEngine {
             title: "料斗总质量（含物料）".to_string(),
             symbol_lhs: "m_kz".to_string(),
             symbol_rhs: "sum(m_kz.i)".to_string(),
-            substituted_rhs: format!("{hopper_shell_mass_kg:.2} kg + {hopper_material_mass_kg:.2} kg"),
+            substituted_rhs: format!(
+                "{hopper_shell_mass_kg:.2} kg + {hopper_material_mass_kg:.2} kg"
+            ),
             result_value: hopper_total_mass_kg,
             unit: "kg".to_string(),
             status_ok: None,
@@ -172,17 +176,26 @@ impl SiloEngine {
         let roof_area = PI * r_top * roof_slant;
         let roof_plate_mass = roof_area * (input.roof_thickness_mm / 1000.0).max(0.003) * rho_steel;
         let roof_rib_mass = f64::from(input.roof_rib_count) * roof_slant * 0.0012 * rho_steel;
-        let roof_total_mass_kg = roof_plate_mass + roof_rib_mass + input.roof_extra_mass_kg.max(0.0);
+        let roof_total_mass_kg =
+            roof_plate_mass + roof_rib_mass + input.roof_extra_mass_kg.max(0.0);
 
-        let shell_mass_kg = PI * d_m * h_cyl_m * (input.shell_thickness_mm / 1000.0).max(0.004) * rho_steel;
+        let shell_mass_kg =
+            PI * d_m * h_cyl_m * (input.shell_thickness_mm / 1000.0).max(0.004) * rho_steel;
         let skirt_h_m = (input.skirt_height_mm / 1000.0).max(0.5);
-        let skirt_shell_mass = PI * d_m * skirt_h_m * (input.skirt_thickness_mm / 1000.0).max(0.006) * rho_steel;
+        let skirt_shell_mass =
+            PI * d_m * skirt_h_m * (input.skirt_thickness_mm / 1000.0).max(0.006) * rho_steel;
         let base_ring_geom_ok = input.skirt_base_od_mm > input.skirt_base_id_mm + 1.0;
-        let base_ring_area = PI * 0.25 * ((input.skirt_base_od_mm / 1000.0).powi(2) - (input.skirt_base_id_mm / 1000.0).powi(2)).max(0.0);
-        let base_ring_mass = base_ring_area * (input.skirt_base_thk_mm / 1000.0).max(0.01) * rho_steel;
+        let base_ring_area = PI
+            * 0.25
+            * ((input.skirt_base_od_mm / 1000.0).powi(2)
+                - (input.skirt_base_id_mm / 1000.0).powi(2))
+            .max(0.0);
+        let base_ring_mass =
+            base_ring_area * (input.skirt_base_thk_mm / 1000.0).max(0.01) * rho_steel;
         let skirt_mass_kg = skirt_shell_mass + base_ring_mass;
 
-        let silo_body_mass_kg = roof_total_mass_kg + shell_mass_kg + skirt_mass_kg + hopper_shell_mass_kg;
+        let silo_body_mass_kg =
+            roof_total_mass_kg + shell_mass_kg + skirt_mass_kg + hopper_shell_mass_kg;
         let ladder_mass_kg = input.ladder_platform_mass_kg.max(0.0);
         let cyl_material_mass_kg = PI * r_top * r_top * h_cyl_m * bulk_rho;
         let total_material_mass_kg = cyl_material_mass_kg + hopper_material_mass_kg;
@@ -192,15 +205,20 @@ impl SiloEngine {
         let zeta = input.damping_ratio.clamp(0.01, 0.20);
         let damping_factor_eta2 = (1.0 + (0.05 - zeta) / (0.08 + 1.6 * zeta)).max(0.55);
         let alpha_max = input.seismic_alpha_max.clamp(0.04, 0.90);
-        let horizontal_seismic_kn = equivalent_mass_kg * 9.806_65 * alpha_max * damping_factor_eta2 * 0.65 / 1000.0;
+        let horizontal_seismic_kn =
+            equivalent_mass_kg * 9.806_65 * alpha_max * damping_factor_eta2 * 0.65 / 1000.0;
 
         // 4. 强度校核（仓壁、料斗、裙座地脚螺栓）
-        let shell_eff_t = (input.shell_thickness_mm - input.base.wear_allowance_mm - input.shell_mill_tol_mm).max(0.5);
+        let shell_eff_t =
+            (input.shell_thickness_mm - input.base.wear_allowance_mm - input.shell_mill_tol_mm)
+                .max(0.5);
         let shell_req_t = (base.max_horizontal_pressure_kpa / 1000.0) * input.base.diameter_mm
             / (2.0 * input.base.allowable_stress_mpa.max(40.0) * 0.85);
         let shell_ok = shell_eff_t >= shell_req_t;
 
-        let hopper_eff_t = (input.hopper_thickness_mm - input.base.wear_allowance_mm - input.shell_mill_tol_mm).max(0.5);
+        let hopper_eff_t =
+            (input.hopper_thickness_mm - input.base.wear_allowance_mm - input.shell_mill_tol_mm)
+                .max(0.5);
         let half_rad = base.hopper_half_angle_deg.clamp(10.0, 65.0).to_radians();
         let hopper_req_t = (base.max_horizontal_pressure_kpa / 1000.0) * input.base.diameter_mm
             / (2.0 * input.base.allowable_stress_mpa.max(40.0) * 0.85 * half_rad.cos().max(0.3));
@@ -208,14 +226,20 @@ impl SiloEngine {
 
         let cg_height_m = skirt_h_m + h_cyl_m * 0.45;
         let overturn_moment_knm = horizontal_seismic_kn * cg_height_m;
-        let bolt_bcd_m = ((input.skirt_base_od_mm + input.skirt_base_id_mm) * 0.5 / 1000.0).max(d_m);
+        let bolt_bcd_m =
+            ((input.skirt_base_od_mm + input.skirt_base_id_mm) * 0.5 / 1000.0).max(d_m);
         let bolt_count = f64::from(input.skirt_bolt_count.max(4));
-        let bolt_root_area_mm2 = PI * 0.25 * (input.skirt_bolt_root_dia_mm - input.skirt_bolt_corr_mm).max(6.0).powi(2);
+        let bolt_root_area_mm2 = PI
+            * 0.25
+            * (input.skirt_bolt_root_dia_mm - input.skirt_bolt_corr_mm)
+                .max(6.0)
+                .powi(2);
         let max_bolt_tension_n = ((4.0 * overturn_moment_knm * 1000.0 / (bolt_count * bolt_bcd_m))
             - (silo_body_mass_kg * 9.806_65 / bolt_count))
             .max(0.0);
         let anchor_bolt_stress_mpa = max_bolt_tension_n / bolt_root_area_mm2.max(1.0);
-        let anchor_bolt_ok = base_ring_geom_ok && anchor_bolt_stress_mpa <= input.skirt_bolt_allow_mpa.max(80.0);
+        let anchor_bolt_ok =
+            base_ring_geom_ok && anchor_bolt_stress_mpa <= input.skirt_bolt_allow_mpa.max(80.0);
 
         let sections = vec![
             FormulaSection {
@@ -264,7 +288,9 @@ impl SiloEngine {
                         title: "操作时物料质量".to_string(),
                         symbol_lhs: "m_4".to_string(),
                         symbol_rhs: "m_4t + m_4z".to_string(),
-                        substituted_rhs: format!("{cyl_material_mass_kg:.2} kg + {hopper_material_mass_kg:.2} kg"),
+                        substituted_rhs: format!(
+                            "{cyl_material_mass_kg:.2} kg + {hopper_material_mass_kg:.2} kg"
+                        ),
                         result_value: total_material_mass_kg,
                         unit: "kg".to_string(),
                         status_ok: None,
@@ -284,7 +310,9 @@ impl SiloEngine {
                         title: "阻尼调整系数".to_string(),
                         symbol_lhs: "η_2".to_string(),
                         symbol_rhs: "max(1 + (0.05 - ζ) / (0.08 + 1.6·ζ); 0.55)".to_string(),
-                        substituted_rhs: format!("max(1 + (0.05 - {zeta:.3}) / (0.08 + 1.6·{zeta:.3}); 0.55)"),
+                        substituted_rhs: format!(
+                            "max(1 + (0.05 - {zeta:.3}) / (0.08 + 1.6·{zeta:.3}); 0.55)"
+                        ),
                         result_value: damping_factor_eta2,
                         unit: String::new(),
                         status_ok: None,
@@ -311,7 +339,10 @@ impl SiloEngine {
                         symbol_rhs: "(γ · R_h / μ) · (1 - exp(-μ·k·H / R_h))".to_string(),
                         substituted_rhs: format!(
                             "D={:.0}mm, H={:.0}mm, μ={:.2}, k={:.2}",
-                            input.base.diameter_mm, input.base.cylinder_height_mm, input.base.wall_friction_mu, input.base.lateral_pressure_ratio_k
+                            input.base.diameter_mm,
+                            input.base.cylinder_height_mm,
+                            input.base.wall_friction_mu,
+                            input.base.lateral_pressure_ratio_k
                         ),
                         result_value: base.max_horizontal_pressure_kpa,
                         unit: "kPa".to_string(),
@@ -351,7 +382,11 @@ impl SiloEngine {
                             "M_0={overturn_moment_knm:.1} kN·m, n={}, [σ]_b={:.1} MPa{}",
                             input.skirt_bolt_count.max(4),
                             input.skirt_bolt_allow_mpa,
-                            if base_ring_geom_ok { "" } else { " [基础环外径≤内径，参数异常]" }
+                            if base_ring_geom_ok {
+                                ""
+                            } else {
+                                " [基础环外径≤内径，参数异常]"
+                            }
                         ),
                         result_value: anchor_bolt_stress_mpa,
                         unit: "MPa".to_string(),
@@ -370,7 +405,11 @@ impl SiloEngine {
                 base.total_volume_m3,
                 equivalent_mass_kg / 1000.0,
                 horizontal_seismic_kn,
-                if all_ok { "全部合格" } else { "存在超限项" }
+                if all_ok {
+                    "全部合格"
+                } else {
+                    "存在超限项"
+                }
             ),
             sections,
         };
@@ -449,7 +488,11 @@ impl FormulaReport {
             })
             .collect();
         let tag_clean = safe_tag.trim_matches('_');
-        let prefix = if tag_clean.is_empty() { "PV" } else { tag_clean };
+        let prefix = if tag_clean.is_empty() {
+            "PV"
+        } else {
+            tag_clean
+        };
         let kind_suffix = if self.title.contains("料仓") {
             "料仓计算书"
         } else if self.title.contains("吊耳") {

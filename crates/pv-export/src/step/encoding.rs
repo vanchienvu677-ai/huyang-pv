@@ -125,7 +125,10 @@ mod tests {
     fn step_x2_encoding_matches_design_spec_and_roundtrips() -> Result<(), ExportError> {
         let raw = "筒体1 Φ1200×14";
         let enc = encode_step_string(raw);
-        assert_eq!(enc, "\\X2\\7B524F53\\X0\\1 \\X2\\03A6\\X0\\1200\\X2\\00D7\\X0\\14");
+        assert_eq!(
+            enc,
+            "\\X2\\7B524F53\\X0\\1 \\X2\\03A6\\X0\\1200\\X2\\00D7\\X0\\14"
+        );
         assert_eq!(decode_step_string(&enc)?, raw);
 
         let tricky = "3E-128 釜式重沸器 'A'\\B 260℃ 90°";

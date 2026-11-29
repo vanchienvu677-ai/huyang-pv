@@ -58,15 +58,20 @@ pub fn find_flange_by_alias(
         }
         FlangeStandardAlias::Gbt9124Part2Class | FlangeStandardAlias::Sht3406Class => {
             if dn_mm > 600.0 {
-                StandardsCatalog::find_flange(FlangeStandard::Hgt20623A_2009, ftype, pressure, dn_mm)
-                    .or_else(|| {
-                        StandardsCatalog::find_flange(
-                            FlangeStandard::Hgt20623B_2009,
-                            ftype,
-                            pressure,
-                            dn_mm,
-                        )
-                    })
+                StandardsCatalog::find_flange(
+                    FlangeStandard::Hgt20623A_2009,
+                    ftype,
+                    pressure,
+                    dn_mm,
+                )
+                .or_else(|| {
+                    StandardsCatalog::find_flange(
+                        FlangeStandard::Hgt20623B_2009,
+                        ftype,
+                        pressure,
+                        dn_mm,
+                    )
+                })
             } else {
                 StandardsCatalog::find_flange(FlangeStandard::Hgt20615_2009, ftype, pressure, dn_mm)
             }
@@ -90,7 +95,12 @@ pub fn find_flange_by_standard_name(
     if s.contains("9124.1") {
         find_flange_by_alias(FlangeStandardAlias::Gbt9124Part1Pn, ftype, pressure, dn_mm)
     } else if s.contains("9124.2") {
-        find_flange_by_alias(FlangeStandardAlias::Gbt9124Part2Class, ftype, pressure, dn_mm)
+        find_flange_by_alias(
+            FlangeStandardAlias::Gbt9124Part2Class,
+            ftype,
+            pressure,
+            dn_mm,
+        )
     } else if s.contains("3406") {
         if pressure >= 100.0 || s.to_ascii_lowercase().contains("class") {
             find_flange_by_alias(FlangeStandardAlias::Sht3406Class, ftype, pressure, dn_mm)
