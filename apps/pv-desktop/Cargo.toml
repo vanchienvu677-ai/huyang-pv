@@ -21,6 +21,7 @@ pv-model = { workspace = true }
 pv-kernel = { workspace = true }
 pv-viewport = { workspace = true }
 pv-engine = { workspace = true }
+pv-export = { workspace = true }
 pv-ui-kit = { workspace = true }
 pv-viewport-gpu = { workspace = true }
 pv-viewport-egui = { workspace = true }
