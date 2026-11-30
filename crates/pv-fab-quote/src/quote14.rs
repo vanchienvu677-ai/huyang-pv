@@ -701,12 +701,12 @@ impl QuoteReport {
     <div class="kpi"><div class="lbl">焊缝总长 / 衬里总面积</div><div class="val">{weld:.1} m · {lin:.1} m²</div></div>
   </div>
 "#,
-            tag = escape_html(&self.equipment_tag),
-            name = escape_html(&self.equipment_name),
-            company = escape_html(company),
-            client = escape_html(client_lbl),
-            prof = escape_html(&self.profile_name),
-            cat = escape_html(&self.tsg21_category),
+            tag = pv_text::escape_html(&self.equipment_tag),
+            name = pv_text::escape_html(&self.equipment_name),
+            company = pv_text::escape_html(company),
+            client = pv_text::escape_html(client_lbl),
+            prof = pv_text::escape_html(&self.profile_name),
+            cat = pv_text::escape_html(&self.tsg21_category),
             vat = c.vat_rate * 100.0,
             audit = if c.audit_invariants_ok() {
                 "14列会计恒等式校验通过"
@@ -726,7 +726,7 @@ impl QuoteReport {
                 h,
                 "  <div class=\"warn-box\">⚠ 尚有 {} 项厂内单价/费率待录入 (TBD)：{}；缺失项按 0 计入，本报价金额不完整，不得作为最终报价</div>",
                 self.missing_tbd_fields.len(),
-                escape_html(&self.missing_tbd_fields.join("、"))
+                pv_text::escape_html(&self.missing_tbd_fields.join("、"))
             );
         }
 
@@ -778,15 +778,6 @@ impl QuoteReport {
         );
         h
     }
-}
-
-/// HTML 文本转义（P1-S5：含单引号纵深，覆盖以 `'` 定界的属性/JS 字符串上下文）
-fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
 }
 
 #[cfg(test)]

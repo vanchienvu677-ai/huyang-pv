@@ -657,9 +657,9 @@ impl StrengthReportEngine {
     </tr>
   </table>
 "#,
-            tag = html_escape(&rep.equipment_tag),
-            name = html_escape(&rep.equipment_name),
-            company = html_escape(company),
+            tag = pv_text::escape_html(&rep.equipment_tag),
+            name = pv_text::escape_html(&rep.equipment_name),
+            company = pv_text::escape_html(company),
             status_cls = status_cls,
             status_txt = status_txt,
             sec1_title = if rep.design_pressure_mpa <= 0.0 {
@@ -667,7 +667,7 @@ impl StrengthReportEngine {
             } else {
                 "一、设计规范、基本工况与 TSG 21-2016 法定划类"
             },
-            code = html_escape(&rep.design_code),
+            code = pv_text::escape_html(&rep.design_code),
             reg_basis = if rep.design_pressure_mpa <= 0.0 {
                 "常压非监检容器（NB/T 47003.1-2022 《钢制焊接常压容器》）"
             } else {
@@ -677,13 +677,13 @@ impl StrengthReportEngine {
             t = rep.design_temp_c,
             c2 = rep.corrosion_allowance_mm,
             phi = rep.weld_joint_efficiency,
-            cat = html_escape(&rep.tsg21.category_name),
+            cat = pv_text::escape_html(&rep.tsg21.category_name),
             gov = if rep.tsg21.requires_gov_inspection {
                 "需要法定监检"
             } else {
                 "免监检"
             },
-            lic = html_escape(&rep.tsg21.min_license_level),
+            lic = pv_text::escape_html(&rep.tsg21.min_license_level),
             ndt = rep.tsg21.recommended_ndt_ratio_pct,
             test_label = if rep.design_pressure_mpa <= 0.0 {
                 "试验要求（NB/T 47003.1-2022）"
@@ -693,7 +693,7 @@ impl StrengthReportEngine {
             ptest = if rep.design_pressure_mpa <= 0.0 {
                 "盛水试漏（充水至最高液位保压检查无渗漏）".to_string()
             } else {
-                html_escape(&rep.pressure_test.describe())
+                pv_text::escape_html(&rep.pressure_test.describe())
             },
         );
 
@@ -703,7 +703,7 @@ impl StrengthReportEngine {
                  <strong>⚠ 未纳入本计算书强度校核的受压元件（须另行按 SW6 等专项校核）：</strong>\n    <ul style=\"margin:4px 0 0 18px;padding:0;\">\n",
             );
             for item in &rep.unchecked_components {
-                let _ = writeln!(h, "      <li>{}</li>", html_escape(item));
+                let _ = writeln!(h, "      <li>{}</li>", pv_text::escape_html(item));
             }
             h.push_str("    </ul>\n  </div>\n");
         }
@@ -730,7 +730,7 @@ impl StrengthReportEngine {
                 pc = vac.critical_pressure_mpa,
                 pa = vac.allowable_external_pressure_mpa,
                 lmax = vac.max_unsupported_length_mm,
-                rec = html_escape(&vac.recommendation),
+                rec = pv_text::escape_html(&vac.recommendation),
             );
         }
 
@@ -758,8 +758,8 @@ impl StrengthReportEngine {
     {note}
   </div>
 "#,
-                std = html_escape(&tw.standard),
-                gcase = html_escape(&tw.governing_case),
+                std = pv_text::escape_html(&tw.standard),
+                gcase = pv_text::escape_html(&tw.governing_case),
                 mw = tw.wind_base_moment_knm,
                 me = tw.seismic_base_moment_knm,
                 mmax = tw.governing_moment_knm,
@@ -774,7 +774,7 @@ impl StrengthReportEngine {
                 fca = tw.concrete_allowable_bearing_mpa,
                 br_t = tw.base_ring_thickness_mm,
                 br_min = tw.base_ring_min_thickness_mm,
-                note = html_escape(&tw.note),
+                note = pv_text::escape_html(&tw.note),
             );
             if let Some(chk) = &tw.chair_check {
                 let _ = writeln!(
@@ -824,10 +824,10 @@ impl StrengthReportEngine {
         <td>{fnote}<br /><span style="color:#64748b;font-size:10px">{basis}</span></td>
       </tr>
 "#,
-                n = html_escape(&c.name),
-                ty = html_escape(&c.component_type),
-                mat = html_escape(&c.material),
-                mstd = html_escape(&c.material_standard),
+                n = pv_text::escape_html(&c.name),
+                ty = pv_text::escape_html(&c.component_type),
+                mat = pv_text::escape_html(&c.material),
+                mstd = pv_text::escape_html(&c.material_standard),
                 d = c.calc_diameter_mm,
                 st = c.allowable_stress_mpa,
                 calc = c.calculated_thickness_mm,
@@ -837,8 +837,8 @@ impl StrengthReportEngine {
                 mawp = c.mawp_mpa,
                 cls = cls,
                 lbl = lbl,
-                fnote = html_escape(&c.formula_note),
-                basis = html_escape(&c.standard_basis),
+                fnote = pv_text::escape_html(&c.formula_note),
+                basis = pv_text::escape_html(&c.standard_basis),
             );
         }
         h.push_str("    </tbody>\n  </table>\n");
@@ -874,8 +874,8 @@ impl StrengthReportEngine {
         <td>{note}<br /><span style="color:#64748b;font-size:10px">{basis}</span></td>
       </tr>
 "#,
-                    tag = html_escape(&n.nozzle_tag),
-                    par = html_escape(&n.parent_name),
+                    tag = pv_text::escape_html(&n.nozzle_tag),
+                    par = pv_text::escape_html(&n.parent_name),
                     dn = n.dn_mm,
                     rp = if n.has_repad { "有" } else { "无" },
                     req = n.required_area_mm2,
@@ -886,8 +886,8 @@ impl StrengthReportEngine {
                     av = n.available_area_mm2,
                     cls = cls,
                     lbl = lbl,
-                    note = html_escape(&n.note),
-                    basis = html_escape(&n.standard_basis),
+                    note = pv_text::escape_html(&n.note),
+                    basis = pv_text::escape_html(&n.standard_basis),
                 );
             }
             h.push_str("    </tbody>\n  </table>\n");
@@ -902,9 +902,9 @@ impl StrengthReportEngine {
                     h,
                     "    <div>• [<strong>{sev:?}</strong>] {tag} — {title}：{msg}</div>",
                     sev = issue.severity,
-                    tag = html_escape(&issue.component_tag),
-                    title = html_escape(&issue.title),
-                    msg = html_escape(&issue.message),
+                    tag = pv_text::escape_html(&issue.component_tag),
+                    title = pv_text::escape_html(&issue.title),
+                    msg = pv_text::escape_html(&issue.message),
                 );
             }
             h.push_str("  </div>\n");
@@ -930,11 +930,11 @@ impl StrengthReportEngine {
                 let _ = writeln!(
                     h,
                     "      <tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class=\"num\">{:.0}</td><td class=\"num\">{:.0}</td><td class=\"num\">{:.0}</td><td class=\"num\">{:.1}</td><td class=\"num\">{:.1}</td><td class=\"ctr\">{}</td><td class=\"num\">{:.0}</td></tr>",
-                    html_escape(&r.assembly_name),
-                    html_escape(&r.name),
-                    html_escape(&r.profile_kind),
-                    html_escape(&r.section_model),
-                    html_escape(&r.position),
+                    pv_text::escape_html(&r.assembly_name),
+                    pv_text::escape_html(&r.name),
+                    pv_text::escape_html(&r.profile_kind),
+                    pv_text::escape_html(&r.section_model),
+                    pv_text::escape_html(&r.position),
                     r.height_mm,
                     r.thickness_mm,
                     r.inertia_mm4,
@@ -1351,11 +1351,4 @@ impl StrengthReportEngine {
             sections,
         }
     }
-}
-
-fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }

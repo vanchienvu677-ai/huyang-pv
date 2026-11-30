@@ -89,7 +89,7 @@ pub fn export_html_delivery_to_string(
                 pos.x,
                 pos.y,
                 pos.z,
-                escape_js(lbl)
+                pv_text::escape_js(lbl)
             ),
             None => "null".to_string(),
         };
@@ -98,9 +98,9 @@ pub fn export_html_delivery_to_string(
             parts_json,
             "{{\"id\":{},\"name\":\"{}\",\"type\":\"{}\",\"spec\":\"{}\",\"color\":\"rgb({},{},{})\",\"visible\":{},\"done\":{},\"weight\":{:.2},\"ex\":[{:.1},{:.1},{:.1}],\"nozzle\":{},\"edges\":{}}}",
             part.node_id,
-            escape_js(&part.name),
-            escape_js(&part.type_label),
-            escape_js(&part.spec),
+            pv_text::escape_js(&part.name),
+            pv_text::escape_js(&part.type_label),
+            pv_text::escape_js(&part.spec),
             part.visual.r,
             part.visual.g,
             part.visual.b,
@@ -122,10 +122,10 @@ pub fn export_html_delivery_to_string(
             bom_rows_html,
             "<tr><td>{:02}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{:.2}</td></tr>",
             row.item_no,
-            escape_html(&row.name),
-            escape_html(&row.material),
+            pv_text::escape_html(&row.name),
+            pv_text::escape_html(&row.material),
             row.quantity,
-            escape_html(&row.standard_or_drawing),
+            pv_text::escape_html(&row.standard_or_drawing),
             row.total_weight_kg
         );
     }
@@ -427,15 +427,15 @@ resize();
 </script>
 </body>
 </html>"#,
-        tag = escape_html(&m.equipment_tag),
-        name = escape_html(&m.equipment_name),
-        client = escape_html(&m.client),
-        code = escape_html(&m.design_code),
+        tag = pv_text::escape_html(&m.equipment_tag),
+        name = pv_text::escape_html(&m.equipment_name),
+        client = pv_text::escape_html(&m.client),
+        code = pv_text::escape_html(&m.design_code),
         pa = m.design_pressure_a_mpa,
         pb = m.design_pressure_b_mpa,
         ta = m.design_temp_a_c,
         tb = m.design_temp_b_c,
-        medium = escape_html(&m.medium),
+        medium = pv_text::escape_html(&m.medium),
         dry_w = s.dry_weight_kg,
         op_w = s.operating_weight_kg,
         hy_w = s.hydro_test_weight_kg,
@@ -443,10 +443,10 @@ resize();
         in_a = s.total_inner_area_m2,
         out_a = s.total_outer_area_m2,
         bom_rows_html = bom_rows_html,
-        tsg = escape_html(tsg_str),
-        ptest = escape_html(ptest_str),
-        ndt = escape_html(ndt_str),
-        lining_kind = escape_html(doc.lining.kind.label()),
+        tsg = pv_text::escape_html(tsg_str),
+        ptest = pv_text::escape_html(ptest_str),
+        ndt = pv_text::escape_html(ndt_str),
+        lining_kind = pv_text::escape_html(doc.lining.kind.label()),
         lining_thk = doc.lining.thickness_mm,
         spark_kv = doc.lining.spark_test_kv,
         done_cnt = done_cnt,
@@ -495,42 +495,6 @@ pub fn export_html_delivery_to_file(
         stats,
         warnings: Vec::new(),
     })
-}
-
-/// HTML 文本转义（P1-S5：含单引号纵深，覆盖以 `'` 定界的属性/JS 字符串上下文）
-fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
-/// JS 字符串字面量转义（嵌入 `<script>` 内 JSON 字符串值时使用）。
-///
-/// P1-S5 纵深：除常规引号/反斜杠外，还拦截 `</script>` 断言向量（`<` `>`）、
-/// 换行/回车、其余 C0 控制字符与 U+2028/U+2029 行终止符，防止载荷跨出
-/// 字符串字面量或 script 标签边界。
-fn escape_js(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 8);
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\'' => out.push_str("\\'"),
-            '<' => out.push_str("\\u003c"),
-            '>' => out.push_str("\\u003e"),
-            '\n' => out.push(' '),
-            '\r' => {}
-            '\u{2028}' => out.push_str("\\u2028"),
-            '\u{2029}' => out.push_str("\\u2029"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -659,7 +623,7 @@ mod tests {
     fn escape_js_neutralizes_control_chars_and_line_separators() {
         let input = "<\"\u{0001}a\nb\u{2028}\u{2029}c\\'";
         assert_eq!(
-            escape_js(input),
+            pv_text::escape_js(input),
             "\\u003c\\\"\\u0001a b\\u2028\\u2029c\\\\\\'"
         );
     }
@@ -668,7 +632,7 @@ mod tests {
     #[test]
     fn escape_html_neutralizes_single_quotes() {
         assert_eq!(
-            escape_html(r#"<a href='x'>&"#,),
+            pv_text::escape_html(r#"<a href='x'>&"#,),
             "&lt;a href=&#39;x&#39;&gt;&amp;"
         );
     }

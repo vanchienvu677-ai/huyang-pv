@@ -981,7 +981,9 @@ impl StrengthReportEngine {
         // 同样不视作「已校核合格」——all_passed 如实反映「尚有未校核项须人工复核」。
         let all_passed = components.iter().all(|c| c.passed)
             && (is_atmospheric || nozzle_checks.iter().all(|n| n.passed))
-            && vacuum_check.as_ref().is_none_or(|v| v.normative_check == Some(true))
+            && vacuum_check
+                .as_ref()
+                .is_none_or(|v| v.normative_check == Some(true))
             && tower_wind.as_ref().is_none_or(|tw| tw.passed == Some(true));
 
         StrengthCalcReport {
