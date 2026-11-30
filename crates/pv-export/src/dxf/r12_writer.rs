@@ -145,6 +145,7 @@ pub fn write_r12_dxf(sheet: &DrawingSheet, encoding: DxfTextEncoding) -> (String
                 y1,
                 x2,
                 y2,
+                ..
             } => {
                 pair(&mut out, 0, "LINE");
                 pair(&mut out, 8, layer);
@@ -160,6 +161,7 @@ pub fn write_r12_dxf(sheet: &DrawingSheet, encoding: DxfTextEncoding) -> (String
                 cx,
                 cy,
                 radius,
+                ..
             } => {
                 pair(&mut out, 0, "CIRCLE");
                 pair(&mut out, 8, layer);
@@ -175,6 +177,7 @@ pub fn write_r12_dxf(sheet: &DrawingSheet, encoding: DxfTextEncoding) -> (String
                 radius,
                 start_angle_deg,
                 end_angle_deg,
+                ..
             } => {
                 pair(&mut out, 0, "ARC");
                 pair(&mut out, 8, layer);
@@ -189,6 +192,7 @@ pub fn write_r12_dxf(sheet: &DrawingSheet, encoding: DxfTextEncoding) -> (String
                 layer,
                 points,
                 closed,
+                ..
             } => {
                 pair(&mut out, 0, "POLYLINE");
                 pair(&mut out, 8, layer);
@@ -212,6 +216,7 @@ pub fn write_r12_dxf(sheet: &DrawingSheet, encoding: DxfTextEncoding) -> (String
                 rotation_deg,
                 align,
                 content,
+                ..
             } => {
                 let text = sanitize_dxf_text(
                     content,
