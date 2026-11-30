@@ -314,7 +314,7 @@ fn run_batch_build_cli(rest: &[String]) -> Result<(), String> {
     if !input_path.exists() {
         return Err(format!("输入路径不存在: {input}"));
     }
-    let files = pv_engine::batch_build::collect_batch_spec_files(input_path, 4);
+    let files = pv_ai::planner::batch_build::collect_batch_spec_files(input_path, 4);
     if files.is_empty() {
         return Err(format!(
             "未在 {input} 中找到支持的条件文件（.xlsx/.docx/.csv/.tsv/.json/.txt/.md）"
@@ -323,7 +323,7 @@ fn run_batch_build_cli(rest: &[String]) -> Result<(), String> {
 
     let mut all_entries = Vec::new();
     for f in &files {
-        match pv_engine::batch_build::load_batch_specs_from_path(f) {
+        match pv_ai::planner::batch_build::load_batch_specs_from_path(f) {
             Ok(mut entries) => all_entries.append(&mut entries),
             Err(e) => eprintln!("警告：跳过 {}（{}）", f.display(), e),
         }
@@ -336,7 +336,7 @@ fn run_batch_build_cli(rest: &[String]) -> Result<(), String> {
         .map_err(|e| format!("创建输出目录 {} 失败: {e}", out_dir.display()))?;
 
     let mut engine = PvEngine::new();
-    let report = pv_engine::batch_build::run_batch_build(&mut engine, &all_entries);
+    let report = pv_ai::planner::batch_build::run_batch_build(&mut engine, &all_entries);
 
     for item in &report.items {
         let Some(tab_idx) = item.tab_index else {

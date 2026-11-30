@@ -9,10 +9,7 @@
 #![recursion_limit = "256"]
 #![allow(clippy::collapsible_if)]
 
-pub mod ai_tools;
-pub mod batch_build;
 pub mod nozzle_schedule;
-pub mod planner;
 pub mod selfcheck;
 pub mod spec_builder;
 
@@ -26,13 +23,14 @@ mod export_commands;
 mod registry;
 mod wizard;
 
-pub use ai_tools::command_path_fields;
 pub use commands::{AiCommand, AppCommand, EngineCommand};
 pub use delivery_bundle::DeliveryBundleSummary;
 use document_tab::normalize_doc_path_key;
 pub use document_tab::{DocumentTab, ReferenceMeshLayer};
 pub use engine_error::EngineError;
-pub use export_commands::{ExportCommand, apply_export_command_target, export_command_path_fields};
+pub use export_commands::{
+    ExportCommand, apply_export_command_target, command_path_fields, export_command_path_fields,
+};
 pub use registry::RegisteredCommand;
 pub use wizard::{
     BatchNozzleSpec, EquipmentWizardSpec, WizardEquipmentType, parse_nozzle_csv_text,

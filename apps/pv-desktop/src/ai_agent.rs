@@ -4,8 +4,10 @@
 //! - 内置 `http://` 标准库 `TcpStream` 直连（本地大模型 & 回环测试零外部依赖）与 `https://` 安全 `curl` 通道
 //! - 通过 `mpsc` 与主线程 `PvEngine` 协同多轮调用 `ai_tools::openai_tool_definitions()`，支持实时停止与撤销
 
+use pv_ai::runtime::ai_tools::{
+    AiToolContext, dispatch_ai_tool, openai_tool_definitions, skill_ref,
+};
 use pv_engine::PvEngine;
-use pv_engine::ai_tools::{AiToolContext, dispatch_ai_tool, openai_tool_definitions, skill_ref};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;

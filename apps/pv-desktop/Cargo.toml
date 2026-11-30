@@ -23,6 +23,7 @@ pv-viewport = { workspace = true }
 pv-engine = { workspace = true }
 pv-export = { workspace = true }
 pv-storage = { workspace = true }
+pv-ai = { workspace = true }
 pv-ui-kit = { workspace = true }
 pv-viewport-gpu = { workspace = true }
 pv-viewport-egui = { workspace = true }

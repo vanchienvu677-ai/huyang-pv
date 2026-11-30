@@ -4,8 +4,8 @@
 //! - 支持 `GET /health` 健康探活 与 `POST /rpc` JSON-RPC 2.0 调度
 //! - 所有引擎命令均在桌面主线程执行并即时同步 3D 视口与活动徽标
 
+use pv_ai::runtime::ai_tools::{AiToolContext, ai_tool_definitions, dispatch_ai_tool};
 use pv_engine::PvEngine;
-use pv_engine::ai_tools::{AiToolContext, ai_tool_definitions, dispatch_ai_tool};
 use pv_model::NodeId;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};

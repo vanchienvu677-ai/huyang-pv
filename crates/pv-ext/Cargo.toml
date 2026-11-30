@@ -1,0 +1,14 @@
+[package]
+name = "pv-ext"
+description = "L5 无头扩展部门：MCP 协议权限校验与 OS 命名 IPC 抽象、零 unsafe 外部进程插件沙箱参数封装"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -249,12 +249,12 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
             };
             let mut entries = Vec::new();
             if let Some(csv) = payload.csv.as_deref().filter(|s| !s.trim().is_empty()) {
-                entries.extend(pv_engine::batch_build::parse_equipment_list_csv(
+                entries.extend(pv_ai::planner::batch_build::parse_equipment_list_csv(
                     csv, "api_csv",
                 ));
             }
             for (idx, spec) in payload.specs.into_iter().enumerate() {
-                entries.push(pv_engine::batch_build::BatchSpecEntry {
+                entries.push(pv_ai::planner::batch_build::BatchSpecEntry {
                     source_label: format!("api_spec#{}", idx + 1),
                     spec,
                 });
@@ -274,7 +274,7 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                 );
             }
             let mut engine = PvEngine::new();
-            let report = pv_engine::batch_build::run_batch_build(&mut engine, &entries);
+            let report = pv_ai::planner::batch_build::run_batch_build(&mut engine, &entries);
             let mut saved_ids = Vec::new();
             if payload.save_to_repo {
                 for item in &report.items {

@@ -1018,7 +1018,7 @@ impl PvStudioApp {
             if path.is_dir() {
                 model_paths.extend(project_dialogs::scan_model_files_in_dir(path, 6));
                 ref_mesh_paths.extend(project_dialogs::scan_reference_mesh_files_in_dir(path, 6));
-                for c in pv_engine::batch_build::collect_batch_spec_files(path, 4) {
+                for c in pv_ai::planner::batch_build::collect_batch_spec_files(path, 4) {
                     ai_cond_paths.push(c.to_string_lossy().into_owned());
                 }
             } else if project_dialogs::is_supported_model_file(path) {

@@ -1,5 +1,5 @@
 //! 确定性模板规划器契约：同义词/数值抽取/CSV 两区协议/TBD 语义/歧义报错。
-use pv_engine::planner::{Planner, PlannerError, PlannerInput, TemplatePlanner};
+use pv_ai::planner::{Planner, PlannerError, PlannerInput, TemplatePlanner};
 use pv_engine::selfcheck::SelfcheckReport;
 use pv_model::spec::{EquipmentKind, Provenance};
 use pv_model::spec::{NozzleSpec, Sourced};
@@ -122,7 +122,7 @@ N2,80,150,4,3500,180,0,1.6,20#
 #[test]
 fn template_inheritance_by_closeness() -> Result<(), String> {
     let templates = vec![
-        pv_engine::planner::TemplateDigest {
+        pv_ai::planner::TemplateDigest {
             template_id: "tpl-v1101".to_string(),
             name: "立式罐A".to_string(),
             kind: EquipmentKind::VerticalVessel,
@@ -131,7 +131,7 @@ fn template_inheritance_by_closeness() -> Result<(), String> {
             thickness_mm: 10.0,
             material: "Q345R".to_string(),
         },
-        pv_engine::planner::TemplateDigest {
+        pv_ai::planner::TemplateDigest {
             template_id: "tpl-v1102".to_string(),
             name: "立式罐B".to_string(),
             kind: EquipmentKind::VerticalVessel,
@@ -295,7 +295,7 @@ struct RecordedRequest {
     body: String,
 }
 
-impl pv_engine::planner::RemoteTransport for FakeTransport {
+impl pv_ai::planner::RemoteTransport for FakeTransport {
     fn post_json(&self, url: &str, authorization: &str, body: &str) -> Result<String, String> {
         self.requests.borrow_mut().push(RecordedRequest {
             url: url.to_string(),
@@ -313,7 +313,7 @@ impl pv_engine::planner::RemoteTransport for FakeTransport {
 /// 提示词携带 Schema；远端文本按 DesignSpec 解析（容忍代码围栏）；配置校验与日志脱敏
 #[test]
 fn byok_contract_with_fake_key_and_fake_transport() -> Result<(), String> {
-    use pv_engine::planner::{ByoRemotePlanner, ByokConfig};
+    use pv_ai::planner::{ByoRemotePlanner, ByokConfig};
     let fake_key = "sk-FAKE-not-a-real-key-0000";
     let config = ByokConfig {
         base_url: "https://example.invalid/v1".to_string(),
