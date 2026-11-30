@@ -13,6 +13,7 @@ mod attachments;
 pub mod brep;
 mod cache;
 pub mod heat_exchanger;
+mod integrity;
 mod main_parts;
 mod mesh_builders;
 mod raycast;
@@ -296,6 +297,30 @@ pub(crate) fn transform_aabb(local: &Aabb, m: Mat4) -> Aabb {
     out
 }
 
+/// 建模几何告警严重级别
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelingWarningSeverity {
+    /// 告警（如 B-Rep 退化回退、相邻构件口径错口、开孔边缘近焊缝、非水密薄片）
+    Warning,
+    /// 错误（如零/负/非有限尺寸、接管中心轴向越出父壳体范围）
+    Error,
+}
+
+/// 建模阶段产出的几何完整性与 B-Rep 退化告警（杜绝静默吞错）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelingWarning {
+    /// 关联构件节点 ID（用于 UI 与 DRC 门禁一键定位）
+    pub node_id: Option<NodeId>,
+    /// 关联构件名称
+    pub part_name: String,
+    /// 稳定机器可读告警码（如 `BREP_MAIN_DEGRADED`、`MAIN_CHAIN_DIAMETER_MISMATCH`、`NOZZLE_OUT_OF_BOUNDS`）
+    pub code: &'static str,
+    /// 面向工程师的中文诊断说明
+    pub message: String,
+    /// 严重级别
+    pub severity: ModelingWarningSeverity,
+}
+
 /// 干涉或安全净距告警条目
 #[derive(Debug, Clone)]
 pub struct ClashAlert {
@@ -334,8 +359,6 @@ pub struct VesselSummary {
     pub instance_count: usize,
     /// TSG 21 预估划类文字
     pub tsg21_category: String,
-    /// 湖阳 14 列快速估算含税报价（元）
-    pub estimated_quote_cny: f64,
 }
 
 /// 文档完整几何求值结果
@@ -357,6 +380,8 @@ pub struct EvaluatedScene {
     pub summary: VesselSummary,
     /// 净距与干涉检查列表
     pub clash_alerts: Vec<ClashAlert>,
+    /// 建模几何完整性与 B-Rep 退化告警列表（供 DRC 门禁与下游校验消费）
+    pub modeling_warnings: Vec<ModelingWarning>,
 }
 
 /// 只读参考底模保留节点 ID 起始值（与文档正常自增 NodeId 彻底隔离）
@@ -688,12 +713,23 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 || task.end_radial_offset_mm[1].abs() > 0.5);
         let (mut mesh, mut props, is_shell) =
             build_main_component_with_placement(mc, task.end_radial_offset_mm);
+        #[cfg_attr(not(feature = "solidcore-brep"), allow(unused_mut))]
+        let mut node_warnings: Vec<ModelingWarning> = Vec::new();
         #[cfg(feature = "solidcore-brep")]
         if task.use_mc_brep && !has_eccentric_cone {
-            let (brep_mesh, brep_props, _cuts) =
+            let (brep_mesh, brep_props, _cuts, brep_warns) =
                 brep::build_main_component_brep(mc, precision, mesh, props);
             mesh = brep_mesh;
             props = brep_props;
+            for msg in brep_warns {
+                node_warnings.push(ModelingWarning {
+                    node_id: Some(mc.id),
+                    part_name: mc.name.clone(),
+                    code: "BREP_MAIN_DEGRADED",
+                    message: msg,
+                    severity: ModelingWarningSeverity::Warning,
+                });
+            }
         }
         #[cfg(not(feature = "solidcore-brep"))]
         let _ = has_eccentric_cone;
@@ -954,6 +990,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     fingerprint: task.main_fp,
                     parts: node_parts,
                     instanced_fasteners: node_fasteners,
+                    modeling_warnings: node_warnings,
                     props,
                     aabb: node_aabb,
                     triangle_count: node_tris,
@@ -1005,6 +1042,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     parts: scratch.parts,
                     instanced_batches: scratch.instanced_batches,
                     instanced_fasteners: scratch.instanced_fasteners,
+                    modeling_warnings: scratch.modeling_warnings,
                     props: att_props,
                     aabb: scratch.total_aabb,
                     dry_weight_delta: att_dry,
@@ -1156,6 +1194,9 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                         scene
                             .instanced_fasteners
                             .extend(cached.instanced_fasteners.iter().cloned());
+                        scene
+                            .modeling_warnings
+                            .extend(cached.modeling_warnings.iter().cloned());
                     }
                 }
                 MainSlot::Miss { mc_id, node } => {
@@ -1175,6 +1216,9 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     scene
                         .instanced_fasteners
                         .extend(node.instanced_fasteners.iter().cloned());
+                    scene
+                        .modeling_warnings
+                        .extend(node.modeling_warnings.iter().cloned());
                     cache.main_nodes.insert(mc_id, *node);
                 }
             }
@@ -1202,6 +1246,9 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                         scene
                             .instanced_fasteners
                             .extend(cached.instanced_fasteners.iter().cloned());
+                        scene
+                            .modeling_warnings
+                            .extend(cached.modeling_warnings.iter().cloned());
                     }
                 }
                 AttSlot::Miss { att_id, node } => {
@@ -1223,6 +1270,9 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     scene
                         .instanced_fasteners
                         .extend(node.instanced_fasteners.iter().cloned());
+                    scene
+                        .modeling_warnings
+                        .extend(node.modeling_warnings.iter().cloned());
                     cache.attachment_nodes.insert(att_id, *node);
                 }
             }
@@ -1257,21 +1307,16 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
     scene.summary.total_inner_area_m2 = total_inner;
     scene.summary.tsg21_category = classify_tsg21(doc.meta.design_pressure_a_mpa, total_vol);
 
-    // 湖阳 14 列快速联动估价（主材+加工+特种内衬+油漆+包运+管理费15%+增值税13%）
-    let steel_cost = (dry_weight / 0.85) * 6.8;
-    let labor_rate = if doc.meta.design_pressure_a_mpa >= 0.1 {
-        5000.0
-    } else {
-        3500.0
-    };
-    let labor_cost = (dry_weight / 1000.0) * labor_rate;
-    let lining_cost = total_inner * doc.lining.kind.default_price_cny_m2();
-    let paint_cost = total_outer * 50.0;
-    let subtotal = steel_cost * 1.08 + labor_cost + lining_cost + paint_cost + 2500.0;
-    scene.summary.estimated_quote_cny = subtotal * 1.15 * 1.13;
-
     // 执行管口与鞍座安全净距自检（借鉴 SolidCraft `inspect.clearance` 与高惠第 24 篇）
     scene.clash_alerts = detect_nozzle_clearances(&scene.parts);
+
+    // 执行建模几何完整性与主壳体水密性自检，确保模型真源缺陷显性暴露
+    scene
+        .modeling_warnings
+        .extend(integrity::check_document_geometry_integrity(
+            doc,
+            &scene.parts,
+        ));
 
     scene
 }

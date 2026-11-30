@@ -121,7 +121,9 @@ fn brep_skew_nozzle_has_conformal_saddle_repad_flush_inner_wall_and_calibrated_m
         repad_min_r = repad_min_r.min(r);
         repad_max_r = repad_max_r.max(r);
     }
-    let expected_repad_outer = (shell_ro + thk.clamp(8.0, 20.0)) as f32;
+    let expected_repad_thk = pv_standards::find_reinforcing_pad(250)
+        .map_or(thk.clamp(8.0, 20.0), |r| r.typical_thk_mm.clamp(6.0, 28.0));
+    let expected_repad_outer = (shell_ro + expected_repad_thk) as f32;
     assert!(
         (f64::from(repad_min_r) - (shell_ro - 0.5)).abs() < 1.0,
         "马鞍形补强圈内弧面应紧贴母壳外半径 (实测={repad_min_r:.2}, 理论≈{:.2})",

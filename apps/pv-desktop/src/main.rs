@@ -1542,10 +1542,7 @@ impl eframe::App for PvStudioApp {
                                 )
                             }
                         } else {
-                            format!(
-                                "参考估价(仅估算): ¥{:.1}万",
-                                s.estimated_quote_cny / 10_000.0
-                            )
+                            "14列报价: 待核算".to_string()
                         };
                         if drc_cnt == 0 {
                             if ui

@@ -10,6 +10,8 @@ use crate::mesh_builders::{
 use crate::{
     EvaluatedScene, InstancedFastenerBatch, RenderPart, bolt_hole_angle_deg, transform_aabb,
 };
+#[cfg(feature = "solidcore-brep")]
+use crate::{ModelingWarning, ModelingWarningSeverity};
 use glam::{Mat4, Vec3};
 use pv_geom::{Aabb, CadMesh, InstanceRaw, PhysicalProps, formulas};
 use pv_model::{
@@ -706,11 +708,16 @@ pub(super) fn build_nozzle_attachment(
             (None, None, None, None, None)
         };
         // 可选补强圈：独立子件分色（天蓝）并贴合母壳曲率，爆炸时位于壳体与短节之间
-        // 解决补强圈与接管/壳体串色（Z-fighting）：
-        // 1. 依据 JB/T 4736 标准，内孔预留 1.5mm 装配焊接间隙，杜绝补强圈内孔壁与接管外壁在 r_out 绝对共面
+        // 尺寸优先查 NB/T 11025-2022 标准原表（与 B-Rep 轨道完全对齐），并消除与接管/壳体共面串色：
+        // 1. 内孔至少预留 1.5mm 装配焊接间隙，杜绝补强圈内孔壁与接管外壁在 r_out 绝对共面
         // 2. 贴合外表面时底面外浮 0.35mm 偏置，杜绝补强圈底面与母壳外表面三角面绝对共面
         let repad_local = if *has_repad {
-            let repad_thk = shell_thk.clamp(8.0, 20.0);
+            let dn_u32 = dn_mm.round().max(15.0) as u32;
+            let std_pad = pv_standards::find_reinforcing_pad(dn_u32)
+                .filter(|r| (f64::from(r.dn_mm) - *dn_mm).abs() <= (*dn_mm * 0.12).max(5.0));
+            let repad_thk = std_pad
+                .map(|r| (r.typical_thk_mm as f32).clamp(6.0, 28.0))
+                .unwrap_or_else(|| shell_thk.clamp(8.0, 20.0));
             let repad = if is_oblong_manhole {
                 let repad_ri = oblong_r_out + 1.5;
                 let repad_ro = (repad_ri + 55.0).max(oblong_r_out * 1.42);
@@ -724,12 +731,30 @@ pub(super) fn build_nozzle_attachment(
                     18,
                 )
             } else {
-                let repad_ri = r_out + 1.5;
-                let repad_ro = (repad_ri * 1.48)
-                    .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
-                    .max(repad_ri + 45.0);
+                let repad_ri = std_pad
+                    .map(|r| (r.pad_id_mm as f32 * 0.5).max(r_out + 1.5))
+                    .unwrap_or(r_out + 1.5);
+                let repad_ro = std_pad
+                    .map(|r| {
+                        (r.pad_od_mm as f32 * 0.5)
+                            .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
+                            .max(repad_ri + 25.0)
+                    })
+                    .unwrap_or_else(|| {
+                        (repad_ri * 1.48)
+                            .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
+                            .max(repad_ri + 45.0)
+                    });
                 if is_radial_cyl_shell {
-                    make_saddle_cut_repad(repad_ri, repad_ro, shell_r_out, repad_thk, segs)
+                    make_saddle_cut_repad(
+                        repad_ri,
+                        repad_ro,
+                        shell_r_out,
+                        repad_thk,
+                        saddle_ecc,
+                        saddle_tilt_rad,
+                        segs,
+                    )
                 } else {
                     let rz0 = repad_z0.max(start_r) + 0.35;
                     let rz1 = rz0 + repad_thk;
@@ -791,7 +816,18 @@ pub(super) fn build_nozzle_attachment(
         let xform = parent_to_world * local_xform;
         #[cfg(feature = "solidcore-brep")]
         let (brep_pipe_parent, brep_repad_parent) = if use_brep {
-            crate::brep::build_nozzle_brep_meshes(parent, att, crate::mesh_precision())
+            let (pipe_m, repad_m, brep_warns) =
+                crate::brep::build_nozzle_brep_meshes(parent, att, crate::mesh_precision());
+            for msg in brep_warns {
+                scene.modeling_warnings.push(ModelingWarning {
+                    node_id: Some(att.id),
+                    part_name: att.name.clone(),
+                    code: "BREP_NOZZLE_DEGRADED",
+                    message: msg,
+                    severity: ModelingWarningSeverity::Warning,
+                });
+            }
+            (pipe_m, repad_m)
         } else {
             (None, None)
         };

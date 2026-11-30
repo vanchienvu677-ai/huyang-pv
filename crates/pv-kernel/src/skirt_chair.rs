@@ -35,6 +35,7 @@ mod tests {
                 base_ring_od_mm,
                 base_ring_thickness_mm,
                 anchor_bolt_count,
+                anchor_bolt_size,
                 anchor_bolt_circle_mm,
                 chair_spec,
                 ..
@@ -45,13 +46,14 @@ mod tests {
             )
         {
             checked = true;
-            let steel = pv_model::skirt_chair_steel(
+            let steel = pv_model::skirt_chair_steel_for_bolt(
                 *bottom_diameter_mm,
                 *bottom_diameter_mm + 2.0 * *thickness_mm,
                 *base_ring_od_mm,
                 *base_ring_thickness_mm,
                 *anchor_bolt_count,
                 *anchor_bolt_circle_mm,
+                Some(anchor_bolt_size.as_str()),
                 chair_spec,
             );
             assert!(

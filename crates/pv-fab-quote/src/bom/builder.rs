@@ -367,13 +367,14 @@ impl BomBuilder {
                     let chair_kind = chair_spec.chair_type.trim();
                     let skirt_od = bottom_diameter_mm + 2.0 * thickness_mm;
                     if !chair_kind.is_empty()
-                        && let Some(chair) = pv_model::skirt_chair_steel(
+                        && let Some(chair) = pv_model::skirt_chair_steel_for_bolt(
                             *bottom_diameter_mm,
                             skirt_od,
                             *base_ring_od_mm,
                             *base_ring_thickness_mm,
                             *anchor_bolt_count,
                             *anchor_bolt_circle_mm,
+                            Some(anchor_bolt_size.as_str()),
                             chair_spec,
                         )
                         && chair.total_volume_m3() > 0.0
@@ -387,10 +388,13 @@ impl BomBuilder {
                         let rib_h = chair.rib_height_mm;
                         let rib_t = chair.rib_thickness_mm;
                         let cap_t = chair.cap_thickness_mm;
-                        let pad_t = chair_spec.pad_thickness_mm.clamp(8.0, 50.0);
-                        // 垫板边长按地脚螺栓直径估算，不是 NB/T 47041 的查表尺寸
-                        // TODO(溯源): 待录入标准螺栓座尺寸表后以查表值替换
-                        let pad_w = (bolt_d_mm * 2.4).max(75.0);
+                        let pad_t = chair.pad_thickness_mm;
+                        // 命中 qzlsz.dat 标准表时取标准垫板宽 L1，表外才回退 2.4d 估算
+                        let pad_w = if chair.pad_width_mm > 0.0 {
+                            chair.pad_width_mm
+                        } else {
+                            (bolt_d_mm * 2.4).max(75.0)
+                        };
                         let pad_volume_m3 =
                             f64::from(chair.bolt_count) * pad_w * pad_w * pad_t / 1.0e9;
                         let chair_steel_wt = chair.total_volume_m3() * kernel_rho;

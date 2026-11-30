@@ -118,6 +118,8 @@ pub(crate) fn build_clad_inner_mesh(mc: &MainComponent, clad_thk_mm: f64) -> Opt
                 ri,
                 ct,
                 (dome_h as f32 - ct).max(10.0),
+                (*crown_radius_mm as f32 - ct).max(ri * 1.6),
+                (*knuckle_radius_mm as f32 - ct).max(ri * 0.12),
                 *straight_flange_mm as f32,
                 *flipped,
                 48,
@@ -486,6 +488,7 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
             base_ring_od_mm,
             base_ring_thickness_mm,
             anchor_bolt_count,
+            anchor_bolt_size,
             anchor_bolt_circle_mm,
             chair_spec,
             ..
@@ -528,13 +531,14 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
                 solid_vol += br_area_m2 * (f64::from(br_t) / 1000.0);
                 outer_area += br_area_m2 * 2.0 + br_side_m2;
 
-                if let Some(chair) = pv_model::skirt_chair_steel(
+                if let Some(chair) = pv_model::skirt_chair_steel_for_bolt(
                     *bottom_diameter_mm,
                     skirt_od,
                     *base_ring_od_mm,
                     *base_ring_thickness_mm,
                     *anchor_bolt_count,
                     *anchor_bolt_circle_mm,
+                    Some(anchor_bolt_size.as_str()),
                     chair_spec,
                 ) {
                     solid_vol += chair.total_volume_m3();
@@ -662,6 +666,8 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
                 ri,
                 *thickness_mm as f32,
                 dome_h as f32,
+                *crown_radius_mm as f32,
+                *knuckle_radius_mm as f32,
                 *straight_flange_mm as f32,
                 *flipped,
                 48,
@@ -773,6 +779,21 @@ pub(crate) fn shell_local_inner_radius_mm(
     }
 }
 
+/// 返回主承压壳体/裙座/罐顶的真实名义壁厚（mm），非壳体端盖返回 0.0
+pub(crate) fn shell_wall_thickness_mm(kind: &MainComponentKind) -> f64 {
+    match kind {
+        MainComponentKind::Cylinder { thickness_mm, .. }
+        | MainComponentKind::Cone { thickness_mm, .. }
+        | MainComponentKind::EllipticalHead { thickness_mm, .. }
+        | MainComponentKind::SphericalDishedHead { thickness_mm, .. }
+        | MainComponentKind::SphereShell { thickness_mm, .. }
+        | MainComponentKind::Skirt { thickness_mm, .. }
+        | MainComponentKind::TankRoof { thickness_mm, .. }
+        | MainComponentKind::ExpansionJoint { thickness_mm, .. } => thickness_mm.max(0.0),
+        _ => 0.0,
+    }
+}
+
 /// 返回端盖/封头外表面在给定径向偏心半径处的局部轴向高度、全长及是否反向朝向（供极轴与偏心接管贴合及外法向拉伸）
 pub(crate) fn axial_head_outer_surface_z_mm(
     kind: &MainComponentKind,
@@ -865,13 +886,14 @@ pub(crate) fn build_skirt_chair_mesh(mc: &MainComponent) -> Option<CadMesh> {
     let br_ri = (r1 - radial_out.clamp(40.0, 140.0)).max(r1 * 0.85);
     let br_t = (*base_ring_thickness_mm as f32).clamp(12.0, 80.0);
     let mut mesh = make_hollow_frustum(br_ri, br_ro, br_ri, br_ro, 0.0, br_t, 48, true);
-    if let Some(chair) = pv_model::skirt_chair_steel(
+    if let Some(chair) = pv_model::skirt_chair_steel_for_bolt(
         *bottom_diameter_mm,
         skirt_od,
         *base_ring_od_mm,
         *base_ring_thickness_mm,
         *anchor_bolt_count,
         *anchor_bolt_circle_mm,
+        Some(anchor_bolt_size.as_str()),
         chair_spec,
     ) {
         let n_bolts = chair.bolt_count;
@@ -882,6 +904,7 @@ pub(crate) fn build_skirt_chair_mesh(mc: &MainComponent) -> Option<CadMesh> {
         let rib_t = chair.rib_thickness_mm as f32;
         let cap_t = chair.cap_thickness_mm as f32;
         let rib_span_y = chair.rib_half_span_mm as f32;
+        let cap_w = (chair.cap_width_mm as f32).max(rib_span_y * 2.0 + rib_t);
         let anchor_dia_mm = pv_standards::StandardsCatalog::find_anchor_bolt(anchor_bolt_size)
             .map(|s| s.dia_mm)
             .or_else(|| parse_metric_bolt_dia_mm(anchor_bolt_size))
@@ -895,7 +918,7 @@ pub(crate) fn build_skirt_chair_mesh(mc: &MainComponent) -> Option<CadMesh> {
         };
         let bolt_mesh = make_standard_anchor_bolt_assembly(anchor_dia_mm, seat_z, 0.0);
         let rib_mesh = make_box(rib_w, rib_t, chair_h);
-        let cap_mesh = make_box(rib_w, rib_span_y * 2.0 + rib_t, cap_t);
+        let cap_mesh = make_box(rib_w, cap_w, cap_t);
         if chair_kind == "圈座" {
             let cap_ring = make_hollow_frustum(
                 r1 + t,

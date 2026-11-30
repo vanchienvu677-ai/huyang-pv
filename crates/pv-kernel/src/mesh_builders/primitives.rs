@@ -966,6 +966,79 @@ pub(crate) fn make_uv_sphere_with_openings(
                 );
                 continue;
             }
+            // 对角正负（marching squares 5/10 歧义）：拆成两块独立三角形与两段孔壁，杜绝 bowtie 非水密面
+            let pos = [sds[0] >= 0.0, sds[1] >= 0.0, sds[2] >= 0.0, sds[3] >= 0.0];
+            let diagonal_ambiguous = (pos[0] && pos[2] && !pos[1] && !pos[3])
+                || (!pos[0] && !pos[2] && pos[1] && pos[3]);
+            if diagonal_ambiguous {
+                let crossing = |k: usize| -> (f32, f32) {
+                    let kn = (k + 1) % 4;
+                    let s0 = sds[k];
+                    let s1 = sds[kn];
+                    let denom = s0 - s1;
+                    let frac = if denom.abs() > 1e-6 {
+                        (s0 / denom).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    (
+                        corners[k].0 + (corners[kn].0 - corners[k].0) * frac,
+                        corners[k].1 + (corners[kn].1 - corners[k].1) * frac,
+                    )
+                };
+                let emit_tri_pair = |m: &mut CadMesh, p: [(f32, f32); 3]| {
+                    let d0 = unit_dir(p[0].0, p[0].1);
+                    let da = unit_dir(p[1].0, p[1].1);
+                    let db = unit_dir(p[2].0, p[2].1);
+                    push_tri(
+                        m,
+                        center + d0 * r_out,
+                        center + da * r_out,
+                        center + db * r_out,
+                        d0,
+                        da,
+                        db,
+                    );
+                    push_tri(
+                        m,
+                        center + d0 * r_inner,
+                        center + db * r_inner,
+                        center + da * r_inner,
+                        -d0,
+                        -db,
+                        -da,
+                    );
+                };
+                let emit_bore = |m: &mut CadMesh, a: (f32, f32), b: (f32, f32)| {
+                    let da = unit_dir(a.0, a.1);
+                    let db = unit_dir(b.0, b.1);
+                    let a_out = center + da * r_out;
+                    let b_out = center + db * r_out;
+                    let a_in = center + da * r_inner;
+                    let b_in = center + db * r_inner;
+                    let n_bore = (b_in - a_in).cross(a_out - a_in).normalize_or_zero();
+                    push_quad(m, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore);
+                    m.edge_positions.extend_from_slice(&[
+                        a_out.to_array(),
+                        b_out.to_array(),
+                        a_in.to_array(),
+                        b_in.to_array(),
+                    ]);
+                };
+                let e = [crossing(0), crossing(1), crossing(2), crossing(3)];
+                if pos[0] {
+                    emit_tri_pair(&mut mesh, [corners[0], e[0], e[3]]);
+                    emit_tri_pair(&mut mesh, [corners[2], e[2], e[1]]);
+                    emit_bore(&mut mesh, e[0], e[3]);
+                    emit_bore(&mut mesh, e[2], e[1]);
+                } else {
+                    emit_tri_pair(&mut mesh, [corners[1], e[1], e[0]]);
+                    emit_tri_pair(&mut mesh, [corners[3], e[3], e[2]]);
+                    emit_bore(&mut mesh, e[1], e[0]);
+                    emit_bore(&mut mesh, e[3], e[2]);
+                }
+                continue;
+            }
             let mut poly: Vec<(f32, f32)> = Vec::with_capacity(6);
             let mut exits: Vec<(f32, f32)> = Vec::with_capacity(2);
             let mut entries: Vec<(f32, f32)> = Vec::with_capacity(2);
@@ -1098,12 +1171,18 @@ pub(crate) fn make_box(sx: f32, sy: f32, sz: f32) -> CadMesh {
 }
 
 /// 生成球形/碟形/球冠形封头回转壳体（支持极点轴向通孔与非极点径向开孔）
+///
+/// `dome_h` 为**内表面**曲面净高（与 `spherical_head_dome_height_mm`、`make_dome_head_body` 及
+/// `axial_head_outer_surface_z_mm` 严格同口径）；外表面净高为 `dome_h + thk`，碟形封头按
+/// GB/T 25198 真实双圆弧（转角半径 `knuckle_r_in` + 球面半径 `crown_r_in`）C1 相切构造。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn make_spherical_dished_head(
     head_kind: SphericalHeadKind,
     r_inner: f32,
     thk: f32,
     dome_h: f32,
+    crown_r_in: f32,
+    knuckle_r_in: f32,
     straight_h: f32,
     flipped: bool,
     u_segs: usize,
@@ -1112,45 +1191,35 @@ pub(crate) fn make_spherical_dished_head(
     radial_openings: &[ShellOpening],
 ) -> CadMesh {
     let v_segs = scale_meridional_segs(v_segs);
-    let r_out = r_inner + thk;
-    let h = dome_h.max(r_out * 0.14);
-    let total_h = h + straight_h;
+    let r_in = r_inner.max(1.0);
+    let r_out = r_in + thk;
+    let h_in = dome_h.max(r_in * 0.12);
+    let h_out = h_in + thk;
+    let total_h = h_out + straight_h;
     let has_hole = polar_hole_r > 2.0;
     let hr = if has_hole {
-        polar_hole_r.min(r_inner * 0.82)
+        polar_hole_r.min(r_in * 0.82)
     } else {
         0.0
     };
 
-    let build_profile = |rad: f32, h_dome: f32, min_r: f32| -> Vec<(f32, f32)> {
-        let mut prof: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 4);
+    // 碟形封头（GB/T 25198 THA）真实双圆弧参数：转角圆心 (dx, 0)，球冠圆心 (0, z_c)，内外壁同心等厚
+    let ri_crown = crown_r_in.max(r_in * 1.6);
+    let rk_knuckle = knuckle_r_in.clamp(r_in * 0.12, r_in * 0.8);
+    let tori_dx = (r_in - rk_knuckle).max(0.0);
+    let tori_span = (ri_crown - rk_knuckle).max(tori_dx + 1.0);
+    let tori_zc = -(tori_span * tori_span - tori_dx * tori_dx).max(0.0).sqrt();
+    let tori_alpha_t = tori_dx.atan2((-tori_zc).max(1e-3));
+    let knuckle_segs = (v_segs / 3).max(4);
+    let crown_segs = v_segs.saturating_sub(knuckle_segs).max(6);
+
+    let build_profile = |rad: f32, h_dome: f32, wall_off: f32, min_r: f32| -> Vec<(f32, f32)> {
+        let mut prof: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 6);
         prof.push((rad, 0.0));
         if straight_h > 0.5 {
             prof.push((rad, straight_h));
         }
-        for j in 1..=v_segs {
-            let t = j as f32 / v_segs as f32;
-            let (r, z_dome) = match head_kind {
-                SphericalHeadKind::Hemispherical => {
-                    let phi = t * std::f32::consts::FRAC_PI_2;
-                    (rad * phi.cos(), h_dome * phi.sin())
-                }
-                SphericalHeadKind::Torispherical => {
-                    let phi = t * std::f32::consts::FRAC_PI_2;
-                    let r = rad * phi.cos().powf(0.88);
-                    let z = h_dome * phi.sin().powf(0.82);
-                    (r, z)
-                }
-                SphericalHeadKind::SphericalCap => {
-                    let r_cap = (rad * rad + h_dome * h_dome) / (2.0 * h_dome.max(1.0));
-                    let max_alpha = (rad / r_cap).clamp(0.05, 1.0).asin();
-                    let alpha = (1.0 - t) * max_alpha;
-                    let r = r_cap * alpha.sin();
-                    let z = h_dome - (r_cap - r_cap * alpha.cos());
-                    (r, z)
-                }
-            };
-            let z_cur = straight_h + z_dome;
+        let push_clipped = |prof: &mut Vec<(f32, f32)>, r: f32, z_cur: f32| -> bool {
             if min_r > 0.0 && r < min_r {
                 if let Some(&(rp, zp)) = prof.last() {
                     let denom = (rp - r).abs();
@@ -1161,16 +1230,61 @@ pub(crate) fn make_spherical_dished_head(
                     };
                     prof.push((min_r, zp + (z_cur - zp) * frac));
                 }
-                break;
+                return true;
             }
             prof.push((r, z_cur));
+            false
+        };
+        match head_kind {
+            SphericalHeadKind::Torispherical => {
+                let r_arc = rk_knuckle + wall_off;
+                let r_cr = ri_crown + wall_off;
+                let theta_max = (std::f32::consts::FRAC_PI_2 - tori_alpha_t).max(1e-3);
+                for j in 1..=knuckle_segs {
+                    let theta = (j as f32 / knuckle_segs as f32) * theta_max;
+                    let r = tori_dx + r_arc * theta.cos();
+                    let z_cur = straight_h + r_arc * theta.sin();
+                    if push_clipped(&mut prof, r, z_cur) {
+                        return prof;
+                    }
+                }
+                for j in 1..=crown_segs {
+                    let alpha = (1.0 - j as f32 / crown_segs as f32) * tori_alpha_t;
+                    let r = r_cr * alpha.sin();
+                    let z_cur = straight_h + tori_zc + r_cr * alpha.cos();
+                    if push_clipped(&mut prof, r, z_cur) {
+                        return prof;
+                    }
+                }
+            }
+            SphericalHeadKind::Hemispherical => {
+                for j in 1..=v_segs {
+                    let t = j as f32 / v_segs as f32;
+                    let phi = t * std::f32::consts::FRAC_PI_2;
+                    if push_clipped(&mut prof, rad * phi.cos(), straight_h + h_dome * phi.sin()) {
+                        break;
+                    }
+                }
+            }
+            SphericalHeadKind::SphericalCap => {
+                let r_cap = (rad * rad + h_dome * h_dome) / (2.0 * h_dome.max(1.0));
+                let max_alpha = (rad / r_cap).clamp(0.05, 1.0).asin();
+                for j in 1..=v_segs {
+                    let t = j as f32 / v_segs as f32;
+                    let alpha = (1.0 - t) * max_alpha;
+                    let r = r_cap * alpha.sin();
+                    let z = h_dome - (r_cap - r_cap * alpha.cos());
+                    if push_clipped(&mut prof, r, straight_h + z) {
+                        break;
+                    }
+                }
+            }
         }
         prof
     };
 
-    let outer_profile = build_profile(r_out, h, hr);
-    let h_in = (h - thk).max(r_inner * 0.12);
-    let inner_profile = build_profile(r_inner, h_in, hr);
+    let outer_profile = build_profile(r_out, h_out, thk, hr);
+    let inner_profile = build_profile(r_in, h_in, 0.0, hr);
     build_revolved_shell_with_openings(
         &outer_profile,
         &inner_profile,
@@ -1258,4 +1372,51 @@ pub(crate) fn make_expansion_joint_mesh(
         }
     }
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::make_spherical_dished_head;
+    use glam::Vec3;
+    use pv_model::{SphericalHeadKind, spherical_head_dome_height_mm};
+
+    #[test]
+    fn torispherical_head_outer_apex_matches_inner_dome_plus_thickness() {
+        let di = 1200.0_f64;
+        let thk = 14.0_f32;
+        let crown_r = 1080.0_f64;
+        let knuckle_r = 120.0_f64;
+        let straight_h = 40.0_f32;
+        let dome_h =
+            spherical_head_dome_height_mm(SphericalHeadKind::Torispherical, di, crown_r, knuckle_r)
+                as f32;
+        let mesh = make_spherical_dished_head(
+            SphericalHeadKind::Torispherical,
+            (di * 0.5) as f32,
+            thk,
+            dome_h,
+            crown_r as f32,
+            knuckle_r as f32,
+            straight_h,
+            false,
+            36,
+            18,
+            0.0,
+            &[],
+        );
+        assert!(!mesh.indices.is_empty());
+        let mut max_z = f32::NEG_INFINITY;
+        for v in &mesh.vertices {
+            let p = Vec3::from_array(v.position);
+            assert!(p.is_finite());
+            if p.z > max_z {
+                max_z = p.z;
+            }
+        }
+        let expected_apex = straight_h + dome_h + thk;
+        assert!(
+            (max_z - expected_apex).abs() < 1.0,
+            "碟形封头外顶点 {max_z} 与预期 {expected_apex} 偏差过大"
+        );
+    }
 }

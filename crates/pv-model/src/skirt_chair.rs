@@ -8,10 +8,10 @@
 //! 3D 里并不存在的垫板重量连同筋板盖板一起从母裙座行扣掉，使裙座行被少算。派生尺寸的
 //! 取整 / 下限 / 回退规则只在本模块实现一处。
 //!
-//! 溯源说明：筋板高度、厚度、盖板厚度取自设计输入（`SkirtChairSpec`）并做几何防退化
-//! 钳位；非圈座盖板与筋板的切向间距按螺栓弦距的 0.36 倍推定（38~95 mm），这是几何占位
-//! 规则而不是 NB/T 47041 的查表尺寸（该标准只给结构原则 6.8 与计算方法 7.13，无尺寸表）。
-//! TODO(溯源): 待录入标准原文的推荐尺寸后替换占位规则。
+//! 溯源说明：筋板高度、厚度、盖板厚度优先取设计输入（`SkirtChairSpec`）并做防退化钳位；
+//! 当传入地脚螺栓规格且命中 `pv_standards::SKIRT_CHAIR_DIM_STANDARDS`（源自 `qzlsz.dat` 工程标准表，
+//! M24~M90 共 12 档）时，筋板内净距 `L3`、单座盖板宽度 `D` 与垫板外宽 `L1` 直接按标准表取值；
+//! 超出表范围或未指定螺栓规格时，安全回退为螺栓弦距几何推导。
 
 use std::f64::consts::{PI, TAU};
 
@@ -36,6 +36,12 @@ pub struct SkirtChairSteel {
     pub rib_half_span_mm: f64,
     /// 单座盖板的切向宽度；圈座为整圈环板、单环板座无盖板时为 0
     pub cap_width_mm: f64,
+    /// 垫板推荐外宽 L1（mm，命中标准表时非零，未命中时为 0 表示交由调用方回退）
+    pub pad_width_mm: f64,
+    /// 垫板厚度（mm，钳位 8~50）
+    pub pad_thickness_mm: f64,
+    /// 筋板间距/盖板宽度/垫板宽度是否来自 `pv_standards::SKIRT_CHAIR_DIM_STANDARDS` 标准表
+    pub from_standard_table: bool,
     /// 是否为圈座（整圈上盖环板）
     pub is_ring_cap: bool,
     /// 双筋板钢材体积（m³）
@@ -78,6 +84,34 @@ pub fn skirt_chair_steel(
     anchor_bolt_circle_mm: f64,
     chair: &SkirtChairSpec,
 ) -> Option<SkirtChairSteel> {
+    skirt_chair_steel_for_bolt(
+        skirt_inner_diameter_mm,
+        skirt_outer_diameter_mm,
+        base_ring_outer_diameter_mm,
+        base_ring_thickness_mm,
+        anchor_bolt_count,
+        anchor_bolt_circle_mm,
+        None,
+        chair,
+    )
+}
+
+/// 结合地脚螺栓规格（如 `"M36"`）查表解析裙座螺栓座派生尺寸并计算钢材量。
+///
+/// 命中 `pv_standards::SKIRT_CHAIR_DIM_STANDARDS`（`qzlsz.dat`）时，直接取标准表 `L3`（筋板内净距）、
+/// `D`（单座盖板宽）与 `L1`（垫板外宽），同时防相邻螺栓座切向重叠；未命中时退回弦距几何推导。
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn skirt_chair_steel_for_bolt(
+    skirt_inner_diameter_mm: f64,
+    skirt_outer_diameter_mm: f64,
+    base_ring_outer_diameter_mm: f64,
+    base_ring_thickness_mm: f64,
+    anchor_bolt_count: u32,
+    anchor_bolt_circle_mm: f64,
+    anchor_bolt_size: Option<&str>,
+    chair: &SkirtChairSpec,
+) -> Option<SkirtChairSteel> {
     if anchor_bolt_count == 0
         || base_ring_thickness_mm <= 0.0
         || base_ring_outer_diameter_mm <= skirt_outer_diameter_mm
@@ -92,13 +126,22 @@ pub fn skirt_chair_steel(
     let rib_height_mm = clamp_finite(chair.rib_height_mm, 80.0, 600.0);
     let rib_thickness_mm = clamp_finite(chair.rib_thickness_mm, 8.0, 40.0);
     let cap_thickness_mm = clamp_finite(chair.cap_thickness_mm, 10.0, 60.0);
+    let pad_thickness_mm = clamp_finite(chair.pad_thickness_mm, 8.0, 50.0);
     let bolt_circle_radius_mm = if anchor_bolt_circle_mm > skirt_inner_diameter_mm {
         anchor_bolt_circle_mm * 0.5
     } else {
         0.5 * (skirt_r + base_ring_r)
     };
-    let rib_half_span_mm =
-        (TAU * bolt_circle_radius_mm / f64::from(bolt_count) * 0.36).clamp(38.0, 95.0);
+    let chord_pitch_mm = TAU * bolt_circle_radius_mm / f64::from(bolt_count);
+    let std_dim = anchor_bolt_size.and_then(pv_standards::find_skirt_chair_dim);
+    let from_standard_table = std_dim.is_some();
+    let rib_half_span_mm = if let Some(rec) = std_dim {
+        let max_half = (chord_pitch_mm * 0.44).max(38.0);
+        ((rec.rib_clear_span_l3_mm + rib_thickness_mm) * 0.5).clamp(38.0, max_half)
+    } else {
+        (chord_pitch_mm * 0.36).clamp(38.0, 95.0)
+    };
+    let pad_width_mm = std_dim.map_or(0.0, |rec| rec.pad_width_l1_mm);
     let n = f64::from(bolt_count);
 
     let is_ring_cap = kind == "圈座";
@@ -123,7 +166,13 @@ pub fn skirt_chair_steel(
             ring_area_m2 * 2.0,
         )
     } else {
-        let cap_width_mm = rib_half_span_mm * 2.0 + rib_thickness_mm;
+        let min_cap_w = rib_half_span_mm * 2.0 + rib_thickness_mm;
+        let cap_width_mm = if let Some(rec) = std_dim {
+            let max_cap = (chord_pitch_mm * 0.92).max(min_cap_w);
+            rec.cap_width_d_mm.max(min_cap_w).min(max_cap)
+        } else {
+            min_cap_w
+        };
         let blocks_area_m2 = n * rib_width_mm * cap_width_mm / 1.0e6;
         (
             cap_width_mm,
@@ -141,6 +190,9 @@ pub fn skirt_chair_steel(
         cap_thickness_mm,
         rib_half_span_mm,
         cap_width_mm,
+        pad_width_mm,
+        pad_thickness_mm,
+        from_standard_table,
         is_ring_cap,
         ribs_volume_m3,
         cap_volume_m3,
@@ -297,6 +349,28 @@ mod tests {
             assert_eq!(s.rib_height_mm, 80.0);
             assert_eq!(s.cap_thickness_mm, 10.0);
             assert!(s.total_volume_m3().is_finite());
+        }
+    }
+
+    #[test]
+    fn standard_table_bolt_spec_drives_rib_span_cap_and_pad_width() {
+        let s = skirt_chair_steel_for_bolt(
+            CASE.0,
+            CASE.1,
+            CASE.2,
+            CASE.3,
+            CASE.4,
+            CASE.5,
+            Some("M36"),
+            &chair("加筋座"),
+        );
+        assert!(s.is_some());
+        if let Some(s) = s {
+            assert!(s.from_standard_table);
+            // M36: L3=85, δg=16 => rib_half_span = (85+16)/2 = 50.5; D=200; L1=160
+            assert!((s.rib_half_span_mm - 50.5).abs() < 1e-9);
+            assert!((s.cap_width_mm - 200.0).abs() < 1e-9);
+            assert!((s.pad_width_mm - 160.0).abs() < 1e-9);
         }
     }
 }

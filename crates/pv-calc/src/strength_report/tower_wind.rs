@@ -5,12 +5,13 @@ use pv_model::{AttachmentKind, MainComponentKind, Orientation, PvDocument};
 use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 
 /// 构造螺栓座校输入所需的裙座几何（避免入参超过 clippy 上限）
-struct SkirtDimsForChair {
+struct SkirtDimsForChair<'a> {
     bottom_diameter_mm: f64,
     thickness_mm: f64,
     base_ring_od_mm: f64,
     base_ring_thickness_mm: f64,
     anchor_bolt_count: u32,
+    anchor_bolt_size: &'a str,
     anchor_bolt_circle_mm: f64,
     bolt_d_mm: f64,
 }
@@ -27,7 +28,7 @@ struct ChairMaterialProps {
 /// 同一真源；筋板长度 lk 取筋板高度（与 3D 建模一致）；单螺栓筋板数 n1 取 2（与内核每螺栓
 /// 两块筋板一致）。材料许用应力与弹性模量取自裙座材料（螺栓座通常同材质）。
 fn build_chair_geometry_input(
-    skirt: &SkirtDimsForChair,
+    skirt: &SkirtDimsForChair<'_>,
     chair_spec: &pv_model::SkirtChairSpec,
     material: &ChairMaterialProps,
 ) -> Option<crate::tower_wind::ChairGeometryInput> {
@@ -37,23 +38,28 @@ fn build_chair_geometry_input(
         return None;
     }
     let skirt_od_mm = skirt.bottom_diameter_mm + 2.0 * skirt.thickness_mm;
-    let steel = pv_model::skirt_chair_steel(
+    let steel = pv_model::skirt_chair_steel_for_bolt(
         skirt.bottom_diameter_mm,
         skirt_od_mm,
         skirt.base_ring_od_mm,
         skirt.base_ring_thickness_mm,
         skirt.anchor_bolt_count,
         skirt.anchor_bolt_circle_mm,
+        Some(skirt.anchor_bolt_size),
         chair_spec,
     )?;
+    let pad_width_mm = if steel.pad_width_mm > 0.0 {
+        steel.pad_width_mm
+    } else {
+        (skirt.bolt_d_mm * 2.4).max(75.0)
+    };
     Some(ChairGeometryInput {
         rib_length_mm: steel.rib_height_mm,
         rib_width_mm: steel.rib_width_mm,
         rib_thickness_mm: steel.rib_thickness_mm,
         rib_inner_spacing_mm: (2.0 * steel.rib_half_span_mm - steel.rib_thickness_mm).max(10.0),
-        // 垫板宽度与 BOM 行同一估算口径（螺栓直径 ×2.4，最小 75），3D 未建垫板
-        pad_width_mm: (skirt.bolt_d_mm * 2.4).max(75.0),
-        pad_thickness_mm: chair_spec.pad_thickness_mm.clamp(8.0, 50.0),
+        pad_width_mm,
+        pad_thickness_mm: steel.pad_thickness_mm,
         cap_thickness_mm: steel.cap_thickness_mm,
         ribs_per_bolt: 2,
         is_ring_cap: steel.is_ring_cap,
@@ -127,96 +133,118 @@ pub(super) fn evaluate_tower_wind_if_applicable(
         } else {
             CARBON_STEEL_DENSITY_KG_M3
         };
-        main_mass_kg += match &mc.kind {
-            MainComponentKind::Cylinder {
-                inner_diameter_mm,
-                thickness_mm,
-                length_mm,
-            } => {
-                let d_m = (inner_diameter_mm + thickness_mm) / 1000.0;
-                PI * d_m * (length_mm / 1000.0) * (thickness_mm / 1000.0) * rho
-            }
-            MainComponentKind::EllipticalHead {
-                inner_diameter_mm,
-                thickness_mm,
-                straight_flange_mm,
-                ..
-            } => {
-                let di_m = inner_diameter_mm / 1000.0;
-                let t_m = thickness_mm / 1000.0;
-                let area_m2 =
-                    1.084 * PI * 0.25 * di_m * di_m + PI * di_m * (straight_flange_mm / 1000.0);
-                area_m2 * t_m * rho
-            }
-            MainComponentKind::SphericalDishedHead {
-                inner_diameter_mm,
-                thickness_mm,
-                straight_flange_mm,
-                ..
-            } => {
-                let di_m = inner_diameter_mm / 1000.0;
-                let t_m = thickness_mm / 1000.0;
-                let area_m2 =
-                    1.25 * PI * 0.25 * di_m * di_m + PI * di_m * (straight_flange_mm / 1000.0);
-                area_m2 * t_m * rho
-            }
-            MainComponentKind::Cone {
-                d1_mm,
-                d2_mm,
-                thickness_mm,
-                length_mm,
-            } => {
-                let r1 = d1_mm * 0.5 / 1000.0;
-                let r2 = d2_mm * 0.5 / 1000.0;
-                let slant = (r1 - r2).hypot(length_mm / 1000.0);
-                PI * (r1 + r2) * slant * (thickness_mm / 1000.0) * rho
-            }
-            MainComponentKind::Skirt {
-                top_diameter_mm,
-                bottom_diameter_mm,
-                thickness_mm,
-                height_mm,
-                base_ring_od_mm: br_od,
-                base_ring_thickness_mm: br_thk,
-                ..
-            } => {
-                let d_avg_m = (top_diameter_mm + bottom_diameter_mm) * 0.5 / 1000.0;
-                let shell_kg = PI * d_avg_m * (height_mm / 1000.0) * (thickness_mm / 1000.0) * rho;
-                let br_kg = if *br_od > *bottom_diameter_mm && *br_thk > 0.0 {
-                    let br_id = (bottom_diameter_mm - 240.0).max(100.0);
-                    let area_m2 = PI * 0.25 * (br_od * br_od - br_id * br_id) / 1.0e6;
-                    area_m2 * (br_thk / 1000.0) * rho
-                } else {
-                    0.0
-                };
-                shell_kg + br_kg
-            }
-            MainComponentKind::EquipmentFlange {
-                inner_diameter_mm,
-                outer_diameter_mm,
-                height_mm,
-                ..
-            } => {
-                let area_m2 = PI
-                    * 0.25
-                    * (outer_diameter_mm * outer_diameter_mm
-                        - inner_diameter_mm * inner_diameter_mm)
-                    / 1.0e6;
-                area_m2 * (height_mm / 1000.0) * 0.55 * rho
-            }
-            MainComponentKind::FlatCover {
-                outer_diameter_mm,
-                thickness_mm,
-            } => PI * 0.25 * (outer_diameter_mm / 1000.0).powi(2) * (thickness_mm / 1000.0) * rho,
-            _ => {
-                let d_m = mc.kind.end_diameter_mm() / 1000.0;
-                let h_m = mc.kind.axial_advance_mm() / 1000.0;
-                PI * d_m * h_m * 0.010 * rho
+        let mc_snap_wt = doc
+            .get_computed_snapshot(mc.id)
+            .map(|s| s.weight_kg)
+            .filter(|w| w.is_finite() && *w >= 0.0);
+        main_mass_kg += if let Some(w) = mc_snap_wt {
+            w
+        } else {
+            match &mc.kind {
+                MainComponentKind::Cylinder {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    length_mm,
+                } => {
+                    let d_m = (inner_diameter_mm + thickness_mm) / 1000.0;
+                    PI * d_m * (length_mm / 1000.0) * (thickness_mm / 1000.0) * rho
+                }
+                MainComponentKind::EllipticalHead {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    let di_m = inner_diameter_mm / 1000.0;
+                    let t_m = thickness_mm / 1000.0;
+                    let area_m2 =
+                        1.084 * PI * 0.25 * di_m * di_m + PI * di_m * (straight_flange_mm / 1000.0);
+                    area_m2 * t_m * rho
+                }
+                MainComponentKind::SphericalDishedHead {
+                    inner_diameter_mm,
+                    thickness_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    let di_m = inner_diameter_mm / 1000.0;
+                    let t_m = thickness_mm / 1000.0;
+                    let area_m2 =
+                        1.25 * PI * 0.25 * di_m * di_m + PI * di_m * (straight_flange_mm / 1000.0);
+                    area_m2 * t_m * rho
+                }
+                MainComponentKind::Cone {
+                    d1_mm,
+                    d2_mm,
+                    thickness_mm,
+                    length_mm,
+                } => {
+                    let r1 = d1_mm * 0.5 / 1000.0;
+                    let r2 = d2_mm * 0.5 / 1000.0;
+                    let slant = (r1 - r2).hypot(length_mm / 1000.0);
+                    PI * (r1 + r2) * slant * (thickness_mm / 1000.0) * rho
+                }
+                MainComponentKind::Skirt {
+                    top_diameter_mm,
+                    bottom_diameter_mm,
+                    thickness_mm,
+                    height_mm,
+                    base_ring_od_mm: br_od,
+                    base_ring_thickness_mm: br_thk,
+                    ..
+                } => {
+                    let d_avg_m = (top_diameter_mm + bottom_diameter_mm) * 0.5 / 1000.0;
+                    let shell_kg =
+                        PI * d_avg_m * (height_mm / 1000.0) * (thickness_mm / 1000.0) * rho;
+                    let br_kg = if *br_od > *bottom_diameter_mm && *br_thk > 0.0 {
+                        let br_id = (bottom_diameter_mm - 240.0).max(100.0);
+                        let area_m2 = PI * 0.25 * (br_od * br_od - br_id * br_id) / 1.0e6;
+                        area_m2 * (br_thk / 1000.0) * rho
+                    } else {
+                        0.0
+                    };
+                    shell_kg + br_kg
+                }
+                MainComponentKind::EquipmentFlange {
+                    inner_diameter_mm,
+                    outer_diameter_mm,
+                    height_mm,
+                    ..
+                } => {
+                    let area_m2 = PI
+                        * 0.25
+                        * (outer_diameter_mm * outer_diameter_mm
+                            - inner_diameter_mm * inner_diameter_mm)
+                        / 1.0e6;
+                    area_m2 * (height_mm / 1000.0) * 0.55 * rho
+                }
+                MainComponentKind::FlatCover {
+                    outer_diameter_mm,
+                    thickness_mm,
+                } => {
+                    PI * 0.25 * (outer_diameter_mm / 1000.0).powi(2) * (thickness_mm / 1000.0) * rho
+                }
+                _ => {
+                    let d_m = mc.kind.end_diameter_mm() / 1000.0;
+                    let h_m = mc.kind.axial_advance_mm() / 1000.0;
+                    PI * d_m * h_m * 0.010 * rho
+                }
             }
         };
 
         let parent_d_mm = mc.kind.end_diameter_mm().max(shell_id_mm);
         for att in &mc.attachments {
+            if matches!(att.kind, AttachmentKind::TowerInternal { .. }) {
+                has_tower_internals = true;
+            }
+            let att_snap_wt = doc
+                .get_computed_snapshot(att.id)
+                .map(|s| s.weight_kg)
+                .filter(|w| w.is_finite() && *w >= 0.0);
+            if let Some(w) = att_snap_wt {
+                attachment_mass_kg += w;
+                continue;
+            }
             let a_rho = if att.density_kg_m3 > 100.0 {
                 att.density_kg_m3
             } else {
@@ -560,6 +588,7 @@ pub(super) fn evaluate_tower_wind_if_applicable(
                 base_ring_od_mm: *base_ring_od_mm,
                 base_ring_thickness_mm: *base_ring_thickness_mm,
                 anchor_bolt_count: *anchor_bolt_count,
+                anchor_bolt_size: anchor_bolt_size.as_str(),
                 anchor_bolt_circle_mm: *anchor_bolt_circle_mm,
                 bolt_d_mm: bolt_d,
             },

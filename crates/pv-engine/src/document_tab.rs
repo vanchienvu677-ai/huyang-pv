@@ -105,12 +105,42 @@ pub(crate) fn normalize_doc_path_key(path: &str) -> String {
         .unwrap_or_else(|_| trimmed.to_string())
 }
 
+/// 将已求值 3D 场景中的全部主构件与附属件物理属性回写至 `PvDocument` 计算快照（供 `pv-calc` 等下游单一真源消费）
+fn sync_computed_snapshots_from_scene(doc: &mut PvDocument, scene: &EvaluatedScene) {
+    let snap_pairs: Vec<(NodeId, pv_model::ComponentComputedSnapshot)> = doc
+        .assemblies
+        .iter()
+        .flat_map(|ap| ap.main_chain.iter())
+        .flat_map(|mc| std::iter::once(mc.id).chain(mc.attachments.iter().map(|att| att.id)))
+        .filter_map(|id| {
+            scene.props_by_id.get(&id).map(|p| {
+                (
+                    id,
+                    pv_model::ComponentComputedSnapshot {
+                        weight_kg: p.weight_kg,
+                        internal_volume_m3: p.internal_volume_m3,
+                        outer_area_m2: p.outer_area_m2,
+                        inner_area_m2: p.inner_area_m2,
+                        cg_offset_mm: p.cg_offset_mm,
+                        unfold_length_mm: p.unfold_length_mm,
+                    },
+                )
+            })
+        })
+        .collect();
+    for (id, snap) in snap_pairs {
+        doc.set_computed_snapshot(id, &snap);
+    }
+}
+
 impl DocumentTab {
     /// 从 `PvDocument` 创建并求值文档标签页
     #[must_use]
-    pub fn from_document(doc: PvDocument) -> Self {
+    pub fn from_document(mut doc: PvDocument) -> Self {
         let mut geom_cache = GeometryCache::default();
-        let scene = Arc::new(evaluate_document_cached(&doc, &mut geom_cache));
+        let evaluated = evaluate_document_cached(&doc, &mut geom_cache);
+        sync_computed_snapshots_from_scene(&mut doc, &evaluated);
+        let scene = Arc::new(evaluated);
         let mut viewport = ViewportState::default();
         viewport.camera.fit_aabb(&scene.total_aabb);
         // 卧式换热器默认用高惠截图经典斜前方轴测角度
@@ -429,33 +459,9 @@ impl DocumentTab {
         let mut evaluated = if !self.imported_brep_parts.is_empty() {
             self.evaluate_imported_brep_scene()
         } else {
-            let e = evaluate_document_cached(&self.doc, &mut self.geom_cache);
-            let snap_pairs: Vec<(NodeId, pv_model::ComponentComputedSnapshot)> = self
-                .doc
-                .assemblies
-                .iter()
-                .flat_map(|ap| ap.main_chain.iter())
-                .filter_map(|mc| {
-                    e.props_by_id.get(&mc.id).map(|p| {
-                        (
-                            mc.id,
-                            pv_model::ComponentComputedSnapshot {
-                                weight_kg: p.weight_kg,
-                                internal_volume_m3: p.internal_volume_m3,
-                                outer_area_m2: p.outer_area_m2,
-                                inner_area_m2: p.inner_area_m2,
-                                cg_offset_mm: p.cg_offset_mm,
-                                unfold_length_mm: p.unfold_length_mm,
-                            },
-                        )
-                    })
-                })
-                .collect();
-            for (id, snap) in snap_pairs {
-                self.doc.set_computed_snapshot(id, &snap);
-            }
-            e
+            evaluate_document_cached(&self.doc, &mut self.geom_cache)
         };
+        sync_computed_snapshots_from_scene(&mut self.doc, &evaluated);
         for (idx, layer) in self.reference_meshes.iter().enumerate() {
             let mesh = layer
                 .raw_mesh
@@ -584,10 +590,24 @@ impl DocumentTab {
         self.redo_stack.len()
     }
 
-    /// 执行当前文档的工程与内衬制造门禁校验
+    /// 执行当前文档的工程、内衬制造与 3D 建模几何完整性门禁校验
     #[must_use]
     pub fn validate_engineering_gates(&self) -> Vec<ValidationIssue> {
-        DocumentValidator::validate(&self.doc)
+        let mut issues = DocumentValidator::validate(&self.doc);
+        for w in &self.scene.modeling_warnings {
+            let severity = match w.severity {
+                pv_kernel::ModelingWarningSeverity::Error => pv_calc::IssueSeverity::Error,
+                pv_kernel::ModelingWarningSeverity::Warning => pv_calc::IssueSeverity::Warning,
+            };
+            issues.push(ValidationIssue {
+                node_id: w.node_id,
+                severity,
+                component_tag: w.part_name.clone(),
+                title: format!("建模几何门禁 [{}]", w.code),
+                message: w.message.clone(),
+            });
+        }
+        issues
     }
 
     /// 根据介质名称、TSG 21 介质分组标记及高惠介质特性自动推断 TSG 21-2016 介质分组（委托给 `pv_calc::infer_medium_hazard_group` 唯一真源）

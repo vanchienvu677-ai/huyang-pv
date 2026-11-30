@@ -132,7 +132,7 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             RichText::new(if cached_quote.is_some() {
                 "14 列精确联动报价"
             } else {
-                "快速参考估价（未核算14列）"
+                "14 列精确联动报价（待核算）"
             })
             .size(12.0)
             .strong()
@@ -200,21 +200,7 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     ),
                 );
             } else {
-                let steel_cost = (s.dry_weight_kg / 0.85) * 6.8;
-                let lining_cost = s.total_inner_area_m2 * orig.kind.default_price_cny_m2();
-                let paint_cost = s.total_outer_area_m2 * 50.0;
-                prop_row(ui, "主材费参考估算", &format!("¥{steel_cost:.0}"));
-                prop_row(ui, "防腐费参考估算", &format!("¥{lining_cost:.0}"));
-                prop_row(ui, "涂装费参考估算", &format!("¥{paint_cost:.0}"));
-                prop_row(
-                    ui,
-                    "参考估价(仅估算)",
-                    &format!(
-                        "¥{:.0} ({:.2} 万元)",
-                        s.estimated_quote_cny,
-                        s.estimated_quote_cny / 10_000.0
-                    ),
-                );
+                prop_row(ui, "14列 含税总报价", "待核算（点击「核算14列」）");
             }
         });
 

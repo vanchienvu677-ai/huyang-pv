@@ -118,18 +118,31 @@ pub fn body_to_cad_mesh(body: &Body, precision: u8) -> Result<CadMesh, String> {
     record_to_cad_mesh(&record, bounds, precision)
 }
 
-/// 通过 `solidcore_ops::measure::Body::mass_properties` 对真布尔扣孔后的实体进行精确金属重量与质心校准
+/// 通过 `solidcore_ops::measure::Body::mass_properties` 对真布尔扣孔后的实体进行精确金属重量与质心校准，
+/// 若 B-Rep 积分失败或体积退化，回退 `fallback` 并返回诊断原因（杜绝静默吞错）。
 #[must_use]
-pub fn measure_body_physical_props(
+pub fn measure_body_physical_props_checked(
     body: &Body,
     density_kg_m3: f64,
     fallback: PhysicalProps,
-) -> PhysicalProps {
-    let Ok(est) = body.mass_properties(1e-6) else {
-        return fallback;
+) -> (PhysicalProps, Option<String>) {
+    let est = match body.mass_properties(1e-6) {
+        Ok(e) => e,
+        Err(err) => {
+            return (
+                fallback,
+                Some(format!("B-Rep 实体质量积分失败，已回退解析重量：{err}")),
+            );
+        }
     };
     if !est.volume.is_finite() || est.volume <= 1.0 {
-        return fallback;
+        return (
+            fallback,
+            Some(format!(
+                "B-Rep 实体积分体积无效（{:.3} mm³），已回退解析重量",
+                est.volume
+            )),
+        );
     }
     let solid_volume_m3 = est.volume * 1e-9;
     let weight_kg = solid_volume_m3 * density_kg_m3;
@@ -153,7 +166,17 @@ pub fn measure_body_physical_props(
             out.inner_area_m2 = total_area_m2 * (1.0 - outer_ratio);
         }
     }
-    out
+    (out, None)
+}
+
+/// 通过 `solidcore_ops::measure::Body::mass_properties` 对真布尔扣孔后的实体进行精确金属重量与质心校准
+#[must_use]
+pub fn measure_body_physical_props(
+    body: &Body,
+    density_kg_m3: f64,
+    fallback: PhysicalProps,
+) -> PhysicalProps {
+    measure_body_physical_props_checked(body, density_kg_m3, fallback).0
 }
 
 /// 基于 SolidCore `closest_faces` 精确求解两个 B-Rep 实体之间的最小空间净距及见证最近点对
