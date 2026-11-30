@@ -227,7 +227,8 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
     match (method, segments.as_slice()) {
         ("GET", []) => HttpResponse::html_ok(root_page_html()),
         ("GET", ["health"]) => {
-            let count = store.list_projects().map(|v| v.len()).unwrap_or(0);
+            // /health 轻量化（架构解耦 Phase 1-2）：目录计数替代全量文档反序列化
+            let count = store.count_projects().unwrap_or(0);
             HttpResponse::json_ok(&json!({
                 "status": "ok",
                 "service": "pvstudio-server",

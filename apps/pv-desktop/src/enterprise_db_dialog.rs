@@ -11,9 +11,11 @@ use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::EngineCommand;
 use pv_model::{
-    DEFAULT_PVEDB_PATH, EnterpriseDatabase, PersonnelCertRecord, ReusableComponentItem,
-    WeldingPqrRecord, policy::csv_escape,
+    EnterpriseDatabase, PersonnelCertRecord, ReusableComponentItem, WeldingPqrRecord,
+    policy::csv_escape,
 };
+use pv_storage::app_paths::AppPaths;
+use pv_storage::enterprise_store;
 use pv_ui_kit::theme;
 use std::fmt::Write as _;
 
@@ -49,7 +51,21 @@ impl EnterpriseDbDialogState {
     /// 从磁盘 `.pvedb`（或旧版 JSON 迁移）加载并合并当前文档的企业表头配置
     #[must_use]
     pub fn load_for_app(app: &PvStudioApp) -> Self {
-        let mut db = EnterpriseDatabase::load_or_default(DEFAULT_PVEDB_PATH);
+        let paths = AppPaths::resolve();
+        let db_path = paths.config_dir.join("enterprise_db.pvedb");
+        let legacy_profile = std::env::current_dir()
+            .ok()
+            .map(|cwd| cwd.join("config").join("enterprise_profile.json"))
+            .or_else(|| {
+                std::env::current_exe().ok().and_then(|e| {
+                    e.parent()
+                        .map(|d| d.join("config").join("enterprise_profile.json"))
+                })
+            });
+        let outcome = enterprise_store::load_or_default(&db_path, legacy_profile.as_deref());
+        let mut db = outcome.db;
+        // 旧相对路径历史库兼容迁移：先备份标记再复制到新目录，失败回退旧路径（绝不丢数据）
+        let db_path = migrate_legacy_relative_db(&db_path);
         // 仅用当前文档表头补齐全局档案中的空白字段，避免单项目表头反向覆盖全局 .pvedb 档案
         if let Some(tab) = app.engine.current()
             && tab.doc.meta.extra_params.contains_key("__enterprise")
@@ -78,7 +94,7 @@ impl EnterpriseDbDialogState {
         let confirm_production_db = !db.is_sample_seed;
         Self {
             db,
-            db_path: DEFAULT_PVEDB_PATH.to_string(),
+            db_path: db_path.display().to_string(),
             active_tab: EnterpriseDbTab::Profile,
             pqr_query: String::new(),
             cert_query: String::new(),
@@ -207,7 +223,7 @@ pub fn show_enterprise_db_window(
                         state.db.is_sample_seed = false;
                     }
                     state.db.load_warning = None;
-                    match state.db.save_to_file(&state.db_path) {
+                    match enterprise_store::save(&state.db_path, &state.db) {
                         Ok(bytes) => {
                             let suffix = if state.db.is_sample_seed {
                                 "（仍保留示例库标记，待勾选确认真实记录后解除）"
@@ -223,13 +239,14 @@ pub fn show_enterprise_db_window(
                     }
                 }
                 if ui.button("重新加载 .pvedb").clicked() {
-                    match EnterpriseDatabase::load_from_file(&state.db_path) {
-                        Ok(loaded) => {
-                            state.confirm_production_db = !loaded.is_sample_seed;
-                            state.db = loaded;
-                            *toast_msg = Some(format!("已加载企业数据库：{}", state.db_path));
-                        }
-                        Err(e) => *toast_msg = Some(e),
+                    let outcome = enterprise_store::load(&state.db_path);
+                    if let Some(warn) = &outcome.load_warning {
+                        *toast_msg = Some(warn.clone());
+                    }
+                    state.confirm_production_db = !outcome.db.is_sample_seed;
+                    state.db = outcome.db;
+                    if outcome.load_warning.is_none() {
+                        *toast_msg = Some(format!("已加载企业数据库：{}", state.db_path));
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -249,7 +266,7 @@ pub fn show_enterprise_db_window(
                             state.db.is_sample_seed = false;
                         }
                         state.db.load_warning = None;
-                        match state.db.save_to_file(&state.db_path) {
+                        match enterprise_store::save(&state.db_path, &state.db) {
                             Ok(bytes) => {
                                 let suffix = if state.db.is_sample_seed {
                                     "（示例库标记未解除）"
@@ -967,7 +984,7 @@ fn render_file_io_and_audit_tab(
                         state.db.is_sample_seed = false;
                     }
                     state.db.load_warning = None;
-                    match state.db.save_to_file(&state.db_path) {
+                    match enterprise_store::save(&state.db_path, &state.db) {
                         Ok(bytes) => {
                             let suffix = if state.db.is_sample_seed {
                                 "（示例库标记未解除）"
@@ -983,12 +1000,13 @@ fn render_file_io_and_audit_tab(
                     }
                 }
                 if ui.button("导入 .pvedb").clicked() {
-                    match EnterpriseDatabase::load_from_file(&state.db_path) {
-                        Ok(loaded) => {
-                            state.db = loaded;
-                            *toast_msg = Some(format!("已导入 .pvedb：{}", state.db_path));
-                        }
-                        Err(e) => *toast_msg = Some(e),
+                    let outcome = enterprise_store::load(&state.db_path);
+                    if let Some(warn) = &outcome.load_warning {
+                        *toast_msg = Some(warn.clone());
+                    }
+                    state.db = outcome.db;
+                    if outcome.load_warning.is_none() {
+                        *toast_msg = Some(format!("已导入 .pvedb：{}", state.db_path));
                     }
                 }
                 if ui.button("恢复默认种子库").clicked() {
@@ -1124,4 +1142,46 @@ fn render_file_io_and_audit_tab(
     } else {
         ui.label("当前无打开的设备文档。");
     }
+}
+
+/// 旧相对路径历史库兼容迁移：`.pvedb` 尚未落到标准目录时，从旧相对位置
+/// （cwd / exe 目录两候选）先留 `.migrated-<时间戳>` 备份标记再复制迁移；
+/// 任一步失败回退旧路径（新路径仅在迁移成功时生效），绝不丢数据。
+fn migrate_legacy_relative_db(new_path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::PathBuf;
+    if new_path.exists() {
+        return PathBuf::from(new_path);
+    }
+    let candidates = [
+        std::env::current_dir()
+            .ok()
+            .map(|c| c.join("config").join("enterprise_db.pvedb")),
+        std::env::current_exe().ok().and_then(|e| {
+            e.parent()
+                .map(|d| d.join("config").join("enterprise_db.pvedb"))
+        }),
+    ];
+    for legacy in candidates.into_iter().flatten() {
+        if !legacy.exists() {
+            continue;
+        }
+        // 迁移 = 复制（旧地留原文件 + .migrated-<ts> 备份标记），失败回退旧路径
+        match std::fs::read(&legacy) {
+            Ok(bytes) => {
+                if pv_storage::atomic_fs::write_atomic(new_path, &bytes).is_ok() {
+                    let ts = pv_model::current_ymd_string();
+                    let _ = std::fs::write(
+                        legacy
+                            .clone()
+                            .with_file_name(format!("enterprise_db.pvedb.migrated-{ts}")),
+                        &bytes,
+                    );
+                    return PathBuf::from(new_path);
+                }
+                return legacy.clone();
+            }
+            Err(_) => return legacy.clone(),
+        }
+    }
+    PathBuf::from(new_path)
 }

@@ -111,6 +111,22 @@ impl WorkspaceStore {
     }
 
     /// 列出项目库中所有已保存的 `.pvdoc` 项目摘要
+    /// 轻量项目计数（`GET /health` 专用：只数目录条目，不做全量文档反序列化）
+    pub fn count_projects(&self) -> Result<usize, StorageError> {
+        let dir = self.root_dir.join("projects");
+        let entries = fs::read_dir(&dir).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                StorageError::Io("项目目录尚未创建".to_string())
+            } else {
+                StorageError::Io(format!("遍历项目目录失败: {e}"))
+            }
+        })?;
+        Ok(entries
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("pvdoc"))
+            .count())
+    }
+
     pub fn list_projects(&self) -> Result<Vec<StoredProjectSummary>, StorageError> {
         let dir = self.root_dir.join("projects");
         let entries =
@@ -283,6 +299,8 @@ pub trait ProjectRepository: Send + Sync {
     /// 加载设备项目文档 `.pvdoc`
     fn load_project(&self, project_id: &str) -> Result<PvDocument, StorageError>;
     /// 列出项目库中所有已保存项目摘要
+    fn count_projects(&self) -> Result<usize, StorageError>;
+
     fn list_projects(&self) -> Result<Vec<StoredProjectSummary>, StorageError>;
     /// 保存或更新厂内报价单价表配置
     fn save_pricing_profile(
@@ -321,6 +339,10 @@ impl ProjectRepository for WorkspaceStore {
     fn load_project(&self, project_id: &str) -> Result<PvDocument, StorageError> {
         WorkspaceStore::load_project(self, project_id)
     }
+    fn count_projects(&self) -> Result<usize, StorageError> {
+        WorkspaceStore::count_projects(self)
+    }
+
     fn list_projects(&self) -> Result<Vec<StoredProjectSummary>, StorageError> {
         WorkspaceStore::list_projects(self)
     }

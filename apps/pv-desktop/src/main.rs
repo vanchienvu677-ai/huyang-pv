@@ -332,7 +332,11 @@ impl PvStudioApp {
         };
 
         // 若存在本地持久化的视口配色方案，启动时自动应用至初始标签页
-        if let Ok(raw) = std::fs::read_to_string("config/viewport_scheme.json")
+        // （标准用户目录优先；旧 cwd 相对路径历史文件启动时一次性迁移，见 migrate_legacy_user_data）
+        let app_paths = pv_storage::app_paths::AppPaths::resolve();
+        migrate_legacy_user_data(&app_paths);
+        let viewport_scheme_path = app_paths.config_dir.join("viewport_scheme.json");
+        if let Ok(raw) = std::fs::read_to_string(&viewport_scheme_path)
             && let Ok(scheme) = serde_json::from_str::<pv_viewport::ViewportColorScheme>(&raw)
         {
             let precision_changed = pv_engine::set_mesh_precision(scheme.display_precision);
@@ -420,13 +424,17 @@ impl PvStudioApp {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let path = format!("backups/{safe_tag}_{ts}.pvdoc");
+        let backup_dir = pv_storage::app_paths::AppPaths::resolve().backup_dir;
+        let path = backup_dir
+            .join(format!("{safe_tag}_{ts}.pvdoc"))
+            .display()
+            .to_string();
         if let Ok(bytes) = self.engine.backup_current_to(&path) {
             self.last_auto_backup = std::time::Instant::now();
             if manual {
                 self.engine.status_message = format!("已备份当前模型至 {path}（{bytes} 字节）");
             }
-            if let Ok(entries) = std::fs::read_dir("backups") {
+            if let Ok(entries) = std::fs::read_dir(&backup_dir) {
                 let mut files: Vec<_> = entries
                     .flatten()
                     .filter_map(|e| {
@@ -1198,7 +1206,10 @@ impl PvStudioApp {
         let base_str = env_dir.unwrap_or_else(|| {
             let trimmed = self.export_prefs.output_dir.trim();
             if trimmed.is_empty() {
-                "output".to_string()
+                pv_storage::app_paths::AppPaths::resolve()
+                    .export_dir
+                    .display()
+                    .to_string()
             } else {
                 trimmed.to_string()
             }
@@ -2458,4 +2469,69 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(PvStudioApp::new(cc)))),
     )
+}
+
+/// 启动时旧相对路径用户数据一次性迁移（架构解耦 Phase 1-2 / AppPaths 兼容层）
+///
+/// 目标标准目录**已有同名文件**时不迁移（新目录为准）；旧候选仅扫 cwd 与 exe
+/// 目录两处。迁移 = 复制到新目录 + 旧地留 `.migrated-<时间戳>` 备份标记文件；
+/// 任一文件复制失败即停该类迁移（旧文件原样保留，应用继续用旧路径读取的
+/// 逻辑不存在——本函数仅在目标缺失时尝试迁移，失败即放弃，绝不删除旧数据）。
+fn migrate_legacy_user_data(paths: &pv_storage::app_paths::AppPaths) {
+    use std::path::PathBuf;
+    if !paths.is_standard() {
+        return; // 已降级 cwd：迁移无意义
+    }
+    let cwd = std::env::current_dir().ok();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(PathBuf::from));
+    let candidates: Vec<(Vec<PathBuf>, PathBuf)> = vec![
+        (
+            vec![
+                cwd.clone()
+                    .map(|c| c.join("config").join("viewport_scheme.json")),
+                exe_dir
+                    .clone()
+                    .map(|d| d.join("config").join("viewport_scheme.json")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            paths.config_dir.join("viewport_scheme.json"),
+        ),
+        (
+            cwd.map(|c| c.join("config").join("enterprise_profile.json"))
+                .into_iter()
+                .collect(),
+            paths.config_dir.join("enterprise_profile.json"),
+        ),
+    ];
+    let ts = pv_model::current_ymd_string();
+    for (legacy_candidates, target) in candidates {
+        if target.exists() {
+            continue;
+        }
+        for legacy in legacy_candidates {
+            if !legacy.exists() {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&legacy) else {
+                continue; // 读不动（权限）：放弃该文件迁移，旧文件原样保留
+            };
+            if pv_storage::atomic_fs::write_atomic(&target, &bytes).is_ok() {
+                let _ = std::fs::write(
+                    legacy.with_file_name(format!(
+                        "{}.migrated-{ts}",
+                        legacy
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("file")
+                    )),
+                    format!("已迁移至 {}", target.display()),
+                );
+            }
+            break; // 每类只迁第一个命中的候选
+        }
+    }
 }
