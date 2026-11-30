@@ -1,13 +1,16 @@
-//! 2D 工程施工图 & 3D 直出筒体环纵焊缝展开图实时矢量预览弹窗与画布渲染器
+//! 2D 工程施工图 & 3D 直出筒体环纵焊缝展开图实时矢量预览弹窗
 //!
-//! 从 `project_dialogs.rs` 独立拆出，聚焦 2D 矢量图元缓存、视口裁剪、预裁剪线型与 14 图层显隐控制。
+//! 从 `project_dialogs.rs` 独立拆出，聚焦 2D 矢量图元缓存与预览弹窗编排；
+//! 画布渲染（f64 视图变换、视口裁剪、预裁剪线型、14 图层显隐、坐标 HUD）
+//! 统一复用 `pv_ui_kit::canvas_2d`（架构解耦 Phase 1-1）。
 
 use crate::PvStudioApp;
-use egui::{Color32, Context, CornerRadius, RichText, Stroke};
+use egui::{Color32, Context, RichText};
 use pv_engine::{
-    DrawingLanguage, DrawingSheet, DxfExportOptions, Entity2D, ExportCommand,
-    FabricationDxfOptions, PaperSize, ShellWeldSeamReport, TextAlign,
+    DrawingLanguage, DrawingSheet, DxfExportOptions, ExportCommand, FabricationDxfOptions,
+    PaperSize, ShellWeldSeamReport,
 };
+use pv_ui_kit::canvas_2d::{self, DrawingCanvasOptions};
 use pv_ui_kit::theme;
 use std::sync::Arc;
 
@@ -69,7 +72,7 @@ pub struct Drawing2DPreviewState {
     pub dark_cad_bg: bool,
     /// VCAD 白底纯黑打印校对模式（按 2:1 粗细比模拟出图效果）
     pub monochrome_print: bool,
-    pub layer_mask: [bool; 14],
+    pub layer_mask: canvas_2d::LayerMask,
     pub cache: Option<Box<Drawing2DPreviewCache>>,
 }
 
@@ -99,7 +102,7 @@ impl Drawing2DPreviewState {
             pan: egui::Vec2::ZERO,
             dark_cad_bg: true,
             monochrome_print: false,
-            layer_mask: [true; 14],
+            layer_mask: canvas_2d::LayerMask::all(),
             cache: None,
         }
     }
@@ -515,34 +518,45 @@ pub fn show_drawing_2d_preview_window(
                         .size(11.0)
                         .color(theme::TEXT_SECONDARY),
                 );
-                let labels = [
-                    "图框",
-                    "轮廓",
-                    "隐藏线",
-                    "中心线",
-                    "尺寸",
-                    "表格",
-                    "文字",
-                    "管口位号",
-                    "剖面线",
-                    "内衬",
-                    "焊缝",
-                    "基准点",
-                    "水印",
+                // UI 展示顺序与 LayerMask 位序解耦：逐层显式绑定，含义不变
+                let ui_layers = [
+                    (canvas_2d::BuiltinLayer::Frame, "图框"),
+                    (canvas_2d::BuiltinLayer::Outline, "轮廓"),
+                    (canvas_2d::BuiltinLayer::Hidden, "隐藏线"),
+                    (canvas_2d::BuiltinLayer::Center, "中心线"),
+                    (canvas_2d::BuiltinLayer::Dim, "尺寸"),
+                    (canvas_2d::BuiltinLayer::Table, "表格"),
+                    (canvas_2d::BuiltinLayer::Text, "文字"),
+                    (canvas_2d::BuiltinLayer::NozzleTag, "管口位号"),
+                    (canvas_2d::BuiltinLayer::Hatch, "剖面线"),
+                    (canvas_2d::BuiltinLayer::Lining, "内衬"),
+                    (canvas_2d::BuiltinLayer::Weld, "焊缝"),
+                    (canvas_2d::BuiltinLayer::Defpoints, "基准点"),
+                    (canvas_2d::BuiltinLayer::Watermark, "水印"),
                 ];
-                for (idx, lbl) in labels.iter().enumerate() {
-                    ui.checkbox(&mut layer_mask[idx], RichText::new(*lbl).size(11.0));
+                for (layer, lbl) in ui_layers {
+                    let mut visible = layer_mask.is_visible(canvas_2d::CadLayer::Builtin(layer));
+                    if ui
+                        .checkbox(&mut visible, RichText::new(lbl).size(11.0))
+                        .changed()
+                    {
+                        layer_mask.set_visible(layer, visible);
+                    }
                 }
                 if ui.small_button("全显").clicked() {
-                    *layer_mask = [true; 14];
+                    *layer_mask = canvas_2d::LayerMask::all();
                 }
                 if ui.small_button("仅轮廓").clicked() {
-                    *layer_mask = [false; 14];
-                    layer_mask[0] = true;
-                    layer_mask[1] = true;
-                    layer_mask[3] = true;
-                    layer_mask[4] = true;
-                    layer_mask[7] = true;
+                    *layer_mask = canvas_2d::LayerMask::default();
+                    for layer in [
+                        canvas_2d::BuiltinLayer::Frame,
+                        canvas_2d::BuiltinLayer::Outline,
+                        canvas_2d::BuiltinLayer::Center,
+                        canvas_2d::BuiltinLayer::Dim,
+                        canvas_2d::BuiltinLayer::NozzleTag,
+                    ] {
+                        layer_mask.set_visible(layer, true);
+                    }
                 }
             });
             ui.separator();
@@ -571,14 +585,16 @@ pub fn show_drawing_2d_preview_window(
                         .size(11.0)
                         .color(theme::TEXT_SECONDARY),
                     );
-                    render_2d_drawing_canvas(
+                    canvas_2d::draw_drawing_sheet_canvas(
                         ui,
                         sheet,
                         zoom,
                         pan,
-                        *dark_cad_bg,
-                        *monochrome_print,
-                        *layer_mask,
+                        &DrawingCanvasOptions {
+                            dark_bg: *dark_cad_bg,
+                            monochrome_print: *monochrome_print,
+                            layer_mask: *layer_mask,
+                        },
                     );
                 }
                 Some(Err(err)) => {
@@ -593,532 +609,4 @@ pub fn show_drawing_2d_preview_window(
             }
         },
     );
-}
-
-/// Liang-Barsky 2D 线段视口裁剪（在 CPU 端先裁掉视口外线段，杜绝放大时虚线/点划线分段爆炸）
-fn clip_segment_to_rect(
-    a: egui::Pos2,
-    b: egui::Pos2,
-    clip: egui::Rect,
-) -> Option<(egui::Pos2, egui::Pos2)> {
-    let dx = b.x - a.x;
-    let dy = b.y - a.y;
-    let mut t0 = 0.0_f32;
-    let mut t1 = 1.0_f32;
-
-    let checks = [
-        (-dx, a.x - clip.min.x),
-        (dx, clip.max.x - a.x),
-        (-dy, a.y - clip.min.y),
-        (dy, clip.max.y - a.y),
-    ];
-    for (p, q) in checks {
-        if p.abs() < 1e-6 {
-            if q < 0.0 {
-                return None;
-            }
-        } else {
-            let r = q / p;
-            if p < 0.0 {
-                if r > t1 {
-                    return None;
-                }
-                if r > t0 {
-                    t0 = r;
-                }
-            } else {
-                if r < t0 {
-                    return None;
-                }
-                if r < t1 {
-                    t1 = r;
-                }
-            }
-        }
-    }
-    Some((
-        egui::pos2(a.x + t0 * dx, a.y + t0 * dy),
-        egui::pos2(a.x + t1 * dx, a.y + t1 * dy),
-    ))
-}
-
-/// 绘制已裁剪至视口内的 CAD 点划线（中心线）或虚线（内衬/隐藏线）
-fn draw_cad_patterned_line(
-    painter: &egui::Painter,
-    a: egui::Pos2,
-    b: egui::Pos2,
-    stroke: Stroke,
-    dash_dot: bool,
-) {
-    const MAX_DASH_SEGMENTS: usize = 256;
-    let dx = b.x - a.x;
-    let dy = b.y - a.y;
-    let len = dx.hypot(dy);
-    if len < 2.0 {
-        painter.line_segment([a, b], stroke);
-        return;
-    }
-    let ux = dx / len;
-    let uy = dy / len;
-    // 当单条可见线段极长时自动放大步长，确保单线分段数有硬上限
-    let min_step = len / (MAX_DASH_SEGMENTS as f32);
-    let gap = 3.5_f32.max(min_step * 0.35);
-    let mut t = 0.0_f32;
-    let mut long_seg = true;
-    let mut count = 0_usize;
-    while t < len && count < MAX_DASH_SEGMENTS {
-        let base_seg: f32 = if dash_dot {
-            if long_seg { 10.0 } else { 2.0 }
-        } else {
-            6.0
-        };
-        let seg = base_seg.max(min_step * 0.65);
-        let t1 = (t + seg).min(len);
-        painter.line_segment(
-            [
-                egui::pos2(a.x + ux * t, a.y + uy * t),
-                egui::pos2(a.x + ux * t1, a.y + uy * t1),
-            ],
-            stroke,
-        );
-        t = t1 + gap;
-        long_seg = !long_seg;
-        count += 1;
-    }
-}
-
-/// 所见即所得 2D CAD 工程图纸矢量画布渲染器（光标中心滚轮缩放 + 拖曳平移 + 视口裁剪 + 图层显隐 + 线型 + 坐标 HUD）
-fn render_2d_drawing_canvas(
-    ui: &mut egui::Ui,
-    sheet: &DrawingSheet,
-    zoom: &mut f32,
-    pan: &mut egui::Vec2,
-    dark_cad_bg: bool,
-    monochrome_print: bool,
-    layer_mask: [bool; 14],
-) {
-    let desired = egui::vec2(
-        ui.available_width().max(320.0),
-        (ui.available_height() - 6.0).max(380.0),
-    );
-    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click_and_drag());
-    if resp.double_clicked() {
-        *zoom = 1.0;
-        *pan = egui::Vec2::ZERO;
-    }
-    if resp.dragged() {
-        *pan += resp.drag_delta();
-    }
-    if resp.hovered() {
-        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-        if scroll.abs() > 0.1 {
-            let old_zoom = *zoom;
-            let factor = (1.0 + scroll * 0.0018).clamp(0.75, 1.35);
-            let new_zoom = (old_zoom * factor).clamp(0.25, 18.0);
-            if let Some(pointer) = resp.hover_pos() {
-                let rel = pointer - (rect.center() + *pan);
-                *pan -= rel * (new_zoom / old_zoom - 1.0);
-            }
-            *zoom = new_zoom;
-        }
-    }
-
-    let bg = if monochrome_print {
-        Color32::WHITE
-    } else if dark_cad_bg {
-        Color32::from_rgb(20, 24, 30)
-    } else {
-        Color32::from_rgb(252, 253, 255)
-    };
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(3), bg);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(3),
-        Stroke::new(1.0, theme::BORDER_LIGHT),
-        egui::StrokeKind::Inside,
-    );
-
-    if !sheet.extents.is_valid() {
-        return;
-    }
-
-    let world_w = sheet.extents.width().max(1.0) as f32;
-    let world_h = sheet.extents.height().max(1.0) as f32;
-    let pad = 18.0_f32;
-    let base_scale = ((rect.width() - 2.0 * pad) / world_w)
-        .min((rect.height() - 2.0 * pad) / world_h)
-        .max(1e-5);
-    let px_per_mm = base_scale * (*zoom);
-
-    let world_cx = 0.5 * (sheet.extents.min_x + sheet.extents.max_x) as f32;
-    let world_cy = 0.5 * (sheet.extents.min_y + sheet.extents.max_y) as f32;
-    let center = rect.center() + *pan;
-
-    let to_screen = |wx: f64, wy: f64| -> egui::Pos2 {
-        egui::pos2(
-            center.x + ((wx as f32) - world_cx) * px_per_mm,
-            center.y - ((wy as f32) - world_cy) * px_per_mm,
-        )
-    };
-
-    let clip_rect = rect.expand(3.0);
-    let text_clip_rect = rect.expand2(egui::vec2(260.0, 40.0));
-
-    let layer_visible = |layer: &str| -> bool {
-        let idx = match layer {
-            "PV_FRAME" => 0,
-            "PV_OUTLINE" => 1,
-            "PV_HIDDEN" => 2,
-            "PV_CENTER" => 3,
-            "PV_DIM" => 4,
-            "PV_TABLE" => 5,
-            "PV_TEXT" => 6,
-            "PV_NOZZLE_TAG" => 7,
-            "PV_HATCH" => 8,
-            "PV_LINING" => 9,
-            "PV_WELD" => 10,
-            "PV_DEFPOINTS" => 11,
-            "PV_WATERMARK" => 12,
-            _ => return true,
-        };
-        layer_mask[idx]
-    };
-
-    let layer_color = |layer: &str| -> Color32 {
-        if monochrome_print {
-            match layer {
-                "PV_FRAME" | "PV_OUTLINE" => Color32::from_rgb(12, 14, 18),
-                "PV_HIDDEN" | "PV_HATCH" => Color32::from_rgb(96, 102, 112),
-                "PV_WATERMARK" => Color32::from_rgba_unmultiplied(150, 155, 165, 90),
-                _ => Color32::from_rgb(28, 32, 38),
-            }
-        } else if dark_cad_bg {
-            match layer {
-                "PV_FRAME" => Color32::from_rgb(185, 200, 218),
-                "PV_OUTLINE" => Color32::from_rgb(245, 248, 252),
-                "PV_HIDDEN" => Color32::from_rgb(142, 156, 174),
-                "PV_CENTER" => Color32::from_rgb(232, 92, 92),
-                "PV_DIM" => Color32::from_rgb(76, 212, 128),
-                "PV_TABLE" => Color32::from_rgb(138, 178, 224),
-                "PV_TEXT" => Color32::from_rgb(240, 224, 136),
-                "PV_NOZZLE_TAG" => Color32::from_rgb(112, 198, 255),
-                "PV_HATCH" => Color32::from_rgb(132, 146, 162),
-                "PV_LINING" => Color32::from_rgb(236, 128, 216),
-                "PV_WELD" => Color32::from_rgb(245, 166, 66),
-                "PV_WATERMARK" => Color32::from_rgba_unmultiplied(150, 160, 175, 72),
-                _ => Color32::from_rgb(200, 210, 220),
-            }
-        } else {
-            match layer {
-                "PV_FRAME" => Color32::from_rgb(45, 58, 74),
-                "PV_OUTLINE" => Color32::from_rgb(18, 24, 34),
-                "PV_HIDDEN" => Color32::from_rgb(112, 124, 138),
-                "PV_CENTER" => Color32::from_rgb(196, 42, 42),
-                "PV_DIM" => Color32::from_rgb(18, 138, 66),
-                "PV_TABLE" => Color32::from_rgb(48, 92, 152),
-                "PV_TEXT" => Color32::from_rgb(30, 40, 56),
-                "PV_NOZZLE_TAG" => Color32::from_rgb(18, 96, 186),
-                "PV_HATCH" => Color32::from_rgb(122, 134, 148),
-                "PV_LINING" => Color32::from_rgb(168, 36, 148),
-                "PV_WELD" => Color32::from_rgb(198, 108, 16),
-                "PV_WATERMARK" => Color32::from_rgba_unmultiplied(140, 150, 165, 88),
-                _ => Color32::from_rgb(60, 72, 86),
-            }
-        }
-    };
-
-    for ent in &sheet.entities {
-        let ent_layer = match ent {
-            Entity2D::Line { layer, .. }
-            | Entity2D::Circle { layer, .. }
-            | Entity2D::Arc { layer, .. }
-            | Entity2D::Polyline { layer, .. }
-            | Entity2D::Text { layer, .. } => *layer,
-        };
-        if !layer_visible(ent_layer) {
-            continue;
-        }
-        match ent {
-            Entity2D::Line {
-                layer,
-                x1,
-                y1,
-                x2,
-                y2,
-                ..
-            } => {
-                let p1 = to_screen(*x1, *y1);
-                let p2 = to_screen(*x2, *y2);
-                let Some((c1, c2)) = clip_segment_to_rect(p1, p2, clip_rect) else {
-                    continue;
-                };
-                let col = layer_color(layer);
-                if *layer == "PV_CENTER" {
-                    draw_cad_patterned_line(&painter, c1, c2, Stroke::new(0.85, col), true);
-                } else if *layer == "PV_LINING" || *layer == "PV_HIDDEN" {
-                    draw_cad_patterned_line(&painter, c1, c2, Stroke::new(0.85, col), false);
-                } else {
-                    let width = if *layer == "PV_OUTLINE" || *layer == "PV_FRAME" {
-                        if monochrome_print { 1.75 } else { 1.45 }
-                    } else {
-                        0.85
-                    };
-                    painter.line_segment([c1, c2], Stroke::new(width, col));
-                }
-            }
-            Entity2D::Circle {
-                layer,
-                cx,
-                cy,
-                radius,
-                ..
-            } => {
-                let r_px = (*radius as f32) * px_per_mm;
-                if r_px < 0.6 {
-                    continue;
-                }
-                let c = to_screen(*cx, *cy);
-                if c.x + r_px < clip_rect.min.x
-                    || c.x - r_px > clip_rect.max.x
-                    || c.y + r_px < clip_rect.min.y
-                    || c.y - r_px > clip_rect.max.y
-                {
-                    continue;
-                }
-                painter.circle_stroke(c, r_px, Stroke::new(1.1, layer_color(layer)));
-            }
-            Entity2D::Arc {
-                layer,
-                cx,
-                cy,
-                radius,
-                start_angle_deg,
-                end_angle_deg,
-                ..
-            } => {
-                let r_px = (*radius as f32) * px_per_mm;
-                if r_px < 0.6 {
-                    continue;
-                }
-                let c = to_screen(*cx, *cy);
-                if c.x + r_px < clip_rect.min.x
-                    || c.x - r_px > clip_rect.max.x
-                    || c.y + r_px < clip_rect.min.y
-                    || c.y - r_px > clip_rect.max.y
-                {
-                    continue;
-                }
-                let mut span = end_angle_deg - start_angle_deg;
-                if span <= 0.0 {
-                    span += 360.0;
-                }
-                let arc_px = r_px * (span as f32).to_radians();
-                let segs = ((arc_px / 6.0).ceil() as usize).clamp(4, 48);
-                let mut pts = Vec::with_capacity(segs + 1);
-                for i in 0..=segs {
-                    let ang = (start_angle_deg + span * (i as f64 / segs as f64)).to_radians();
-                    pts.push(to_screen(cx + radius * ang.cos(), cy + radius * ang.sin()));
-                }
-                let col = layer_color(layer);
-                if *layer == "PV_CENTER" || *layer == "PV_HIDDEN" || *layer == "PV_LINING" {
-                    let dash_dot = *layer == "PV_CENTER";
-                    for w in pts.windows(2) {
-                        if let Some((c1, c2)) = clip_segment_to_rect(w[0], w[1], clip_rect) {
-                            draw_cad_patterned_line(
-                                &painter,
-                                c1,
-                                c2,
-                                Stroke::new(0.95, col),
-                                dash_dot,
-                            );
-                        }
-                    }
-                } else {
-                    painter.add(egui::Shape::line(pts, Stroke::new(1.1, col)));
-                }
-            }
-            Entity2D::Polyline {
-                layer,
-                points,
-                closed,
-                ..
-            } => {
-                if points.len() >= 2 {
-                    let mut min_x = f32::INFINITY;
-                    let mut min_y = f32::INFINITY;
-                    let mut max_x = f32::NEG_INFINITY;
-                    let mut max_y = f32::NEG_INFINITY;
-                    for &(x, y) in points {
-                        let sp = to_screen(x, y);
-                        min_x = min_x.min(sp.x);
-                        min_y = min_y.min(sp.y);
-                        max_x = max_x.max(sp.x);
-                        max_y = max_y.max(sp.y);
-                    }
-                    if max_x < clip_rect.min.x
-                        || min_x > clip_rect.max.x
-                        || max_y < clip_rect.min.y
-                        || min_y > clip_rect.max.y
-                    {
-                        continue;
-                    }
-                    let mut pts = Vec::with_capacity(points.len() + usize::from(*closed));
-                    for &(x, y) in points {
-                        pts.push(to_screen(x, y));
-                    }
-                    if *closed && let Some(&first) = pts.first() {
-                        pts.push(first);
-                    }
-                    let col = layer_color(layer);
-                    if *layer == "PV_CENTER" || *layer == "PV_HIDDEN" || *layer == "PV_LINING" {
-                        let dash_dot = *layer == "PV_CENTER";
-                        for w in pts.windows(2) {
-                            if let Some((c1, c2)) = clip_segment_to_rect(w[0], w[1], clip_rect) {
-                                draw_cad_patterned_line(
-                                    &painter,
-                                    c1,
-                                    c2,
-                                    Stroke::new(0.95, col),
-                                    dash_dot,
-                                );
-                            }
-                        }
-                    } else {
-                        let width = if *layer == "PV_OUTLINE" || *layer == "PV_FRAME" {
-                            1.3
-                        } else {
-                            1.05
-                        };
-                        painter.add(egui::Shape::line(pts, Stroke::new(width, col)));
-                    }
-                }
-            }
-            Entity2D::Text {
-                layer,
-                x,
-                y,
-                height,
-                rotation_deg,
-                align,
-                content,
-                ..
-            } => {
-                let raw_px = (*height as f32) * px_per_mm * 1.15;
-                if raw_px < 4.0 {
-                    continue;
-                }
-                let font_px = raw_px.clamp(5.0, 96.0);
-                let sp = to_screen(*x, *y);
-                if !text_clip_rect.contains(sp) {
-                    continue;
-                }
-                let col = layer_color(layer);
-                if rotation_deg.abs() > 0.5 {
-                    let galley = painter.layout_no_wrap(
-                        content.clone(),
-                        egui::FontId::proportional(font_px),
-                        col,
-                    );
-                    let sz = galley.size();
-                    let ox = match align {
-                        TextAlign::Left => 0.0,
-                        TextAlign::Center => -sz.x * 0.5,
-                        TextAlign::Right => -sz.x,
-                    };
-                    let oy = -sz.y;
-                    let angle_rad = -(*rotation_deg as f32).to_radians();
-                    let (sin_a, cos_a) = angle_rad.sin_cos();
-                    let pos = egui::pos2(
-                        sp.x + ox * cos_a - oy * sin_a,
-                        sp.y + ox * sin_a + oy * cos_a,
-                    );
-                    painter
-                        .add(egui::epaint::TextShape::new(pos, galley, col).with_angle(angle_rad));
-                } else {
-                    let anchor = match align {
-                        TextAlign::Left => egui::Align2::LEFT_BOTTOM,
-                        TextAlign::Center => egui::Align2::CENTER_BOTTOM,
-                        TextAlign::Right => egui::Align2::RIGHT_BOTTOM,
-                    };
-                    painter.text(
-                        sp,
-                        anchor,
-                        content,
-                        egui::FontId::proportional(font_px),
-                        col,
-                    );
-                }
-            }
-        }
-    }
-
-    // 右下角 CAD 实时坐标与缩放比 HUD 胶囊
-    let hud_text = if let Some(ptr) = resp.hover_pos() {
-        let wx = ((ptr.x - center.x) / px_per_mm) + world_cx;
-        let wy = ((center.y - ptr.y) / px_per_mm) + world_cy;
-        format!(
-            "X: {wx:.0} mm   Y: {wy:.0} mm   |   缩放 {:.0}%",
-            *zoom * 100.0
-        )
-    } else {
-        format!("比例 1:{:.0}   |   缩放 {:.0}%", sheet.scale, *zoom * 100.0)
-    };
-    let hud_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.right() - 255.0, rect.bottom() - 24.0),
-        egui::vec2(248.0, 19.0),
-    );
-    let hud_bg = if dark_cad_bg {
-        Color32::from_rgba_unmultiplied(15, 22, 32, 210)
-    } else {
-        Color32::from_rgba_unmultiplied(242, 246, 252, 225)
-    };
-    let hud_fg = if dark_cad_bg {
-        Color32::from_rgb(210, 224, 240)
-    } else {
-        theme::TEXT_PRIMARY
-    };
-    painter.rect_filled(hud_rect, CornerRadius::same(4), hud_bg);
-    painter.rect_stroke(
-        hud_rect,
-        CornerRadius::same(4),
-        Stroke::new(0.8, theme::BORDER_LIGHT),
-        egui::StrokeKind::Inside,
-    );
-    painter.text(
-        hud_rect.center(),
-        egui::Align2::CENTER_CENTER,
-        hud_text,
-        egui::FontId::proportional(10.5),
-        hud_fg,
-    );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clip_segment_handles_inside_outside_and_crossing() {
-        let clip = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0));
-
-        // 完全在视口外
-        assert!(
-            clip_segment_to_rect(egui::pos2(-50.0, 10.0), egui::pos2(-10.0, 90.0), clip).is_none()
-        );
-
-        // 完全在视口内
-        let inside = clip_segment_to_rect(egui::pos2(10.0, 20.0), egui::pos2(80.0, 90.0), clip);
-        assert_eq!(
-            inside,
-            Some((egui::pos2(10.0, 20.0), egui::pos2(80.0, 90.0)))
-        );
-
-        // 水平跨越视口左右边界
-        let cross = clip_segment_to_rect(egui::pos2(-50.0, 50.0), egui::pos2(150.0, 50.0), clip);
-        assert_eq!(
-            cross,
-            Some((egui::pos2(0.0, 50.0), egui::pos2(100.0, 50.0)))
-        );
-    }
 }

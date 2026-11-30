@@ -7,7 +7,10 @@
 
 use crate::theme;
 use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, Vec2};
-use pv_geom::drafting::{BoundingBox2D, DrawingSheet, Entity2D, LayerMask, TextAlign};
+use pv_geom::drafting::{BoundingBox2D, DrawingSheet, Entity2D, TextAlign};
+
+// 画布图层类型对调用方统一出口（桌面端经 pv-ui-kit 使用，避免直连 pv-geom 路径分叉）
+pub use pv_geom::drafting::{BuiltinLayer, CadLayer, LayerMask};
 
 /// 2D 画布视图变换（f64 全程，最后一步才降 f32 屏幕坐标）
 ///
