@@ -575,5 +575,9 @@ fn bom_printable_html_carries_csp_and_escapes_user_fields() -> Result<(), FabQuo
     assert!(!html.contains("<script>alert"), "设备名载荷未被转义");
     assert!(!html.contains("<img src=x"), "设备位号载荷未被转义");
     assert!(html.contains("&lt;script&gt;"), "设备名应转义为 HTML 实体");
+    assert!(
+        html.contains("&#39;b&#39;"),
+        "设备名中的单引号应使用统一的 HTML 转义"
+    );
     Ok(())
 }

@@ -156,13 +156,6 @@ impl BomSummary {
         } else {
             company_name.trim()
         };
-        let esc = |s: &str| {
-            s.replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-                .replace('"', "&quot;")
-        };
-
         let _ = write!(
             h,
             r#"<!DOCTYPE html>
@@ -242,9 +235,9 @@ impl BomSummary {
     </thead>
     <tbody>
 "#,
-            tag = esc(equipment_tag),
-            name = esc(equipment_name),
-            company = esc(company),
+            tag = pv_text::escape_html(equipment_tag),
+            name = pv_text::escape_html(equipment_name),
+            company = pv_text::escape_html(company),
             wt = self.total_net_weight_kg,
             cs = self.carbon_steel_weight_kg,
             ss = self.stainless_steel_weight_kg,
@@ -285,18 +278,18 @@ impl BomSummary {
                 let _ = writeln!(
                     h,
                     "      <tr><td class=\"ctr\">{item_no:02}</td><td>{}</td><td><strong>{}</strong></td><td>{}</td><td>{}</td><td class=\"ctr\">{}</td><td class=\"ctr\">{}</td><td class=\"num\">{:.2}</td><td class=\"num\">{:.2}</td><td class=\"num\">{:.3}</td><td class=\"num\">{:.3}</td><td>{}</td><td>{}</td></tr>",
-                    esc(std_ref),
-                    esc(&it.name),
-                    esc(&it.spec),
-                    esc(&it.cutting_size),
-                    esc(&it.material),
+                    pv_text::escape_html(std_ref),
+                    pv_text::escape_html(&it.name),
+                    pv_text::escape_html(&it.spec),
+                    pv_text::escape_html(&it.cutting_size),
+                    pv_text::escape_html(&it.material),
                     it.quantity,
                     it.unit_weight_kg,
                     it.total_weight_kg,
                     it.inner_area_m2,
                     it.outer_area_m2,
-                    esc(&it.process_route),
-                    esc(&it.remarks),
+                    pv_text::escape_html(&it.process_route),
+                    pv_text::escape_html(&it.remarks),
                 );
                 swt += it.total_weight_kg;
                 sin += it.inner_area_m2;
@@ -329,9 +322,9 @@ impl BomSummary {
                 h,
                 "      <tr><td class=\"ctr\">{:02}</td><td>{}</td><td class=\"ctr\"><strong>{}</strong></td><td>{}</td><td class=\"ctr\">{}</td><td class=\"num\">{:.2}</td><td class=\"num\">{:.1}%</td><td class=\"num\">{:.3}</td><td class=\"num\">{:.3}</td><td class=\"ctr\">{}</td></tr>",
                 idx + 1,
-                esc(&r.category_label),
-                esc(&r.material),
-                esc(&r.sample_spec),
+                pv_text::escape_html(&r.category_label),
+                pv_text::escape_html(&r.material),
+                pv_text::escape_html(&r.sample_spec),
                 r.total_quantity,
                 r.total_weight_kg,
                 r.weight_ratio_pct,
