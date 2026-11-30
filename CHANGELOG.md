@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [Unreleased]
+
+### 架构深度解耦 Phase 0~2 全量落地（PR #83 / #84 / #85 / #86 / #87 / #88，2026-11-30 ~ 12-01）
+- **Phase 0 基线与门禁**（PR #83）：CI 接入 `windows-latest` 编译与测试 job（路径分隔符/行尾/文件锁三类平台差异覆盖）；基线 tag `v2.3.0` 落 `50c6a00`。拒建与 `xtask` 升级系 PR #61 已落。
+- **Phase 1-3 命令域收口**（PR #84）：`EngineCommand` 收口 58 个纯文档变更原语，19 个导出/文件 I/O 变体迁新建 `ExportCommand`（穷举路径提取单一真源）；`AppCommand { Core, Export, Ai }` 三域薄枚举统一路由（`dispatch_app`，编译期穷尽）；`EngineError` 强类型 + `try_dispatch`（`dispatch_with_outcome` 标 `#[deprecated]`），旧中文子串判错块整体废除（pv-engine 判错站点 grep 清零）；CoW `BatchTransaction` 重写（staged 期间挂起重算零重建、失败整体丢弃零副作用、成功仅 1 次撤销快照 + 1 次 `rebuild_scene`）+ 滑块撤销合并 Coalescing；606 测试（+6）。
+- **Phase 1-1 2D 矢量 IR 下沉**（PR #85）：`pv-geom::drafting`（980 行）承接 `CadLayer{Builtin,Custom(LayerId)}` / `LayerTable` 驻留表 / `pick_tag` 预埋 / `DrawingSheet` 全量 IR，serde 兼容逐字节一致；`pv-export/dxf/sheet.rs` 523→39 行转发层（对外 API 不变）；`pv-ui-kit::canvas_2d` f64 全程视图变换消除大坐标抖动 + 统一画布渲染器；`drawing_2d_preview.rs` 1126→612 行；616 测试（+10）。
+- **Phase 1-2 存储加固**（PR #88）：`pv-storage` 新增 `app_paths`（三平台标准用户目录，零第三方依赖）、`atomic_fs`（跨机名临时名 + 落盘刷写 + Windows rename 退避）、`enterprise_store`（`.pvedb` 损坏先原样备份 `.corrupt-<ts>` 再回退种子库并只读锁定，禁止覆写原文件）；**修复现实高危项**——打包 `.app` 经 Finder/open 启动时 cwd=/ 导致配置与自动备份静默失败，桌面四处相对路径全部改 AppPaths 标准目录，旧数据启动迁移先复制后留 `.migrated-<ts>` 备份标记、失败回退绝不丢数据；pv-model L1 净化零 `std::fs`（DoD grep 0 处）；`GET /health` 目录计数替代全量反序列化（响应 JSON 不变）；636 测试（+7）。
+- **Phase 2-2 双无头部门**（PR #87）：`pv-ai`（L5 无头纯净：`planner/` DesignSpec 模板规划器与批量建机、`runtime/` 统一 AI 工具面）与 `pv-ext`（`mcp/` 三级权限校验——高危域任何级别拒绝、未知代号拒绝不降级；`plugins/` 零 unsafe 插件启动参数封装——环境净化白名单 + macOS sandbox-exec）落地并纳入 `xtask` 无头纯净门禁；桌面/CLI/Server 10 处调用点重接；pv-ai 14 + pv-ext 5 测试在册。
+- **Phase 2-3 弹窗图纸预览**（PR #86）：`pv-export/dxf/dialog_sheets.rs` 六类高频弹窗纯参数 `build_*_sheet` 入口（pick_tag 点选联动预埋）；`pv-ui-kit` `SheetPreviewCache` generation_id 防乱序 + 100ms 防抖（旧代/异键迟到 publish 一律拒绝）；`issue_gate` 签发拦截门（未闭环 TBD/待定/待补/待录仅允 `PV_DRAFT` 草稿水印导出，正式签发需结构化 `IssueExemption` 豁免，拒绝不落盘）；管板布管弹窗接线首批落地；629 测试（+13）。
+- **遗留 TODO（Phase 2-1 桌面解构待认领）**：`PvStudioApp` 五子状态解构、超 50ms 后台任务管线、`tracing` 脱敏日志与诊断包（方案 v1.3 解耦五第 1/4 条；建议拆 2~3 个 PR）；子树 `Arc` Undo（解耦二注记）；其余 4 类弹窗接线；`ingest/` 迁入与 `AiCommand` 变体承接。
+
 ### 模型唯一真源一期与交付收敛（PR #74 / #75 / #80 / #81，2026-11-30）
 - **模型唯一真源一期**（PR #81）：`pv-kernel` 新增建模几何完整性门禁 `integrity.rs`（退化尺寸 / 装配链对接口径错口 / 接管轴向越界 / 主受压壳体网格水密四类确定性自检）与 `ModelingWarning` 告警体系（稳定告警码 + Warning/Error 两级），经工程门禁校验合流进桌面端；求值后构件物理量（重量 / 体积 / 面积 / 重心 / 展开长）回写 `PvDocument` 计算快照，风震质量、内容积与最大内径、保温面积体积及制造 BOM 快照优先、解析公式显式回退，工程计算与三维模型单一真源一致。**既有文档数值口径有微调，接近 pV 阈值设备的划类结论需复核**。标准表溯源收口：裙座地脚螺栓座 `qzlsz.dat` M24~M90 十二档工程表、GB/T 151 拉杆最小数量表、NB/T 11025-2022 补强圈表接入三维建模，补强圈贴合母壳由仅圆筒扩展至锥壳 / 椭圆 / 碟形 / 球壳与球罐壳；perforated 板 marching squares 对角歧义（5/10 case）拆分修复非水密面。
 - **报告导出收敛与交付安全**（PR #80）：移除报告 HTML 导出并统一确认流程；交付 HTML 补 CSP 与转义纵深（P1-S5）；ACP 免审批三护栏防高危操作静默放行（P1-S3）；发布包剥离符号、格式门禁与 HTML 转义单一真源。

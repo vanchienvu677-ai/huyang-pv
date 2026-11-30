@@ -219,3 +219,29 @@
 | GB 150.3 外压图算法 | A→B 曲线查图 | 弹性失稳解析近似（预警用）已补 TODO(溯源)；图算法未实现，计算书外压容器段已加"不作设计依据"声明 | ⚠ 未实现（已声明） |
 
 新增提交 1 个（真空试验分支+对照勘误），四件套全绿 **292 测试**。未实现项转入第 3 代任务书候选：多腔试验压力、球壳 σT 式、外压图算法（需标准图表数字化）。
+---
+
+## 架构解耦 Phase 0~2 施工账（2026-11-30 ~ 12-01，闲时任务多代理）
+
+### 1. 交付总账
+
+| 阶段 | 分支 | PR | 合并 SHA | 测试数 | 施工方 |
+|---|---|---|---|---|---|
+| Phase 0 基线与门禁 | feat/baseline-and-gates | #83 | `3510895` | —（CI 三绿含 Windows 首跑） | 主会话 |
+| Phase 1-3 命令域收口 | feat/arch-engine-result | #84 | `c21f7db` | 606（基线 605，+6） | 子代理 B 写盘 + 主会话接手修完 |
+| Phase 1-1 2D IR 下沉 | feat/arch-drafting-ir | #85 | `72a6e9a` | 616（+10） | 子代理 D 全自主闭环 |
+| Phase 2-3 弹窗预览 | feat/arch-dialog-sheet-preview | #86 | `61f2652` | 629（+13） | 子代理 E 半成品 + 主会话接手 |
+| Phase 1-2 存储加固 | feat/storage-hardening | #88 | `3d1b2a2` | 636（+7） | 主会话从零实施 |
+| Phase 2-2 双无头部门 | feat/arch-headless-ai-ext | #87 | `4f7e833` | 611（planner 12 随迁 pv-ai，pv-ai 14 + pv-ext 5 在册） | 子代理 C 半成品 + 主会话续完 |
+
+DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判错（grep 0）；`CadLayer` 非标 DWG 图层无损 serde 往返；桌面零相对路径写用户数据 + 旧数据自动迁移（先备份失败回退）；pv-ai/pv-ext 无 GUI 环境测试通过；弹窗防乱序缓存 + TBD 签发拦截门。基线 tag `v2.3.0` @ `50c6a00`。
+
+### 2. 踩坑与教训（本轮实证）
+
+1. **子代理 shell 故障（spawn /bin/zsh ENOENT）**：B 全程、E 中途（配额上限）、主会话一次（worktree cwd 自删）。B/E 均按守则如实声明停手，代码留盘；接手方先验编译再修，严禁把未验证代码当已验证。
+2. **接手修复的四类通病**（B 产物）：workspace deny expect/expect_err 红线（测试也 deny，改 `ok_or(..)?`/`match`/`map_err` 惯例）；穷举门禁测试未适配新枚举（spec_registry 改双枚举映射）；进程级全局计数竞态（scene.revision "恰好+1" 断言在并行测试下不成立，改严格变化 + 撤销栈 +1）；漏改 `#[deprecated]` 调用点。
+3. **构建位协议迭代**：标记文件 `/tmp/pv_build_slot_free` + `pgrep -x cargo/rustc` 双判据；持锁方异常退出会死锁（B 轮实测），需人工 `touch` 复位；全机单 cargo 红线成立（16GB）。
+4. **GitHub API 瞬时 EOF**：#83/#84 合并调用两次 EOF，重跑脚本即成；#87 CI 事件从未触发（push→create 时序 + reopen 均无效），**rebase 解决冲突后 force push 的 synchronize 事件必触发**——rebase 解冲突是治本路径（还顺手消化了与 #88 的 Cargo.toml deps 冲突）。
+5. **shell cwd 自删事故 ×2**：从 worktree 内部删自身目录 → cwd 失效全部 shell 报 ENOENT；恢复法 = Write 工具在该路径重建一个文件让 cwd 复活再切走。规矩：删 worktree 一律从主仓发起。
+6. **Rust 2024 保留字**：`gen` 成为保留字（局部变量命名撞车）；`with_file_name`/`std::fs::read(impl AsRef)` 等值传递陷阱——`fs::read(PathBuf)` 会 move。
+7. **遗留 TODO**：Phase 2-1 桌面解构（本轮余量不足，方案解耦五第 1/4 条，建议拆 2~3 PR）；子树 `Arc` Undo（解耦二注记）；4 类弹窗接线；`ingest/` 迁入与 `AiCommand` 变体承接；控制桥唤醒闭包反转；enterprise 审计迁 pv-calc 与 PvDocContainer 版本化（本轮只落魔数分发既有能力）。
