@@ -704,3 +704,229 @@ mod tests {
         assert_eq!(align_to_device_pixel(7.3, f32::NAN), 7.3);
     }
 }
+
+/// 视图种类码域（弹窗图纸缓存键 `view_kind` 的稳定英文代号，只增不改）
+pub mod view_kind {
+    /// 管板布管图纸（`build_tubesheet_layout_sheet`）
+    pub const TUBESHEET_LAYOUT: u32 = 1;
+    /// 接管 / 人孔图纸（`build_nozzle_manhole_sheet`）
+    pub const NOZZLE_MANHOLE: u32 = 2;
+    /// 管法兰对接图纸
+    pub const PIPE_FLANGE: u32 = 3;
+    /// 设备法兰图纸
+    pub const VESSEL_FLANGE: u32 = 4;
+    /// 椭圆封头下料图纸
+    pub const ELLIPTICAL_HEAD_BLANK: u32 = 5;
+    /// 鞍座图纸
+    pub const SADDLE: u32 = 6;
+}
+
+/// 弹窗图纸预览缓存键（架构解耦 Phase 2-3 五元组：文档标签 / 文档版本 / 视图种类 / 图层掩码 / 主题）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DialogSheetCacheKey {
+    /// 文档标签 id（`DocumentTab::tab_uid`）
+    pub tab_id: u64,
+    /// 文档版本（`scene.revision`）
+    pub doc_revision: u64,
+    /// 视图种类码（[`view_kind`] 域）
+    pub view_kind: u32,
+    /// 14 内建图层显隐掩码
+    pub layer_mask: LayerMask,
+    /// 主题代号（0 = 深色 CAD 底，1 = 亮色，2 = 白底校对）
+    pub theme: u8,
+}
+
+/// 带 `generation_id` 防乱序与防抖的弹窗图纸预览缓存
+///
+/// 异步重建契约：调用方 [`Self::begin_regeneration`] 取得代号后启动重建，
+/// 完成时 [`Self::publish`] 回填——**仅当代号与键均为当前**时接受，旧代迟到
+/// 结果直接丢弃（方案「弹窗 60fps 无乱序回滚」DoD）；同键已有值且未过防抖窗
+/// 时 `begin_regeneration` 返回 `None`（沿用缓存，100ms 防抖零磁盘写）。
+#[derive(Debug, Clone)]
+pub struct SheetPreviewCache<K: PartialEq, T> {
+    key: Option<K>,
+    value: Option<std::sync::Arc<T>>,
+    generation: u64,
+    last_request_ms: Option<u64>,
+    debounce_ms: u64,
+}
+
+impl<K: PartialEq + Clone, T> Default for SheetPreviewCache<K, T> {
+    fn default() -> Self {
+        Self::new(100)
+    }
+}
+
+impl<K: PartialEq + Clone, T> SheetPreviewCache<K, T> {
+    /// 按指定防抖窗（毫秒）构造
+    #[must_use]
+    pub fn new(debounce_ms: u64) -> Self {
+        Self {
+            key: None,
+            value: None,
+            generation: 0,
+            last_request_ms: None,
+            debounce_ms,
+        }
+    }
+
+    /// 当前代号（诊断 / 测试用）
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// 命中且键一致时返回缓存值
+    #[must_use]
+    pub fn cached(&self, key: &K) -> Option<&std::sync::Arc<T>> {
+        if self.key.as_ref() == Some(key) {
+            self.value.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// 请求重建：键切换立即换代；同键无值立即换代（不防抖重试）；
+    /// 同键有值且未过防抖窗返回 `None`（沿用）；同键有值且过窗换代重算。
+    /// 返回 `Some(代号)` 时调用方须以同一代号 `publish` 回填。
+    pub fn begin_regeneration(&mut self, key: &K, now_ms: u64) -> Option<u64> {
+        if self.key.as_ref() != Some(key) {
+            self.key = Some(key.clone());
+            self.value = None;
+            self.last_request_ms = None;
+        } else if self.value.is_some() {
+            let in_debounce = self
+                .last_request_ms
+                .is_some_and(|t| now_ms.saturating_sub(t) < self.debounce_ms);
+            if in_debounce {
+                return None;
+            }
+        }
+        self.generation += 1;
+        self.last_request_ms = Some(now_ms);
+        Some(self.generation)
+    }
+
+    /// 回填重建结果：仅当代号与键均为当前时接受（旧代迟到结果丢弃），返回是否入缓存
+    pub fn publish(&mut self, key: K, generation: u64, value: T) -> bool {
+        if self.key.as_ref() != Some(&key) || generation != self.generation {
+            return false;
+        }
+        self.value = Some(std::sync::Arc::new(value));
+        true
+    }
+
+    /// 清空缓存（保留代号单调性）
+    pub fn clear(&mut self) {
+        self.key = None;
+        self.value = None;
+        self.last_request_ms = None;
+    }
+}
+
+#[cfg(test)]
+mod sheet_preview_cache_tests {
+    use super::*;
+
+    fn key(view: u32) -> DialogSheetCacheKey {
+        DialogSheetCacheKey {
+            tab_id: 1,
+            doc_revision: 7,
+            view_kind: view,
+            layer_mask: LayerMask::all(),
+            theme: 0,
+        }
+    }
+
+    /// 旧代迟到结果必须被拒绝：防抖过窗后换代重建，先回旧代被丢、再回新代入缓存
+    #[test]
+    fn stale_generation_result_is_rejected() -> Result<(), String> {
+        let mut cache = SheetPreviewCache::new(100);
+        let k = key(view_kind::TUBESHEET_LAYOUT);
+        let Some(g1) = cache.begin_regeneration(&k, 1_000) else {
+            return Err("首次请求必须放行重建".to_string());
+        };
+        assert!(cache.publish(k.clone(), g1, 11_u32), "当代结果应入缓存");
+        let k_move = k.clone();
+        // 过防抖窗重算 → 新代号
+        let Some(g2) = cache.begin_regeneration(&k, 1_150) else {
+            return Err("过窗请求必须换代重建".to_string());
+        };
+        assert_ne!(g2, g1);
+        // 旧代结果迟到：拒绝且缓存不被覆盖
+        assert!(!cache.publish(k.clone(), g1, 99), "旧代结果必须丢弃");
+        assert_eq!(
+            cache.cached(&k).map(|v| **v),
+            Some(11),
+            "缓存不得被旧代覆盖"
+        );
+        // 新代结果：接受
+        assert!(cache.publish(k_move, g2, 12));
+        assert_eq!(cache.cached(&k).map(|v| **v), Some(12));
+        Ok(())
+    }
+
+    /// 同键已有值且未过防抖窗：沿用缓存不重建；过窗才换代
+    #[test]
+    fn debounce_suppresses_same_key_regen_within_window() -> Result<(), String> {
+        let mut cache = SheetPreviewCache::new(100);
+        let k = key(view_kind::NOZZLE_MANHOLE);
+        let Some(g1) = cache.begin_regeneration(&k, 2_000) else {
+            return Err("首次请求必须放行重建".to_string());
+        };
+        assert!(cache.publish(k.clone(), g1, 5_u32));
+        assert_eq!(
+            cache.begin_regeneration(&k, 2_050),
+            None,
+            "防抖窗内必须沿用缓存"
+        );
+        assert_eq!(
+            cache.begin_regeneration(&k, 2_120),
+            Some(g1 + 1),
+            "过窗后应换代重算"
+        );
+        Ok(())
+    }
+
+    /// 无值同键重试不防抖（首次失败后允许立即重试）；键切换清空旧值
+    #[test]
+    fn missing_value_bypasses_debounce_and_key_switch_invalidates() -> Result<(), String> {
+        let mut cache = SheetPreviewCache::new(100);
+        let k1 = key(view_kind::PIPE_FLANGE);
+        let Some(_g1) = cache.begin_regeneration(&k1, 3_000) else {
+            return Err("首次请求必须放行重建".to_string());
+        };
+        // 未 publish（重建失败）→ 无值：防抖窗内也允许立即重试
+        assert!(
+            cache.begin_regeneration(&k1, 3_010).is_some(),
+            "无值重试不得被防抖吞掉"
+        );
+        // 键切换：旧值作废（异键 publish 拒绝）
+        let k2 = key(view_kind::SADDLE);
+        assert!(
+            !cache.publish(k1.clone(), 1, 1_u32),
+            "异键 publish 必须拒绝"
+        );
+        let Some(_g) = cache.begin_regeneration(&k2, 3_020) else {
+            return Err("键切换必须换代".to_string());
+        };
+        assert!(cache.cached(&k1).is_none(), "键切换后旧键值必须不可见");
+        Ok(())
+    }
+
+    /// 异键迟到 publish 不得污染当前键缓存
+    #[test]
+    fn stale_key_publish_is_rejected() -> Result<(), String> {
+        let mut cache = SheetPreviewCache::new(100);
+        let ka = key(view_kind::VESSEL_FLANGE);
+        let kb = key(view_kind::ELLIPTICAL_HEAD_BLANK);
+        let Some(g) = cache.begin_regeneration(&ka, 4_000) else {
+            return Err("首次请求必须放行重建".to_string());
+        };
+        cache.begin_regeneration(&kb, 4_200);
+        // 异键结果迟到：拒绝
+        assert!(!cache.publish(ka, g, 1_u32), "异键 publish 必须拒绝");
+        assert!(cache.cached(&kb).is_none());
+        Ok(())
+    }
+}
