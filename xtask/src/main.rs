@@ -2,6 +2,7 @@
 //!
 //! 用法：
 //! - `cargo run -p xtask -- layers`：校验 L0 → L5 严格单向依赖与无头服务端纯净性
+//! - `cargo xtask check-deps`：执行工作区依赖分层与无头纯净性检查
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::env;
@@ -379,7 +380,7 @@ fn main() -> ExitCode {
         .unwrap_or_else(|| Path::new("."));
 
     match cmd {
-        "layers" => match run_layers_check(root) {
+        "layers" | "check-deps" => match run_layers_check(root) {
             Ok(()) => ExitCode::SUCCESS,
             Err(errs) => {
                 eprintln!("❌ 发现 {} 处架构分层违规：", errs.len());
@@ -414,6 +415,9 @@ fn main() -> ExitCode {
             println!("PVStudio 工作区工程工具 (xtask):");
             println!(
                 "  cargo run -p xtask -- layers                     校验 L0→L5 架构分层与服务器端无头边界"
+            );
+            println!(
+                "  cargo xtask check-deps                           校验工作区依赖分层与无头边界"
             );
             println!(
                 "  cargo run -p xtask -- ci [--base REF] [--dry-run] [--all] 按变更路径剪枝并执行受影响 crate 测试"
