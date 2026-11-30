@@ -1,9 +1,6 @@
 //! 技术特性表 + GB/T 150 材料库、14 列报价单与高惠三视图 BOM 业务弹窗
 
-use super::{
-    BomDialogCache, BomViewTab, ProjectDialog, ProjectDialogFrameState, Quote14Cache,
-    write_utf8_csv,
-};
+use super::{BomDialogCache, BomViewTab, ProjectDialog, ProjectDialogFrameState, Quote14Cache};
 use crate::PvStudioApp;
 use crate::dialog_helpers::{cad_form_row, cad_modal_window, cad_modal_window_canvas};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
@@ -432,7 +429,7 @@ pub(super) fn try_show_tech_quote_bom(
                                 csv_escape(get_extra("无损检测要求")),
                                 csv_escape(get_extra("油漆包装运输")),
                             );
-                            *toast_msg = Some(write_utf8_csv(&path, &csv));
+                            app.request_export_text_file("设备技术特性表 (CSV)", path, csv)
                         }
                         if ui.button("导出采用标准清单 CSV").clicked() {
                             let path = app.export_file_path(&format!("{}_采用标准清单.csv", meta.equipment_tag));
@@ -447,7 +444,7 @@ pub(super) fn try_show_tech_quote_bom(
                                     csv_escape(&s.display_full())
                                 );
                             }
-                            *toast_msg = Some(write_utf8_csv(&path, &csv));
+                            app.request_export_text_file("采用标准清单 (CSV)", path, csv)
                         }
                         Frame::new()
                             .fill(Color32::from_rgb(234, 238, 243))
@@ -640,9 +637,11 @@ pub(super) fn try_show_tech_quote_bom(
                                     if ui.small_button("保存单价表 JSON").clicked() {
                                         let path = app.export_file_path("pricing_profile.json");
                                         match serde_json::to_string_pretty(profile) {
-                                            Ok(json) => {
-                                                *toast_msg = Some(write_utf8_csv(&path, &json))
-                                            }
+                                            Ok(json) => app.request_export_text_file(
+                                                "报价单价配置 (JSON)",
+                                                path,
+                                                json,
+                                            ),
                                             Err(e) => *toast_msg = Some(format!("序列化失败: {e}")),
                                         }
                                     }
@@ -1018,33 +1017,6 @@ pub(super) fn try_show_tech_quote_bom(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new("导出 A4 打印版报价单 HTML")
-                                                    .color(Color32::WHITE),
-                                            )
-                                            .fill(theme::ACCENT_BLUE),
-                                        )
-                                        .clicked()
-                                    {
-                                        let (company, client) = app
-                                            .engine
-                                            .current()
-                                            .map(|t| {
-                                                (
-                                                    t.doc.meta.company_name.clone(),
-                                                    t.doc.meta.client.clone(),
-                                                )
-                                            })
-                                            .unwrap_or_default();
-                                        let path = app.export_file_path(&format!(
-                                            "{}_14列报价单_打印版.html",
-                                            rep.equipment_tag
-                                        ));
-                                        let html = rep.to_printable_html(&company, &client);
-                                        *toast_msg = Some(write_utf8_csv(&path, &html));
-                                    }
                                     if ui.button("导出 14 列报价单 CSV").clicked() {
                                         let path = app.export_file_path(&format!(
                                             "{}_14列报价单.csv",
@@ -1068,7 +1040,7 @@ pub(super) fn try_show_tech_quote_bom(
                                                 csv_escape(desc)
                                             );
                                         }
-                                        *toast_msg = Some(write_utf8_csv(&path, &csv));
+                                        app.request_export_text_file("14 列报价单 (CSV)", path, csv)
                                     }
                                 },
                             );
@@ -1664,28 +1636,15 @@ pub(super) fn try_show_tech_quote_bom(
 
                         ui.separator();
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(egui::Button::new(RichText::new("导出 A4 打印版 BOM HTML").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
-                                .clicked()
-                            {
-                                let company = app
-                                    .engine
-                                    .current()
-                                    .map(|t| t.doc.meta.company_name.clone())
-                                    .unwrap_or_default();
-                                let path = app.export_file_path(&format!("{}_BOM明细表_打印版.html", rep.equipment_tag));
-                                let html = bom.to_gaohui_printable_html(&rep.equipment_tag, eq_name, &company);
-                                *toast_msg = Some(write_utf8_csv(&path, &html));
-                            }
                             if ui.button("导出零部件明细表 CSV").clicked() {
                                 let path = app.export_file_path(&format!("{}_BOM零部件明细表.csv", rep.equipment_tag));
                                 let csv = bom.to_gaohui_detail_csv(&rep.equipment_tag, eq_name);
-                                *toast_msg = Some(write_utf8_csv(&path, &csv));
+                                app.request_export_text_file("BOM 零部件明细表 (CSV)", path, csv)
                             }
                             if ui.button("导出材料采购汇总表 CSV").clicked() {
                                 let path = app.export_file_path(&format!("{}_材料采购汇总表.csv", rep.equipment_tag));
                                 let csv = bom.to_gaohui_material_summary_csv(&rep.equipment_tag);
-                                *toast_msg = Some(write_utf8_csv(&path, &csv));
+                                app.request_export_text_file("材料采购汇总表 (CSV)", path, csv)
                             }
                             if ui.button("导出平铺 BOM 明细表 CSV").clicked() {
                                 let path = app.export_file_path(&format!("{}_BOM明细表.csv", rep.equipment_tag));
@@ -1736,7 +1695,7 @@ pub(super) fn try_show_tech_quote_bom(
                                         "设备总净重/壳体衬里面积/壳体油漆面积/总容积".to_string()
                                     }),
                                 );
-                                *toast_msg = Some(write_utf8_csv(&path, &csv));
+                                app.request_export_text_file("平铺 BOM 明细表 (CSV)", path, csv)
                             }
                         });
                     }

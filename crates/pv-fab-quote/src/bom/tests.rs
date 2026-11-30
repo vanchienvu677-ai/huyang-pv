@@ -553,31 +553,3 @@ fn bom_manhole_uses_standard_table_including_atmospheric() -> Result<(), FabQuot
     ));
     Ok(())
 }
-
-/// P1-S5：高惠打印版 BOM HTML 必须携带 CSP meta，设备名/位号/单位名等
-/// 用户可控内容注入载荷后必须被转义。
-#[test]
-fn bom_printable_html_carries_csp_and_escapes_user_fields() -> Result<(), FabQuoteError> {
-    let mut doc = preset_3e_128_kettle_exchanger();
-    doc.meta.equipment_name = r#"<script>alert('b')</script>"#.to_string();
-    doc.meta.equipment_tag = r#"<img src=x onerror=alert(1)>"#.to_string();
-    let scene = evaluate_document(&doc);
-    let bom = BomBuilder::build(&doc, &scene, false)?;
-    let html = bom.to_gaohui_printable_html(
-        &doc.meta.equipment_tag,
-        &doc.meta.equipment_name,
-        "示例制造单位",
-    );
-    assert!(
-        html.contains(r#"<meta http-equiv="Content-Security-Policy""#),
-        "BOM 打印 HTML 缺少 CSP meta"
-    );
-    assert!(!html.contains("<script>alert"), "设备名载荷未被转义");
-    assert!(!html.contains("<img src=x"), "设备位号载荷未被转义");
-    assert!(html.contains("&lt;script&gt;"), "设备名应转义为 HTML 实体");
-    assert!(
-        html.contains("&#39;b&#39;"),
-        "设备名中的单引号应使用统一的 HTML 转义"
-    );
-    Ok(())
-}

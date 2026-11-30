@@ -508,7 +508,11 @@ pub(crate) fn run_batch_build_and_report(
 ) {
     let report = pv_engine::batch_build::run_batch_build(&mut app.engine, entries);
     let summary_csv_path = app.export_file_path("batch_summary.csv");
-    let csv_written = std::fs::write(&summary_csv_path, report.to_csv().as_bytes()).is_ok();
+    app.request_export_text_file(
+        "批量建机汇总台账 (CSV)",
+        summary_csv_path.clone(),
+        report.to_csv(),
+    );
     let mut steps = Vec::new();
     for item in report.items.iter().take(12) {
         if item.ok {
@@ -534,9 +538,7 @@ pub(crate) fn run_batch_build_and_report(
     if report.items.len() > 12 {
         steps.push(format!("… 其余 {} 台详见汇总台账", report.items.len() - 12));
     }
-    if csv_written {
-        steps.push(format!("已导出批量建机汇总台账：{summary_csv_path}"));
-    }
+    steps.push(format!("批量建机汇总台账待确认导出：{summary_csv_path}"));
     let mut review = Vec::new();
     if report.failed > 0 {
         review.push(format!(

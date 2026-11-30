@@ -94,7 +94,7 @@ impl EnterpriseDbDialogState {
 
 /// 渲染企业数据库管理中心（`.pvedb`）主弹窗，返回是否请求关闭
 pub fn show_enterprise_db_window(
-    app: &PvStudioApp,
+    app: &mut PvStudioApp,
     ctx: &Context,
     keep_open: &mut bool,
     default_size: [f32; 2],
@@ -936,7 +936,7 @@ fn render_reusable_components_tab(
 }
 
 fn render_file_io_and_audit_tab(
-    app: &PvStudioApp,
+    app: &mut PvStudioApp,
     ui: &mut egui::Ui,
     state: &mut EnterpriseDbDialogState,
     toast_msg: &mut Option<String>,
@@ -1013,7 +1013,8 @@ fn render_file_io_and_audit_tab(
                             csv_escape(&r.remarks),
                         );
                     }
-                    *toast_msg = Some(write_plain_file("output/企业焊评库_PQR.csv", &csv));
+                    let path = app.export_file_path("企业焊评库_PQR.csv");
+                    app.request_export_text_file("企业焊评库 PQR (CSV)", path, csv);
                 }
                 if ui.small_button("导出持证库 CSV").clicked() {
                     let mut csv = String::from(
@@ -1035,7 +1036,8 @@ fn render_file_io_and_audit_tab(
                             csv_escape(&c.remarks),
                         );
                     }
-                    *toast_msg = Some(write_plain_file("output/企业人员持证库.csv", &csv));
+                    let path = app.export_file_path("企业人员持证库.csv");
+                    app.request_export_text_file("企业人员持证库 (CSV)", path, csv);
                 }
             });
         });
@@ -1115,18 +1117,5 @@ fn render_file_io_and_audit_tab(
             });
     } else {
         ui.label("当前无打开的设备文档。");
-    }
-}
-
-fn write_plain_file(path: &str, content: &str) -> String {
-    let p = std::path::Path::new(path);
-    if let Some(parent) = p.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    match std::fs::write(p, content.as_bytes()) {
-        Ok(()) => format!("已导出 {path}（{} 字节）", content.len()),
-        Err(e) => format!("导出 {path} 失败：{e}"),
     }
 }

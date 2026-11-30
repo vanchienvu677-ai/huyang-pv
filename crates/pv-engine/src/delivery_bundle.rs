@@ -1,4 +1,4 @@
-//! 一键全套工程与商务交付包（8 合 1 离线归档 + index.html 导航页）
+//! 一键全套工程与商务交付包（离线归档 + 交付清单.md，保留离线 3D 看图包 HTML）
 
 use crate::DocumentTab;
 use pv_calc::{
@@ -23,8 +23,8 @@ use pv_storage::save_pvdoc;
 pub struct DeliveryBundleSummary {
     /// 交付目录路径
     pub output_dir: String,
-    /// 离线总目录索引页路径 (`index.html`)
-    pub index_html_path: String,
+    /// 离线交付总目录清单路径 (`交付清单.md`)
+    pub manifest_md_path: String,
     /// 已生成的全部文件名清单
     pub exported_files: Vec<String>,
     /// 交付包总字节数
@@ -32,7 +32,7 @@ pub struct DeliveryBundleSummary {
 }
 
 impl DocumentTab {
-    /// 一键导出全套工程与商务交付包至目标目录，并生成离线可点击总目录 `index.html`
+    /// 一键导出全套工程与商务交付包至目标目录，并生成总目录清单 `交付清单.md`
     pub fn export_delivery_bundle(
         &self,
         output_dir: &str,
@@ -65,8 +65,6 @@ impl DocumentTab {
         } else {
             safe_tag
         };
-        let company = &self.doc.meta.company_name;
-        let client = &self.doc.meta.client;
         let eq_name = &self.doc.meta.equipment_name;
 
         let tsg = self.classify_tsg21(
@@ -124,8 +122,7 @@ impl DocumentTab {
             total_weight_kg: quote_rep.bom.total_net_weight_kg,
         };
 
-        let mut entries: Vec<(&'static str, &'static str, String, usize, bool)> =
-            Vec::with_capacity(12);
+        let mut entries: Vec<(&'static str, &'static str, String, usize)> = Vec::with_capacity(12);
         let mut total_bytes = 0_usize;
 
         // 1. 2D DXF 工程施工图
@@ -147,7 +144,6 @@ impl DocumentTab {
             "AutoCAD AC1009 标准图框、主视图、管口方位图、展开排板与四大工程表",
             dxf_name,
             dxf_rep.stats.byte_len,
-            false,
         ));
 
         // 1a. 原生二进制 AutoCAD 2018 (.dwg) 2D 工程施工图
@@ -174,7 +170,6 @@ impl DocumentTab {
             "纯 Rust 生成 AC1032 原生二进制 DWG，含 I/II/III 节点放大圈联动与 9 列明细表",
             dwg_name,
             dwg_rep.stats.byte_len,
-            false,
         ));
 
         // 1b. 独立部件图集（管板/支座/裙座/法兰人孔/筒节封头，同步输出 DXF + 原生 DWG）
@@ -212,7 +207,6 @@ impl DocumentTab {
                 "管板、支座/裙座、法兰/人孔、筒节/封头独立 A2/A3 零件图（含标题栏与公差粗糙度）",
                 parts_dir_name,
                 parts_bytes,
-                false,
             ));
         }
 
@@ -233,7 +227,6 @@ impl DocumentTab {
             "筒体/裙座按板宽分幅排板、A/B类纵环缝错缝、马鞍相贯开孔曲线与封头/环板下料图",
             fab_dxf_name,
             fab_dxf_rep.stats.byte_len,
-            false,
         ));
 
         // 2. STEP AP214 三维装配模型
@@ -248,69 +241,63 @@ impl DocumentTab {
             "ISO 10303-21 精确回转体与中文属性树，可直接导入 SolidWorks / Creo / PDMS",
             step_name,
             step_rep.stats.byte_len,
-            false,
         ));
 
-        // 3. GB/T 150-2024 强度设计计算书打印版 HTML
-        let strength_name = format!("{safe_tag}_GB150强度计算书_打印版.html");
-        let strength_html = StrengthReportEngine::to_printable_html(&strength_rep, company);
-        std::fs::write(dir.join(&strength_name), strength_html.as_bytes())
-            .map_err(|e| format!("写出强度计算书 HTML 失败：{e}"))?;
-        total_bytes += strength_html.len();
+        // 3. GB/T 150-2024 强度设计计算书 Markdown
+        let strength_name = format!("{safe_tag}_GB150强度计算书.md");
+        let strength_md = StrengthReportEngine::to_markdown(&strength_rep);
+        std::fs::write(dir.join(&strength_name), strength_md.as_bytes())
+            .map_err(|e| format!("写出强度计算书 Markdown 失败：{e}"))?;
+        total_bytes += strength_md.len();
         entries.push((
-            "GB/T 150-2024 强度设计计算书",
-            "A4 纵向打印版：含 TSG 21 划类、逐件壁厚/MAWP、等面积法开孔补强与四级签审",
+            "GB/T 150-2024 强度设计计算书 (Markdown)",
+            "含 TSG 21 划类、逐件壁厚/MAWP、等面积法开孔补强与未校核元件披露",
             strength_name,
-            strength_html.len(),
-            true,
+            strength_md.len(),
         ));
 
-        // 4. 湖阳 14 列设备报价单打印版 HTML
-        let quote_name = format!("{safe_tag}_14列报价单_打印版.html");
-        let quote_html = quote_rep.to_printable_html(company, client);
-        std::fs::write(dir.join(&quote_name), quote_html.as_bytes())
-            .map_err(|e| format!("写出 14 列报价单 HTML 失败：{e}"))?;
-        total_bytes += quote_html.len();
+        // 4. 湖阳 14 列设备报价单 CSV
+        let quote_name = format!("{safe_tag}_14列报价单.csv");
+        let quote_csv = quote_rep.to_csv();
+        std::fs::write(dir.join(&quote_name), quote_csv.as_bytes())
+            .map_err(|e| format!("写出 14 列报价单 CSV 失败：{e}"))?;
+        total_bytes += quote_csv.len();
         entries.push((
-            "压力容器 14 列设备报价单",
-            "A4 纵向打印版：含 14 列费用拆解、单吨成本、焊缝指标、TBD 缺口提示与商务签审",
+            "压力容器 14 列设备报价单 (CSV)",
+            "含 14 列费用拆解、TBD 缺口状态列（UTF-8 BOM，可直接用 Excel 打开）",
             quote_name,
-            quote_html.len(),
-            true,
+            quote_csv.len(),
         ));
 
-        // 5. BOM 物料明细打印版 HTML
-        let bom_name = format!("{safe_tag}_BOM明细表_打印版.html");
-        let bom_html =
-            quote_rep
-                .bom
-                .to_gaohui_printable_html(&self.doc.meta.equipment_tag, eq_name, company);
-        std::fs::write(dir.join(&bom_name), bom_html.as_bytes())
-            .map_err(|e| format!("写出 BOM 明细表 HTML 失败：{e}"))?;
-        total_bytes += bom_html.len();
+        // 5. BOM 物料明细表 CSV
+        let bom_name = format!("{safe_tag}_BOM明细表.csv");
+        let bom_csv = quote_rep
+            .bom
+            .to_gaohui_detail_csv(&self.doc.meta.equipment_tag, eq_name);
+        std::fs::write(dir.join(&bom_name), bom_csv.as_bytes())
+            .map_err(|e| format!("写出 BOM 明细表 CSV 失败：{e}"))?;
+        total_bytes += bom_csv.len();
         entries.push((
-            "压力容器 BOM 零部件与采购汇总表",
-            "A4 横向打印版：含三大分组明细、工艺下料尺寸、材料采购汇总与管口成套明细",
+            "压力容器 BOM 零部件明细表 (CSV)",
+            "含三大分组明细、工艺下料尺寸与重量来源（UTF-8 BOM，可直接用 Excel 打开）",
             bom_name,
-            bom_html.len(),
-            true,
+            bom_csv.len(),
         ));
 
-        // 6. CAPP 制造工艺过程卡打印版 HTML
-        let capp_name = format!("{safe_tag}_CAPP工艺过程卡_打印版.html");
-        let capp_html = CappEngine::to_printable_html(&capp_card, company);
-        std::fs::write(dir.join(&capp_name), capp_html.as_bytes())
-            .map_err(|e| format!("写出 CAPP 工艺卡 HTML 失败：{e}"))?;
-        total_bytes += capp_html.len();
+        // 6. CAPP 制造工艺过程卡 Markdown
+        let capp_name = format!("{safe_tag}_CAPP工艺过程卡.md");
+        let capp_md = CappEngine::to_markdown(&capp_card);
+        std::fs::write(dir.join(&capp_name), capp_md.as_bytes())
+            .map_err(|e| format!("写出 CAPP 工艺卡 Markdown 失败：{e}"))?;
+        total_bytes += capp_md.len();
         entries.push((
-            "CAPP 制造工艺过程卡",
-            "A4 横向打印版：含 H/W/R 质控点徽章、全流程依据标准、车间检验员签字栏与四级签审",
+            "CAPP 制造工艺过程卡 (Markdown)",
+            "含 H/W/R 质控点、全流程依据标准与工艺参数要点",
             capp_name,
-            capp_html.len(),
-            true,
+            capp_md.len(),
         ));
 
-        // 7. 离线 3D 看图包 HTML
+        // 7. 离线 3D 看图包 HTML（保留）
         let view_name = format!("{safe_tag}_离线3D看图包.html");
         let view_path = dir.join(&view_name);
         let view_str = view_path.to_string_lossy().to_string();
@@ -332,7 +319,6 @@ impl DocumentTab {
             "零依赖浏览器三维交互看图与车间制造进度看板，可直接发给业主或车间班组",
             view_name,
             view_rep.stats.byte_len,
-            true,
         ));
 
         // 8. 原生参数化项目归档文件 (.pvdoc)
@@ -347,11 +333,10 @@ impl DocumentTab {
             "保留全部装配链、内衬配方、审图批注与方案快照，支持后续二次改型",
             pvdoc_name,
             pvdoc_bytes,
-            false,
         ));
 
-        // 9. 生成总目录离线导航页 index.html
-        let index_html = render_delivery_bundle_index_html(
+        // 9. 生成交付总目录清单 交付清单.md
+        let manifest_md = render_delivery_bundle_manifest_md(
             &self.doc,
             &self.scene,
             &tsg,
@@ -360,31 +345,31 @@ impl DocumentTab {
             &capp_card,
             &entries,
         );
-        let index_path = dir.join("index.html");
-        std::fs::write(&index_path, index_html.as_bytes())
-            .map_err(|e| format!("写出交付目录索引 index.html 失败：{e}"))?;
-        total_bytes += index_html.len();
+        let manifest_path = dir.join("交付清单.md");
+        std::fs::write(&manifest_path, manifest_md.as_bytes())
+            .map_err(|e| format!("写出交付清单 交付清单.md 失败：{e}"))?;
+        total_bytes += manifest_md.len();
 
         let mut exported_files: Vec<String> = entries.into_iter().map(|e| e.2).collect();
-        exported_files.push("index.html".to_string());
+        exported_files.push("交付清单.md".to_string());
 
         Ok(DeliveryBundleSummary {
             output_dir: output_dir.to_string(),
-            index_html_path: index_path.to_string_lossy().to_string(),
+            manifest_md_path: manifest_path.to_string_lossy().to_string(),
             exported_files,
             total_bytes,
         })
     }
 }
 
-fn render_delivery_bundle_index_html(
+fn render_delivery_bundle_manifest_md(
     doc: &PvDocument,
     scene: &EvaluatedScene,
     tsg: &Tsg21ClassificationResult,
     strength: &StrengthCalcReport,
     quote: &QuoteReport,
     capp: &CappProcessCard,
-    entries: &[(&'static str, &'static str, String, usize, bool)],
+    entries: &[(&'static str, &'static str, String, usize)],
 ) -> String {
     use std::fmt::Write as _;
     let company = if doc.meta.company_name.trim().is_empty() {
@@ -402,100 +387,56 @@ fn render_delivery_bundle_index_html(
         )
     };
     let unchecked_n = strength.unchecked_components.len();
-    let strength_badge = if !strength.all_passed {
+    let strength_status = if !strength.all_passed {
         if unchecked_n > 0 {
-            format!("<span class=\"badge fail\">存在不合格项，另有 {unchecked_n} 个未校核</span>")
+            format!("存在不合格项，另有 {unchecked_n} 个未校核")
         } else {
-            "<span class=\"badge fail\">存在不合格项</span>".to_string()
+            "存在不合格项".to_string()
         }
     } else if unchecked_n == 0 {
-        "<span class=\"badge ok\">全部合格</span>".to_string()
+        "全部合格".to_string()
     } else if strength.components.is_empty() {
-        format!(
-            "<span class=\"badge warn\">无已校核受压主件，{unchecked_n} 个受压元件未校核</span>"
-        )
+        format!("无已校核受压主件，{unchecked_n} 个受压元件未校核")
     } else {
-        format!("<span class=\"badge warn\">已校核项合格，{unchecked_n} 个受压元件未校核</span>")
+        format!("已校核项合格，{unchecked_n} 个受压元件未校核")
     };
 
-    let mut out = String::with_capacity(6144);
+    let mut out = String::with_capacity(2048);
     let _ = writeln!(
         out,
-        "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"UTF-8\">\n\
-         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'\">\n\
-         <title>{} 全套工程与商务交付包</title>\n<style>",
-        pv_text::escape_html(&doc.meta.equipment_tag)
+        "# {}（{}）— 全套工程与商务交付包\n",
+        doc.meta.equipment_tag, doc.meta.equipment_name
     );
-    out.push_str(
-        "body{font-family:'PingFang SC','Microsoft YaHei',sans-serif;background:#f3f6fb;color:#1a2533;margin:0;padding:24px;}\n\
-         .wrap{max-width:1080px;margin:0 auto;}\n\
-         .hero{background:linear-gradient(135deg,#164680,#2166b8);color:#fff;border-radius:10px;padding:20px 24px;box-shadow:0 4px 16px rgba(20,56,104,.16);margin-bottom:18px;}\n\
-         .hero .co{font-size:13px;opacity:.9;margin-bottom:4px;}\n\
-         .hero h1{margin:0 0 8px 0;font-size:22px;letter-spacing:.5px;}\n\
-         .hero .meta{font-size:13px;opacity:.95;display:flex;flex-wrap:wrap;gap:14px;}\n\
-         .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:18px;}\n\
-         .kpi{background:#fff;border:1px solid #d7e2f0;border-radius:8px;padding:12px 14px;}\n\
-         .kpi .lbl{font-size:12px;color:#5a6b80;margin-bottom:4px;}\n\
-         .kpi .val{font-size:16px;font-weight:700;color:#143866;}\n\
-         .badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:700;}\n\
-         .badge.ok{background:#e3f6ea;color:#117a3c;}\n\
-         .badge.fail{background:#fdeaea;color:#b82525;}\n\
-         .badge.warn{background:#fef7e0;color:#8a5300;}\n\
-         .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:12px;}\n\
-         .card{background:#fff;border:1px solid #d5e0ee;border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;}\n\
-         .card h3{margin:0 0 6px 0;font-size:15px;color:#153b6e;}\n\
-         .card p{margin:0 0 12px 0;font-size:12.5px;color:#4a5c72;line-height:1.5;}\n\
-         .card .foot{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#6c7d91;}\n\
-         .btn{display:inline-block;background:#1e62b5;color:#fff;text-decoration:none;padding:5px 12px;border-radius:5px;font-weight:600;font-size:12px;}\n\
-         .btn:hover{background:#164d91;}\n\
-         .btn.sec{background:#eef4fc;color:#1a4f94;border:1px solid #c3d6ef;}\n\
-         .footer{margin-top:18px;font-size:12px;color:#6c7d91;text-align:center;}\n",
-    );
-    out.push_str("</style>\n</head>\n<body>\n<div class=\"wrap\">\n");
+    let _ = writeln!(out, "- 制造/设计单位：{company}");
+    let _ = writeln!(out, "- 设计规范：{}", doc.meta.design_code);
+    let _ = writeln!(out, "- 法定划类：{}", tsg.category_name);
+    let _ = writeln!(out, "- 设计介质：{}", doc.meta.medium);
+    let _ = writeln!(out, "- GB/T 150 强度校核：{strength_status}");
     let _ = writeln!(
         out,
-        "<div class=\"hero\">\n  <div class=\"co\">{}</div>\n  <h1>{}（{}）— 全套工程与商务交付包</h1>\n  <div class=\"meta\"><span>设计规范：{}</span><span>划类：{}</span><span>介质：{}</span></div>\n</div>",
-        pv_text::escape_html(company),
-        pv_text::escape_html(&doc.meta.equipment_tag),
-        pv_text::escape_html(&doc.meta.equipment_name),
-        pv_text::escape_html(&doc.meta.design_code),
-        pv_text::escape_html(&tsg.category_name),
-        pv_text::escape_html(&doc.meta.medium),
-    );
-    let _ = writeln!(
-        out,
-        "<div class=\"kpi-grid\">\n  <div class=\"kpi\"><div class=\"lbl\">GB/T 150 强度校核结论</div><div class=\"val\">{}</div></div>\n  <div class=\"kpi\"><div class=\"lbl\">设备净重 / 操作重 / 试压重</div><div class=\"val\">{:.0} / {:.0} / {:.0} kg</div></div>\n  <div class=\"kpi\"><div class=\"lbl\">焊缝总长 / CAPP 工序</div><div class=\"val\">{:.2} m / {} 道</div></div>\n  <div class=\"kpi\"><div class=\"lbl\">14 列含税报价汇总</div><div class=\"val\">{}</div></div>\n</div>\n<div class=\"cards\">",
-        strength_badge,
+        "- 设备净重 / 操作重 / 试压重：{:.0} / {:.0} / {:.0} kg",
         scene.summary.dry_weight_kg,
         scene.summary.operating_weight_kg,
-        scene.summary.hydro_test_weight_kg,
-        capp.total_weld_length_m,
-        capp.steps.len(),
-        pv_text::escape_html(&quote_note),
+        scene.summary.hydro_test_weight_kg
     );
-    for (title, desc, filename, byte_len, is_html) in entries {
+    let _ = writeln!(
+        out,
+        "- 焊缝总长 / CAPP 工序：{:.2} m / {} 道",
+        capp.total_weld_length_m,
+        capp.steps.len()
+    );
+    let _ = writeln!(out, "- 14 列含税报价汇总：{quote_note}\n");
+    out.push_str(
+        "## 交付文件清单\n\n| 交付项 | 文件名 | 大小 | 说明 |\n| :--- | :--- | ---: | :--- |\n",
+    );
+    for (title, desc, filename, byte_len) in entries {
         let kb = (*byte_len as f64) / 1024.0;
-        let (btn_cls, btn_txt, target) = if *is_html {
-            ("btn", "打开预览 / 打印 PDF", " target=\"_blank\"")
-        } else {
-            ("btn sec", "打开 / 下载文件", "")
-        };
-        let _ = writeln!(
-            out,
-            "<div class=\"card\">\n  <div><h3>{}</h3><p>{}</p></div>\n  <div class=\"foot\"><span>{} ({:.1} KB)</span><a class=\"{}\" href=\"./{}\"{}>{}</a></div>\n</div>",
-            pv_text::escape_html(title),
-            pv_text::escape_html(desc),
-            pv_text::escape_html(filename),
-            kb,
-            btn_cls,
-            pv_text::escape_html(filename),
-            target,
-            btn_txt,
-        );
+        let _ = writeln!(out, "| {title} | `{filename}` | {kb:.1} KB | {desc} |");
     }
-    out.push_str(&format!(
-        "</div>\n<div class=\"footer\">由 PVStudio v{} 压力容器三维参数化与数字化交付平台离线生成 · 全部打印版 HTML 支持浏览器 Cmd+P / Ctrl+P 另存为 PDF</div>\n</div>\n</body>\n</html>\n",
+    let _ = writeln!(
+        out,
+        "\n> 由 PVStudio v{} 离线生成。",
         env!("CARGO_PKG_VERSION")
-    ));
+    );
     out
 }

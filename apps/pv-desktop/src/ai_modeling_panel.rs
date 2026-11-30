@@ -1211,14 +1211,7 @@ fn export_ai_report_markdown(app: &mut PvStudioApp) {
         }
     }
     let out_path = app.export_file_path(&format!("{tag}_AI建模报告.md"));
-    match std::fs::write(&out_path, md) {
-        Ok(()) => {
-            app.engine.status_message = format!("已导出 AI 建模报告至 {out_path}");
-        }
-        Err(e) => {
-            app.engine.status_message = format!("导出 AI 建模报告失败：{e}");
-        }
-    }
+    app.request_export_text_file("AI 建模报告 (Markdown)", out_path, md);
 }
 
 /// 本地确定性自然语言工程指令解析与事务执行引擎（整段多行指令合并为单次 Ctrl+Z 撤销）

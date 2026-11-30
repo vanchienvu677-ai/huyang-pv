@@ -622,7 +622,7 @@ pub(super) fn try_show_calc_tool_dialog(
                 [820.0, 610.0],
                 &mut keep_open,
                 |ui| {
-                    // 顶部工具条（方程公式模式 / 保留小数 / 导出 HTML）
+                    // 顶部工具条（方程公式模式 / 保留小数 / 导出 Word）
                     ui.horizontal(|ui| {
                         ui.label("方程公式:");
                         ui.radio_value(math_mode, true, "数学公式");
@@ -638,39 +638,27 @@ pub(super) fn try_show_calc_tool_dialog(
                             .unwrap_or("PV");
                         let stem = report.suggested_file_stem(raw_tag);
                         if ui
-                            .button("📄 导出 HTML / 打印 PDF")
-                            .on_hover_text("导出带 A4 分页样式的 HTML 计算书，浏览器打开按 Ctrl+P / Cmd+P 即可另存为 PDF")
-                            .clicked()
-                        {
-                            let html = report.to_html(*decimals);
-                            let out_path = app.export_file_path(&format!("{stem}.html"));
-                            match std::fs::write(&out_path, html) {
-                                Ok(()) => {
-                                    *export_hint = format!("已导出 HTML(可打印PDF): {out_path}");
-                                }
-                                Err(e) => {
-                                    *export_hint = format!("导出失败: {e}");
-                                }
-                            }
-                        }
-                        if ui
                             .button("📘 导出 Word (.doc)")
-                            .on_hover_text("导出 Word / WPS 兼容的 .doc 工程计算书（A4 页面与公式排版）")
+                            .on_hover_text(
+                                "导出 Word / WPS 兼容的 .doc 工程计算书（A4 页面与公式排版）",
+                            )
                             .clicked()
                         {
                             let doc_html = report.to_word_doc(*decimals);
                             let out_path = app.export_file_path(&format!("{stem}.doc"));
-                            match std::fs::write(&out_path, doc_html) {
-                                Ok(()) => {
-                                    *export_hint = format!("已导出 Word: {out_path}");
-                                }
-                                Err(e) => {
-                                    *export_hint = format!("导出失败: {e}");
-                                }
-                            }
+                            app.request_export_text_file(
+                                "工程计算书 (Word .doc)",
+                                out_path,
+                                doc_html,
+                            );
+                            *export_hint = "请在确认弹窗中确认导出路径".to_string();
                         }
                         if !export_hint.is_empty() {
-                            ui.label(RichText::new(export_hint.as_str()).size(10.5).color(theme::WORKSHOP_GREEN));
+                            ui.label(
+                                RichText::new(export_hint.as_str())
+                                    .size(10.5)
+                                    .color(theme::WORKSHOP_GREEN),
+                            );
                         }
                     });
                     ui.separator();
@@ -680,70 +668,128 @@ pub(super) fn try_show_calc_tool_dialog(
                         .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
                         .inner_margin(Margin::same(12))
                         .show(ui, |ui| {
-                            egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
-                                ui.label(RichText::new(&report.title).size(15.0).strong().color(Color32::from_rgb(24, 52, 118)));
-                                ui.label(RichText::new(format!("依据标准：{}  |  {}", report.standard_ref, report.summary_line)).size(11.0).color(theme::TEXT_MUTED));
-                                ui.add_space(8.0);
-                                let prec = (*decimals).min(6);
-                                for sec in &report.sections {
-                                    ui.add_space(6.0);
-                                    ui.label(RichText::new(&sec.heading).size(13.0).strong().color(Color32::from_rgb(26, 72, 148)));
-                                    ui.add_space(2.0);
-                                    for st in &sec.steps {
-                                        let res_str = format!("{:.prec$}", st.result_value, prec = prec);
-                                        if *math_mode {
-                                            ui.label(RichText::new(format!("{}：", st.title)).size(11.5).color(Color32::from_rgb(55, 65, 81)));
-                                            ui.horizontal_wrapped(|ui| {
-                                                ui.label(RichText::new(&st.symbol_lhs).italics().color(Color32::from_rgb(29, 78, 216)));
-                                                ui.label("=");
-                                                ui.label(RichText::new(&st.symbol_rhs).italics().color(Color32::from_rgb(29, 78, 216)));
-                                                ui.label("=");
-                                                ui.label(RichText::new(&st.substituted_rhs).color(Color32::from_rgb(31, 41, 55)));
-                                                ui.label("=");
-                                                ui.label(RichText::new(&res_str).strong().color(Color32::BLACK));
-                                                if !st.unit.is_empty() {
-                                                    ui.label(RichText::new(&st.unit).color(Color32::from_rgb(21, 128, 61)));
-                                                }
-                                                if let Some(ok) = st.status_ok {
+                            egui::ScrollArea::vertical()
+                                .max_height(460.0)
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(&report.title)
+                                            .size(15.0)
+                                            .strong()
+                                            .color(Color32::from_rgb(24, 52, 118)),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "依据标准：{}  |  {}",
+                                            report.standard_ref, report.summary_line
+                                        ))
+                                        .size(11.0)
+                                        .color(theme::TEXT_MUTED),
+                                    );
+                                    ui.add_space(8.0);
+                                    let prec = (*decimals).min(6);
+                                    for sec in &report.sections {
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new(&sec.heading)
+                                                .size(13.0)
+                                                .strong()
+                                                .color(Color32::from_rgb(26, 72, 148)),
+                                        );
+                                        ui.add_space(2.0);
+                                        for st in &sec.steps {
+                                            let res_str =
+                                                format!("{:.prec$}", st.result_value, prec = prec);
+                                            if *math_mode {
+                                                ui.label(
+                                                    RichText::new(format!("{}：", st.title))
+                                                        .size(11.5)
+                                                        .color(Color32::from_rgb(55, 65, 81)),
+                                                );
+                                                ui.horizontal_wrapped(|ui| {
                                                     ui.label(
-                                                        RichText::new(if ok { "✓ 合格" } else { "✗ 超限" })
-                                                            .strong()
-                                                            .color(if ok { Color32::from_rgb(21, 128, 61) } else { Color32::from_rgb(210, 38, 38) }),
+                                                        RichText::new(&st.symbol_lhs)
+                                                            .italics()
+                                                            .color(Color32::from_rgb(29, 78, 216)),
                                                     );
-                                                }
-                                            });
-                                            ui.add_space(4.0);
-                                        } else {
-                                            let badge = match st.status_ok {
-                                                Some(true) => "  [✓ 合格]",
-                                                Some(false) => "  [✗ 超限]",
-                                                None => "",
-                                            };
-                                            ui.label(format!(
-                                                "{}：{} = {} = {} {}{}",
-                                                st.title, st.symbol_lhs, st.substituted_rhs, res_str, st.unit, badge
-                                            ));
+                                                    ui.label("=");
+                                                    ui.label(
+                                                        RichText::new(&st.symbol_rhs)
+                                                            .italics()
+                                                            .color(Color32::from_rgb(29, 78, 216)),
+                                                    );
+                                                    ui.label("=");
+                                                    ui.label(
+                                                        RichText::new(&st.substituted_rhs)
+                                                            .color(Color32::from_rgb(31, 41, 55)),
+                                                    );
+                                                    ui.label("=");
+                                                    ui.label(
+                                                        RichText::new(&res_str)
+                                                            .strong()
+                                                            .color(Color32::BLACK),
+                                                    );
+                                                    if !st.unit.is_empty() {
+                                                        ui.label(
+                                                            RichText::new(&st.unit).color(
+                                                                Color32::from_rgb(21, 128, 61),
+                                                            ),
+                                                        );
+                                                    }
+                                                    if let Some(ok) = st.status_ok {
+                                                        ui.label(
+                                                            RichText::new(if ok {
+                                                                "✓ 合格"
+                                                            } else {
+                                                                "✗ 超限"
+                                                            })
+                                                            .strong()
+                                                            .color(if ok {
+                                                                Color32::from_rgb(21, 128, 61)
+                                                            } else {
+                                                                Color32::from_rgb(210, 38, 38)
+                                                            }),
+                                                        );
+                                                    }
+                                                });
+                                                ui.add_space(4.0);
+                                            } else {
+                                                let badge = match st.status_ok {
+                                                    Some(true) => "  [✓ 合格]",
+                                                    Some(false) => "  [✗ 超限]",
+                                                    None => "",
+                                                };
+                                                ui.label(format!(
+                                                    "{}：{} = {} = {} {}{}",
+                                                    st.title,
+                                                    st.symbol_lhs,
+                                                    st.substituted_rhs,
+                                                    res_str,
+                                                    st.unit,
+                                                    badge
+                                                ));
+                                            }
                                         }
                                     }
-                                }
-                            });
+                                });
                         });
                 },
                 |ui| {
                     let mut clicked = false;
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("支持 A4 分页浏览器打印 PDF 与 Word (.doc) 直接编辑")
+                            RichText::new("支持导出 Word (.doc) 工程计算书直接编辑")
                                 .size(11.0)
                                 .color(theme::TEXT_MUTED),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new("关闭").size(11.5).color(theme::TEXT_PRIMARY))
-                                        .fill(theme::SURFACE_WHITE)
-                                        .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
-                                        .min_size(egui::vec2(66.0, 24.0)),
+                                    egui::Button::new(
+                                        RichText::new("关闭").size(11.5).color(theme::TEXT_PRIMARY),
+                                    )
+                                    .fill(theme::SURFACE_WHITE)
+                                    .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+                                    .min_size(egui::vec2(66.0, 24.0)),
                                 )
                                 .clicked()
                             {
@@ -1214,7 +1260,7 @@ pub(super) fn try_show_calc_tool_dialog(
                     let mut clicked = false;
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("可导出并生成计算书 (HTML/Word)")
+                            RichText::new("可导出并生成 Word (.doc) 计算书")
                                 .size(11.0)
                                 .color(theme::TEXT_MUTED),
                         );

@@ -505,36 +505,6 @@ impl FormulaReport {
         format!("{prefix}_{kind_suffix}")
     }
 
-    /// 渲染为独立 HTML 计算书（内含 A4 `@media print` 分页样式，浏览器打开可直接另存为标准 PDF）
-    #[must_use]
-    pub fn to_html(&self, decimals: usize) -> String {
-        let prec = decimals.min(6);
-        let mut out = String::from(
-            "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\
-             <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'\">\
-             <title>工程计算书</title><style>\
-             @page{size:A4 portrait;margin:16mm 14mm;}\
-             body{font-family:'PingFang SC','Microsoft YaHei',sans-serif;max-width:920px;margin:24px auto;padding:0 20px;color:#1f2937;line-height:1.7;}\
-             h1{font-size:20px;border-bottom:2px solid #1d4ed8;padding-bottom:6px;margin-bottom:4px;}\
-             .meta{color:#4b5563;font-size:13px;margin-bottom:14px;}\
-             .summary{background:#eff6ff;border:1px solid #bfdbfe;padding:8px 12px;border-radius:6px;font-weight:600;margin-bottom:18px;}\
-             h2{font-size:15px;color:#1e3a8a;margin-top:20px;border-left:4px solid #2563eb;padding-left:8px;page-break-after:avoid;break-after:avoid;}\
-             .step{margin:10px 0 12px 10px;page-break-inside:avoid;break-inside:avoid;}\
-             .step-title{font-size:13px;color:#374151;margin-bottom:2px;}\
-             .eq{font-family:'Cambria Math','Times New Roman',serif;font-size:15px;}\
-             .sym{color:#1d4ed8;font-style:italic;}\
-             .unit{color:#15803d;font-size:13px;}\
-             .res{font-weight:700;color:#111827;}\
-             .ok{color:#15803d;font-weight:600;margin-left:8px;}\
-             .ng{color:#dc2626;font-weight:600;margin-left:8px;}\
-             @media print{body{margin:0;max-width:none;padding:0;}.summary{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}\
-             </style></head><body>",
-        );
-        self.append_body_html(&mut out, prec);
-        out.push_str("</body></html>");
-        out
-    }
-
     /// 渲染为 Microsoft Word / WPS 兼容的 `.doc` 文档（Office Word HTML 封装，A4 页面与工程排版）
     #[must_use]
     pub fn to_word_doc(&self, decimals: usize) -> String {
@@ -737,24 +707,19 @@ mod tests {
         assert!((res.damping_factor_eta2 - 1.15625).abs() < 0.01);
         assert!(res.equivalent_mass_kg > res.silo_body_mass_kg);
         assert!(!res.formula_report.sections.is_empty());
-        let html = res.formula_report.to_html(3);
-        assert!(html.contains("η_2"));
-        // P1-S5：计算书 HTML 必须携带 CSP meta（禁外链资源）
-        assert!(
-            html.contains(r#"<meta http-equiv="Content-Security-Policy""#),
-            "工程计算书 HTML 缺少 CSP meta"
-        );
+        let doc = res.formula_report.to_word_doc(3);
+        assert!(doc.contains("η_2"));
     }
 
-    /// P1-S5：计算书标题等用户可控内容必须经 HTML 转义后嵌入。
+    /// 回归：计算书标题等用户可控内容必须经转义后嵌入 Word 文档。
     #[test]
     fn formula_report_escapes_user_controlled_title() {
         let report = FormulaReport {
             title: r#"<script>alert('s')</script>"#.to_string(),
             ..FormulaReport::default()
         };
-        let html = report.to_html(3);
-        assert!(!html.contains("<script>alert"), "标题载荷未被转义");
-        assert!(html.contains("&lt;script&gt;"), "标题应转义为 HTML 实体");
+        let doc = report.to_word_doc(3);
+        assert!(!doc.contains("<script>alert"), "标题载荷未被转义");
+        assert!(doc.contains("&lt;script&gt;"), "标题应转义为实体");
     }
 }

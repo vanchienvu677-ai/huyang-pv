@@ -279,7 +279,7 @@ impl TubeLayoutDialogState {
 
 /// 渲染换热器 2D 交互式布管画布窗口；返回 `(keep_open, submit_cmd)`
 pub fn show_tube_layout_window(
-    app: &PvStudioApp,
+    app: &mut PvStudioApp,
     ctx: &egui::Context,
     state: &mut TubeLayoutDialogState,
 ) -> (bool, Option<EngineCommand>) {
@@ -1062,14 +1062,12 @@ pub fn show_tube_layout_window(
                             .on_hover_text("CSV 文件路径（相对路径以程序工作目录为基准）");
                         if ui.small_button("导出").on_hover_text("导出全部孔位坐标与类型（管/拉杆/已删/禁布）").clicked() {
                             let csv = tube_layout_to_csv(&layout.straight_tubes, &state.disabled_indices, &state.tie_rod_indices, &is_center_excl);
-                            let path = std::path::Path::new(state.csv_path.trim());
-                            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                                let _ = std::fs::create_dir_all(dir);
-                            }
-                            state.csv_msg = match std::fs::write(path, csv) {
-                                Ok(()) => format!("已导出 {} 个孔位 → {}", layout.straight_tubes.len(), path.display()),
-                                Err(e) => format!("导出失败：{e}"),
-                            };
+                            app.request_export_text_file(
+                                format!("布管孔位坐标表 (CSV，{} 个孔位)", layout.straight_tubes.len()),
+                                state.csv_path.trim().to_string(),
+                                csv,
+                            );
+                            state.csv_msg = "请在确认弹窗中确认导出路径".to_string();
                         }
                         if ui
                             .small_button("导入")

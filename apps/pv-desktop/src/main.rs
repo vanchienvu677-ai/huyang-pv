@@ -57,6 +57,24 @@ pub enum PendingDeleteAction {
     },
 }
 
+/// 待确认的文件导出动作（导出任何文件前均弹窗确认目标路径与覆盖提示）
+#[derive(Debug, Clone)]
+pub enum PendingExportAction {
+    /// 引擎导出命令（STEP / DXF / DWG / 部件图集 / 制造图 / 网格 / FEA / PDMS / 离线 3D 看图包 / 交付包 / SW6 等）
+    EngineCommand {
+        label: String,
+        target_path: String,
+        extra_path: Option<String>,
+        command: Box<EngineCommand>,
+    },
+    /// 直接文本文件导出（CSV / Markdown / JSON / Word .doc 等）
+    TextFile {
+        label: String,
+        target_path: String,
+        content: String,
+    },
+}
+
 /// 桌面端主应用状态
 pub struct PvStudioApp {
     /// L4 统一引擎（多文档 + 命令注册表 + Undo/Redo）
@@ -115,6 +133,8 @@ pub struct PvStudioApp {
     pub pending_after_save_close: Option<PendingCloseAction>,
     /// 破坏性删除二次确认动作
     pub pending_delete_action: Option<PendingDeleteAction>,
+    /// 文件导出二次确认动作（所有文件导出均须用户确认后写盘）
+    pub pending_export_action: Option<PendingExportAction>,
     /// 用户明确确认放弃更改或保存完毕后允许退出窗口
     pub allow_force_exit: bool,
     /// 左侧元件树用户自定义宽度（px，可拖拽调宽）
@@ -288,6 +308,7 @@ impl PvStudioApp {
             pending_close_action: None,
             pending_after_save_close: None,
             pending_delete_action: None,
+            pending_export_action: None,
             allow_force_exit: false,
             tree_panel_width: 224.0,
             inspector_panel_width: 276.0,
@@ -1147,6 +1168,7 @@ impl PvStudioApp {
     }
 
     /// 解析统一导出文件路径（优先读取 `PVSTUDIO_EXPORT_DIR`，其次读取全局导出预设目录，默认 `output/`）
+    /// 仅拼接推荐路径，不提前创建目录；实际建目录与写盘在用户确认导出后执行。
     pub fn export_file_path(&mut self, filename: &str) -> String {
         let env_dir = std::env::var("PVSTUDIO_EXPORT_DIR")
             .ok()
@@ -1160,10 +1182,94 @@ impl PvStudioApp {
                 trimmed.to_string()
             }
         });
-        let base = std::path::PathBuf::from(base_str);
-        let _ = std::fs::create_dir_all(&base);
-        self.last_export_dir = Some(base.clone());
-        base.join(filename).to_string_lossy().into_owned()
+        std::path::PathBuf::from(base_str)
+            .join(filename)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// 统一导出拦截入口：若为任何导出命令则先弹窗确认路径，非导出命令直接派发至引擎
+    pub fn dispatch_or_confirm_export(&mut self, cmd: EngineCommand) {
+        let export_meta: Option<(&'static str, String, Option<String>)> = match &cmd {
+            EngineCommand::ExportStep { path, .. } => {
+                Some(("3D 装配模型 (STEP)", path.clone(), None))
+            }
+            EngineCommand::ExportDxf { path, .. } => {
+                Some(("2D 工程施工图 (DXF)", path.clone(), None))
+            }
+            EngineCommand::ExportDwg { path, .. } => {
+                Some(("2D 工程施工图 (原生 DWG)", path.clone(), None))
+            }
+            EngineCommand::ExportPartDrawings { output_dir, .. } => {
+                Some(("独立部件图集 (目录)", output_dir.clone(), None))
+            }
+            EngineCommand::ExportFabricationDxf { path, .. } => {
+                Some(("制造排板与开孔下料图 (DXF)", path.clone(), None))
+            }
+            EngineCommand::ExportVisibleProjectionDxf { path, .. } => {
+                Some(("当前可见模型投影轮廓 (DXF)", path.clone(), None))
+            }
+            EngineCommand::ExportMesh { path, .. } => Some(("三维网格模型", path.clone(), None)),
+            EngineCommand::ExportHlrIsometricDxf { path, .. } => {
+                Some(("HLR 消隐轴测图 (DXF)", path.clone(), None))
+            }
+            EngineCommand::ExportFoundationPackage {
+                dxf_path, csv_path, ..
+            } => Some((
+                "土建基础提资包 (DXF + CSV)",
+                dxf_path.clone(),
+                Some(csv_path.clone()),
+            )),
+            EngineCommand::ExportGhpv { path } => {
+                Some(("兼容工程模型 (.ghpv)", path.clone(), None))
+            }
+            EngineCommand::ExportFeaInp { path, .. } => {
+                Some(("FEA 中面壳单元 (.inp)", path.clone(), None))
+            }
+            EngineCommand::ExportPdmsMacro { path, .. } => {
+                Some(("PDMS/E3D 宏脚本 (.mac)", path.clone(), None))
+            }
+            EngineCommand::ExportNozzleDataCsv { path } => {
+                Some(("管口提资表 (CSV)", path.clone(), None))
+            }
+            EngineCommand::ExportHtmlDelivery { path, .. } => {
+                Some(("离线 3D 看图包 (.html)", path.clone(), None))
+            }
+            EngineCommand::ExportDeliveryBundle { output_dir, .. } => {
+                Some(("一键全套工程交付包 (目录)", output_dir.clone(), None))
+            }
+            EngineCommand::ExportSw6Transfer { path } => {
+                Some(("SW6 数据桥中转文件 (.json)", path.clone(), None))
+            }
+            EngineCommand::GenerateCappCard {
+                output_md_path: Some(path),
+            } => Some(("CAPP 制造工艺过程卡 (Markdown)", path.clone(), None)),
+            _ => None,
+        };
+        if let Some((label, target_path, extra_path)) = export_meta {
+            self.pending_export_action = Some(PendingExportAction::EngineCommand {
+                label: label.to_string(),
+                target_path,
+                extra_path,
+                command: Box::new(cmd),
+            });
+        } else {
+            self.engine.dispatch(cmd);
+        }
+    }
+
+    /// 请求导出文本文件（CSV / Markdown / JSON / Word .doc 等），弹窗确认后写盘
+    pub fn request_export_text_file(
+        &mut self,
+        label: impl Into<String>,
+        target_path: String,
+        content: String,
+    ) {
+        self.pending_export_action = Some(PendingExportAction::TextFile {
+            label: label.into(),
+            target_path,
+            content,
+        });
     }
 
     /// 在操作系统文件管理器中打开指定目录
@@ -1438,6 +1544,7 @@ impl PvStudioApp {
             pending_close_action: None,
             pending_after_save_close: None,
             pending_delete_action: None,
+            pending_export_action: None,
             allow_force_exit: false,
             tree_panel_width: 224.0,
             inspector_panel_width: 276.0,
@@ -2291,9 +2398,10 @@ impl eframe::App for PvStudioApp {
 
         // 6. 浮层：3D 视口右键菜单、三段式参数弹窗、项目/报价/BOM/CAPP 业务弹窗、命令面板 (S)、确认框 & 分级提示
         // Esc 单一消费链（自顶向下，每帧至多关闭最顶层一个浮层，避免同帧连带关闭下层弹窗）：
-        // 删除确认 > 关闭确认 > 关于弹窗 > 命令面板 > 右键菜单 > 业务弹窗 > 参数弹窗
+        // 导出确认 > 删除确认 > 关闭确认 > 关于弹窗 > 命令面板 > 右键菜单 > 业务弹窗 > 参数弹窗
         let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        let top_modal_open = self.pending_delete_action.is_some()
+        let top_modal_open = self.pending_export_action.is_some()
+            || self.pending_delete_action.is_some()
             || self.pending_close_action.is_some()
             || self.show_about_dialog
             || self.show_palette
@@ -2309,6 +2417,7 @@ impl eframe::App for PvStudioApp {
         self.show_about_window(&ctx);
         self.show_pending_close_modal(&ctx);
         self.show_pending_delete_modal(&ctx);
+        self.show_pending_export_modal(&ctx);
         self.show_status_toast(&ctx);
     }
 }

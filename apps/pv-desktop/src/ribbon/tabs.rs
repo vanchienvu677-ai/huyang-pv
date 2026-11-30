@@ -619,7 +619,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
             let path = app.export_file_path(&format!("{tag}.dxf"));
-            app.engine.dispatch(EngineCommand::ExportDxf {
+            app.dispatch_or_confirm_export(EngineCommand::ExportDxf {
                 path,
                 options: pv_engine::DxfExportOptions::default(),
             });
@@ -649,7 +649,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .unwrap_or_else(|| "vessel".to_string());
             let dxf_path = app.export_file_path(&format!("{tag}_基础条件图.dxf"));
             let csv_path = app.export_file_path(&format!("{tag}_基础载荷表.csv"));
-            app.engine.dispatch(EngineCommand::ExportFoundationPackage {
+            app.dispatch_or_confirm_export(EngineCommand::ExportFoundationPackage {
                 dxf_path,
                 csv_path,
                 encoding: pv_engine::DxfTextEncoding::AutoCadUnicode,
@@ -664,7 +664,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
             let path = app.export_file_path(&format!("{tag}.stp"));
-            app.engine.dispatch(EngineCommand::ExportStep {
+            app.dispatch_or_confirm_export(EngineCommand::ExportStep {
                 path,
                 options: pv_engine::StepExportOptions::default(),
             });
@@ -679,7 +679,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
             let path = app.export_file_path(&format!("{tag}_简化提资.stp"));
-            app.engine.dispatch(EngineCommand::ExportStep {
+            app.dispatch_or_confirm_export(EngineCommand::ExportStep {
                 path,
                 options: pv_engine::StepExportOptions {
                     mode: pv_engine::StepExportMode::PipingSimplified,
@@ -700,7 +700,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
             let path = app.export_file_path(&format!("{tag}_midsurface.inp"));
-            app.engine.dispatch(EngineCommand::ExportFeaInp {
+            app.dispatch_or_confirm_export(EngineCommand::ExportFeaInp {
                 path,
                 options: pv_engine::FeaExportOptions::default(),
             });
@@ -712,8 +712,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
             let path = app.export_file_path(&format!("{tag}_sw6_transfer.json"));
-            app.engine
-                .dispatch(EngineCommand::ExportSw6Transfer { path });
+            app.dispatch_or_confirm_export(EngineCommand::ExportSw6Transfer { path });
         }
         if ribbon_large_btn(ui, CadIcon::CalcTool, "SW6 核对单", false, None).clicked() {
             let tag = app
@@ -759,7 +758,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 .map(|t| t.doc.meta.equipment_tag.clone())
                 .unwrap_or_else(|| "vessel".to_string());
             let path = app.export_file_path(&format!("{tag}.mac"));
-            app.engine.dispatch(EngineCommand::ExportPdmsMacro {
+            app.dispatch_or_confirm_export(EngineCommand::ExportPdmsMacro {
                 path,
                 options: pv_engine::PdmsExportOptions::default(),
             });
