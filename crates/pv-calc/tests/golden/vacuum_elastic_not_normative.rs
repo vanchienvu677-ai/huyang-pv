@@ -26,7 +26,9 @@ fn elastic_vacuum_pass_never_signs_off_normative_compliance() -> Result<(), Stri
         return Err("未接入 GB/T 150.3 图算法前 normative_check 必须为 None（未校核）".into());
     }
     if rep.all_passed {
-        return Err("存在未按图算法校核的外压项时 all_passed 不得为 true（严禁签发合规通过）".into());
+        return Err(
+            "存在未按图算法校核的外压项时 all_passed 不得为 true（严禁签发合规通过）".into(),
+        );
     }
     Ok(())
 }

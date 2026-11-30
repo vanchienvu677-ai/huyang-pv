@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "xtask",
     "crates/pv-geom",
+    "crates/pv-text",
     "crates/pv-standards",
     "crates/pv-model",
     "crates/pv-lining",
@@ -44,6 +45,7 @@ dbg_macro = "deny"
 [workspace.dependencies]
 # 内部工作区 Crate（严格遵循 L0 -> L5 分层，由 cargo xtask layers 强制校验）
 pv-geom = { path = "crates/pv-geom" }
+pv-text = { path = "crates/pv-text" }
 pv-standards = { path = "crates/pv-standards" }
 pv-model = { path = "crates/pv-model" }
 pv-lining = { path = "crates/pv-lining" }
@@ -82,6 +84,10 @@ egui-wgpu = "0.37"
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
 wgpu = "30"
 resvg = { version = "0.50", default-features = false }
+
+# 发布包剥离符号：75MB → 约 62MB（调试符号仅本地 dev 构建需要）
+[profile.release]
+strip = "symbols"
 
 # SolidCore 曲面求交与布尔在 opt-level = 0 下耗时高一个数量级，开发期单独开启局部优化；同时关闭第三方依赖调试符号防止磁盘膨胀
 [profile.dev.package."*"]

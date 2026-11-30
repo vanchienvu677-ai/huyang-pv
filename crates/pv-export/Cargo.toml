@@ -25,6 +25,7 @@ solidcore-brep = [
 # 严格遵循 L0~L2 下层依赖红线：严禁依赖同层 L3（pv-fab-quote/pv-viewport/pv-storage）与任何 GUI/GPU 库
 pv-geom = { workspace = true }
 pv-standards = { workspace = true }
+pv-text = { workspace = true }
 pv-model = { workspace = true }
 pv-lining = { workspace = true }
 pv-kernel = { workspace = true }

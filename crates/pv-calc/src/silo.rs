@@ -569,17 +569,17 @@ impl FormulaReport {
     }
 
     fn append_body_html(&self, out: &mut String, prec: usize) {
-        out.push_str(&format!("<h1>{}</h1>", escape_html(&self.title)));
+        out.push_str(&format!("<h1>{}</h1>", pv_text::escape_html(&self.title)));
         out.push_str(&format!(
             "<div class=\"meta\">依据标准：{}</div>",
-            escape_html(&self.standard_ref)
+            pv_text::escape_html(&self.standard_ref)
         ));
         out.push_str(&format!(
             "<div class=\"summary\">{}</div>",
-            escape_html(&self.summary_line)
+            pv_text::escape_html(&self.summary_line)
         ));
         for sec in &self.sections {
-            out.push_str(&format!("<h2>{}</h2>", escape_html(&sec.heading)));
+            out.push_str(&format!("<h2>{}</h2>", pv_text::escape_html(&sec.heading)));
             for st in &sec.steps {
                 let badge = match st.status_ok {
                     Some(true) => "<span class=\"ok\">✓ 合格</span>",
@@ -589,15 +589,18 @@ impl FormulaReport {
                 let unit_html = if st.unit.is_empty() {
                     String::new()
                 } else {
-                    format!(" <span class=\"unit\">{}</span>", escape_html(&st.unit))
+                    format!(
+                        " <span class=\"unit\">{}</span>",
+                        pv_text::escape_html(&st.unit)
+                    )
                 };
                 out.push_str(&format!(
                     "<div class=\"step\"><div class=\"step-title\">{}：</div>\
                      <div class=\"eq\"><span class=\"sym\">{}</span> = <span class=\"sym\">{}</span> = {} = <span class=\"res\">{:.prec$}</span>{}{}</div></div>",
-                    escape_html(&st.title),
-                    escape_html(&st.symbol_lhs),
-                    escape_html(&st.symbol_rhs),
-                    escape_html(&st.substituted_rhs),
+                    pv_text::escape_html(&st.title),
+                    pv_text::escape_html(&st.symbol_lhs),
+                    pv_text::escape_html(&st.symbol_rhs),
+                    pv_text::escape_html(&st.substituted_rhs),
                     st.result_value,
                     unit_html,
                     badge,
@@ -606,14 +609,6 @@ impl FormulaReport {
             }
         }
     }
-}
-
-fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
 }
 
 /// 高惠 5 页签料仓详细计算输入（设计主体 / 仓顶 / 筒体 / 料斗 / 裙座）

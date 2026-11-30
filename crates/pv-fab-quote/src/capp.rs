@@ -378,7 +378,7 @@ impl CappEngine {
             "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"UTF-8\">\n\
              <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'\">\n\
              <title>CAPP制造工艺过程卡 - {}</title>\n<style>",
-            html_escape(&card.equipment_tag)
+            pv_text::escape_html(&card.equipment_tag)
         );
         out.push_str(
             "@page { size: A4 landscape; margin: 12mm 11mm; }\n\
@@ -420,10 +420,10 @@ impl CappEngine {
         let _ = writeln!(
             out,
             "<div class=\"doc-header\">\n  <div>\n    <div class=\"doc-company\">{}</div>\n    <div class=\"doc-title\">压力容器制造工艺过程卡（CAPP）</div>\n  </div>\n  <div class=\"doc-meta\">\n    <div><b>设备位号：</b>{} &nbsp;|&nbsp; <b>设备名称：</b>{}</div>\n    <div><b>设计规范：</b>{}</div>\n  </div>\n</div>",
-            html_escape(company),
-            html_escape(&card.equipment_tag),
-            html_escape(&card.equipment_name),
-            html_escape(&card.design_code),
+            pv_text::escape_html(company),
+            pv_text::escape_html(&card.equipment_tag),
+            pv_text::escape_html(&card.equipment_name),
+            pv_text::escape_html(&card.design_code),
         );
         let _ = writeln!(
             out,
@@ -458,12 +458,12 @@ impl CappEngine {
                 out,
                 "<tr>\n  <td class=\"col-seq\">{:02}</td>\n  <td class=\"col-op\">{}</td>\n  <td class=\"col-ws\">{}</td>\n  <td class=\"col-qc\"><span class=\"qc-badge {}\">{}</span></td>\n  <td class=\"col-std\">{}</td>\n  <td class=\"col-req\">{}</td>\n  <td class=\"col-sign\"></td>\n</tr>",
                 s.step_no,
-                html_escape(&s.operation_name),
-                html_escape(&s.workshop),
+                pv_text::escape_html(&s.operation_name),
+                pv_text::escape_html(&s.workshop),
                 qc_cls,
                 s.qc_point.code(),
-                html_escape(&s.standard_ref),
-                html_escape(&s.key_requirements),
+                pv_text::escape_html(&s.standard_ref),
+                pv_text::escape_html(&s.key_requirements),
             );
         }
         out.push_str("</tbody>\n</table>\n");
@@ -475,21 +475,6 @@ impl CappEngine {
         );
         out
     }
-}
-
-fn html_escape(input: &str) -> String {
-    let mut escaped = String::with_capacity(input.len() + 16);
-    for ch in input.chars() {
-        match ch {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            _ => escaped.push(ch),
-        }
-    }
-    escaped
 }
 
 #[cfg(test)]
