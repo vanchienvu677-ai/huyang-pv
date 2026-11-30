@@ -35,6 +35,7 @@
    - `PvDocument` 内部按变更频率拆分子树 `Arc`（真结构共享）；
    - 增加 `doc_uuid`、`coordinate_convention`（0° 方位轴、旋向、标高零点）与 `baseline_snapshot`（`app_version`、`standards_bundle_sha256` 与关键结果摘要），标准升级时默认进基线锁定预览态并弹出差异对比；
    - 约定后续新增扩展属性一律采用稳定英文代号键名。
+   - **【实现注记 2026-11-30 · Phase 1-3】**：子树 `Arc` Undo（如 `assemblies: Vec<Arc<AssemblyPoint>>`）经评估**本轮暂不落地**——`PvDocument.assemblies` 类型变更将波及 `pv-model`/`pv-calc`/`pv-kernel`/`pv-desktop` 全部迭代与 `&mut` 模式匹配站点（估 200+ 处），回归面过大；且快照撤销已由整档 `Arc<PvDocument>` 共享承担（`DocumentTab::push_undo` 仅一次 `doc.clone()` 入 `VecDeque<Arc<_>>`），批量场景的主要痛点已由 Phase 1-3 的 CoW `BatchTransaction`（staged 挂起重算 + 失败整体丢弃）消化。待「万管文档高频批量编辑」性能信号出现后，以独立分支 `feat/arch-doc-subtree-arc` 单独实施（serde 格式不变：`Arc<T>` 透明序列化为 `T`）。
 
 ### 解耦三：纯文件存储跨平台加固与 `AppPaths` 隔离
 1. **新增 `crates/pv-storage/src/app_paths.rs`**：统一解析系统标准用户数据/缓存/日志目录，彻底消除 `config/`、`backups/`、`output/` 硬编码相对路径，保证 macOS `.app` 与 Windows `Program Files` 覆盖升级不丢数据、不报权限错误。
