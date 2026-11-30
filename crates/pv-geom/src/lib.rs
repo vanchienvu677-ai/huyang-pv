@@ -31,9 +31,13 @@ fn next_instances_uid() -> u64 {
 
 pub mod bvh;
 pub mod clearance;
+pub mod drafting;
 pub mod mesh_io;
 pub use bvh::{Bvh, MeshBvh, ray_intersects_aabb_t_min};
 pub use clearance::mesh_pair_clearance_mm;
+pub use drafting::{
+    BoundingBox2D, CadLayer, DrawingSheet, Entity2D, LayerMask, LayerTable, TextAlign,
+};
 pub use mesh_io::{load_reference_mesh_file, parse_obj_str, parse_stl_bytes};
 
 /// 渲染与拾取用三维网格顶点（与 WGSL 布局严格对齐）
