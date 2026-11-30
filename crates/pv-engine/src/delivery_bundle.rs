@@ -377,21 +377,6 @@ impl DocumentTab {
     }
 }
 
-fn bundle_html_escape(input: &str) -> String {
-    let mut out = String::with_capacity(input.len() + 16);
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
 fn render_delivery_bundle_index_html(
     doc: &PvDocument,
     scene: &EvaluatedScene,
@@ -439,7 +424,7 @@ fn render_delivery_bundle_index_html(
         "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"UTF-8\">\n\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'\">\n\
          <title>{} 全套工程与商务交付包</title>\n<style>",
-        bundle_html_escape(&doc.meta.equipment_tag)
+        pv_text::escape_html(&doc.meta.equipment_tag)
     );
     out.push_str(
         "body{font-family:'PingFang SC','Microsoft YaHei',sans-serif;background:#f3f6fb;color:#1a2533;margin:0;padding:24px;}\n\
@@ -470,12 +455,12 @@ fn render_delivery_bundle_index_html(
     let _ = writeln!(
         out,
         "<div class=\"hero\">\n  <div class=\"co\">{}</div>\n  <h1>{}（{}）— 全套工程与商务交付包</h1>\n  <div class=\"meta\"><span>设计规范：{}</span><span>划类：{}</span><span>介质：{}</span></div>\n</div>",
-        bundle_html_escape(company),
-        bundle_html_escape(&doc.meta.equipment_tag),
-        bundle_html_escape(&doc.meta.equipment_name),
-        bundle_html_escape(&doc.meta.design_code),
-        bundle_html_escape(&tsg.category_name),
-        bundle_html_escape(&doc.meta.medium),
+        pv_text::escape_html(company),
+        pv_text::escape_html(&doc.meta.equipment_tag),
+        pv_text::escape_html(&doc.meta.equipment_name),
+        pv_text::escape_html(&doc.meta.design_code),
+        pv_text::escape_html(&tsg.category_name),
+        pv_text::escape_html(&doc.meta.medium),
     );
     let _ = writeln!(
         out,
@@ -486,7 +471,7 @@ fn render_delivery_bundle_index_html(
         scene.summary.hydro_test_weight_kg,
         capp.total_weld_length_m,
         capp.steps.len(),
-        bundle_html_escape(&quote_note),
+        pv_text::escape_html(&quote_note),
     );
     for (title, desc, filename, byte_len, is_html) in entries {
         let kb = (*byte_len as f64) / 1024.0;
@@ -498,12 +483,12 @@ fn render_delivery_bundle_index_html(
         let _ = writeln!(
             out,
             "<div class=\"card\">\n  <div><h3>{}</h3><p>{}</p></div>\n  <div class=\"foot\"><span>{} ({:.1} KB)</span><a class=\"{}\" href=\"./{}\"{}>{}</a></div>\n</div>",
-            bundle_html_escape(title),
-            bundle_html_escape(desc),
-            bundle_html_escape(filename),
+            pv_text::escape_html(title),
+            pv_text::escape_html(desc),
+            pv_text::escape_html(filename),
             kb,
             btn_cls,
-            bundle_html_escape(filename),
+            pv_text::escape_html(filename),
             target,
             btn_txt,
         );

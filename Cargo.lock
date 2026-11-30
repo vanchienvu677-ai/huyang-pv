@@ -2120,6 +2120,7 @@ dependencies = [
  "pv-model",
  "pv-standards",
  "pv-storage",
+ "pv-text",
  "pv-viewport",
  "schemars",
  "serde",
