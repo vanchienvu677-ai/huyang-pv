@@ -30,7 +30,23 @@ fn strength_report_evaluates_presets_with_full_standard_citations() {
         assert!(html.contains("@page"));
         assert!(html.contains("编制 / 设计"));
         assert!(html.contains("TSG 21-2016 《固定式压力容器安全技术监察规程》"));
+        // P1-S5：强度计算书 HTML 必须携带 CSP meta（禁外链资源，仅放行内联脚本/样式）
+        assert!(
+            html.contains(r#"<meta http-equiv="Content-Security-Policy""#),
+            "强度计算书 HTML 缺少 CSP meta"
+        );
     }
+}
+
+/// P1-S5：设备名称等用户可控内容注入载荷后，计算书 HTML 必须转义。
+#[test]
+fn strength_report_escapes_user_controlled_equipment_name() {
+    let mut doc = presets::preset_3e_128_kettle_exchanger();
+    doc.meta.equipment_name = r#"<script>alert('r')</script>"#.to_string();
+    let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, true);
+    let html = StrengthReportEngine::to_printable_html(&rep, "示例设计单位");
+    assert!(!html.contains("<script>alert"), "设备名载荷未被转义");
+    assert!(html.contains("&lt;script&gt;"), "设备名应转义为 HTML 实体");
 }
 
 #[test]

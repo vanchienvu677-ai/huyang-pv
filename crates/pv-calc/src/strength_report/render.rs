@@ -497,6 +497,7 @@ impl StrengthReportEngine {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'" />
 <title>压力容器强度校核与设计计算书 — {tag} ({name})</title>
 <style>
   @page {{ size: A4 portrait; margin: 15mm 13mm; }}
