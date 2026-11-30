@@ -12,10 +12,15 @@ use egui::{
     Stroke, Vec2, pos2,
 };
 use pv_engine::EngineCommand;
+use pv_export::{TubesheetLayoutSheetParams, build_tubesheet_layout_sheet};
+use pv_geom::drafting::DrawingSheet;
 use pv_kernel::heat_exchanger::{
     TubeBundleSpec, TubeLayoutResult, baffle_cut_y_mm, baffle_outer_radius_mm, solve_tube_layout,
 };
 use pv_model::{Attachment, AttachmentKind, NodeId, PartVisual, TubeBundleKind, TubeLayoutPattern};
+use pv_ui_kit::canvas_2d::{
+    DialogSheetCacheKey, DrawingCanvasOptions, LayerMask, SheetPreviewCache, view_kind,
+};
 use pv_ui_kit::theme;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -129,6 +134,14 @@ pub struct TubeLayoutDialogState {
     pub csv_path: String,
     /// 最近一次 CSV 导入/导出结果提示
     pub csv_msg: String,
+    /// 显示国标图纸预览（`build_tubesheet_layout_sheet` 经驻留表图层渲染）
+    pub show_std_sheet: bool,
+    /// 国标图纸预览缩放
+    std_sheet_zoom: f32,
+    /// 国标图纸预览平移
+    std_sheet_pan: Vec2,
+    /// 国标图纸预览缓存（generation_id 防乱序 + 100ms 防抖，Phase 2-3）
+    sheet_cache: SheetPreviewCache<DialogSheetCacheKey, DrawingSheet>,
     /// 按几何参数签名缓存的基础网格求解结果（避免 60fps 每帧重算）
     cached_layout: Option<(LayoutCacheKey, Arc<TubeLayoutResult>)>,
 }
@@ -166,6 +179,10 @@ impl TubeLayoutDialogState {
             tie_rod_indices: BTreeSet::new(),
             csv_path: "output/换热管坐标.csv".to_string(),
             csv_msg: String::new(),
+            show_std_sheet: false,
+            std_sheet_zoom: 1.0,
+            std_sheet_pan: Vec2::ZERO,
+            sheet_cache: SheetPreviewCache::new(100),
             cached_layout: None,
         }
     }
@@ -232,6 +249,10 @@ impl TubeLayoutDialogState {
             tie_rod_indices: tie_rod_tube_indices.iter().copied().collect(),
             csv_path: format!("output/{}_换热管坐标.csv", att.name.trim()),
             csv_msg: String::new(),
+            show_std_sheet: false,
+            std_sheet_zoom: 1.0,
+            std_sheet_pan: Vec2::ZERO,
+            sheet_cache: SheetPreviewCache::new(100),
             cached_layout: None,
         })
     }
@@ -722,6 +743,7 @@ pub fn show_tube_layout_window(
                         ui.separator();
                         ui.checkbox(&mut state.show_row_counts, "每排管数");
                         ui.checkbox(&mut state.show_baffle_cut_line, "切口线E1");
+                        ui.checkbox(&mut state.show_std_sheet, "国标图纸");
                         if ui.small_button("重置微调").clicked() {
                             state.clear_manual_edits();
                         }
@@ -729,6 +751,81 @@ pub fn show_tube_layout_window(
                     ui.add_space(4.0);
 
                     let canvas_h = (ui.available_height() - 42.0).max(400.0);
+                    if state.show_std_sheet {
+                        // 国标图纸预览：build_tubesheet_layout_sheet 纯参数构造 →
+                        // SheetPreviewCache（generation_id 防乱序）→ 统一画布渲染
+                        let now_ms = (ctx.input(|i| i.time) * 1000.0) as u64;
+                        let key = app.engine.current().map(|tab| DialogSheetCacheKey {
+                            tab_id: tab.tab_uid,
+                            doc_revision: tab.scene.revision,
+                            view_kind: view_kind::TUBESHEET_LAYOUT,
+                            layer_mask: LayerMask::all(),
+                            theme: 1,
+                        });
+                        if let Some(key) = key.as_ref()
+                            && state.sheet_cache.cached(key).is_none()
+                            && let Some(generation_id) = state.sheet_cache.begin_regeneration(key, now_ms)
+                        {
+                            let bundle_label = match state.bundle_kind {
+                                TubeBundleKind::FixedTubesheet => "固定管板",
+                                TubeBundleKind::UTube => "U形管",
+                            };
+                            let pattern_label = match state.layout_pattern {
+                                TubeLayoutPattern::Triangular30 => "正三角形",
+                                TubeLayoutPattern::RotatedTriangular60 => "转角正三角形",
+                                TubeLayoutPattern::Square90 => "正方形",
+                                TubeLayoutPattern::RotatedSquare45 => "转角正方形",
+                            };
+                            let tube_centers: Vec<(f64, f64)> = layout
+                                .straight_tubes
+                                .iter()
+                                .enumerate()
+                                .filter(|(idx, _)| {
+                                    !state.disabled_indices.contains(idx)
+                                        && !state.tie_rod_indices.contains(idx)
+                                })
+                                .map(|(_, c)| (f64::from(c.x_mm), f64::from(c.y_mm)))
+                                .collect();
+                            let tube_count = u32::try_from(tube_centers.len()).unwrap_or(0);
+                            // TODO(溯源): 拉杆中心坐标待内核导出统一布点后接入（当前预览不绘制拉杆，不编造几何）
+                            let tie_rod_centers: Vec<(f64, f64)> = Vec::new();
+                            let params = TubesheetLayoutSheetParams {
+                                name: &state.name,
+                                bundle_kind_label: bundle_label,
+                                layout_pattern_label: pattern_label,
+                                tube_od_mm: state.tube_od_mm,
+                                pitch_mm: state.pitch_mm,
+                                outer_limit_dia_mm: state.outer_limit_dia_mm,
+                                tubesheet_od_mm: (state.outer_limit_dia_mm * 1.12).max(state.outer_limit_dia_mm + 40.0),
+                                pass_partition_lanes: state.pass_partition_lanes,
+                                tube_centers: &tube_centers,
+                                tie_rod_centers: &tie_rod_centers,
+                                tie_rod_dia_mm: state.tie_rod_dia_mm,
+                                tube_count,
+                            };
+                            let sheet = build_tubesheet_layout_sheet(&params);
+                            state.sheet_cache.publish(key.clone(), generation_id, sheet);
+                        }
+                        if let (Some(_key), Some(sheet)) =
+                            (key.as_ref(), key.as_ref().and_then(|k| state.sheet_cache.cached(k)))
+                        {
+                            pv_ui_kit::canvas_2d::draw_drawing_sheet_canvas(
+                                ui,
+                                sheet,
+                                &mut state.std_sheet_zoom,
+                                &mut state.std_sheet_pan,
+                                &DrawingCanvasOptions {
+                                    dark_bg: false,
+                                    monochrome_print: false,
+                                    layer_mask: LayerMask::all(),
+                                },
+                            );
+                        } else {
+                            ui.centered_and_justified(|ui| {
+                                ui.label(RichText::new("国标图纸生成中…").size(12.0));
+                            });
+                        }
+                    } else {
                     let (rect, resp) =
                         ui.allocate_exact_size(Vec2::new(canvas_col_w, canvas_h), Sense::click());
                     let painter = ui.painter().with_clip_rect(rect);
@@ -991,6 +1088,7 @@ pub fn show_tube_layout_window(
                             r_mm
                         ));
                     }
+                    } // else：既有手绘交互画布（国标图纸开关闭合）
                 });
 
                 ui.separator();
