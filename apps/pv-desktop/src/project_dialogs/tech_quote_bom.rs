@@ -325,11 +325,14 @@ pub(super) fn try_show_tech_quote_bom(
                                                 if let Some(nid) = sel_id
                                                     && ui.small_button("应用至选中构件").clicked()
                                                 {
-                                                    cmds.push(EngineCommand::ApplyMaterialToNode {
-                                                        node_id: nid,
-                                                        material: item.grade.to_string(),
-                                                        density_kg_m3: item.density_kg_m3,
-                                                    });
+                                                    cmds.push(
+                                                        EngineCommand::ApplyMaterialToNode {
+                                                            node_id: nid,
+                                                            material: item.grade.to_string(),
+                                                            density_kg_m3: item.density_kg_m3,
+                                                        }
+                                                        .into(),
+                                                    );
                                                 }
                                                 if ui.small_button("一键应用至全机主壳体").clicked()
                                                 {
@@ -337,7 +340,8 @@ pub(super) fn try_show_tech_quote_bom(
                                                         EngineCommand::ApplyMaterialToAllShells {
                                                             material: item.grade.to_string(),
                                                             density_kg_m3: item.density_kg_m3,
-                                                        },
+                                                        }
+                                                        .into(),
                                                     );
                                                 }
                                             });
@@ -477,7 +481,10 @@ pub(super) fn try_show_tech_quote_bom(
                                         )
                                         .clicked()
                                     {
-                                        cmds.push(EngineCommand::UpdateProjectMeta { meta: meta.clone() });
+                                        cmds.push(
+                                            EngineCommand::UpdateProjectMeta { meta: meta.clone() }
+                                                .into(),
+                                        );
                                         *close_clicked = true;
                                     }
                                 });
@@ -519,12 +526,18 @@ pub(super) fn try_show_tech_quote_bom(
                                 )
                                 .clicked()
                             {
-                                cmds.push(EngineCommand::UpdatePricingProfile {
-                                    profile: profile.clone(),
-                                });
-                                cmds.push(EngineCommand::ComputeQuote {
-                                    profile_override: Some(profile.clone()),
-                                });
+                                cmds.push(
+                                    EngineCommand::UpdatePricingProfile {
+                                        profile: profile.clone(),
+                                    }
+                                    .into(),
+                                );
+                                cmds.push(
+                                    EngineCommand::ComputeQuote {
+                                        profile_override: Some(profile.clone()),
+                                    }
+                                    .into(),
+                                );
                             }
                         });
                     });
@@ -1709,7 +1722,9 @@ pub(super) fn try_show_tech_quote_bom(
             {
                 let mut meta = tab.doc.meta.clone();
                 meta.bom_include_tower_internals = v;
-                cmds.push(EngineCommand::UpdateProjectMeta { meta });
+                cmds.push(pv_engine::AppCommand::Core(
+                    EngineCommand::UpdateProjectMeta { meta },
+                ));
             }
         }
         _ => return false,

@@ -1,14 +1,13 @@
 //! 命令注册表完整性门禁（优化方向·方向三 / 设计 §7.1）：
-//! 无通配 exhaustive match 把每个 `EngineCommand` 变体映射到注册表 id——
+//! 无通配 exhaustive match 把每个 `EngineCommand`（纯文档原语）与 `ExportCommand`
+//! （导出/文件 I/O，架构解耦 Phase 1-3 切分）变体映射到注册表 id——
 //! 新增变体不入册即**编译失败**；映射的 id 不在注册表或注册表重复即**测试失败**。
-use pv_engine::{EngineCommand, PvEngine};
+use pv_engine::{EngineCommand, ExportCommand, PvEngine};
 
 fn command_registry_id(cmd: &EngineCommand) -> &'static str {
     match cmd {
         EngineCommand::NewEmptyDocument => "file.new",
         EngineCommand::OpenPreset { .. } => "file.open_preset",
-        EngineCommand::LoadDocument { .. } => "file.open",
-        EngineCommand::SaveDocument { .. } => "file.save",
         EngineCommand::AddAssemblyPoint { .. } => "assembly.add",
         EngineCommand::UpdateAssemblyPoint { .. } => "assembly.update",
         EngineCommand::DeleteAssemblyPoint { .. } => "assembly.delete",
@@ -62,27 +61,36 @@ fn command_registry_id(cmd: &EngineCommand) -> &'static str {
         EngineCommand::RunSphereTankCalc { .. } => "sphere.calc",
         EngineCommand::RunSiloCalc { .. } => "silo.calc",
         EngineCommand::RunWoundTubeCalc { .. } => "hx.wound_calc",
-        EngineCommand::ExportStep { .. } => "export.step",
-        EngineCommand::ExportDxf { .. } => "export.dxf",
-        EngineCommand::ExportDwg { .. } => "export.dwg",
-        EngineCommand::ExportPartDrawings { .. } => "export.part_drawings",
-        EngineCommand::ExportFabricationDxf { .. } => "export.fabrication_dxf",
-        EngineCommand::ExportVisibleProjectionDxf { .. }
-        | EngineCommand::ExportFoundationPackage { .. } => "export.dxf_preview",
-        EngineCommand::ExportMesh { .. } => "export.mesh",
-        EngineCommand::ExportHlrIsometricDxf { .. } => "export.hlr_dxf",
-        EngineCommand::ExportFeaInp { .. } => "fea.export_inp",
-        EngineCommand::ExportPdmsMacro { .. } => "pdms.export_mac",
-        EngineCommand::ExportNozzleDataCsv { .. } => "export.nozzle_csv",
-        EngineCommand::ExportHtmlDelivery { .. } => "export.html_delivery",
-        EngineCommand::ExportDeliveryBundle { .. } => "export.delivery_bundle",
-        EngineCommand::ExportGhpv { .. } => "export.compatible_package",
-        EngineCommand::ExportSw6Transfer { .. } => "export.sw6",
         EngineCommand::CrossCheckSw6 { .. } => "calc.sw6_crosscheck",
         EngineCommand::BatchTransaction { .. } => "edit.batch_transaction",
-        EngineCommand::GenerateCappCard { .. } => "capp.generate",
         EngineCommand::SetMfgStage { .. } => "mfg.set_stage",
         EngineCommand::UpdateMfgStatus { .. } => "mfg.update_status",
+    }
+}
+
+/// 导出/文件 I/O 域（`ExportCommand`）到注册表 id 的穷举映射——与 `EngineCommand`
+/// 映射共用同一注册表（解耦四：命令域切分后 id 集与 CLI/MCP 对外契约不变）
+fn export_command_registry_id(cmd: &ExportCommand) -> &'static str {
+    match cmd {
+        ExportCommand::SaveDocument { .. } => "file.save",
+        ExportCommand::LoadDocument { .. } => "file.open",
+        ExportCommand::ExportStep { .. } => "export.step",
+        ExportCommand::ExportDxf { .. } => "export.dxf",
+        ExportCommand::ExportDwg { .. } => "export.dwg",
+        ExportCommand::ExportPartDrawings { .. } => "export.part_drawings",
+        ExportCommand::ExportFabricationDxf { .. } => "export.fabrication_dxf",
+        ExportCommand::ExportVisibleProjectionDxf { .. }
+        | ExportCommand::ExportFoundationPackage { .. } => "export.dxf_preview",
+        ExportCommand::ExportMesh { .. } => "export.mesh",
+        ExportCommand::ExportHlrIsometricDxf { .. } => "export.hlr_dxf",
+        ExportCommand::ExportFeaInp { .. } => "fea.export_inp",
+        ExportCommand::ExportPdmsMacro { .. } => "pdms.export_mac",
+        ExportCommand::ExportNozzleDataCsv { .. } => "export.nozzle_csv",
+        ExportCommand::ExportHtmlDelivery { .. } => "export.html_delivery",
+        ExportCommand::ExportDeliveryBundle { .. } => "export.delivery_bundle",
+        ExportCommand::ExportGhpv { .. } => "export.compatible_package",
+        ExportCommand::ExportSw6Transfer { .. } => "export.sw6",
+        ExportCommand::GenerateCappCard { .. } => "capp.generate",
     }
 }
 
@@ -95,10 +103,10 @@ fn every_variant_has_registry_entry() -> Result<(), String> {
     let probe_ids: Vec<&'static str> = vec![
         command_registry_id(&EngineCommand::NewEmptyDocument),
         command_registry_id(&EngineCommand::OpenPreset { key: String::new() }),
-        command_registry_id(&EngineCommand::LoadDocument {
+        export_command_registry_id(&ExportCommand::LoadDocument {
             path: String::new(),
         }),
-        command_registry_id(&EngineCommand::SaveDocument {
+        export_command_registry_id(&ExportCommand::SaveDocument {
             path: String::new(),
         }),
         command_registry_id(&EngineCommand::AddAssemblyPoint {

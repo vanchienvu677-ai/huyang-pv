@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use pv_cli::mcp;
 
 use pv_engine::{
-    DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, EngineCommand,
+    DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, EngineCommand, ExportCommand,
     FeaExportOptions, PdmsExportOptions, PvEngine, StepExportMode, StepExportOptions,
 };
 use pv_storage::is_ghpv_file;
@@ -84,14 +84,13 @@ fn load_engine_from_args_with_file(
 ) -> Result<PvEngine, String> {
     let mut engine = PvEngine::new();
     if let Some(file) = file_override.or_else(|| flag_value(args, "--file")) {
-        engine.dispatch(EngineCommand::LoadDocument {
-            path: file.to_string(),
-        });
-        if engine.status_message.starts_with("加载文档失败") {
-            return Err(engine.status_message);
-        }
+        engine
+            .try_dispatch_export(ExportCommand::LoadDocument {
+                path: file.to_string(),
+            })
+            .map_err(|err| err.to_string())?;
     } else if let Some(preset) = flag_value(args, "--preset") {
-        engine.dispatch(EngineCommand::OpenPreset {
+        let _ = engine.try_dispatch(EngineCommand::OpenPreset {
             key: preset.to_string(),
         });
     }
@@ -170,7 +169,7 @@ fn run(args: &[String]) -> Result<(), String> {
             } else {
                 None
             };
-            engine.dispatch(EngineCommand::ComputeQuote { profile_override });
+            let _ = engine.try_dispatch(EngineCommand::ComputeQuote { profile_override });
             let tab = engine.current().ok_or("当前无激活文档")?;
             let report = tab
                 .quote_cache
@@ -189,7 +188,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 _ => StepExportMode::AssemblyInstanced,
             };
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch(EngineCommand::ExportStep {
+            engine.dispatch_export(ExportCommand::ExportStep {
                 path: out.to_string(),
                 options: StepExportOptions {
                     mode,
@@ -202,7 +201,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "export-dxf" => {
             let out = flag_value(args, "--out").ok_or("缺少 --out <path.dxf>")?;
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch(EngineCommand::ExportDxf {
+            engine.dispatch_export(ExportCommand::ExportDxf {
                 path: out.to_string(),
                 options: DxfExportOptions::default(),
             });
@@ -212,7 +211,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "export-dwg" => {
             let out = flag_value(args, "--out").ok_or("缺少 --out <path.dwg>")?;
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch(EngineCommand::ExportDwg {
+            engine.dispatch_export(ExportCommand::ExportDwg {
                 path: out.to_string(),
                 options: DwgExportOptions::default(),
             });
@@ -223,7 +222,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let out_dir = flag_value(args, "--out-dir").ok_or("缺少 --out-dir <dir>")?;
             let also_export_dwg = !args.iter().any(|a| a == "--no-dwg");
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch(EngineCommand::ExportPartDrawings {
+            engine.dispatch_export(ExportCommand::ExportPartDrawings {
                 output_dir: out_dir.to_string(),
                 encoding: DxfTextEncoding::AutoCadUnicode,
                 also_export_dwg,
@@ -236,7 +235,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "export-fea" => {
             let out = flag_value(args, "--out").ok_or("缺少 --out <path.inp>")?;
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch(EngineCommand::ExportFeaInp {
+            engine.dispatch_export(ExportCommand::ExportFeaInp {
                 path: out.to_string(),
                 options: FeaExportOptions::default(),
             });
@@ -246,7 +245,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "export-pdms" => {
             let out = flag_value(args, "--out").ok_or("缺少 --out <path.mac>")?;
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch(EngineCommand::ExportPdmsMacro {
+            engine.dispatch_export(ExportCommand::ExportPdmsMacro {
                 path: out.to_string(),
                 options: PdmsExportOptions::default(),
             });
@@ -256,7 +255,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "capp" => {
             let out = flag_value(args, "--out").map(str::to_string);
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch(EngineCommand::GenerateCappCard {
+            engine.dispatch_export(ExportCommand::GenerateCappCard {
                 output_md_path: out,
             });
             println!("{}", engine.status_message);
@@ -361,26 +360,26 @@ fn run_batch_build_cli(rest: &[String]) -> Result<(), String> {
             safe_tag
         };
         let pvdoc_path = out_dir.join(format!("{stem}.pvdoc"));
-        engine.dispatch(EngineCommand::SaveDocument {
+        engine.dispatch_export(ExportCommand::SaveDocument {
             path: pvdoc_path.to_string_lossy().into_owned(),
         });
         if export_dxf {
             let dxf_path = out_dir.join(format!("{stem}.dxf"));
-            engine.dispatch(EngineCommand::ExportDxf {
+            engine.dispatch_export(ExportCommand::ExportDxf {
                 path: dxf_path.to_string_lossy().into_owned(),
                 options: DxfExportOptions::default(),
             });
         }
         if export_dwg {
             let dwg_path = out_dir.join(format!("{stem}.dwg"));
-            engine.dispatch(EngineCommand::ExportDwg {
+            engine.dispatch_export(ExportCommand::ExportDwg {
                 path: dwg_path.to_string_lossy().into_owned(),
                 options: DwgExportOptions::default(),
             });
         }
         if export_step {
             let stp_path = out_dir.join(format!("{stem}.stp"));
-            engine.dispatch(EngineCommand::ExportStep {
+            engine.dispatch_export(ExportCommand::ExportStep {
                 path: stp_path.to_string_lossy().into_owned(),
                 options: StepExportOptions::default(),
             });

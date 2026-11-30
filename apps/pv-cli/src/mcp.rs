@@ -298,18 +298,28 @@ mod workspace_tests {
 
     #[test]
     fn command_path_fields_are_enumerated() {
-        let cmd = EngineCommand::GenerateCappCard {
+        // 导出/文件 I/O 域路径提取（ExportCommand）
+        let capp = pv_engine::ExportCommand::GenerateCappCard {
             output_md_path: Some("../x.md".to_string()),
         };
-        assert_eq!(pv_engine::command_path_fields(&cmd), vec!["../x.md"]);
-        assert!(pv_engine::command_path_fields(&EngineCommand::NewEmptyDocument).is_empty());
         assert_eq!(
-            pv_engine::command_path_fields(&EngineCommand::ExportStep {
+            pv_engine::export_command_path_fields(&capp),
+            vec!["../x.md"]
+        );
+        assert_eq!(
+            pv_engine::export_command_path_fields(&pv_engine::ExportCommand::ExportStep {
                 path: "a.step".to_string(),
                 options: Default::default(),
             })
             .len(),
             1
         );
+        // 纯文档原语域：LoadReferenceMesh 为仅存的输入 I/O 路径之一
+        let load_ref = EngineCommand::LoadReferenceMesh {
+            path: "ref.stl".to_string(),
+            scale: 1.0,
+        };
+        assert_eq!(pv_engine::command_path_fields(&load_ref), vec!["ref.stl"]);
+        assert!(pv_engine::command_path_fields(&EngineCommand::NewEmptyDocument).is_empty());
     }
 }

@@ -5,7 +5,7 @@ use crate::dialog_helpers;
 use crate::dialogs::ActiveDialog;
 use crate::inspector_panel::InspectorTab;
 use eframe::egui;
-use pv_engine::EngineCommand;
+use pv_engine::{EngineCommand, ExportCommand};
 use pv_model::WorkMode;
 
 impl PvStudioApp {
@@ -106,7 +106,7 @@ impl PvStudioApp {
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
                 let path = self.export_file_path(&format!("{tag}.stp"));
-                self.dispatch_or_confirm_export(EngineCommand::ExportStep {
+                self.dispatch_or_confirm_export(ExportCommand::ExportStep {
                     path,
                     options: pv_engine::StepExportOptions::default(),
                 });
@@ -118,7 +118,7 @@ impl PvStudioApp {
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
                 let path = self.export_file_path(&format!("{tag}.dxf"));
-                self.dispatch_or_confirm_export(EngineCommand::ExportDxf {
+                self.dispatch_or_confirm_export(ExportCommand::ExportDxf {
                     path,
                     options: pv_engine::DxfExportOptions::default(),
                 });
@@ -130,7 +130,7 @@ impl PvStudioApp {
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
                 let path = self.export_file_path(&format!("{tag}.glb"));
-                self.dispatch_or_confirm_export(EngineCommand::ExportMesh {
+                self.dispatch_or_confirm_export(ExportCommand::ExportMesh {
                     path,
                     options: pv_engine::MeshExportOptions::default(),
                 });
@@ -142,7 +142,7 @@ impl PvStudioApp {
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
                 let path = self.export_file_path(&format!("{tag}_HLR消隐轴测图.dxf"));
-                self.dispatch_or_confirm_export(EngineCommand::ExportHlrIsometricDxf {
+                self.dispatch_or_confirm_export(ExportCommand::ExportHlrIsometricDxf {
                     path,
                     options: pv_engine::HlrDxfOptions::default(),
                 });
@@ -154,7 +154,7 @@ impl PvStudioApp {
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
                 let path = self.export_file_path(&format!("{tag}.dwg"));
-                self.dispatch_or_confirm_export(EngineCommand::ExportDwg {
+                self.dispatch_or_confirm_export(ExportCommand::ExportDwg {
                     path,
                     options: pv_engine::DwgExportOptions::default(),
                 });
@@ -166,7 +166,7 @@ impl PvStudioApp {
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
                 let output_dir = self.export_file_path(&format!("{tag}_部件图集"));
-                self.dispatch_or_confirm_export(EngineCommand::ExportPartDrawings {
+                self.dispatch_or_confirm_export(ExportCommand::ExportPartDrawings {
                     output_dir,
                     encoding: pv_engine::DxfTextEncoding::AutoCadUnicode,
                     also_export_dwg: true,
@@ -181,7 +181,7 @@ impl PvStudioApp {
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
                 let path = self.export_file_path(&format!("{tag}_midsurface.inp"));
-                self.dispatch_or_confirm_export(EngineCommand::ExportFeaInp {
+                self.dispatch_or_confirm_export(ExportCommand::ExportFeaInp {
                     path,
                     options: pv_engine::FeaExportOptions::default(),
                 });
@@ -214,7 +214,7 @@ impl PvStudioApp {
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
                 let path = self.export_file_path(&format!("{tag}.mac"));
-                self.dispatch_or_confirm_export(EngineCommand::ExportPdmsMacro {
+                self.dispatch_or_confirm_export(ExportCommand::ExportPdmsMacro {
                     path,
                     options: pv_engine::PdmsExportOptions::default(),
                 });
@@ -231,7 +231,7 @@ impl PvStudioApp {
                     })
                     .unwrap_or_else(|| ("vessel".to_string(), false));
                 let path = self.export_file_path(&format!("{tag}_离线3D看图包.html"));
-                self.dispatch_or_confirm_export(EngineCommand::ExportHtmlDelivery {
+                self.dispatch_or_confirm_export(ExportCommand::ExportHtmlDelivery {
                     path,
                     options: pv_engine::HtmlDeliveryOptions {
                         default_workshop_mode: is_ws,
@@ -252,7 +252,7 @@ impl PvStudioApp {
                     })
                     .unwrap_or_else(|| ("vessel".to_string(), false));
                 let output_dir = self.export_file_path(&format!("{tag}_工程交付包"));
-                self.dispatch_or_confirm_export(EngineCommand::ExportDeliveryBundle {
+                self.dispatch_or_confirm_export(ExportCommand::ExportDeliveryBundle {
                     output_dir,
                     dxf_opts: pv_engine::DxfExportOptions::default(),
                     step_opts: pv_engine::StepExportOptions::default(),
@@ -267,7 +267,7 @@ impl PvStudioApp {
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
                 let path = self.export_file_path(&format!("{tag}_CAPP.md"));
-                self.dispatch_or_confirm_export(EngineCommand::GenerateCappCard {
+                self.dispatch_or_confirm_export(ExportCommand::GenerateCappCard {
                     output_md_path: Some(path),
                 });
             }
@@ -310,7 +310,7 @@ impl PvStudioApp {
                     .map(|t| t.doc.meta.equipment_tag.clone())
                     .unwrap_or_else(|| "vessel".to_string());
                 let path = self.export_file_path(&format!("{tag}_管口提资表.csv"));
-                self.dispatch_or_confirm_export(EngineCommand::ExportNozzleDataCsv { path });
+                self.dispatch_or_confirm_export(ExportCommand::ExportNozzleDataCsv { path });
             }
             "file.save" => {
                 let _ = self.quick_save_current_document(ctx);

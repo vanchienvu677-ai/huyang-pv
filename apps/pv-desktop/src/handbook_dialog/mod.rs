@@ -158,7 +158,7 @@ pub fn show_material_preset_window(
     ctx: &Context,
     keep_open: &mut bool,
     preset: &mut MaterialPreset,
-    cmds: &mut Vec<EngineCommand>,
+    cmds: &mut Vec<pv_engine::AppCommand>,
 ) -> bool {
     #[derive(Clone, Copy)]
     enum MatPresetBtn {
@@ -293,24 +293,30 @@ pub fn show_material_preset_window(
     match footer_btn.unwrap_or(MatPresetBtn::None) {
         MatPresetBtn::SaveAndApplyShells => {
             let info = lookup_gb150_material(&preset.shell_plate, 16.0, 20.0);
-            cmds.push(EngineCommand::BatchTransaction {
-                label: format!("保存主材预设并统一替换主壳体为 {}", preset.shell_plate),
-                commands: vec![
-                    EngineCommand::UpdateMaterialPreset {
-                        preset: preset.clone(),
-                    },
-                    EngineCommand::ApplyMaterialToAllShells {
-                        material: preset.shell_plate.clone(),
-                        density_kg_m3: info.density_kg_m3,
-                    },
-                ],
-            });
+            cmds.push(
+                EngineCommand::BatchTransaction {
+                    label: format!("保存主材预设并统一替换主壳体为 {}", preset.shell_plate),
+                    commands: vec![
+                        EngineCommand::UpdateMaterialPreset {
+                            preset: preset.clone(),
+                        },
+                        EngineCommand::ApplyMaterialToAllShells {
+                            material: preset.shell_plate.clone(),
+                            density_kg_m3: info.density_kg_m3,
+                        },
+                    ],
+                }
+                .into(),
+            );
             close_clicked = true;
         }
         MatPresetBtn::SaveOnly => {
-            cmds.push(EngineCommand::UpdateMaterialPreset {
-                preset: preset.clone(),
-            });
+            cmds.push(
+                EngineCommand::UpdateMaterialPreset {
+                    preset: preset.clone(),
+                }
+                .into(),
+            );
             close_clicked = true;
         }
         MatPresetBtn::Cancel => close_clicked = true,

@@ -273,7 +273,7 @@ pub fn run_plan(
                         EngineCommand::NewEmptyDocument | EngineCommand::GenerateFromWizard { .. }
                     );
                     let tabs_snapshot = engine.tabs.len();
-                    engine.dispatch(cmd_owned.clone());
+                    let _ = engine.try_dispatch(cmd_owned.clone());
                     if creates_tab {
                         if engine.tabs.len() != tabs_snapshot + 1 {
                             return Err(BuildFailure::DispatchStalled {
@@ -352,7 +352,7 @@ pub fn run_plan(
                     };
                     let kind = retarget_head_thickness(&mc.kind, *thickness_mm);
                     let name = mc.name.clone();
-                    engine.dispatch(EngineCommand::UpdateMainComponent {
+                    let _ = engine.try_dispatch(EngineCommand::UpdateMainComponent {
                         node_id,
                         name,
                         material: material.clone(),
@@ -385,7 +385,7 @@ pub fn run_plan(
                     };
                     let mut meta = tab.doc.meta.clone();
                     apply_meta_overrides(&mut meta, spec);
-                    engine.dispatch(EngineCommand::UpdateProjectMeta { meta });
+                    let _ = engine.try_dispatch(EngineCommand::UpdateProjectMeta { meta });
                     receipts.push(BuildReceipt {
                         step: i,
                         kind: ReceiptKind::MetaMerged,

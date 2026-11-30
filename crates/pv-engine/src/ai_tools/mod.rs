@@ -42,38 +42,18 @@ pub fn dispatch_ai_tool(
 }
 
 /// 穷举提取 `EngineCommand` 中全部磁盘读写路径（无通配臂，新增含路径命令变体时编译期强制登记）
+///
+/// 导出与文档文件 I/O 命令域的路径提取见
+/// [`crate::export_command_path_fields`]（`EngineCommand` 现仅保留
+/// 参考底模读取与 SW6 计算书读取两处输入 I/O 路径）。
 #[must_use]
 pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
     match cmd {
-        EngineCommand::SaveDocument { path }
-        | EngineCommand::ExportGhpv { path }
-        | EngineCommand::LoadDocument { path }
-        | EngineCommand::ExportSw6Transfer { path }
-        | EngineCommand::ExportNozzleDataCsv { path } => vec![path.as_str()],
-        EngineCommand::LoadReferenceMesh { path, .. }
-        | EngineCommand::ExportStep { path, .. }
-        | EngineCommand::ExportDxf { path, .. }
-        | EngineCommand::ExportDwg { path, .. }
-        | EngineCommand::ExportFabricationDxf { path, .. }
-        | EngineCommand::ExportVisibleProjectionDxf { path, .. }
-        | EngineCommand::ExportMesh { path, .. }
-        | EngineCommand::ExportHlrIsometricDxf { path, .. }
-        | EngineCommand::ExportFeaInp { path, .. }
-        | EngineCommand::ExportPdmsMacro { path, .. }
-        | EngineCommand::ExportHtmlDelivery { path, .. } => vec![path.as_str()],
-        EngineCommand::ExportFoundationPackage {
-            dxf_path, csv_path, ..
-        } => vec![dxf_path.as_str(), csv_path.as_str()],
-        EngineCommand::ExportDeliveryBundle { output_dir, .. }
-        | EngineCommand::ExportPartDrawings { output_dir, .. } => vec![output_dir.as_str()],
+        EngineCommand::LoadReferenceMesh { path, .. } => vec![path.as_str()],
+        EngineCommand::CrossCheckSw6 { sw6_json_path } => vec![sw6_json_path.as_str()],
         EngineCommand::BatchTransaction { commands, .. } => {
             commands.iter().flat_map(command_path_fields).collect()
         }
-        EngineCommand::GenerateCappCard { output_md_path } => output_md_path
-            .as_deref()
-            .map(|p| vec![p])
-            .unwrap_or_default(),
-        EngineCommand::CrossCheckSw6 { sw6_json_path } => vec![sw6_json_path.as_str()],
         EngineCommand::NewEmptyDocument
         | EngineCommand::OpenPreset { .. }
         | EngineCommand::AddAssemblyPoint { .. }

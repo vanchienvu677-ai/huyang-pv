@@ -27,7 +27,7 @@ use dialogs::{ActiveDialog, show_active_dialog, show_command_palette};
 use eframe::egui;
 use inspector_panel::{InspectorTab, show_inspector_panel};
 use project_dialogs::{ProjectDialog, show_project_dialog};
-use pv_engine::{EngineCommand, PvEngine};
+use pv_engine::{EngineCommand, ExportCommand, PvEngine};
 use pv_ui_kit::theme;
 use pv_viewport_egui::show_cad_viewport;
 use pv_viewport_gpu::GpuCadResources;
@@ -65,7 +65,7 @@ pub enum PendingExportAction {
         label: String,
         target_path: String,
         extra_path: Option<String>,
-        command: Box<EngineCommand>,
+        command: Box<ExportCommand>,
     },
     /// 直接文本文件导出（CSV / Markdown / JSON / Word .doc 等）
     TextFile {
@@ -374,7 +374,8 @@ impl PvStudioApp {
             }
         }
         for p in cli_models.into_iter().take(12) {
-            app.engine.dispatch(EngineCommand::LoadDocument { path: p });
+            app.engine
+                .dispatch_export(ExportCommand::LoadDocument { path: p });
         }
         for mp in cli_refs.into_iter().take(6) {
             app.engine.dispatch(EngineCommand::LoadReferenceMesh {
@@ -646,11 +647,19 @@ impl PvStudioApp {
         {
             let _ = std::fs::create_dir_all(parent);
         }
-        let outcome = self
+        let outcome = match self
             .engine
-            .dispatch_with_outcome(EngineCommand::SaveDocument {
+            .try_dispatch_export(ExportCommand::SaveDocument {
                 path: target_path.clone(),
-            });
+            }) {
+            Ok(outcome) => outcome,
+            Err(err) => pv_engine::CommandOutcome {
+                ok: false,
+                message: err.to_string(),
+                active_tab: self.engine.active_tab,
+                scene_revision: self.engine.current().map(|t| t.scene.revision).unwrap_or(0),
+            },
+        };
         if outcome.ok {
             project_dialogs::record_recent_file(&mut self.recent_files, &target_path);
         }
@@ -829,13 +838,15 @@ impl PvStudioApp {
                         } else {
                             1.0
                         };
-                    let outcome =
-                        self.engine
-                            .dispatch_with_outcome(EngineCommand::LoadReferenceMesh {
-                                path: chosen.clone(),
-                                scale,
-                            });
-                    if outcome.ok {
+                    let outcome = self
+                        .engine
+                        .try_dispatch(EngineCommand::LoadReferenceMesh {
+                            path: chosen.clone(),
+                            scale,
+                        })
+                        .map(|o| o.ok)
+                        .unwrap_or(false);
+                    if outcome {
                         project_dialogs::record_recent_file(&mut self.recent_files, &chosen);
                     }
                 }
@@ -892,7 +903,8 @@ impl PvStudioApp {
                 {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                self.engine.dispatch(EngineCommand::ExportGhpv { path });
+                self.engine
+                    .dispatch_export(ExportCommand::ExportGhpv { path });
             }
             (NativePickTarget::ExportDir, Some(chosen)) => {
                 let dir = chosen.trim().to_string();
@@ -1049,9 +1061,18 @@ impl PvStudioApp {
         let mut failed_models = 0_usize;
         let mut first_load_err: Option<String> = None;
         for p in model_paths.into_iter().take(MAX_BATCH) {
-            let outcome = self
+            let outcome = match self
                 .engine
-                .dispatch_with_outcome(EngineCommand::LoadDocument { path: p });
+                .try_dispatch_export(ExportCommand::LoadDocument { path: p })
+            {
+                Ok(outcome) => outcome,
+                Err(err) => pv_engine::CommandOutcome {
+                    ok: false,
+                    message: err.to_string(),
+                    active_tab: self.engine.active_tab,
+                    scene_revision: self.engine.current().map(|t| t.scene.revision).unwrap_or(0),
+                },
+            };
             if !outcome.ok {
                 failed_models += 1;
                 if first_load_err.is_none() {
@@ -1188,60 +1209,60 @@ impl PvStudioApp {
             .into_owned()
     }
 
-    /// 统一导出拦截入口：若为任何导出命令则先弹窗确认路径，非导出命令直接派发至引擎
-    pub fn dispatch_or_confirm_export(&mut self, cmd: EngineCommand) {
+    /// 统一导出拦截入口：导出与文档文件 I/O 命令先弹窗确认路径，其余直接派发至引擎
+    pub fn dispatch_or_confirm_export(&mut self, cmd: ExportCommand) {
         let export_meta: Option<(&'static str, String, Option<String>)> = match &cmd {
-            EngineCommand::ExportStep { path, .. } => {
+            ExportCommand::ExportStep { path, .. } => {
                 Some(("3D 装配模型 (STEP)", path.clone(), None))
             }
-            EngineCommand::ExportDxf { path, .. } => {
+            ExportCommand::ExportDxf { path, .. } => {
                 Some(("2D 工程施工图 (DXF)", path.clone(), None))
             }
-            EngineCommand::ExportDwg { path, .. } => {
+            ExportCommand::ExportDwg { path, .. } => {
                 Some(("2D 工程施工图 (原生 DWG)", path.clone(), None))
             }
-            EngineCommand::ExportPartDrawings { output_dir, .. } => {
+            ExportCommand::ExportPartDrawings { output_dir, .. } => {
                 Some(("独立部件图集 (目录)", output_dir.clone(), None))
             }
-            EngineCommand::ExportFabricationDxf { path, .. } => {
+            ExportCommand::ExportFabricationDxf { path, .. } => {
                 Some(("制造排板与开孔下料图 (DXF)", path.clone(), None))
             }
-            EngineCommand::ExportVisibleProjectionDxf { path, .. } => {
+            ExportCommand::ExportVisibleProjectionDxf { path, .. } => {
                 Some(("当前可见模型投影轮廓 (DXF)", path.clone(), None))
             }
-            EngineCommand::ExportMesh { path, .. } => Some(("三维网格模型", path.clone(), None)),
-            EngineCommand::ExportHlrIsometricDxf { path, .. } => {
+            ExportCommand::ExportMesh { path, .. } => Some(("三维网格模型", path.clone(), None)),
+            ExportCommand::ExportHlrIsometricDxf { path, .. } => {
                 Some(("HLR 消隐轴测图 (DXF)", path.clone(), None))
             }
-            EngineCommand::ExportFoundationPackage {
+            ExportCommand::ExportFoundationPackage {
                 dxf_path, csv_path, ..
             } => Some((
                 "土建基础提资包 (DXF + CSV)",
                 dxf_path.clone(),
                 Some(csv_path.clone()),
             )),
-            EngineCommand::ExportGhpv { path } => {
+            ExportCommand::ExportGhpv { path } => {
                 Some(("兼容工程模型 (.ghpv)", path.clone(), None))
             }
-            EngineCommand::ExportFeaInp { path, .. } => {
+            ExportCommand::ExportFeaInp { path, .. } => {
                 Some(("FEA 中面壳单元 (.inp)", path.clone(), None))
             }
-            EngineCommand::ExportPdmsMacro { path, .. } => {
+            ExportCommand::ExportPdmsMacro { path, .. } => {
                 Some(("PDMS/E3D 宏脚本 (.mac)", path.clone(), None))
             }
-            EngineCommand::ExportNozzleDataCsv { path } => {
+            ExportCommand::ExportNozzleDataCsv { path } => {
                 Some(("管口提资表 (CSV)", path.clone(), None))
             }
-            EngineCommand::ExportHtmlDelivery { path, .. } => {
+            ExportCommand::ExportHtmlDelivery { path, .. } => {
                 Some(("离线 3D 看图包 (.html)", path.clone(), None))
             }
-            EngineCommand::ExportDeliveryBundle { output_dir, .. } => {
+            ExportCommand::ExportDeliveryBundle { output_dir, .. } => {
                 Some(("一键全套工程交付包 (目录)", output_dir.clone(), None))
             }
-            EngineCommand::ExportSw6Transfer { path } => {
+            ExportCommand::ExportSw6Transfer { path } => {
                 Some(("SW6 数据桥中转文件 (.json)", path.clone(), None))
             }
-            EngineCommand::GenerateCappCard {
+            ExportCommand::GenerateCappCard {
                 output_md_path: Some(path),
             } => Some(("CAPP 制造工艺过程卡 (Markdown)", path.clone(), None)),
             _ => None,
@@ -1254,7 +1275,7 @@ impl PvStudioApp {
                 command: Box::new(cmd),
             });
         } else {
-            self.engine.dispatch(cmd);
+            self.engine.dispatch_export(cmd);
         }
     }
 

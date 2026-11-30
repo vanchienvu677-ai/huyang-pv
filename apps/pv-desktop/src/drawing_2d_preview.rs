@@ -5,7 +5,7 @@
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, RichText, Stroke};
 use pv_engine::{
-    DrawingLanguage, DrawingSheet, DxfExportOptions, EngineCommand, Entity2D,
+    DrawingLanguage, DrawingSheet, DxfExportOptions, Entity2D, ExportCommand,
     FabricationDxfOptions, PaperSize, ShellWeldSeamReport, TextAlign,
 };
 use pv_ui_kit::theme;
@@ -112,7 +112,7 @@ pub fn show_drawing_2d_preview_window(
     keep_open: &mut bool,
     default_size: [f32; 2],
     state: &mut Drawing2DPreviewState,
-    cmds: &mut Vec<EngineCommand>,
+    cmds: &mut Vec<pv_engine::AppCommand>,
 ) {
     let Drawing2DPreviewState {
         opts,
@@ -241,13 +241,14 @@ pub fn show_drawing_2d_preview_window(
                             .clicked()
                     {
                         let path = app.export_file_path(&format!("{tag}.dwg"));
-                        cmds.push(EngineCommand::ExportDwg {
+                        cmds.push(ExportCommand::ExportDwg {
                             path,
                             options: pv_engine::DwgExportOptions {
                                 dxf_options: opts.clone(),
                                 ..Default::default()
                             },
-                        });
+                        }
+                        .into());
                     }
                     let checked_part_cnt = cache.as_deref().map_or(0, |c| {
                         c.part_sheets
@@ -273,17 +274,19 @@ pub fn show_drawing_2d_preview_window(
                         match *mode {
                             PreviewMode::FabUnfold => {
                                 let path = app.export_file_path(&format!("{tag}_环纵焊缝展开图.dxf"));
-                                cmds.push(EngineCommand::ExportFabricationDxf {
+                                cmds.push(ExportCommand::ExportFabricationDxf {
                                     path,
                                     options: fab_opts.clone(),
-                                });
+                                }
+                                .into());
                             }
                             PreviewMode::VisibleProjection => {
                                 let path = app.export_file_path(&format!("{tag}_可见轮廓.dxf"));
-                                cmds.push(EngineCommand::ExportVisibleProjectionDxf {
+                                cmds.push(ExportCommand::ExportVisibleProjectionDxf {
                                     path,
                                     encoding: opts.encoding,
-                                });
+                                }
+                                .into());
                             }
                             PreviewMode::PartDrawings => {
                                 let output_dir = app.export_file_path(&format!("{tag}_部件图集"));
@@ -297,20 +300,22 @@ pub fn show_drawing_2d_preview_window(
                                             .collect()
                                     })
                                     .unwrap_or_default();
-                                cmds.push(EngineCommand::ExportPartDrawings {
+                                cmds.push(ExportCommand::ExportPartDrawings {
                                     output_dir,
                                     encoding: opts.encoding,
                                     also_export_dwg: true,
                                     dwg_version: pv_engine::DwgVersion::R2018,
                                     selected_part_nos: Some(selected),
-                                });
+                                }
+                                .into());
                             }
                             PreviewMode::Engineering => {
                                 let path = app.export_file_path(&format!("{tag}.dxf"));
-                                cmds.push(EngineCommand::ExportDxf {
+                                cmds.push(ExportCommand::ExportDxf {
                                     path,
                                     options: opts.clone(),
-                                });
+                                }
+                                .into());
                             }
                         }
                     }

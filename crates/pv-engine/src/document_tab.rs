@@ -96,6 +96,11 @@ pub struct DocumentTab {
     pub(crate) undo_stack: VecDeque<Arc<PvDocument>>,
     /// 重做栈
     pub(crate) redo_stack: VecDeque<Arc<PvDocument>>,
+    /// CoW 批量事务 staged 期间的场景重建挂起计数（>0 时 `rebuild_scene` 直接返回）
+    rebuild_suspend: u32,
+    /// 滑块微调撤销合并（Coalescing）状态：`(key, 窗口起点, 窗口毫秒)`；
+    /// 窗口起点为 `None` 表示已武装待首次入栈
+    pub(crate) undo_coalesce: Option<(String, Option<std::time::Instant>, u64)>,
 }
 
 pub(crate) fn normalize_doc_path_key(path: &str) -> String {
@@ -168,6 +173,8 @@ impl DocumentTab {
             geom_cache,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
+            rebuild_suspend: 0,
+            undo_coalesce: None,
         }
     }
 
@@ -374,6 +381,8 @@ impl DocumentTab {
             geom_cache: GeometryCache::default(),
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
+            rebuild_suspend: 0,
+            undo_coalesce: None,
         };
         tab.rebuild_scene();
         tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
@@ -454,8 +463,21 @@ impl DocumentTab {
         scene
     }
 
+    /// CoW 批量事务 staged 期间挂起场景重建（`resume_rebuild` 前所有调用直接返回）
+    pub(crate) fn suspend_rebuild(&mut self) {
+        self.rebuild_suspend = self.rebuild_suspend.saturating_add(1);
+    }
+
+    /// 恢复场景重建
+    pub(crate) fn resume_rebuild(&mut self) {
+        self.rebuild_suspend = self.rebuild_suspend.saturating_sub(1);
+    }
+
     /// 重新求值几何与重量统计（使用节点级增量缓存，同时令旧报价缓存失效并重新叠加只读参考底模）
     pub fn rebuild_scene(&mut self) {
+        if self.rebuild_suspend > 0 {
+            return;
+        }
         let mut evaluated = if !self.imported_brep_parts.is_empty() {
             self.evaluate_imported_brep_scene()
         } else {
@@ -558,12 +580,44 @@ impl DocumentTab {
     }
 
     /// 记录撤销点
+    ///
+    /// 滑块微调撤销合并（Coalescing）：合并窗口生效期内同一 `key` 的连续推送
+    /// 并入既有撤销步（跳过入栈），窗口过期后开启新的撤销步并重置窗口计时。
     pub(crate) fn push_undo(&mut self) {
+        if let Some((_, first_at, window_ms)) = &mut self.undo_coalesce {
+            let within_window = match first_at {
+                Some(t0) => t0.elapsed().as_millis() < u128::from(*window_ms),
+                None => false,
+            };
+            if within_window {
+                return;
+            }
+            *first_at = Some(std::time::Instant::now());
+        }
         if self.undo_stack.len() >= 64 {
             let _ = self.undo_stack.pop_front();
         }
         self.undo_stack.push_back(Arc::new(self.doc.clone()));
         self.redo_stack.clear();
+    }
+
+    /// 武装滑块微调撤销合并窗口（同一 key 在 window_ms 内的连续 push_undo 合并为一次撤销）
+    ///
+    /// 幂等：同一 `key` 重复武装不重置窗口计时，故调用方可每帧重复调用。
+    pub(crate) fn set_undo_coalescing(&mut self, key: &str, window_ms: u64) {
+        if self
+            .undo_coalesce
+            .as_ref()
+            .is_some_and(|(k, _, _)| k == key)
+        {
+            return;
+        }
+        self.undo_coalesce = Some((key.to_string(), None, window_ms.max(1)));
+    }
+
+    /// 关闭撤销合并窗口
+    pub(crate) fn clear_undo_coalescing(&mut self) {
+        self.undo_coalesce = None;
     }
 
     /// 是否可撤销

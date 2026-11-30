@@ -513,20 +513,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("output")).map_err(|e| e.to_string())?;
 
-        let ok_cmds = vec![EngineCommand::ExportStep {
-            path: "output/safe.stp".to_string(),
-            options: Default::default(),
+        // 插件命令域现为纯文档原语（EngineCommand），含路径字段仅剩
+        // 参考底模读取与 SW6 计算书读取两处输入 I/O
+        let ok_cmds = vec![EngineCommand::CrossCheckSw6 {
+            sw6_json_path: "output/safe_sw6.json".to_string(),
         }];
         assert!(validate_plugin_commands_in(&root, &ok_cmds).is_ok());
 
-        let escape_cmds = vec![EngineCommand::SaveDocument {
-            path: "../outside.pvdoc".to_string(),
+        let escape_cmds = vec![EngineCommand::CrossCheckSw6 {
+            sw6_json_path: "../outside_sw6.json".to_string(),
         }];
         assert!(validate_plugin_commands_in(&root, &escape_cmds).is_err());
 
-        let abs_escape = vec![EngineCommand::ExportDxf {
-            path: "/tmp/evil_outside.dxf".to_string(),
-            options: Default::default(),
+        let abs_escape = vec![EngineCommand::LoadReferenceMesh {
+            path: "/tmp/evil_outside.stl".to_string(),
+            scale: 1.0,
         }];
         assert!(validate_plugin_commands_in(&root, &abs_escape).is_err());
 

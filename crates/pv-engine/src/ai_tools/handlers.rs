@@ -3,9 +3,9 @@
 use super::skill_ref::skill_reference_text;
 use super::{AiToolContext, AiToolResult, command_path_fields, resolve_workspace_path_in};
 use crate::{
-    DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, EngineCommand,
+    DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, EngineCommand, ExportCommand,
     FabricationDxfOptions, HlrDxfOptions, HlrViewPreset, MeshExportFormat, MeshExportOptions,
-    MeshExportQuality, PvEngine, StepExportMode, StepExportOptions,
+    MeshExportQuality, PvEngine, StepExportMode, StepExportOptions, export_command_path_fields,
 };
 use pv_calc::validation::IssueSeverity;
 use pv_fab_quote::PricingProfile;
@@ -42,12 +42,12 @@ pub(super) fn dispatch_inner(
         "batch" => return handle_batch(engine, args, ctx),
         "check_parameters" => return handle_check_parameters(engine, args, ctx),
         "undo" => {
-            engine.dispatch(EngineCommand::Undo);
+            let _ = engine.try_dispatch(EngineCommand::Undo);
             summary_line = engine.status_message.clone();
             json!({ "ok": true, "status": engine.status_message })
         }
         "redo" => {
-            engine.dispatch(EngineCommand::Redo);
+            let _ = engine.try_dispatch(EngineCommand::Redo);
             summary_line = engine.status_message.clone();
             json!({ "ok": true, "status": engine.status_message })
         }
@@ -57,7 +57,10 @@ pub(super) fn dispatch_inner(
                 .and_then(Value::as_str)
                 .unwrap_or("AI检查点")
                 .to_string();
-            let outcome = engine.dispatch_with_outcome(EngineCommand::SaveCheckpoint { label });
+            let outcome = match engine.try_dispatch(EngineCommand::SaveCheckpoint { label }) {
+                Ok(outcome) => outcome,
+                Err(err) => outcome_from_error(engine, &err),
+            };
             summary_line = outcome.message.clone();
             json!({ "ok": outcome.ok, "status": outcome.message })
         }
@@ -67,7 +70,10 @@ pub(super) fn dispatch_inner(
                 .and_then(Value::as_u64)
                 .map(|v| v as usize)
                 .unwrap_or(0);
-            let outcome = engine.dispatch_with_outcome(EngineCommand::RestoreCheckpoint { index });
+            let outcome = match engine.try_dispatch(EngineCommand::RestoreCheckpoint { index }) {
+                Ok(outcome) => outcome,
+                Err(err) => outcome_from_error(engine, &err),
+            };
             summary_line = outcome.message.clone();
             json!({ "ok": outcome.ok, "status": outcome.message })
         }
@@ -92,13 +98,19 @@ pub(super) fn dispatch_inner(
         }
         "new_design" => {
             if let Some(preset) = args.get("preset").and_then(Value::as_str) {
-                let outcome = engine.dispatch_with_outcome(EngineCommand::OpenPreset {
+                let outcome = match engine.try_dispatch(EngineCommand::OpenPreset {
                     key: preset.to_string(),
-                });
+                }) {
+                    Ok(outcome) => outcome,
+                    Err(err) => outcome_from_error(engine, &err),
+                };
                 summary_line = outcome.message.clone();
                 json!({ "ok": outcome.ok, "status": outcome.message, "active_tab": outcome.active_tab })
             } else {
-                let outcome = engine.dispatch_with_outcome(EngineCommand::NewEmptyDocument);
+                let outcome = match engine.try_dispatch(EngineCommand::NewEmptyDocument) {
+                    Ok(outcome) => outcome,
+                    Err(err) => outcome_from_error(engine, &err),
+                };
                 summary_line = outcome.message.clone();
                 json!({ "ok": outcome.ok, "status": outcome.message, "active_tab": outcome.active_tab })
             }
@@ -109,13 +121,12 @@ pub(super) fn dispatch_inner(
                 .and_then(Value::as_str)
                 .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?;
             let path = resolve_path_for_ctx(ctx, raw)?;
-            let outcome = engine.dispatch_with_outcome(EngineCommand::LoadDocument {
-                path: path.to_string_lossy().into_owned(),
-            });
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::LoadDocument {
+                    path: path.to_string_lossy().into_owned(),
+                })
+                .map_err(|err| (-32000, err.to_string()))?;
             summary_line = outcome.message.clone();
-            if !outcome.ok {
-                return Err((-32000, outcome.message));
-            }
             json!({ "ok": true, "status": outcome.message, "active_tab": outcome.active_tab })
         }
         "save" => {
@@ -124,13 +135,12 @@ pub(super) fn dispatch_inner(
                 .and_then(Value::as_str)
                 .ok_or_else(|| (-32602, "缺少 path 参数".to_string()))?;
             let path = resolve_path_for_ctx(ctx, raw)?;
-            let outcome = engine.dispatch_with_outcome(EngineCommand::SaveDocument {
-                path: path.to_string_lossy().into_owned(),
-            });
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::SaveDocument {
+                    path: path.to_string_lossy().into_owned(),
+                })
+                .map_err(|err| (-32000, err.to_string()))?;
             summary_line = outcome.message.clone();
-            if !outcome.ok {
-                return Err((-32000, outcome.message));
-            }
             json!({ "ok": true, "status": outcome.message, "path": path.display().to_string() })
         }
         "inspect_tree" => handle_inspect_tree(engine)?,
@@ -148,7 +158,7 @@ pub(super) fn dispatch_inner(
                 _ => StepExportMode::AssemblyInstanced,
             };
             let path_str = path.display().to_string();
-            engine.dispatch(EngineCommand::ExportStep {
+            engine.dispatch_export(ExportCommand::ExportStep {
                 path: path_str.clone(),
                 options: StepExportOptions {
                     mode,
@@ -169,7 +179,7 @@ pub(super) fn dispatch_inner(
                 .get("include_unfold")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            engine.dispatch(EngineCommand::ExportDxf {
+            engine.dispatch_export(ExportCommand::ExportDxf {
                 path: path_str.clone(),
                 options: DxfExportOptions {
                     include_unfold_sheet: include_unfold,
@@ -190,7 +200,7 @@ pub(super) fn dispatch_inner(
                 .get("include_unfold")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            engine.dispatch(EngineCommand::ExportDwg {
+            engine.dispatch_export(ExportCommand::ExportDwg {
                 path: path_str.clone(),
                 options: DwgExportOptions {
                     dxf_options: DxfExportOptions {
@@ -223,7 +233,7 @@ pub(super) fn dispatch_inner(
                             .map(str::to_string)
                             .collect::<Vec<_>>()
                     });
-            engine.dispatch(EngineCommand::ExportPartDrawings {
+            engine.dispatch_export(ExportCommand::ExportPartDrawings {
                 output_dir: dir_str.clone(),
                 encoding: DxfTextEncoding::default(),
                 also_export_dwg,
@@ -247,7 +257,7 @@ pub(super) fn dispatch_inner(
             if let Some(st) = args.get("min_long_seam_stagger_mm").and_then(Value::as_f64) {
                 options.min_long_seam_stagger_mm = st;
             }
-            engine.dispatch(EngineCommand::ExportFabricationDxf {
+            engine.dispatch_export(ExportCommand::ExportFabricationDxf {
                 path: path_str.clone(),
                 options,
             });
@@ -281,7 +291,7 @@ pub(super) fn dispatch_inner(
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
             let path_str = path.to_string_lossy().into_owned();
-            engine.dispatch(EngineCommand::ExportMesh {
+            engine.dispatch_export(ExportCommand::ExportMesh {
                 path: path_str.clone(),
                 options: MeshExportOptions {
                     format,
@@ -311,7 +321,7 @@ pub(super) fn dispatch_inner(
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
             let path_str = path.to_string_lossy().into_owned();
-            engine.dispatch(EngineCommand::ExportHlrIsometricDxf {
+            engine.dispatch_export(ExportCommand::ExportHlrIsometricDxf {
                 path: path_str.clone(),
                 options: HlrDxfOptions {
                     view,
@@ -423,20 +433,39 @@ pub(super) fn dispatch_inner(
             let cmd_val = args
                 .get("command")
                 .ok_or_else(|| (-32602, "缺少 command 参数".to_string()))?;
-            let cmd: EngineCommand = serde_json::from_value(cmd_val.clone())
-                .map_err(|e| (-32602, format!("EngineCommand 解析失败: {e}")))?;
-            for p in command_path_fields(&cmd) {
-                resolve_path_for_ctx(ctx, p)?;
+            // 双命令域解析：纯文档变更原语 → EngineCommand；导出/文件 I/O → ExportCommand
+            if let Ok(cmd) = serde_json::from_value::<EngineCommand>(cmd_val.clone()) {
+                for p in command_path_fields(&cmd) {
+                    resolve_path_for_ctx(ctx, p)?;
+                }
+                touched_node_id = command_target_node_id(&cmd);
+                let outcome = engine
+                    .try_dispatch(cmd)
+                    .map_err(|err| (-32000, err.to_string()))?;
+                summary_line = outcome.message.clone();
+                json!({
+                    "ok": outcome.ok,
+                    "status": outcome.message,
+                    "active_tab": outcome.active_tab,
+                    "scene_revision": outcome.scene_revision,
+                })
+            } else {
+                let cmd: ExportCommand = serde_json::from_value(cmd_val.clone())
+                    .map_err(|e| (-32602, format!("EngineCommand/ExportCommand 解析失败: {e}")))?;
+                for p in export_command_path_fields(&cmd) {
+                    resolve_path_for_ctx(ctx, p)?;
+                }
+                let outcome = engine
+                    .try_dispatch_export(cmd)
+                    .map_err(|err| (-32000, err.to_string()))?;
+                summary_line = outcome.message.clone();
+                json!({
+                    "ok": outcome.ok,
+                    "status": outcome.message,
+                    "active_tab": outcome.active_tab,
+                    "scene_revision": outcome.scene_revision,
+                })
             }
-            touched_node_id = command_target_node_id(&cmd);
-            let outcome = engine.dispatch_with_outcome(cmd);
-            summary_line = outcome.message.clone();
-            json!({
-                "ok": outcome.ok,
-                "status": outcome.message,
-                "active_tab": outcome.active_tab,
-                "scene_revision": outcome.scene_revision,
-            })
         }
         _ => return Err((-32601, format!("未知工具: {name}"))),
     };
@@ -531,20 +560,28 @@ fn handle_describe_command(args: &Value) -> Result<Value, (i32, String)> {
     let full_schema = serde_json::to_value(schemars::schema_for!(EngineCommand))
         .map_err(|e| (-32603, format!("生成 EngineCommand Schema 失败: {e}")))?;
     let defs = full_schema.get("$defs").cloned().unwrap_or(Value::Null);
-    let variant_schema = full_schema
-        .get("oneOf")
-        .and_then(Value::as_array)
-        .and_then(|arr| {
-            arr.iter().find(|item| {
-                if let Some(const_v) = item.get("const").and_then(Value::as_str) {
-                    return const_v.eq_ignore_ascii_case(query);
-                }
-                item.get("properties")
-                    .and_then(Value::as_object)
-                    .is_some_and(|props| props.keys().any(|k| k.eq_ignore_ascii_case(query)))
+    let find_variant = |schema: &Value| -> Option<Value> {
+        schema
+            .get("oneOf")
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter().find(|item| {
+                    if let Some(const_v) = item.get("const").and_then(Value::as_str) {
+                        return const_v.eq_ignore_ascii_case(query);
+                    }
+                    item.get("properties")
+                        .and_then(Value::as_object)
+                        .is_some_and(|props| props.keys().any(|k| k.eq_ignore_ascii_case(query)))
+                })
             })
-        })
-        .cloned();
+            .cloned()
+    };
+    let variant_schema = find_variant(&full_schema).or_else(|| {
+        // 导出/文件 I/O 命令域变体（ExportCommand）
+        serde_json::to_value(schemars::schema_for!(ExportCommand))
+            .ok()
+            .and_then(|export_schema| find_variant(&export_schema))
+    });
 
     if reg_match.is_none() && variant_schema.is_none() {
         return Err((
@@ -559,6 +596,16 @@ fn handle_describe_command(args: &Value) -> Result<Value, (i32, String)> {
         "engine_command_variant_schema": variant_schema,
         "schema_defs_available": defs.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
     }))
+}
+
+/// `EngineError` → 旧 `CommandOutcome` 形状（供 AI 工具 JSON 负载保持兼容）
+fn outcome_from_error(engine: &PvEngine, err: &crate::EngineError) -> crate::CommandOutcome {
+    crate::CommandOutcome {
+        ok: false,
+        message: err.to_string(),
+        active_tab: engine.active_tab,
+        scene_revision: engine.current().map(|t| t.scene.revision).unwrap_or(0),
+    }
 }
 
 fn handle_inspect_design(engine: &PvEngine, args: &Value) -> Result<Value, (i32, String)> {
@@ -1148,7 +1195,7 @@ fn handle_check_parameters(
             meta_changed = true;
         }
         if meta_changed {
-            engine.dispatch(EngineCommand::UpdateProjectMeta { meta });
+            let _ = engine.try_dispatch(EngineCommand::UpdateProjectMeta { meta });
         }
     }
 
@@ -1348,7 +1395,7 @@ fn handle_compute_quote(engine: &mut PvEngine, args: &Value) -> Result<Value, (i
         ),
         _ => None,
     };
-    engine.dispatch(EngineCommand::ComputeQuote { profile_override });
+    let _ = engine.try_dispatch(EngineCommand::ComputeQuote { profile_override });
     let Some(tab) = engine.current() else {
         return Err((-32000, "当前无激活文档".to_string()));
     };
