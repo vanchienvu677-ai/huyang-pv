@@ -846,6 +846,7 @@ fn render_2d_drawing_canvas(
                 y1,
                 x2,
                 y2,
+                ..
             } => {
                 let p1 = to_screen(*x1, *y1);
                 let p2 = to_screen(*x2, *y2);
@@ -871,6 +872,7 @@ fn render_2d_drawing_canvas(
                 cx,
                 cy,
                 radius,
+                ..
             } => {
                 let r_px = (*radius as f32) * px_per_mm;
                 if r_px < 0.6 {
@@ -893,6 +895,7 @@ fn render_2d_drawing_canvas(
                 radius,
                 start_angle_deg,
                 end_angle_deg,
+                ..
             } => {
                 let r_px = (*radius as f32) * px_per_mm;
                 if r_px < 0.6 {
@@ -939,6 +942,7 @@ fn render_2d_drawing_canvas(
                 layer,
                 points,
                 closed,
+                ..
             } => {
                 if points.len() >= 2 {
                     let mut min_x = f32::INFINITY;
@@ -998,6 +1002,7 @@ fn render_2d_drawing_canvas(
                 rotation_deg,
                 align,
                 content,
+                ..
             } => {
                 let raw_px = (*height as f32) * px_per_mm * 1.15;
                 if raw_px < 4.0 {
