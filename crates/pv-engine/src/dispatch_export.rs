@@ -776,7 +776,7 @@ impl PvEngine {
             ) {
                 Ok(sum) => {
                     self.status_message = format!(
-                        "一键全套工程交付包已归档至 {}（共 {} 个文件，{:.1} KB），双击 index.html 总览并打印 PDF",
+                        "一键全套工程交付包已归档至 {}（共 {} 个文件，{:.1} KB），详见 交付清单.md 与离线 3D 看图包",
                         sum.output_dir,
                         sum.exported_files.len(),
                         sum.total_bytes as f64 / 1024.0,

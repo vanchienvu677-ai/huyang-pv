@@ -18,17 +18,18 @@ fn export_delivery_bundle_creates_complete_archive() -> Result<(), String> {
     )?;
     assert_eq!(summary.exported_files.len(), 12);
     assert!(summary.total_bytes > 5000);
-    let index_content = std::fs::read_to_string(&summary.index_html_path)
-        .map_err(|e| format!("read index.html failed: {e}"))?;
-    assert!(index_content.contains("_GB150强度计算书_打印版.html"));
-    assert!(index_content.contains("_14列报价单_打印版.html"));
-    assert!(index_content.contains("_BOM明细表_打印版.html"));
-    assert!(index_content.contains("_CAPP工艺过程卡_打印版.html"));
-    assert!(index_content.contains("_施工图.dxf"));
-    assert!(index_content.contains("_施工图.dwg"));
-    assert!(index_content.contains("_部件图集"));
-    assert!(index_content.contains("_制造图.dxf"));
-    assert!(index_content.contains("_三维装配.stp"));
+    let manifest_content = std::fs::read_to_string(&summary.manifest_md_path)
+        .map_err(|e| format!("read 交付清单.md failed: {e}"))?;
+    assert!(manifest_content.contains("_GB150强度计算书.md"));
+    assert!(manifest_content.contains("_14列报价单.csv"));
+    assert!(manifest_content.contains("_BOM明细表.csv"));
+    assert!(manifest_content.contains("_CAPP工艺过程卡.md"));
+    assert!(manifest_content.contains("_离线3D看图包.html"));
+    assert!(manifest_content.contains("_施工图.dxf"));
+    assert!(manifest_content.contains("_施工图.dwg"));
+    assert!(manifest_content.contains("_部件图集"));
+    assert!(manifest_content.contains("_制造图.dxf"));
+    assert!(manifest_content.contains("_三维装配.stp"));
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

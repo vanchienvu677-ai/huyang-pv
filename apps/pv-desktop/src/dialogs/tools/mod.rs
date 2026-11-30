@@ -397,15 +397,11 @@ pub(super) fn try_show_tool_dialog(
                                 "位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料,法兰标准,型式,密封面\nN1,150,{default_proj:.0},8,500,0,1,1.6,{},HG/T 20592-2009,WN,RF\nN2,150,{default_proj:.0},8,1400,180,1,1.6,{},HG/T 20592-2009,WN,RF\nM1,450,{default_proj:.0},12,950,90,1,1.6,{},HG/T 20592-2009,WN,RF\n",
                                 preset.nozzle_pipe, preset.nozzle_pipe, preset.shell_plate
                             );
-                            let p = std::path::Path::new(csv_file_path.as_str());
-                            if let Some(par) = p.parent() && !par.as_os_str().is_empty() {
-                                let _ = std::fs::create_dir_all(par);
-                            }
-                            let tpl_bom = format!("\u{feff}{tpl}");
-                            match std::fs::write(p, tpl_bom.as_bytes()) {
-                                Ok(()) => app.engine.status_message = format!("已导出管口表模板至 {csv_file_path}"),
-                                Err(e) => app.engine.status_message = format!("导出模板失败：{e}"),
-                            }
+                            app.request_export_text_file(
+                                "批量管口导入模板 (CSV)",
+                                csv_file_path.clone(),
+                                tpl.to_string(),
+                            );
                         }
                     });
                     ui.separator();
@@ -802,22 +798,14 @@ pub(super) fn try_show_tool_dialog(
                         ui.label("方案文件:");
                         ui.add(egui::TextEdit::singleline(scheme_path).desired_width(215.0));
                         if ui.small_button("保存").clicked() {
-                            let p = std::path::Path::new(scheme_path.trim());
-                            if let Some(par) = p.parent()
-                                && !par.as_os_str().is_empty()
-                            {
-                                let _ = std::fs::create_dir_all(par);
-                            }
                             match serde_json::to_string_pretty(scheme) {
-                                Ok(json) => match std::fs::write(p, json.as_bytes()) {
-                                    Ok(()) => {
-                                        app.engine.status_message =
-                                            format!("已保存配色与显示方案至 {scheme_path}")
-                                    }
-                                    Err(e) => {
-                                        app.engine.status_message = format!("保存配色方案失败：{e}")
-                                    }
-                                },
+                                Ok(json) => {
+                                    app.request_export_text_file(
+                                        "视口配色与显示方案 (JSON)",
+                                        scheme_path.trim().to_string(),
+                                        json,
+                                    );
+                                }
                                 Err(e) => {
                                     app.engine.status_message = format!("序列化配色方案失败：{e}")
                                 }

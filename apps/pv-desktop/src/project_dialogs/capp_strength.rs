@@ -1,7 +1,7 @@
 //! 规则驱动 CAPP 制造工艺过程卡 & GB/T 150 强度校核与设计计算书业务弹窗
 
 use super::{
-    CappWeldsCache, ProjectDialog, ProjectDialogFrameState, StrengthCalcCache, write_utf8_csv,
+    CappWeldsCache, ProjectDialog, ProjectDialogFrameState, StrengthCalcCache,
 };
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
@@ -56,7 +56,6 @@ pub(super) fn try_show_capp_strength(
 ) -> bool {
     let keep_open = &mut frame.keep_open;
     let close_clicked = &mut frame.close_clicked;
-    let toast_msg = &mut frame.toast_msg;
     let open_formula_report = &mut frame.open_formula_report;
 
     match dlg {
@@ -65,7 +64,6 @@ pub(super) fn try_show_capp_strength(
             enum CappBtn {
                 None,
                 Close,
-                ExportHtml,
                 ExportMd,
                 ExportCsv,
             }
@@ -261,18 +259,6 @@ pub(super) fn try_show_capp_strength(
                             picked = CappBtn::Close;
                         }
                         if has_data.get() {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("导出 A4 打印版 CAPP 工艺卡 HTML")
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(theme::ACCENT_BLUE),
-                                )
-                                .clicked()
-                            {
-                                picked = CappBtn::ExportHtml;
-                            }
                             if ui.button("导出 Markdown").clicked() {
                                 picked = CappBtn::ExportMd;
                             }
@@ -286,26 +272,11 @@ pub(super) fn try_show_capp_strength(
             );
             match footer_btn.unwrap_or(CappBtn::None) {
                 CappBtn::Close => *close_clicked = true,
-                CappBtn::ExportHtml => {
-                    if let Some((card, _)) = cache.as_ref().and_then(|c| c.data.as_ref()).cloned() {
-                        let company = app
-                            .engine
-                            .current()
-                            .map(|t| t.doc.meta.company_name.clone())
-                            .unwrap_or_default();
-                        let path = app.export_file_path(&format!(
-                            "{}_CAPP工艺过程卡_打印版.html",
-                            card.equipment_tag
-                        ));
-                        let html = CappEngine::to_printable_html(card.as_ref(), &company);
-                        *toast_msg = Some(write_utf8_csv(&path, &html));
-                    }
-                }
                 CappBtn::ExportMd => {
                     if let Some((card, _)) = cache.as_ref().and_then(|c| c.data.as_ref()).cloned() {
                         let path = app.export_file_path(&format!("{}_CAPP.md", card.equipment_tag));
                         let md = CappEngine::to_markdown(card.as_ref());
-                        *toast_msg = Some(write_utf8_csv(&path, &md));
+                        app.request_export_text_file("CAPP 工艺过程卡 (Markdown)", path, md);
                     }
                 }
                 CappBtn::ExportCsv => {
@@ -326,7 +297,7 @@ pub(super) fn try_show_capp_strength(
                                 csv_escape(&s.key_requirements)
                             );
                         }
-                        *toast_msg = Some(write_utf8_csv(&path, &csv));
+                        app.request_export_text_file("CAPP 工艺过程卡 (CSV)", path, csv);
                     }
                 }
                 CappBtn::None => {}
@@ -341,7 +312,6 @@ pub(super) fn try_show_capp_strength(
             enum StrBtn {
                 None,
                 Close,
-                ExportHtml,
                 ExportMd,
                 ExportCsv,
                 OpenFormula,
@@ -748,18 +718,7 @@ pub(super) fn try_show_capp_strength(
                             picked = StrBtn::Close;
                         }
                         if has_rep.get() {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("导出 A4 打印版计算书 HTML")
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(theme::ACCENT_BLUE),
-                                )
-                                .clicked()
-                            {
-                                picked = StrBtn::ExportHtml;
-                            }
+
                             if ui.button("导出 Markdown").clicked() {
                                 picked = StrBtn::ExportMd;
                             }
@@ -780,27 +739,12 @@ pub(super) fn try_show_capp_strength(
             );
             match footer_btn.unwrap_or(StrBtn::None) {
                 StrBtn::Close => *close_clicked = true,
-                StrBtn::ExportHtml => {
-                    if let Some(rep) = cache.as_ref().map(|c| Arc::clone(&c.report)) {
-                        let company = app
-                            .engine
-                            .current()
-                            .map(|t| t.doc.meta.company_name.clone())
-                            .unwrap_or_default();
-                        let path = app.export_file_path(&format!(
-                            "{}_GB150强度计算书_打印版.html",
-                            rep.equipment_tag
-                        ));
-                        let html = StrengthReportEngine::to_printable_html(rep.as_ref(), &company);
-                        *toast_msg = Some(write_utf8_csv(&path, &html));
-                    }
-                }
                 StrBtn::ExportMd => {
                     if let Some(rep) = cache.as_ref().map(|c| Arc::clone(&c.report)) {
                         let path = app
                             .export_file_path(&format!("{}_GB150强度计算书.md", rep.equipment_tag));
                         let md = StrengthReportEngine::to_markdown(rep.as_ref());
-                        *toast_msg = Some(write_utf8_csv(&path, &md));
+                        app.request_export_text_file("GB/T 150 强度计算书 (Markdown)", path, md);
                     }
                 }
                 StrBtn::ExportCsv => {
@@ -808,7 +752,7 @@ pub(super) fn try_show_capp_strength(
                         let path = app
                             .export_file_path(&format!("{}_强度校核汇总.csv", rep.equipment_tag));
                         let csv = StrengthReportEngine::to_csv(rep.as_ref());
-                        *toast_msg = Some(write_utf8_csv(&path, &csv));
+                        app.request_export_text_file("强度校核汇总 (CSV)", path, csv);
                     }
                 }
                 StrBtn::OpenFormula => {

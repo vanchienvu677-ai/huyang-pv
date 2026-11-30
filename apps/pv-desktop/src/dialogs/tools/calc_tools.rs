@@ -622,7 +622,7 @@ pub(super) fn try_show_calc_tool_dialog(
                 [820.0, 610.0],
                 &mut keep_open,
                 |ui| {
-                    // 顶部工具条（方程公式模式 / 保留小数 / 导出 HTML）
+                    // 顶部工具条（方程公式模式 / 保留小数 / 导出 Word）
                     ui.horizontal(|ui| {
                         ui.label("方程公式:");
                         ui.radio_value(math_mode, true, "数学公式");
@@ -638,36 +638,18 @@ pub(super) fn try_show_calc_tool_dialog(
                             .unwrap_or("PV");
                         let stem = report.suggested_file_stem(raw_tag);
                         if ui
-                            .button("📄 导出 HTML / 打印 PDF")
-                            .on_hover_text("导出带 A4 分页样式的 HTML 计算书，浏览器打开按 Ctrl+P / Cmd+P 即可另存为 PDF")
-                            .clicked()
-                        {
-                            let html = report.to_html(*decimals);
-                            let out_path = app.export_file_path(&format!("{stem}.html"));
-                            match std::fs::write(&out_path, html) {
-                                Ok(()) => {
-                                    *export_hint = format!("已导出 HTML(可打印PDF): {out_path}");
-                                }
-                                Err(e) => {
-                                    *export_hint = format!("导出失败: {e}");
-                                }
-                            }
-                        }
-                        if ui
                             .button("📘 导出 Word (.doc)")
                             .on_hover_text("导出 Word / WPS 兼容的 .doc 工程计算书（A4 页面与公式排版）")
                             .clicked()
                         {
                             let doc_html = report.to_word_doc(*decimals);
                             let out_path = app.export_file_path(&format!("{stem}.doc"));
-                            match std::fs::write(&out_path, doc_html) {
-                                Ok(()) => {
-                                    *export_hint = format!("已导出 Word: {out_path}");
-                                }
-                                Err(e) => {
-                                    *export_hint = format!("导出失败: {e}");
-                                }
-                            }
+                            app.request_export_text_file(
+                                "工程计算书 (Word .doc)",
+                                out_path,
+                                doc_html,
+                            );
+                            *export_hint = "请在确认弹窗中确认导出路径".to_string();
                         }
                         if !export_hint.is_empty() {
                             ui.label(RichText::new(export_hint.as_str()).size(10.5).color(theme::WORKSHOP_GREEN));
@@ -733,7 +715,7 @@ pub(super) fn try_show_calc_tool_dialog(
                     let mut clicked = false;
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("支持 A4 分页浏览器打印 PDF 与 Word (.doc) 直接编辑")
+                            RichText::new("支持导出 Word (.doc) 工程计算书直接编辑")
                                 .size(11.0)
                                 .color(theme::TEXT_MUTED),
                         );
@@ -1214,7 +1196,7 @@ pub(super) fn try_show_calc_tool_dialog(
                     let mut clicked = false;
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("可导出并生成计算书 (HTML/Word)")
+                            RichText::new("可导出并生成 Word (.doc) 计算书")
                                 .size(11.0)
                                 .color(theme::TEXT_MUTED),
                         );

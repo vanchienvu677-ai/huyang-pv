@@ -1,7 +1,7 @@
 //! 桌面端浮层窗口与上下文菜单（3D 视口短右键菜单、未保存关闭确认弹窗、关于软件说明）
 
 use crate::dialogs::ActiveDialog;
-use crate::{PendingCloseAction, PendingDeleteAction, PvStudioApp};
+use crate::{PendingCloseAction, PendingDeleteAction, PendingExportAction, PvStudioApp};
 use eframe::egui;
 use pv_engine::EngineCommand;
 use pv_ui_kit::theme;
@@ -160,7 +160,8 @@ impl PvStudioApp {
                 });
             });
 
-        let allow_esc = self.pending_delete_action.is_none()
+        let allow_esc = self.pending_export_action.is_none()
+            && self.pending_delete_action.is_none()
             && self.pending_close_action.is_none()
             && !self.show_about_dialog
             && !self.show_palette;
@@ -357,7 +358,8 @@ impl PvStudioApp {
             CloseModalBtn::Cancel => clear_action = true,
             CloseModalBtn::None => {}
         }
-        let esc_close = self.pending_delete_action.is_none()
+        let esc_close = self.pending_export_action.is_none()
+            && self.pending_delete_action.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if !keep_dialog || clear_action || esc_close {
             self.pending_close_action = None;
@@ -473,7 +475,8 @@ impl PvStudioApp {
                 closed
             },
         );
-        let esc_close = self.pending_delete_action.is_none()
+        let esc_close = self.pending_export_action.is_none()
+            && self.pending_delete_action.is_none()
             && self.pending_close_action.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if close_btn == Some(true) || esc_close {
@@ -560,16 +563,185 @@ impl PvStudioApp {
             DeleteBtn::None => {}
         }
 
-        if !keep_dialog
-            || clear_action
-            || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
+        let esc_close = self.pending_export_action.is_none()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if !keep_dialog || clear_action || esc_close {
             self.pending_delete_action = None;
         }
         if let Some(cmd) = confirm_cmd {
             self.engine.dispatch(cmd);
             if !self.engine.status_message.contains("Ctrl+Z") {
                 self.engine.status_message.push_str("（Ctrl+Z 可撤销）");
+            }
+        }
+    }
+
+    /// 渲染全局文件导出二次确认弹窗（展示导出项、可编辑目标路径与覆盖提醒）
+    pub(crate) fn show_pending_export_modal(&mut self, ctx: &egui::Context) {
+        let Some(mut action) = self.pending_export_action.take() else {
+            return;
+        };
+        #[derive(Clone, Copy)]
+        enum ExportConfirmBtn {
+            None,
+            Confirm,
+            Cancel,
+        }
+        let mut keep_dialog = true;
+        let (label, has_extra) = match &action {
+            PendingExportAction::EngineCommand {
+                label, extra_path, ..
+            } => (label.clone(), extra_path.is_some()),
+            PendingExportAction::TextFile { label, .. } => (label.clone(), false),
+        };
+        let modal_h = if has_extra { 250.0 } else { 215.0 };
+        let target_has_path = std::cell::Cell::new(false);
+        let footer_btn = crate::dialog_helpers::cad_modal_dialog(
+            ctx,
+            "pv_overlay_pending_export",
+            "确认导出文件",
+            [540.0, modal_h],
+            &mut keep_dialog,
+            |ui| {
+                ui.label(
+                    egui::RichText::new(format!("即将导出：{label}"))
+                        .size(12.5)
+                        .strong()
+                        .color(theme::ACCENT_DARK),
+                );
+                ui.add_space(6.0);
+                let (target_ref, extra_ref): (&mut String, Option<&mut String>) = match &mut action
+                {
+                    PendingExportAction::EngineCommand {
+                        target_path,
+                        extra_path,
+                        ..
+                    } => (target_path, extra_path.as_mut()),
+                    PendingExportAction::TextFile { target_path, .. } => (target_path, None),
+                };
+                ui.horizontal(|ui| {
+                    ui.label("目标路径:");
+                    ui.add(
+                        egui::TextEdit::singleline(target_ref)
+                            .desired_width((ui.available_width() - 8.0).max(200.0)),
+                    );
+                });
+                let target_exists = !target_ref.trim().is_empty()
+                    && std::path::Path::new(target_ref.trim()).exists();
+                target_has_path.set(!target_ref.trim().is_empty());
+                let mut extra_exists = false;
+                if let Some(extra) = extra_ref {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label("配套载荷表:");
+                        ui.add(
+                            egui::TextEdit::singleline(extra)
+                                .desired_width((ui.available_width() - 8.0).max(200.0)),
+                        );
+                    });
+                    extra_exists = !extra.trim().is_empty()
+                        && std::path::Path::new(extra.trim()).exists();
+                }
+                if target_exists || extra_exists {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("⚠ 目标路径已存在，确认导出将覆盖原有文件。")
+                            .size(11.5)
+                            .color(egui::Color32::from_rgb(186, 102, 16)),
+                    );
+                }
+            },
+            |ui| {
+                let can_confirm = target_has_path.get();
+                let mut picked = ExportConfirmBtn::None;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("取消").clicked() {
+                        picked = ExportConfirmBtn::Cancel;
+                    }
+                    if ui
+                        .add_enabled(
+                            can_confirm,
+                            egui::Button::new(
+                                egui::RichText::new("确认导出")
+                                    .color(egui::Color32::WHITE)
+                                    .strong(),
+                            )
+                            .fill(theme::ACCENT_BLUE),
+                        )
+                        .clicked()
+                    {
+                        picked = ExportConfirmBtn::Confirm;
+                    }
+                });
+                picked
+            },
+        );
+
+        let esc_close = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        match footer_btn.unwrap_or(ExportConfirmBtn::None) {
+            ExportConfirmBtn::Confirm => {
+                self.execute_confirmed_export(action);
+            }
+            ExportConfirmBtn::Cancel => {
+                self.engine.status_message = format!("已取消导出：{label}");
+            }
+            ExportConfirmBtn::None => {
+                if !keep_dialog || esc_close {
+                    self.engine.status_message = format!("已取消导出：{label}");
+                } else {
+                    self.pending_export_action = Some(action);
+                }
+            }
+        }
+    }
+
+    fn execute_confirmed_export(&mut self, action: PendingExportAction) {
+        match action {
+            PendingExportAction::EngineCommand {
+                target_path,
+                extra_path,
+                mut command,
+                ..
+            } => {
+                let clean_target = target_path.trim().to_string();
+                let clean_extra = extra_path.map(|s| s.trim().to_string());
+                let is_dir_cmd = matches!(
+                    *command,
+                    EngineCommand::ExportPartDrawings { .. }
+                        | EngineCommand::ExportDeliveryBundle { .. }
+                );
+                let p = std::path::Path::new(&clean_target);
+                if is_dir_cmd {
+                    let _ = std::fs::create_dir_all(p);
+                    self.last_export_dir = Some(p.to_path_buf());
+                } else if let Some(parent) = p.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    let _ = std::fs::create_dir_all(parent);
+                    self.last_export_dir = Some(parent.to_path_buf());
+                }
+                if let Some(ref ep) = clean_extra
+                    && let Some(parent) = std::path::Path::new(ep).parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                apply_export_command_path(&mut command, clean_target, clean_extra);
+                self.engine.dispatch(*command);
+            }
+            PendingExportAction::TextFile {
+                target_path,
+                content,
+                ..
+            } => {
+                let clean_target = target_path.trim().to_string();
+                if let Some(parent) = std::path::Path::new(&clean_target).parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    self.last_export_dir = Some(parent.to_path_buf());
+                }
+                self.engine.status_message =
+                    crate::project_dialogs::write_utf8_csv(&clean_target, &content);
             }
         }
     }
@@ -633,5 +805,45 @@ impl PvStudioApp {
         if dismiss {
             self.status_toast = None;
         }
+    }
+}
+
+fn apply_export_command_path(
+    cmd: &mut EngineCommand,
+    target_path: String,
+    extra_path: Option<String>,
+) {
+    match cmd {
+        EngineCommand::ExportStep { path, .. }
+        | EngineCommand::ExportDxf { path, .. }
+        | EngineCommand::ExportDwg { path, .. }
+        | EngineCommand::ExportFabricationDxf { path, .. }
+        | EngineCommand::ExportVisibleProjectionDxf { path, .. }
+        | EngineCommand::ExportMesh { path, .. }
+        | EngineCommand::ExportHlrIsometricDxf { path, .. }
+        | EngineCommand::ExportGhpv { path }
+        | EngineCommand::ExportFeaInp { path, .. }
+        | EngineCommand::ExportPdmsMacro { path, .. }
+        | EngineCommand::ExportNozzleDataCsv { path }
+        | EngineCommand::ExportHtmlDelivery { path, .. }
+        | EngineCommand::ExportSw6Transfer { path } => {
+            *path = target_path;
+        }
+        EngineCommand::ExportPartDrawings { output_dir, .. }
+        | EngineCommand::ExportDeliveryBundle { output_dir, .. } => {
+            *output_dir = target_path;
+        }
+        EngineCommand::ExportFoundationPackage {
+            dxf_path, csv_path, ..
+        } => {
+            *dxf_path = target_path;
+            if let Some(ep) = extra_path {
+                *csv_path = ep;
+            }
+        }
+        EngineCommand::GenerateCappCard { output_md_path } => {
+            *output_md_path = Some(target_path);
+        }
+        _ => {}
     }
 }

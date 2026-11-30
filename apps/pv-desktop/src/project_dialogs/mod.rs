@@ -219,7 +219,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
             saved_doc = true;
             record_recent_file(&mut app.recent_files, path);
         }
-        app.engine.dispatch(c);
+        app.dispatch_or_confirm_export(c);
     }
     if saved_doc && app.engine.current().is_some_and(|t| !t.doc.dirty) {
         app.advance_pending_close_after_save(ctx);
@@ -247,7 +247,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
     }
 }
 
-pub(super) fn write_utf8_csv(path: &str, content: &str) -> String {
+pub(crate) fn write_utf8_csv(path: &str, content: &str) -> String {
     let p = std::path::Path::new(path);
     if let Some(parent) = p.parent()
         && !parent.as_os_str().is_empty()

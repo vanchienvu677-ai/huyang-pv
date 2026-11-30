@@ -26,27 +26,7 @@ fn strength_report_evaluates_presets_with_full_standard_citations() {
         assert!(md.contains("压力容器强度校核与设计计算书"));
         assert!(md.contains("TSG 21-2016 《固定式压力容器安全技术监察规程》"));
 
-        let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
-        assert!(html.contains("@page"));
-        assert!(html.contains("编制 / 设计"));
-        assert!(html.contains("TSG 21-2016 《固定式压力容器安全技术监察规程》"));
-        // P1-S5：强度计算书 HTML 必须携带 CSP meta（禁外链资源，仅放行内联脚本/样式）
-        assert!(
-            html.contains(r#"<meta http-equiv="Content-Security-Policy""#),
-            "强度计算书 HTML 缺少 CSP meta"
-        );
     }
-}
-
-/// P1-S5：设备名称等用户可控内容注入载荷后，计算书 HTML 必须转义。
-#[test]
-fn strength_report_escapes_user_controlled_equipment_name() {
-    let mut doc = presets::preset_3e_128_kettle_exchanger();
-    doc.meta.equipment_name = r#"<script>alert('r')</script>"#.to_string();
-    let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, true);
-    let html = StrengthReportEngine::to_printable_html(&rep, "示例设计单位");
-    assert!(!html.contains("<script>alert"), "设备名载荷未被转义");
-    assert!(html.contains("&lt;script&gt;"), "设备名应转义为 HTML 实体");
 }
 
 #[test]
@@ -90,8 +70,6 @@ fn stiffening_ring_inertia_reports_actual_value_only() {
         let csv = StrengthReportEngine::to_csv(&rep);
         assert!(csv.contains("实有惯性矩I(mm4)"));
         assert!(csv.contains("仅实有值(I_req待标准原文)"));
-        let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
-        assert!(html.contains("六、外/内压加强圈截面惯性矩实有值"));
         // 可视化公式视图（CalculateView）也应带上这一节
         let fr = StrengthReportEngine::to_formula_report(&rep);
         assert!(
@@ -138,8 +116,6 @@ fn chair_rib_cap_check_reaches_all_four_exports() {
     let csv = StrengthReportEngine::to_csv(&rep);
     assert!(csv.contains("螺栓座校核（NB/T 47041-2014 7.13.3/7.13.4）"));
     assert!(csv.contains("筋板σ_G(MPa)"));
-    let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
-    assert!(html.contains("地脚螺栓座校核"));
     let fr = StrengthReportEngine::to_formula_report(&rep);
     assert!(
         fr.sections
@@ -185,9 +161,6 @@ fn strength_report_evaluates_y101_atmospheric_spray_tower_with_wind_seismic() {
     assert!(md.contains("盛水试漏"));
     assert!(md.contains("NB/T 47041-2014"));
     assert!(md.contains("基础环厚"));
-    let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
-    assert!(html.contains("NB/T 47041-2014"));
-    assert!(html.contains("混凝土基础承压"));
 }
 
 #[test]
@@ -311,13 +284,6 @@ fn unchecked_pressure_parts_are_disclosed() {
         "存在未校核受压元件时不得声称全部合格"
     );
 
-    let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
-    assert!(
-        html.contains("未纳入本计算书强度校核"),
-        "HTML 正文必须披露未校核清单"
-    );
-    assert!(html.contains("管板"), "HTML 清单必须点名管板");
-
     let csv = StrengthReportEngine::to_csv(&rep);
     assert!(
         csv.contains("未纳入强度校核受压元件"),
@@ -332,42 +298,6 @@ fn unchecked_pressure_parts_are_disclosed() {
             .any(|s| s.heading.contains("未纳入强度校核")
                 && s.steps.iter().any(|st| st.substituted_rhs.contains("管板"))),
         "公式视图必须包含未校核受压元件章节并列出管板"
-    );
-}
-
-/// 审核回归：常压 + 大开孔 + 未校核元件时 HTML 徽章不得吞掉未校核元件提示
-#[test]
-fn atmospheric_oversized_nozzle_still_discloses_unchecked_parts_in_html() {
-    let mut doc = presets::preset_3e_128_kettle_exchanger();
-    doc.meta.design_pressure_a_mpa = 0.0;
-    for ap in &mut doc.assemblies {
-        for mc in &mut ap.main_chain {
-            if let MainComponentKind::Cylinder {
-                inner_diameter_mm,
-                thickness_mm,
-                ..
-            } = &mut mc.kind
-            {
-                *thickness_mm = 30.0;
-                for att in &mut mc.attachments {
-                    if let AttachmentKind::Nozzle { dn_mm, .. } = &mut att.kind {
-                        *dn_mm = (*inner_diameter_mm * 0.7).max(900.0);
-                    }
-                }
-            }
-        }
-    }
-    let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
-    assert!(rep.all_passed, "常压加厚壳体主件应合格");
-    assert!(!rep.unchecked_components.is_empty(), "应存在管板等未校核件");
-    assert!(
-        rep.nozzle_checks.iter().any(|n| !n.passed),
-        "应包含常压大开孔未通过项"
-    );
-    let html = StrengthReportEngine::to_printable_html(&rep, &doc.meta.company_name);
-    assert!(
-        html.contains("含大开孔待复核") && html.contains("个受压元件未校核"),
-        "HTML 徽章必须同时披露大开孔与未校核元件数量"
     );
 }
 
@@ -579,23 +509,4 @@ fn tower_wind_seismic_supports_ghpv_native_and_bridged_extra_params() {
             "InsulationLayerA=1 开关不得被当成 1mm 保温层"
         );
     }
-}
-
-/// 审核 P1-S5 回归：计算书 HTML 对设备名 / 介质名 / 公司名注入必须转义，
-/// 不得产生可执行脚本
-#[test]
-fn printable_html_escapes_script_injection_in_user_fields() {
-    let mut doc = presets::preset_3e_128_kettle_exchanger();
-    doc.meta.equipment_name = "<script>alert(1)</script>".to_string();
-    doc.meta.medium = "<img src=x onerror=alert(2)>".to_string();
-    let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
-    let html = StrengthReportEngine::to_printable_html(&rep, "<script>co</script>");
-    assert!(!html.contains("<script>alert"), "设备名注入未转义");
-    assert!(!html.contains("<img src=x"), "介质名注入未转义");
-    assert!(!html.contains("<script>co"), "公司名注入未转义");
-    // 注入内容应以转义文本在场（证明是「被转义」而不是「字段未渲染」）
-    assert!(
-        html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
-        "设备名应以 HTML 转义文本出现在计算书中"
-    );
 }
