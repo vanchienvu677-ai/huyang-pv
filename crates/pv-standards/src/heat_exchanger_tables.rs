@@ -199,6 +199,72 @@ pub fn gb151_baffle_min_thickness_mm(shell_dn_mm: f64, unsupported_span_mm: f64)
     Some(GB151_BAFFLE_MIN_THICKNESS_MM[row][col])
 }
 
+/// GB/T 151-2014 管壳式热交换器拉杆直径、最少数量与定距管参考尺寸
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TieRodStandardRecord {
+    /// 执行标准号
+    pub standard: &'static str,
+    /// 适用换热管外径区间上限（mm：14 / 25 / 57）
+    pub max_tube_od_mm: f64,
+    /// 拉杆直径 d（mm：10 / 12 / 16）
+    pub tie_rod_dia_mm: f64,
+    /// 该壳体公称直径下的最少拉杆数量（根）
+    pub min_count: u32,
+    /// 旋入管板螺纹最小深度 La（mm）
+    pub thread_depth_la_mm: f64,
+    /// 端头螺母锁紧段长度 Lb（mm）
+    pub end_length_lb_mm: f64,
+    /// 退刀槽/倒角 b（mm）
+    pub chamfer_b_mm: f64,
+}
+
+/// GB/T 151-2014 拉杆最少数量表的壳体公称直径上限分档（mm，9 档）
+pub const GB151_TIE_ROD_SHELL_DN_BANDS_MM: [f64; 9] = [
+    400.0, 700.0, 900.0, 1300.0, 1500.0, 1800.0, 2000.0, 2300.0, 2600.0,
+];
+
+/// GB/T 151-2014 拉杆最少数量矩阵（行：换热管外径 `10~14` / `>14~25` / `>25~57` mm；列：对应 `GB151_TIE_ROD_SHELL_DN_BANDS_MM`）
+///
+/// 交叉核对来源：GB/T 151-2014 官方标准表与 VCAD `data/heat exchange/GB151-1.xls`（`拉杆直径` 表）。
+pub const GB151_TIE_ROD_MIN_COUNTS: [[u32; 9]; 3] = [
+    [4, 6, 10, 12, 16, 18, 24, 28, 32],
+    [4, 4, 8, 10, 12, 14, 18, 20, 24],
+    [4, 4, 6, 6, 8, 10, 12, 14, 16],
+];
+
+/// 按换热管外径 d_o（mm）与壳体公称直径 DN（mm）查询 GB/T 151-2014 拉杆直径与最少数量（超表返回 `None`）
+#[must_use]
+pub fn find_gb151_tie_rod(tube_od_mm: f64, shell_dn_mm: f64) -> Option<TieRodStandardRecord> {
+    if !tube_od_mm.is_finite()
+        || !shell_dn_mm.is_finite()
+        || !(10.0..=57.0).contains(&tube_od_mm)
+        || shell_dn_mm <= 0.0
+        || shell_dn_mm > 2600.0
+    {
+        return None;
+    }
+    let (row, max_tube_od_mm, tie_rod_dia_mm, thread_depth_la_mm, end_length_lb_mm, chamfer_b_mm) =
+        if tube_od_mm <= 14.0 {
+            (0, 14.0, 10.0, 13.0, 40.0, 1.5)
+        } else if tube_od_mm <= 25.0 {
+            (1, 25.0, 12.0, 15.0, 50.0, 2.0)
+        } else {
+            (2, 57.0, 16.0, 20.0, 60.0, 2.0)
+        };
+    let col = GB151_TIE_ROD_SHELL_DN_BANDS_MM
+        .iter()
+        .position(|&upper| shell_dn_mm <= upper)?;
+    Some(TieRodStandardRecord {
+        standard: "GB/T 151-2014",
+        max_tube_od_mm,
+        tie_rod_dia_mm,
+        min_count: GB151_TIE_ROD_MIN_COUNTS[row][col],
+        thread_depth_la_mm,
+        end_length_lb_mm,
+        chamfer_b_mm,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,6 +280,25 @@ mod tests {
         assert_eq!(gb151_baffle_min_thickness_mm(800.0, 750.0), Some(8.0));
         assert_eq!(gb151_baffle_min_thickness_mm(2200.0, 1800.0), Some(22.0));
         assert_eq!(gb151_baffle_min_thickness_mm(0.0, 500.0), None);
+        Ok(())
+    }
+
+    #[test]
+    fn gb151_tie_rod_lookup_matches_official_table() -> Result<(), &'static str> {
+        let r14 = find_gb151_tie_rod(14.0, 900.0).ok_or("Φ14 DN900 exists")?;
+        assert_eq!(r14.tie_rod_dia_mm, 10.0);
+        assert_eq!(r14.min_count, 10);
+
+        let r25 = find_gb151_tie_rod(25.0, 1500.0).ok_or("Φ25 DN1500 exists")?;
+        assert_eq!(r25.tie_rod_dia_mm, 12.0);
+        assert_eq!(r25.min_count, 12);
+
+        let r38 = find_gb151_tie_rod(38.0, 2600.0).ok_or("Φ38 DN2600 exists")?;
+        assert_eq!(r38.tie_rod_dia_mm, 16.0);
+        assert_eq!(r38.min_count, 16);
+
+        assert!(find_gb151_tie_rod(8.0, 800.0).is_none());
+        assert!(find_gb151_tie_rod(25.0, 3000.0).is_none());
         Ok(())
     }
 }

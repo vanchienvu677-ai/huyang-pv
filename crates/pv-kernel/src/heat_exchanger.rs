@@ -5,9 +5,7 @@
 //! - 严格校核布管限定圆（`r_center + tube_od/2 <= D_L/2`）与分程隔板槽道净距
 //! - U 形管换热器自动成对生成对称直管腿与 180° 弯管段，强制校核最小弯曲半径 `R_min >= 2 * d_o`
 //! - 生成单弓形折流板（交替切口）、拉杆与定距管，并支持独立抽芯爆炸位移
-//!
-//! TODO: GB/T 151-2014 表 11/表 12 壳体内径-拉杆数量与直径官方对照表待数字化接入 `pv-standards`，
-//! 当前采用用户输入参数并做合理几何下限保护。
+//! - 拉杆直径与最少数量已接入 `pv-standards::find_gb151_tie_rod`（GB/T 151-2014 标准表）
 
 use glam::{Mat4, Vec3};
 use pv_geom::formulas;
@@ -704,8 +702,15 @@ pub fn build_tube_bundle_assembly_with_overrides(
         hardware_local.append_transformed(&baffle, Mat4::IDENTITY);
     }
 
-    // 2. 拉杆与定距管（若用户在 2D 画布指定了拉杆孔位，严格按指定孔位生成；否则沿外缘均布）
-    let rod_r = (spec.tie_rod_dia_mm * 0.5).clamp(4.0, 14.0) as f32;
+    // 2. 拉杆与定距管（若用户在 2D 画布指定了拉杆孔位，严格按指定孔位生成；
+    //    若未指定直径/数量，按 GB/T 151-2014 标准表自动选用，上限扩展至 32 根以覆盖 DN2600）
+    let gb151_rod = pv_standards::find_gb151_tie_rod(spec.tube_od_mm, spec.outer_limit_dia_mm);
+    let eff_rod_dia_mm = if spec.tie_rod_dia_mm > 0.0 {
+        spec.tie_rod_dia_mm
+    } else {
+        gb151_rod.map_or(12.0, |r| r.tie_rod_dia_mm)
+    };
+    let rod_r = (eff_rod_dia_mm * 0.5).clamp(4.0, 14.0) as f32;
     let spacer_r = rod_r + 3.5;
     let rod_ring_r = r_limit * 0.94;
     let rod_len = (last_baffle_z - z_start + 15.0).max(50.0);
@@ -715,7 +720,12 @@ pub fn build_tube_bundle_assembly_with_overrides(
     let rod_positions: Vec<(f32, f32)> = if !manual_rod_positions.is_empty() {
         manual_rod_positions
     } else {
-        let n_rods = spec.tie_rod_count.clamp(4, 16);
+        let raw_rods = if spec.tie_rod_count > 0 {
+            spec.tie_rod_count
+        } else {
+            gb151_rod.map_or(4, |r| r.min_count)
+        };
+        let n_rods = raw_rods.clamp(4, 32);
         (0..n_rods)
             .map(|r_idx| {
                 // 避开正上/正下弓形缺口，从 22.5° 起均布

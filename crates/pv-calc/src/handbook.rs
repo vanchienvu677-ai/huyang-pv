@@ -821,6 +821,9 @@ pub struct InsulationPaintEstimate {
 }
 
 /// 直接基于 `PvDocument` 3D 参数化主壳体几何估算整机油漆面积、保温体积与保温重量
+///
+/// 优先消费 `pv-kernel` 写入 `doc` 的构件计算快照（`ComponentComputedSnapshot.outer_area_m2`）
+/// 作为裸壳外表面积单一真源；未求值文档自动回退至解析公式。
 #[must_use]
 pub fn estimate_document_insulation_paint(
     doc: &PvDocument,
@@ -835,6 +838,10 @@ pub fn estimate_document_insulation_paint(
 
     for ap in &doc.assemblies {
         for mc in &ap.main_chain {
+            let snap_outer = doc
+                .get_computed_snapshot(mc.id)
+                .map(|s| s.outer_area_m2)
+                .filter(|a| a.is_finite() && *a > 0.0);
             match mc.kind {
                 MainComponentKind::Cylinder {
                     inner_diameter_mm,
@@ -844,11 +851,29 @@ pub fn estimate_document_insulation_paint(
                     let od = inner_diameter_mm + 2.0 * thickness_mm;
                     let od_ins = od + 2.0 * t_ins;
                     let l_m = length_mm / 1000.0;
-                    bare_area += PI * (od / 1000.0) * l_m;
-                    ins_area += PI * (od_ins / 1000.0) * l_m;
-                    ins_vol += std::f64::consts::FRAC_PI_4
-                        * ((od_ins / 1000.0).powi(2) - (od / 1000.0).powi(2))
-                        * l_m;
+                    let analytic_bare = PI * (od / 1000.0) * l_m;
+                    let a_bare = snap_outer.unwrap_or(analytic_bare);
+                    let a_ins_analytic = PI * (od_ins / 1000.0) * l_m;
+                    let a_ins = if t_ins <= 0.0 {
+                        a_bare
+                    } else if analytic_bare > 1e-6 {
+                        a_bare * (a_ins_analytic / analytic_bare)
+                    } else {
+                        a_ins_analytic
+                    };
+                    bare_area += a_bare;
+                    ins_area += a_ins;
+                    if t_ins > 0.0 {
+                        let scale = if analytic_bare > 1e-6 {
+                            a_bare / analytic_bare
+                        } else {
+                            1.0
+                        };
+                        ins_vol += scale
+                            * std::f64::consts::FRAC_PI_4
+                            * ((od_ins / 1000.0).powi(2) - (od / 1000.0).powi(2))
+                            * l_m;
+                    }
                 }
                 MainComponentKind::EllipticalHead {
                     inner_diameter_mm,
@@ -857,9 +882,54 @@ pub fn estimate_document_insulation_paint(
                     ..
                 } => {
                     let od = inner_diameter_mm + 2.0 * thickness_mm;
-                    let a_bare = elliptical_head_2to1_surface_area_m2(od, straight_flange_mm);
-                    let a_ins =
+                    let analytic_bare =
+                        elliptical_head_2to1_surface_area_m2(od, straight_flange_mm);
+                    let a_bare = snap_outer.unwrap_or(analytic_bare);
+                    let a_ins_analytic =
                         elliptical_head_2to1_surface_area_m2(od + 2.0 * t_ins, straight_flange_mm);
+                    let a_ins = if t_ins <= 0.0 {
+                        a_bare
+                    } else if analytic_bare > 1e-6 {
+                        a_bare * (a_ins_analytic / analytic_bare)
+                    } else {
+                        a_ins_analytic
+                    };
+                    bare_area += a_bare;
+                    ins_area += a_ins;
+                    ins_vol += 0.5 * (a_bare + a_ins) * (t_ins / 1000.0);
+                }
+                MainComponentKind::SphericalDishedHead {
+                    head_kind,
+                    inner_diameter_mm,
+                    thickness_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    let r_bare = (inner_diameter_mm * 0.5 + thickness_mm) / 1000.0;
+                    let dome_h_in = pv_model::spherical_head_dome_height_mm(
+                        head_kind,
+                        inner_diameter_mm,
+                        crown_radius_mm,
+                        knuckle_radius_mm,
+                    );
+                    let h_bare = (dome_h_in + thickness_mm).max(0.0) / 1000.0;
+                    let sf_m = straight_flange_mm.max(0.0) / 1000.0;
+                    let analytic_bare =
+                        PI * (r_bare * r_bare + h_bare * h_bare) + 2.0 * PI * r_bare * sf_m;
+                    let a_bare = snap_outer.unwrap_or(analytic_bare);
+                    let r_ins = r_bare + t_ins / 1000.0;
+                    let h_ins = h_bare + t_ins / 1000.0;
+                    let a_ins_analytic =
+                        PI * (r_ins * r_ins + h_ins * h_ins) + 2.0 * PI * r_ins * sf_m;
+                    let a_ins = if t_ins <= 0.0 {
+                        a_bare
+                    } else if analytic_bare > 1e-6 {
+                        a_bare * (a_ins_analytic / analytic_bare)
+                    } else {
+                        a_ins_analytic
+                    };
                     bare_area += a_bare;
                     ins_area += a_ins;
                     ins_vol += 0.5 * (a_bare + a_ins) * (t_ins / 1000.0);
@@ -870,13 +940,22 @@ pub fn estimate_document_insulation_paint(
                     thickness_mm,
                     length_mm,
                 } => {
-                    let (_, _, a_bare, _) = cone_props(d1_mm, d2_mm, thickness_mm, length_mm);
-                    let (_, _, a_ins, _) = cone_props(
+                    let (_, _, analytic_bare, _) =
+                        cone_props(d1_mm, d2_mm, thickness_mm, length_mm);
+                    let a_bare = snap_outer.unwrap_or(analytic_bare);
+                    let (_, _, a_ins_analytic, _) = cone_props(
                         d1_mm + 2.0 * t_ins,
                         d2_mm + 2.0 * t_ins,
                         thickness_mm,
                         length_mm,
                     );
+                    let a_ins = if t_ins <= 0.0 {
+                        a_bare
+                    } else if analytic_bare > 1e-6 {
+                        a_bare * (a_ins_analytic / analytic_bare)
+                    } else {
+                        a_ins_analytic
+                    };
                     bare_area += a_bare;
                     ins_area += a_ins;
                     ins_vol += 0.5 * (a_bare + a_ins) * (t_ins / 1000.0);
@@ -888,9 +967,26 @@ pub fn estimate_document_insulation_paint(
                 } => {
                     let r_bare = (inner_diameter_mm * 0.5 + thickness_mm) / 1000.0;
                     let r_ins = r_bare + t_ins / 1000.0;
-                    bare_area += 4.0 * PI * r_bare * r_bare;
-                    ins_area += 4.0 * PI * r_ins * r_ins;
-                    ins_vol += (4.0 / 3.0) * PI * (r_ins.powi(3) - r_bare.powi(3));
+                    let analytic_bare = 4.0 * PI * r_bare * r_bare;
+                    let a_bare = snap_outer.unwrap_or(analytic_bare);
+                    let a_ins_analytic = 4.0 * PI * r_ins * r_ins;
+                    let a_ins = if t_ins <= 0.0 {
+                        a_bare
+                    } else if analytic_bare > 1e-6 {
+                        a_bare * (a_ins_analytic / analytic_bare)
+                    } else {
+                        a_ins_analytic
+                    };
+                    bare_area += a_bare;
+                    ins_area += a_ins;
+                    if t_ins > 0.0 {
+                        let scale = if analytic_bare > 1e-6 {
+                            a_bare / analytic_bare
+                        } else {
+                            1.0
+                        };
+                        ins_vol += scale * (4.0 / 3.0) * PI * (r_ins.powi(3) - r_bare.powi(3));
+                    }
                 }
                 _ => {}
             }
@@ -1080,5 +1176,47 @@ mod tests {
         assert!(est.paint_outer_area_m2 > 5.0);
         assert!(est.insulation_outer_area_m2 > est.paint_outer_area_m2);
         assert!(est.insulation_weight_kg > 50.0);
+    }
+
+    #[test]
+    fn insulation_and_paint_prefers_computed_snapshot_ssot() {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        let mut shell_count = 0usize;
+        let ids: Vec<pv_model::NodeId> = doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .filter(|mc| {
+                matches!(
+                    mc.kind,
+                    MainComponentKind::Cylinder { .. }
+                        | MainComponentKind::EllipticalHead { .. }
+                        | MainComponentKind::SphericalDishedHead { .. }
+                        | MainComponentKind::Cone { .. }
+                        | MainComponentKind::SphereShell { .. }
+                )
+            })
+            .map(|mc| {
+                shell_count += 1;
+                mc.id
+            })
+            .collect();
+        for id in ids {
+            doc.set_computed_snapshot(
+                id,
+                &pv_model::ComponentComputedSnapshot {
+                    outer_area_m2: 2.0,
+                    ..Default::default()
+                },
+            );
+        }
+        let est = estimate_document_insulation_paint(&doc, 0.0, 120.0);
+        let expected = (shell_count as f64) * 2.0;
+        assert!(
+            (est.paint_outer_area_m2 - expected).abs() < 1e-6,
+            "裸壳外表面积应优先消费模型快照（期望 {expected}，实际 {}）",
+            est.paint_outer_area_m2
+        );
+        assert!((est.insulation_outer_area_m2 - expected).abs() < 1e-6);
     }
 }

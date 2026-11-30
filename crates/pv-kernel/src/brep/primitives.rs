@@ -356,6 +356,21 @@ pub fn make_shell_inner_cavity_body(mc: &MainComponent) -> Option<Body> {
             let ro = ri + thickness_mm.max(1.0);
             make_sphere([0.0, 0.0, ro], ri).ok()
         }
+        MainComponentKind::TankRoof {
+            diameter_mm,
+            thickness_mm,
+            rise_height_mm,
+            ..
+        } => {
+            let t = thickness_mm.max(2.0);
+            let r_bot = (diameter_mm * 0.5 - t).max(10.0);
+            let r_top = 12.0_f64.min(r_bot * 0.5).max(1.0);
+            let h = rise_height_mm.max(20.0);
+            let eps = 20.0_f64;
+            let slope = (r_top - r_bot) / h;
+            let r_bot_ext = (r_bot - slope * eps).max(1.0);
+            make_cone([0.0, 0.0, -eps], r_bot_ext, r_top, h + eps).ok()
+        }
         _ => None,
     }
 }
@@ -439,9 +454,72 @@ pub fn build_main_component_body(mc: &MainComponent) -> Result<Body, String> {
             inner_diameter_mm,
             outer_diameter_mm,
             height_mm,
+            flipped,
             ..
         } => {
-            make_hollow_cylinder_body(inner_diameter_mm * 0.5, outer_diameter_mm * 0.5, *height_mm)
+            let ri = (inner_diameter_mm * 0.5).max(5.0);
+            let ro = (outer_diameter_mm * 0.5).max(ri + 10.0);
+            let h = height_mm.max(10.0);
+            let r_neck_lo = ri + (ro - ri) * 0.22;
+            let r_neck_hi = ri + (ro - ri) * 0.35;
+            let z_split = if *flipped { h * 0.45 } else { h * 0.55 };
+            let profile = if *flipped {
+                vec![
+                    Curve::Line {
+                        start: [ri, 0.0, 0.0],
+                        end: [r_neck_lo, 0.0, 0.0],
+                    },
+                    Curve::Line {
+                        start: [r_neck_lo, 0.0, 0.0],
+                        end: [r_neck_hi, 0.0, z_split],
+                    },
+                    Curve::Line {
+                        start: [r_neck_hi, 0.0, z_split],
+                        end: [ro, 0.0, z_split],
+                    },
+                    Curve::Line {
+                        start: [ro, 0.0, z_split],
+                        end: [ro, 0.0, h],
+                    },
+                    Curve::Line {
+                        start: [ro, 0.0, h],
+                        end: [ri, 0.0, h],
+                    },
+                    Curve::Line {
+                        start: [ri, 0.0, h],
+                        end: [ri, 0.0, 0.0],
+                    },
+                ]
+            } else {
+                vec![
+                    Curve::Line {
+                        start: [ri, 0.0, 0.0],
+                        end: [ro, 0.0, 0.0],
+                    },
+                    Curve::Line {
+                        start: [ro, 0.0, 0.0],
+                        end: [ro, 0.0, z_split],
+                    },
+                    Curve::Line {
+                        start: [ro, 0.0, z_split],
+                        end: [r_neck_hi, 0.0, z_split],
+                    },
+                    Curve::Line {
+                        start: [r_neck_hi, 0.0, z_split],
+                        end: [r_neck_lo, 0.0, h],
+                    },
+                    Curve::Line {
+                        start: [r_neck_lo, 0.0, h],
+                        end: [ri, 0.0, h],
+                    },
+                    Curve::Line {
+                        start: [ri, 0.0, h],
+                        end: [ri, 0.0, 0.0],
+                    },
+                ]
+            };
+            revolve(&profile, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], TAU, true)
+                .or_else(|_| make_hollow_cylinder_body(ri, ro, h))
         }
         MainComponentKind::Gasket {
             inner_diameter_mm,
@@ -493,12 +571,21 @@ pub fn build_main_component_body(mc: &MainComponent) -> Result<Body, String> {
         .map_err(|e| format!("建罐底失败: {e}")),
         MainComponentKind::TankRoof {
             diameter_mm,
+            thickness_mm,
             rise_height_mm,
             ..
         } => {
-            let r = (diameter_mm * 0.5).max(1.0);
-            let h = (*rise_height_mm).max(5.0);
-            make_cone([0.0, 0.0, 0.0], r, 10.0, h).map_err(|e| format!("建罐顶失败: {e}"))
+            let r_base = (diameter_mm * 0.5).max(10.0);
+            let t = thickness_mm.max(4.0);
+            let h = (*rise_height_mm).max(20.0);
+            let r_top_in = 12.0_f64.min((r_base - t - 10.0).max(2.0));
+            make_hollow_cone_body(
+                (r_base - t).max(2.0),
+                r_base,
+                r_top_in,
+                (r_top_in + t).min(r_base),
+                h,
+            )
         }
         MainComponentKind::ExpansionJoint {
             inner_diameter_mm,

@@ -7,7 +7,7 @@
 //! - 采用零堆分配 128-bit 双通道 FNV-1a `serde::Serializer` 对完整结构体逐字段指纹化，
 //!   新增任意模型字段均自动参与失效判定，杜绝漏字段导致的脏缓存。
 
-use crate::{InstancedFastenerBatch, InstancedTubeBatch, RenderPart};
+use crate::{InstancedFastenerBatch, InstancedTubeBatch, ModelingWarning, RenderPart};
 use glam::{Mat4, Vec3};
 use pv_geom::{Aabb, PhysicalProps};
 use pv_model::{
@@ -43,6 +43,7 @@ pub(crate) struct CachedMainNode {
     pub fingerprint: NodeFingerprint,
     pub parts: Vec<RenderPart>,
     pub instanced_fasteners: Vec<InstancedFastenerBatch>,
+    pub modeling_warnings: Vec<ModelingWarning>,
     pub props: PhysicalProps,
     pub aabb: Aabb,
     pub triangle_count: usize,
@@ -56,6 +57,7 @@ pub(crate) struct CachedAttachmentNode {
     pub parts: Vec<RenderPart>,
     pub instanced_batches: Vec<InstancedTubeBatch>,
     pub instanced_fasteners: Vec<InstancedFastenerBatch>,
+    pub modeling_warnings: Vec<ModelingWarning>,
     pub props: Option<PhysicalProps>,
     pub aabb: Aabb,
     pub dry_weight_delta: f64,

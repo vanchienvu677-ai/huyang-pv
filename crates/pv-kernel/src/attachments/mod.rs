@@ -8,7 +8,9 @@ mod process_ext;
 use crate::heat_exchanger::{
     TubeBundleSpec, TubeLayoutOverrides, build_tube_bundle_assembly_with_overrides,
 };
-use crate::main_parts::{assembly_frame_quat, shell_local_inner_radius_mm};
+use crate::main_parts::{
+    assembly_frame_quat, shell_local_inner_radius_mm, shell_wall_thickness_mm,
+};
 use crate::mesh_builders::{make_box, make_hollow_frustum, make_solid_cylinder};
 use crate::{EvaluatedScene, InstancedTubeBatch, RenderPart, scale_radial_segs};
 use glam::{Mat4, Vec3};
@@ -63,23 +65,54 @@ pub(crate) fn build_attachment(
         } => {
             let r = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
                 as f32;
-            let h = (*center_height_mm as f32).max(r + 120.0);
+            let shell_thk = shell_wall_thickness_mm(&parent.kind) as f32;
+            let shell_r_out = r + shell_thk;
+            let dn_u32 = (r * 2.0).round().max(100.0) as u32;
+            let wrap_u32 = if *wrap_angle_deg >= 135.0 { 150 } else { 120 };
+            let s_type = if spec.saddle_type.trim().is_empty() {
+                "BI"
+            } else {
+                spec.saddle_type.trim()
+            };
+            let std_saddle = pv_standards::StandardsCatalog::find_saddle(s_type, wrap_u32, dn_u32)
+                .or_else(|| pv_standards::StandardsCatalog::find_saddle("BI", 120, dn_u32));
+            let h = (*center_height_mm as f32).max(shell_r_out + 120.0);
             let w = *width_mm as f32;
-            let span_y = r * 1.72;
-            let web_h = h - r * 0.52;
+            let pad_thk = std_saddle
+                .map(|s| (s.repad_thickness as f32).clamp(6.0, 32.0))
+                .unwrap_or(16.0);
+            let pad_w = std_saddle
+                .map(|s| (s.repad_width as f32).max(w * 1.05))
+                .unwrap_or(w * 1.15);
+            let base_thk = std_saddle
+                .map(|s| (s.base_thickness_s2 as f32).clamp(12.0, 50.0))
+                .unwrap_or(28.0);
+            let base_w = std_saddle
+                .map(|s| (s.base_plate_len_b1 as f32).max(w * 1.05))
+                .unwrap_or(w * 1.25);
+            let span_y = std_saddle
+                .map(|s| (s.base_plate_width_b2 as f32).clamp(r * 1.2, r * 2.1))
+                .unwrap_or(r * 1.72);
+            let web_thk = std_saddle
+                .map(|s| (s.web_thickness_s1 as f32).clamp(8.0, 36.0))
+                .unwrap_or(22.0);
+            let rib_thk = std_saddle
+                .map(|s| (s.rib_thickness_s3 as f32).clamp(8.0, 32.0))
+                .unwrap_or(18.0);
+            let web_h = (h - shell_r_out * 0.52).max(80.0);
             let z_ax = *axial_offset_mm as f32;
             let wrap_rad = (*wrap_angle_deg as f32).clamp(90.0, 150.0).to_radians();
             // 按鞍座真实方位角旋转（默认 180° 底部承重；双层叠放容器顶部鞍座 0° 自动转至顶侧）
             let saddle_rot = Mat4::from_rotation_z(((spec.angle_deg - 180.0) as f32).to_radians());
             let saddle_to_world = parent_to_world * saddle_rot;
 
-            // 高惠 PV 风格：鞍座按「弧形包角垫板 / 腹板 / 4筋板 / 底板」四子件独立分色并分级向下爆炸
-            // 1. 弧形包角垫板（紫色，连续光滑圆弧壳体贴合筒体下弧面）
+            // 高惠 PV 风格：鞍座按「弧形包角垫板 / 腹板 / 筋板 / 底板」四子件独立分色并分级向下爆炸
+            // 1. 弧形包角垫板（紫色，紧贴真实壳体外表面 shell_r_out，杜绝穿入厚壁筒体）
             let pad_segs = scale_radial_segs(28).clamp(24, 96);
-            let pad_r = r + 10.0;
+            let pad_r = shell_r_out + pad_thk * 0.5;
             let mut pad_local = CadMesh::default();
             let seg_arc = (wrap_rad * pad_r / pad_segs as f32) * 1.06;
-            let pad_seg_box = make_box(16.0, seg_arc, w * 1.15);
+            let pad_seg_box = make_box(pad_thk, seg_arc, pad_w);
             for si in 0..pad_segs {
                 let frac = (si as f32 + 0.5) / pad_segs as f32 - 0.5;
                 let theta = frac * wrap_rad;
@@ -90,20 +123,26 @@ pub(crate) fn build_attachment(
 
             // 2. 腹板主体（暖橙色）
             let mut web_local = CadMesh::default();
-            let web = make_box(web_h, span_y * 0.92, 22.0);
+            let web = make_box(web_h, span_y * 0.92, web_thk);
             web_local.append_transformed(
                 &web,
-                Mat4::from_translation(Vec3::new(-h + 28.0 + web_h * 0.5, 0.0, z_ax)),
+                Mat4::from_translation(Vec3::new(-h + base_thk + web_h * 0.5, 0.0, z_ax)),
             );
 
-            // 3. 左右 4 道筋板（青绿色）
+            // 3. 左右筋板（青绿色，DN>=2400 生成 6 道筋板，其余 4 道，与体积/重量算量严格 1:1 一致）
+            let rib_positions: &[f32] = if r >= 1200.0 {
+                &[-1.0, -0.60, -0.20, 0.20, 0.60, 1.0]
+            } else {
+                &[-1.0, -0.35, 0.35, 1.0]
+            };
             let mut ribs_local = CadMesh::default();
-            for side in [-1.0_f32, -0.35, 0.35, 1.0] {
-                let rib = make_box(web_h * 0.92, 18.0, w * 1.05);
+            let rib_w_ax = base_w.min(w * 1.05).max(w * 0.85);
+            for &side in rib_positions {
+                let rib = make_box(web_h * 0.92, rib_thk, rib_w_ax);
                 ribs_local.append_transformed(
                     &rib,
                     Mat4::from_translation(Vec3::new(
-                        -h + 28.0 + web_h * 0.46,
+                        -h + base_thk + web_h * 0.46,
                         side * span_y * 0.42,
                         z_ax,
                     )),
@@ -112,10 +151,10 @@ pub(crate) fn build_attachment(
 
             // 4. 底板（亮草绿色）
             let mut base_local = CadMesh::default();
-            let base_plate = make_box(28.0, span_y, w * 1.25);
+            let base_plate = make_box(base_thk, span_y, base_w);
             base_local.append_transformed(
                 &base_plate,
-                Mat4::from_translation(Vec3::new(-h + 14.0, 0.0, z_ax)),
+                Mat4::from_translation(Vec3::new(-h + base_thk * 0.5, 0.0, z_ax)),
             );
 
             let mut pad_world = CadMesh::default();
@@ -138,21 +177,28 @@ pub(crate) fn build_attachment(
             scene.total_aabb.union(&aabb);
 
             let pad_arc_mm = f64::from(pad_r) * f64::from(wrap_rad);
-            let pad_w_mm = f64::from(w) * 1.15;
-            let base_w_mm = f64::from(w) * 1.25;
+            let pad_w_mm = f64::from(pad_w);
+            let pad_t_mm = f64::from(pad_thk);
+            let base_w_mm = f64::from(base_w);
+            let base_t_mm = f64::from(base_thk);
+            let web_t_mm = f64::from(web_thk);
+            let rib_t_mm = f64::from(rib_thk);
+            let rib_w_mm = f64::from(rib_w_ax);
             let span_f = f64::from(span_y);
             let web_h_f = f64::from(web_h);
-            let rib_count = if r >= 1200.0 { 6.0_f64 } else { 4.0_f64 };
-            // 按垫板 + 底板 + 腹板 + 全部内外筋板逐件精确累加体积与外表面积（对标 NB/T 47065.1 / 高惠鞍座算量）
-            let pad_vol = pad_arc_mm * pad_w_mm * 16.0 / 1e9;
-            let base_vol = span_f * base_w_mm * 28.0 / 1e9;
-            let web_vol = span_f * 0.92 * web_h_f * 0.85 * 22.0 / 1e9;
-            let ribs_vol = rib_count * (web_h_f * 0.88) * (f64::from(w) * 1.05) * 18.0 / 1e9;
+            let rib_count = rib_positions.len() as f64;
+            // 按垫板 + 底板 + 腹板 + 全部筋板实建三维尺寸逐件累加体积与外表面积（NB/T 47065.1 模型单一真源）
+            let pad_vol = pad_arc_mm * pad_w_mm * pad_t_mm / 1e9;
+            let base_vol = span_f * base_w_mm * base_t_mm / 1e9;
+            let web_vol = span_f * 0.92 * web_h_f * 0.85 * web_t_mm / 1e9;
+            let ribs_vol = rib_count * (web_h_f * 0.92) * rib_w_mm * rib_t_mm / 1e9;
             let solid_vol = pad_vol + base_vol + web_vol + ribs_vol;
-            let pad_area_m2 = (pad_arc_mm * pad_w_mm + 2.0 * (pad_arc_mm + pad_w_mm) * 16.0) / 1e6;
-            let base_area_m2 = (2.0 * span_f * base_w_mm + 2.0 * (span_f + base_w_mm) * 28.0) / 1e6;
+            let pad_area_m2 =
+                (pad_arc_mm * pad_w_mm + 2.0 * (pad_arc_mm + pad_w_mm) * pad_t_mm) / 1e6;
+            let base_area_m2 =
+                (2.0 * span_f * base_w_mm + 2.0 * (span_f + base_w_mm) * base_t_mm) / 1e6;
             let web_area_m2 = (2.0 * span_f * 0.92 * web_h_f * 0.85) / 1e6;
-            let ribs_area_m2 = (rib_count * 2.0 * (web_h_f * 0.88) * (f64::from(w) * 1.05)) / 1e6;
+            let ribs_area_m2 = (rib_count * 2.0 * (web_h_f * 0.92) * rib_w_mm) / 1e6;
             let saddle_outer_area_m2 = pad_area_m2 + base_area_m2 + web_area_m2 + ribs_area_m2;
             let weight = solid_vol * rho;
             let cg = aabb.center();
@@ -276,30 +322,87 @@ pub(crate) fn build_attachment(
             start_angle_deg,
             ..
         } => {
-            let r = parent_radius_mm as f32;
+            let r_in = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
+                as f32;
+            let shell_r_out = r_in + shell_wall_thickness_mm(&parent.kind) as f32;
+            let dn_u32 = (r_in * 2.0).round().max(300.0) as u32;
+            // 按容器公称直径匹配 NB/T 47065.3-2018 A 系列耳式支座官方细部表（底板 + 双筋板 + 垫板）
+            let std_ear = pv_standards::EAR_LUG_DETAIL_STANDARDS
+                .iter()
+                .filter(|e| e.model_code.starts_with('A'))
+                .min_by_key(|e| {
+                    let mid = u32::midpoint(e.dn_min_mm, e.dn_max_mm);
+                    let penalty = if (e.dn_min_mm..=e.dn_max_mm).contains(&dn_u32) {
+                        0
+                    } else {
+                        2000
+                    };
+                    penalty + mid.abs_diff(dn_u32)
+                });
+            let (
+                base_b1,
+                base_l1,
+                base_t,
+                rib_b2,
+                rib_l2,
+                rib_t,
+                rib_half_y,
+                pad_b3,
+                pad_l3,
+                pad_t,
+            ) = if let Some(e) = std_ear {
+                (
+                    e.base_b1_mm as f32,
+                    e.base_l1_mm as f32,
+                    e.base_thk_d1_mm as f32,
+                    e.rib_b2_mm as f32,
+                    e.rib_l2_mm as f32,
+                    e.rib_thk_d2_mm as f32,
+                    ((e.rib_spacing_e_mm + e.rib_thk_d2_mm) * 0.5) as f32,
+                    e.pad_b3_mm as f32,
+                    e.pad_l3_mm as f32,
+                    e.pad_thk_d3_mm as f32,
+                )
+            } else {
+                (
+                    140.0, 200.0, 14.0, 140.0, 160.0, 8.0, 44.0, 250.0, 315.0, 8.0,
+                )
+            };
             let n = (*count).clamp(2, 8);
+            let z0 = *axial_offset_mm as f32;
             let mut local_mesh = CadMesh::default();
             for i in 0..n {
                 let ang = (*start_angle_deg as f32 + (360.0 / n as f32) * i as f32).to_radians();
                 let rot = Mat4::from_rotation_z(ang);
-                // 底板 + 双侧筋板
-                let base = make_box(220.0, 190.0, 22.0);
+                // 弧面垫板（紧贴真实壳体外表面 shell_r_out）
+                let pad = make_box(pad_t, pad_b3, pad_l3);
+                local_mesh.append_transformed(
+                    &pad,
+                    rot * Mat4::from_translation(Vec3::new(
+                        shell_r_out + pad_t * 0.5,
+                        0.0,
+                        z0 + rib_l2 * 0.5,
+                    )),
+                );
+                // 承压底板
+                let base = make_box(base_b1, base_l1, base_t);
                 local_mesh.append_transformed(
                     &base,
                     rot * Mat4::from_translation(Vec3::new(
-                        r + 100.0,
+                        shell_r_out + pad_t + base_b1 * 0.5,
                         0.0,
-                        *axial_offset_mm as f32,
+                        z0 + base_t * 0.5,
                     )),
                 );
-                for dy in [-72.0_f32, 72.0] {
-                    let rib = make_box(195.0, 16.0, 260.0);
+                // 双侧立筋板
+                for dy in [-rib_half_y, rib_half_y] {
+                    let rib = make_box(rib_b2, rib_t, rib_l2);
                     local_mesh.append_transformed(
                         &rib,
                         rot * Mat4::from_translation(Vec3::new(
-                            r + 92.0,
+                            shell_r_out + pad_t + rib_b2 * 0.5,
                             dy,
-                            *axial_offset_mm as f32 + 130.0,
+                            z0 + base_t + rib_l2 * 0.5,
                         )),
                     );
                 }
@@ -310,18 +413,26 @@ pub(crate) fn build_attachment(
             let aabb = world_mesh.compute_aabb();
             scene.total_aabb.union(&aabb);
 
-            let solid_vol = f64::from(n) * 0.0042;
+            let one_vol = (f64::from(pad_t) * f64::from(pad_b3) * f64::from(pad_l3)
+                + f64::from(base_b1) * f64::from(base_l1) * f64::from(base_t)
+                + 2.0 * f64::from(rib_b2) * f64::from(rib_t) * f64::from(rib_l2))
+                / 1e9;
+            let solid_vol = f64::from(n) * one_vol;
             let weight = solid_vol * rho;
+            let one_area = (f64::from(pad_b3) * f64::from(pad_l3)
+                + 2.0 * f64::from(base_b1) * f64::from(base_l1)
+                + 4.0 * f64::from(rib_b2) * f64::from(rib_l2))
+                / 1e6;
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
                 solid_volume_m3: solid_vol,
                 internal_volume_m3: 0.0,
-                outer_area_m2: f64::from(n) * 0.36,
+                outer_area_m2: f64::from(n) * one_area,
                 inner_area_m2: 0.0,
                 cg_offset_mm: *axial_offset_mm,
                 cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
-                unfold_length_mm: 260.0,
+                unfold_length_mm: f64::from(rib_l2),
             };
             *dry_weight += weight;
             *total_outer += props.outer_area_m2;
@@ -357,11 +468,12 @@ pub(crate) fn build_attachment(
             let shell_ri =
                 shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
                     as f32;
+            let shell_thk = shell_wall_thickness_mm(&parent.kind) as f32;
             let (ri, ro) = if section.on_inside {
                 let inner_r = (shell_ri - *height_mm as f32).max(20.0);
                 (inner_r, shell_ri)
             } else {
-                let outer_base = shell_ri + 10.0;
+                let outer_base = shell_ri + shell_thk;
                 (outer_base, outer_base + *height_mm as f32)
             };
             let local_mesh = make_hollow_frustum(
@@ -751,11 +863,12 @@ pub(crate) fn build_attachment(
                 (area_m2, wt, f64::from(plat_l))
             } else {
                 // 3260 顶平台采用真实内环径 top_inner_radius_mm (如 DN3600 -> f_R1=660+W=1300)，不再按最大筒径外扩成飞盘
+                let r_shell_out = r_shell + shell_wall_thickness_mm(&parent.kind) as f32;
                 let is_top_ring = plat_spec.is_top_platform && plat_spec.top_inner_radius_mm > 50.0;
                 let r_in = if is_top_ring {
                     plat_spec.top_inner_radius_mm as f32
                 } else {
-                    r_shell + 25.0
+                    r_shell_out + 25.0
                 };
                 let r_out = r_in + (*width_mm as f32).max(400.0);
                 let elev = *elevation_mm as f32;
@@ -877,7 +990,7 @@ pub(crate) fn build_attachment(
                         local_mesh.append_transformed(
                             &v_pad,
                             rot * Mat4::from_translation(Vec3::new(
-                                r_shell + 12.0,
+                                r_shell_out + 9.0,
                                 0.0,
                                 elev - brk_drop * 0.5,
                             )),

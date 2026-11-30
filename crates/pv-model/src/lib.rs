@@ -29,7 +29,7 @@ pub use specs::{
     SaddleDetailSpec, SkirtChairSpec, StiffeningRingSection,
 };
 
-pub use skirt_chair::{SkirtChairSteel, skirt_chair_steel};
+pub use skirt_chair::{SkirtChairSteel, skirt_chair_steel, skirt_chair_steel_for_bolt};
 
 pub use enterprise_db::{
     ComponentComplianceItem, DEFAULT_PVEDB_PATH, EnterpriseAuditReport, EnterpriseDatabase,

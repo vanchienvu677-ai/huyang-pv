@@ -1,6 +1,9 @@
 //! SolidCore B-Rep 接管真三维开孔裁剪、全壳型内腔齐平修剪与真贴合马鞍形补强圈构体
 
-use super::primitives::{make_hollow_cylinder_body, make_shell_inner_cavity_body};
+use super::primitives::{
+    make_dome_head_body, make_hollow_cone_body, make_hollow_cylinder_body,
+    make_shell_inner_cavity_body,
+};
 use super::{ensure_solidcore_session, mat4_to_row_major_f64};
 use glam::{Mat4, Vec3};
 use pv_model::{
@@ -79,11 +82,12 @@ pub enum NozzleSubRole {
 /// 严格对齐 `pv-kernel/src/attachments/nozzle.rs` 计算接管相对父主构件的刚体变换及开孔起止参数
 struct NozzlePlacement {
     local_xform: Mat4,
+    dn_mm: f64,
     cut_z0: f64,
     cut_len: f64,
     pipe_start_z: f64,
     pipe_end_z: f64,
-    shell_r_out: f64,
+    repad_base_z: f64,
     shell_thk: f64,
     is_cyl_wall: bool,
     flg_ro: f64,
@@ -311,20 +315,26 @@ fn compute_nozzle_placement(mc: &MainComponent, att: &Attachment) -> Option<Nozz
         proj
     };
 
+    let (inner_wall_z, repad_base_z) = if let Some((head_surf_z, _, _)) = head_axial {
+        ((head_surf_z - shell_thk).max(0.0), head_surf_z)
+    } else {
+        (shell_r_in, shell_r_out)
+    };
     let l2 = flange_spec.internal_projection_mm.max(0.0);
     let pipe_start_z = if l2 > 0.1 {
-        (shell_r_in - l2).max(10.0)
+        (inner_wall_z - l2).max(0.0)
     } else {
         start_r
     };
 
     Some(NozzlePlacement {
         local_xform,
+        dn_mm: *dn_mm,
         cut_z0,
         cut_len,
         pipe_start_z,
         pipe_end_z,
-        shell_r_out,
+        repad_base_z,
         shell_thk,
         is_cyl_wall,
         flg_ro,
@@ -399,7 +409,8 @@ pub fn cut_nozzles_on_main_body(
     (current, cut_count)
 }
 
-/// 构造真贴合母壳弧面的三维马鞍形补强圈（布尔交集优先，退化则自动回退到局部贴合环）
+/// 构造真贴合母壳弧面的三维马鞍形/曲面补强圈（支持圆筒、锥壳、椭圆/球形/碟形封头与球壳；
+/// 尺寸优先取 NB/T 11025-2022 标准原表，布尔退化时降级至贴合母壳外表的平面补强环并显式告警）
 fn build_conformal_repad_body(
     mc: &MainComponent,
     att: &Attachment,
@@ -407,73 +418,148 @@ fn build_conformal_repad_body(
     nozzle_ro: f64,
     warnings: &mut Vec<String>,
 ) -> Option<Body> {
-    let repad_ri = nozzle_ro + 0.5;
-    let repad_ro = (repad_ri * 1.48).max(repad_ri + 45.0);
-    let repad_thk = place.shell_thk.clamp(8.0, 20.0);
+    let dn_u32 = place.dn_mm.round().max(15.0) as u32;
+    let std_pad = pv_standards::find_reinforcing_pad(dn_u32)
+        .filter(|r| (f64::from(r.dn_mm) - place.dn_mm).abs() <= (place.dn_mm * 0.12).max(5.0));
+    let repad_ri = std_pad
+        .map(|r| (r.pad_id_mm * 0.5).max(nozzle_ro + 0.5))
+        .unwrap_or(nozzle_ro + 0.5);
+    let repad_ro = std_pad
+        .map(|r| (r.pad_od_mm * 0.5).max(repad_ri + 25.0))
+        .unwrap_or_else(|| (repad_ri * 1.48).max(repad_ri + 45.0));
+    let repad_thk = std_pad
+        .map(|r| r.typical_thk_mm.clamp(6.0, 28.0))
+        .unwrap_or_else(|| place.shell_thk.clamp(8.0, 20.0));
 
-    // 对于圆筒主壳体上的径向/偏心/斜接管，用外扩薄壳 ∩ 接管斜穿环柱 直接切出真实弧面马鞍形补强圈
-    if place.is_cyl_wall
-        && let MainComponentKind::Cylinder {
+    // 构造母壳外侧等厚薄壳带，与接管斜穿环柱执行真三维布尔交集切出无缝贴合曲面补强圈
+    let skin_band: Option<Body> = match mc.kind {
+        MainComponentKind::Cylinder {
             inner_diameter_mm,
             thickness_mm,
             length_mm,
-        } = mc.kind
-    {
-        let r_out = inner_diameter_mm * 0.5 + thickness_mm;
-        if let (Ok(shell_band), Ok(annulus)) = (
+        } if place.is_cyl_wall => {
+            let r_out = inner_diameter_mm * 0.5 + thickness_mm;
             make_hollow_cylinder_body(
                 (r_out - 0.5).max(1.0),
                 r_out + repad_thk,
                 length_mm.max(repad_ro * 3.0),
-            ),
-            make_hollow_cylinder_body(repad_ri, repad_ro, place.cut_len),
-        ) {
+            )
+            .ok()
+        }
+        MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            thickness_mm,
+            length_mm,
+        } => {
+            let r1_out = d1_mm * 0.5 + thickness_mm;
+            let r2_out = d2_mm * 0.5 + thickness_mm;
+            make_hollow_cone_body(
+                (r1_out - 0.5).max(1.0),
+                r1_out + repad_thk,
+                (r2_out - 0.5).max(1.0),
+                r2_out + repad_thk,
+                length_mm.max(20.0),
+            )
+            .ok()
+        }
+        MainComponentKind::EllipticalHead {
+            inner_diameter_mm,
+            thickness_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let ro = inner_diameter_mm * 0.5 + thickness_mm;
+            let dome_h_out = inner_diameter_mm * 0.25 + thickness_mm;
+            make_dome_head_body(
+                (ro - 0.5).max(5.0),
+                repad_thk + 0.5,
+                (dome_h_out - 0.5).max(2.0),
+                straight_flange_mm,
+                flipped,
+            )
+            .ok()
+        }
+        MainComponentKind::SphericalDishedHead {
+            head_kind,
+            inner_diameter_mm,
+            thickness_mm,
+            crown_radius_mm,
+            knuckle_radius_mm,
+            straight_flange_mm,
+            flipped,
+            ..
+        } => {
+            let ro = inner_diameter_mm * 0.5 + thickness_mm;
+            let dome_h_in = spherical_head_dome_height_mm(
+                head_kind,
+                inner_diameter_mm,
+                crown_radius_mm,
+                knuckle_radius_mm,
+            );
+            let dome_h_out = dome_h_in + thickness_mm;
+            make_dome_head_body(
+                (ro - 0.5).max(5.0),
+                repad_thk + 0.5,
+                (dome_h_out - 0.5).max(2.0),
+                straight_flange_mm,
+                flipped,
+            )
+            .ok()
+        }
+        MainComponentKind::SphereShell {
+            inner_diameter_mm,
+            thickness_mm,
+            ..
+        } => {
+            let r_out = inner_diameter_mm * 0.5 + thickness_mm;
+            if let (Ok(outer_s), Ok(inner_s)) = (
+                make_sphere([0.0, 0.0, r_out], r_out + repad_thk),
+                make_sphere([0.0, 0.0, r_out], (r_out - 0.5).max(1.0)),
+            ) {
+                boolean(outer_s, inner_s, BooleanOp::Subtract)
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+
+    if let Some(band) = skin_band {
+        if let Ok(annulus) = make_hollow_cylinder_body(repad_ri, repad_ro, place.cut_len) {
             let trans_ann = mat4_to_row_major_f64(
                 place.local_xform
                     * Mat4::from_translation(Vec3::new(0.0, 0.0, place.cut_z0 as f32)),
             );
             if annulus.transform(&trans_ann).is_ok()
-                && let Ok(Some(saddle_pad)) = boolean(shell_band, annulus, BooleanOp::Intersect)
+                && let Ok(Some(saddle_pad)) = boolean(band, annulus, BooleanOp::Intersect)
             {
                 return Some(saddle_pad);
             }
         }
         warnings.push(format!(
-            "接管 {} 马鞍形补强圈布尔求交退化，已降级为平面贴合补强环",
+            "接管 {} 曲面补强圈布尔求交退化，已降级为平面贴合补强环",
             att.name
         ));
-    } else if matches!(mc.kind, MainComponentKind::SphereShell { .. })
-        && let MainComponentKind::SphereShell {
-            inner_diameter_mm,
-            thickness_mm,
-            ..
-        } = mc.kind
-    {
-        let r_out = inner_diameter_mm * 0.5 + thickness_mm;
-        if let (Ok(outer_s), Ok(inner_s), Ok(annulus)) = (
-            make_sphere([0.0, 0.0, r_out], r_out + repad_thk),
-            make_sphere([0.0, 0.0, r_out], (r_out - 0.5).max(1.0)),
-            make_hollow_cylinder_body(repad_ri, repad_ro, place.cut_len),
-        ) && let Ok(Some(sphere_band)) = boolean(outer_s, inner_s, BooleanOp::Subtract)
-        {
-            let trans_ann = mat4_to_row_major_f64(
-                place.local_xform
-                    * Mat4::from_translation(Vec3::new(0.0, 0.0, place.cut_z0 as f32)),
-            );
-            if annulus.transform(&trans_ann).is_ok()
-                && let Ok(Some(saddle_pad)) = boolean(sphere_band, annulus, BooleanOp::Intersect)
-            {
-                return Some(saddle_pad);
-            }
-        }
     }
 
-    let repad = make_hollow_cylinder_body(repad_ri, repad_ro, repad_thk).ok()?;
-    let rz0 = place.shell_r_out;
+    let repad = match make_hollow_cylinder_body(repad_ri, repad_ro, repad_thk) {
+        Ok(b) => b,
+        Err(err) => {
+            warnings.push(format!("接管 {} 补强圈回退实体构造失败：{err}", att.name));
+            return None;
+        }
+    };
     let r_xf = mat4_to_row_major_f64(
-        place.local_xform * Mat4::from_translation(Vec3::new(0.0, 0.0, rz0 as f32)),
+        place.local_xform * Mat4::from_translation(Vec3::new(0.0, 0.0, place.repad_base_z as f32)),
     );
-    repad.transform(&r_xf).ok()?;
+    if let Err(err) = repad.transform(&r_xf) {
+        warnings.push(format!("接管 {} 补强圈位姿变换失败：{err}", att.name));
+        return None;
+    }
     Some(repad)
 }
 
@@ -505,37 +591,56 @@ pub fn build_nozzle_bodies(
     let nozzle_xf = mat4_to_row_major_f64(place.local_xform);
 
     // 1. 管颈：对全部无内伸接管（含偏心、斜插与封头斜接管）统一采用母壳真内腔实体做内壁齐平布尔修剪
-    if let Ok(pipe) = make_hollow_cylinder_body(ri, ro, len) {
-        let trans_z = mat4_to_row_major_f64(Mat4::from_translation(Vec3::new(
-            0.0,
-            0.0,
-            place.pipe_start_z as f32,
-        )));
-        if pipe.transform(&trans_z).is_ok() && pipe.transform(&nozzle_xf).is_ok() {
-            let final_pipe = if flange_spec.internal_projection_mm <= 0.1
-                && let Some(cavity) = make_shell_inner_cavity_body(mc)
+    match make_hollow_cylinder_body(ri, ro, len) {
+        Ok(pipe) => {
+            let trans_z = mat4_to_row_major_f64(Mat4::from_translation(Vec3::new(
+                0.0,
+                0.0,
+                place.pipe_start_z as f32,
+            )));
+            match pipe
+                .transform(&trans_z)
+                .and_then(|()| pipe.transform(&nozzle_xf))
             {
-                if let Ok(pipe_bak) = pipe.copy() {
-                    match boolean(pipe, cavity, BooleanOp::Subtract) {
-                        Ok(Some(trimmed)) => trimmed,
-                        Ok(None) | Err(_) => {
-                            warnings.push(format!(
-                                "接管 {} 内腔平齐布尔修剪退化，保留原伸入长度",
-                                att.name
-                            ));
-                            pipe_bak
+                Ok(()) => {
+                    let final_pipe = if flange_spec.internal_projection_mm <= 0.1
+                        && let Some(cavity) = make_shell_inner_cavity_body(mc)
+                    {
+                        if let Ok(pipe_bak) = pipe.copy() {
+                            match boolean(pipe, cavity, BooleanOp::Subtract) {
+                                Ok(Some(trimmed)) => trimmed,
+                                Ok(None) | Err(_) => {
+                                    warnings.push(format!(
+                                        "接管 {} 内腔平齐布尔修剪退化，保留原伸入长度",
+                                        att.name
+                                    ));
+                                    pipe_bak
+                                }
+                            }
+                        } else {
+                            pipe
                         }
-                    }
-                } else {
-                    pipe
+                    } else {
+                        pipe
+                    };
+                    out.push((
+                        format!("{}_管身", att.name),
+                        NozzleSubRole::Pipe,
+                        final_pipe,
+                    ));
                 }
-            } else {
-                pipe
-            };
-            out.push((
-                format!("{}_管身", att.name),
-                NozzleSubRole::Pipe,
-                final_pipe,
+                Err(err) => {
+                    warnings.push(format!(
+                        "接管 {} B-Rep 管颈位姿变换失败，已回退参数化管颈：{err}",
+                        att.name
+                    ));
+                }
+            }
+        }
+        Err(err) => {
+            warnings.push(format!(
+                "接管 {} B-Rep 管颈构造失败，已回退参数化管颈：{err}",
+                att.name
             ));
         }
     }
@@ -551,7 +656,7 @@ pub fn build_nozzle_bodies(
         }
     }
 
-    // 3. 补强圈（带真三维贴合马鞍曲面交集）
+    // 3. 补强圈（带真三维贴合马鞍/曲面交集）
     if *has_repad && let Some(repad) = build_conformal_repad_body(mc, att, &place, ro, warnings) {
         out.push((format!("{}_补强圈", att.name), NozzleSubRole::Repad, repad));
     }

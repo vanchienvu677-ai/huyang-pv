@@ -119,19 +119,21 @@ fn bom_includes_skirt_anchor_bolts_and_base_ring_cutting_size() {
                 base_ring_od_mm,
                 base_ring_thickness_mm,
                 anchor_bolt_count,
+                anchor_bolt_size,
                 anchor_bolt_circle_mm,
                 chair_spec,
                 ..
             } = &skirt_mc.kind
             && let Some(props) = scene.props_by_id.get(&skirt_mc.id)
         {
-            let steel_volume_m3 = pv_model::skirt_chair_steel(
+            let steel_volume_m3 = pv_model::skirt_chair_steel_for_bolt(
                 *bottom_diameter_mm,
                 *bottom_diameter_mm + 2.0 * *thickness_mm,
                 *base_ring_od_mm,
                 *base_ring_thickness_mm,
                 *anchor_bolt_count,
                 *anchor_bolt_circle_mm,
+                Some(anchor_bolt_size.as_str()),
                 chair_spec,
             )
             .map_or(0.0, |c| c.total_volume_m3());
@@ -234,6 +236,7 @@ fn bom_skirt_chair_split_follows_the_kernel_for_every_chair_type() {
                 base_ring_od_mm,
                 base_ring_thickness_mm,
                 anchor_bolt_count,
+                anchor_bolt_size,
                 anchor_bolt_circle_mm,
                 chair_spec,
                 ..
@@ -242,13 +245,14 @@ fn bom_skirt_chair_split_follows_the_kernel_for_every_chair_type() {
             && let Ok(bom) = BomBuilder::build(&doc, &scene, false)
         {
             checked += 1;
-            let steel_volume_m3 = pv_model::skirt_chair_steel(
+            let steel_volume_m3 = pv_model::skirt_chair_steel_for_bolt(
                 *bottom_diameter_mm,
                 *bottom_diameter_mm + 2.0 * *thickness_mm,
                 *base_ring_od_mm,
                 *base_ring_thickness_mm,
                 *anchor_bolt_count,
                 *anchor_bolt_circle_mm,
+                Some(anchor_bolt_size.as_str()),
                 chair_spec,
             )
             .map_or(0.0, |c| c.total_volume_m3());

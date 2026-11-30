@@ -22,6 +22,7 @@ pub mod platform;
 pub mod pwht;
 pub mod rigid_ring;
 pub mod saddle;
+pub mod skirt_chair_tables;
 pub mod steel_pipes;
 pub mod structural_steel;
 pub mod support_details;
@@ -77,7 +78,8 @@ pub use handbook_tables::{
 };
 pub use head::types::{HeadSpecRecord, HeadStandardType};
 pub use heat_exchanger_tables::{
-    GB151_BAFFLE_MIN_THICKNESS_MM, GB151_TUBE_PITCH_STANDARDS, TubePitchStandardRecord,
+    GB151_BAFFLE_MIN_THICKNESS_MM, GB151_TIE_ROD_MIN_COUNTS, GB151_TIE_ROD_SHELL_DN_BANDS_MM,
+    GB151_TUBE_PITCH_STANDARDS, TieRodStandardRecord, TubePitchStandardRecord, find_gb151_tie_rod,
     find_gb151_tube_pitch, gb151_baffle_min_thickness_mm,
 };
 pub use huyang_enterprise::{
@@ -128,6 +130,9 @@ pub use rigid_ring::{
     RigidRingMaterialCode, RigidRingSeries, RigidRingSupportRecord, find_rigid_ring_support,
 };
 pub use saddle::types::{SaddleStandardRecord, SaddleType};
+pub use skirt_chair_tables::{
+    SKIRT_CHAIR_DIM_STANDARDS, SkirtChairDimRecord, find_skirt_chair_dim,
+};
 pub use steel_pipes::{
     PipeSeries, STEEL_PIPE_STANDARDS, SteelPipeRecord, find_steel_pipe, pipe_linear_weight_kg_m,
 };

@@ -247,6 +247,9 @@ pub fn spherical_dished_head_volume_m3(
 }
 
 /// 解析计算 `PvDocument` 的总几何内容积（m³）与最大主壳体内径（mm）
+///
+/// 优先消费 `pv-kernel` 写入 `doc` 的构件计算快照（`ComponentComputedSnapshot.internal_volume_m3`）
+/// 以确保下游工程计算与三维模型单一真源一致；未求值文档自动回退至解析公式。
 #[must_use]
 pub fn document_internal_volume_and_max_di(doc: &PvDocument) -> (f64, f64) {
     let mut vol = 0.0;
@@ -254,13 +257,19 @@ pub fn document_internal_volume_and_max_di(doc: &PvDocument) -> (f64, f64) {
 
     for ap in &doc.assemblies {
         for mc in &ap.main_chain {
+            let snap_vol = doc
+                .get_computed_snapshot(mc.id)
+                .map(|s| s.internal_volume_m3)
+                .filter(|v| v.is_finite() && *v >= 0.0);
             match mc.kind {
                 MainComponentKind::Cylinder {
                     inner_diameter_mm,
                     length_mm,
                     ..
                 } => {
-                    vol += cylinder_internal_volume_m3(inner_diameter_mm, length_mm);
+                    vol += snap_vol.unwrap_or_else(|| {
+                        cylinder_internal_volume_m3(inner_diameter_mm, length_mm)
+                    });
                     max_di = max_di.max(inner_diameter_mm);
                 }
                 MainComponentKind::EllipticalHead {
@@ -268,7 +277,9 @@ pub fn document_internal_volume_and_max_di(doc: &PvDocument) -> (f64, f64) {
                     straight_flange_mm,
                     ..
                 } => {
-                    vol += elliptical_head_2to1_volume_m3(inner_diameter_mm, straight_flange_mm);
+                    vol += snap_vol.unwrap_or_else(|| {
+                        elliptical_head_2to1_volume_m3(inner_diameter_mm, straight_flange_mm)
+                    });
                     max_di = max_di.max(inner_diameter_mm);
                 }
                 MainComponentKind::SphericalDishedHead {
@@ -279,13 +290,15 @@ pub fn document_internal_volume_and_max_di(doc: &PvDocument) -> (f64, f64) {
                     straight_flange_mm,
                     ..
                 } => {
-                    vol += spherical_dished_head_volume_m3(
-                        head_kind,
-                        inner_diameter_mm,
-                        crown_radius_mm,
-                        knuckle_radius_mm,
-                        straight_flange_mm,
-                    );
+                    vol += snap_vol.unwrap_or_else(|| {
+                        spherical_dished_head_volume_m3(
+                            head_kind,
+                            inner_diameter_mm,
+                            crown_radius_mm,
+                            knuckle_radius_mm,
+                            straight_flange_mm,
+                        )
+                    });
                     max_di = max_di.max(inner_diameter_mm);
                 }
                 MainComponentKind::Cone {
@@ -294,15 +307,20 @@ pub fn document_internal_volume_and_max_di(doc: &PvDocument) -> (f64, f64) {
                     thickness_mm,
                     length_mm,
                 } => {
-                    let (_, inner_vol, _, _) = cone_props(d1_mm, d2_mm, thickness_mm, length_mm);
-                    vol += inner_vol;
+                    vol += snap_vol.unwrap_or_else(|| {
+                        let (_, inner_vol, _, _) =
+                            cone_props(d1_mm, d2_mm, thickness_mm, length_mm);
+                        inner_vol
+                    });
                     max_di = max_di.max(d1_mm.max(d2_mm));
                 }
                 MainComponentKind::SphereShell {
                     inner_diameter_mm, ..
                 } => {
-                    let r_m = (inner_diameter_mm * 0.5) / 1000.0;
-                    vol += (4.0 / 3.0) * PI * r_m * r_m * r_m;
+                    vol += snap_vol.unwrap_or_else(|| {
+                        let r_m = (inner_diameter_mm * 0.5) / 1000.0;
+                        (4.0 / 3.0) * PI * r_m * r_m * r_m
+                    });
                     max_di = max_di.max(inner_diameter_mm);
                 }
                 _ => {}
@@ -363,6 +381,46 @@ mod tests {
         assert_eq!(
             guardrail_height_for_standard("D-CV510901C-2024", 3200.0),
             1200.0
+        );
+    }
+
+    #[test]
+    fn document_internal_volume_prefers_computed_snapshot_ssot() {
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        let target_ids: Vec<pv_model::NodeId> = doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter().map(|mc| mc.id))
+            .collect();
+        for id in &target_ids {
+            doc.set_computed_snapshot(
+                *id,
+                &pv_model::ComponentComputedSnapshot {
+                    internal_volume_m3: 1.0,
+                    ..Default::default()
+                },
+            );
+        }
+        let chamber_count = doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .filter(|mc| {
+                matches!(
+                    mc.kind,
+                    MainComponentKind::Cylinder { .. }
+                        | MainComponentKind::EllipticalHead { .. }
+                        | MainComponentKind::SphericalDishedHead { .. }
+                        | MainComponentKind::Cone { .. }
+                        | MainComponentKind::SphereShell { .. }
+                )
+            })
+            .count();
+        let (vol, max_di) = document_internal_volume_and_max_di(&doc);
+        assert!(max_di > 0.0);
+        assert!(
+            (vol - chamber_count as f64).abs() < 1e-9,
+            "内容积应优先消费模型计算快照（期望 {chamber_count}，实际 {vol}）"
         );
     }
 }

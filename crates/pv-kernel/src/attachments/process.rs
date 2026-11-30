@@ -1,6 +1,6 @@
 //! 工艺与辅助附属件几何生成（支腿、吊耳、视镜、塔内件、铭牌接地、液位计、手孔、保温圈、螺旋破风板；其余委托至 `process_ext`）
 
-use crate::main_parts::shell_local_inner_radius_mm;
+use crate::main_parts::{shell_local_inner_radius_mm, shell_wall_thickness_mm};
 use crate::mesh_builders::{
     make_box, make_hollow_frustum, make_perforated_blind_flange, make_perforated_flange_ring,
     make_solid_cylinder, make_standard_hex_bolt_assembly,
@@ -42,30 +42,56 @@ pub(super) fn build_process_attachment(
             start_angle_deg,
             has_repad,
         } => {
-            let r = parent_radius_mm as f32;
+            let r_in = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
+                as f32;
+            let r_out = r_in + shell_wall_thickness_mm(&parent.kind) as f32;
+            let dn_u32 = (r_in * 2.0).round().max(300.0) as u32;
+            let leg_std_code = match leg_type {
+                LegType::TypeA => "B",
+                LegType::TypeC => "C",
+            };
+            let std_leg = pv_standards::find_leg_support_detail(leg_std_code, dn_u32);
             let n = (*count).clamp(2, 8);
             let h = (*leg_height_mm as f32).clamp(300.0, 4500.0);
             let sec = (*section_size_mm as f32).clamp(60.0, 360.0);
+            let foot_b = std_leg
+                .map(|l| (l.base_plate_b_mm as f32).max(sec * 1.2))
+                .unwrap_or(sec * 1.9);
+            let foot_t = std_leg
+                .map(|l| (l.base_plate_thk_mm as f32).clamp(12.0, 40.0))
+                .unwrap_or(20.0);
+            let pad_w = std_leg
+                .map(|l| (l.pad_width_mm as f32).max(sec * 1.2))
+                .unwrap_or(sec * 1.6);
+            let pad_l = std_leg
+                .map(|l| (l.pad_length_mm as f32).clamp(140.0, h * 0.45))
+                .unwrap_or((h * 0.32).clamp(180.0, 420.0));
+            let pad_t = 12.0_f32;
             let z_top = *axial_offset_mm as f32;
             let z_bot = z_top - h;
             let mut local_mesh = CadMesh::default();
             for i in 0..n {
                 let ang = (*start_angle_deg as f32 + (360.0 / n as f32) * i as f32).to_radians();
                 let rot = Mat4::from_rotation_z(ang);
+                let r_mount = if *has_repad { r_out + pad_t } else { r_out };
                 match leg_type {
                     LegType::TypeA => {
                         let col = make_solid_cylinder(sec * 0.5, h, 14);
                         local_mesh.append_transformed(
                             &col,
-                            rot * Mat4::from_translation(Vec3::new(r + sec * 0.35, 0.0, z_bot)),
+                            rot * Mat4::from_translation(Vec3::new(
+                                r_mount + sec * 0.35,
+                                0.0,
+                                z_bot,
+                            )),
                         );
-                        let foot = make_box(sec * 1.9, sec * 1.9, 20.0);
+                        let foot = make_box(foot_b, foot_b, foot_t);
                         local_mesh.append_transformed(
                             &foot,
                             rot * Mat4::from_translation(Vec3::new(
-                                r + sec * 0.35,
+                                r_mount + sec * 0.35,
                                 0.0,
-                                z_bot + 10.0,
+                                z_bot + foot_t * 0.5,
                             )),
                         );
                     }
@@ -74,7 +100,7 @@ pub(super) fn build_process_attachment(
                         local_mesh.append_transformed(
                             &web,
                             rot * Mat4::from_translation(Vec3::new(
-                                r + sec * 0.52,
+                                r_mount + sec * 0.50,
                                 0.0,
                                 z_bot + h * 0.5,
                             )),
@@ -84,31 +110,31 @@ pub(super) fn build_process_attachment(
                             local_mesh.append_transformed(
                                 &flange,
                                 rot * Mat4::from_translation(Vec3::new(
-                                    r + sec * 0.52,
+                                    r_mount + sec * 0.50,
                                     dy,
                                     z_bot + h * 0.5,
                                 )),
                             );
                         }
-                        let foot = make_box(sec * 2.1, sec * 1.8, 24.0);
+                        let foot = make_box(foot_b, foot_b, foot_t);
                         local_mesh.append_transformed(
                             &foot,
                             rot * Mat4::from_translation(Vec3::new(
-                                r + sec * 0.52,
+                                r_mount + sec * 0.50,
                                 0.0,
-                                z_bot + 12.0,
+                                z_bot + foot_t * 0.5,
                             )),
                         );
                     }
                 }
                 if *has_repad {
-                    let pad = make_box(16.0, sec * 1.6, (h * 0.32).clamp(180.0, 420.0));
+                    let pad = make_box(pad_t, pad_w, pad_l);
                     local_mesh.append_transformed(
                         &pad,
                         rot * Mat4::from_translation(Vec3::new(
-                            r + 6.0,
+                            r_out + pad_t * 0.5,
                             0.0,
-                            z_top - (h * 0.14).min(180.0),
+                            z_top - (pad_l * 0.45).min(h * 0.45),
                         )),
                     );
                 }
@@ -167,7 +193,9 @@ pub(super) fn build_process_attachment(
             start_angle_deg,
             projection_mm,
         } => {
-            let r = parent_radius_mm as f32;
+            let r_in = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
+                as f32;
+            let r_out = r_in + shell_wall_thickness_mm(&parent.kind) as f32;
             let n = (*count).clamp(1, 4);
             let proj = (*projection_mm as f32).clamp(100.0, 600.0);
             let thk = (16.0 + (*rated_load_ton as f32) * 0.8).clamp(16.0, 48.0);
@@ -181,32 +209,36 @@ pub(super) fn build_process_attachment(
                         let pad = make_box(16.0, proj * 1.15, proj * 1.45);
                         local_mesh.append_transformed(
                             &pad,
-                            rot * Mat4::from_translation(Vec3::new(r + 6.0, 0.0, z_pos)),
+                            rot * Mat4::from_translation(Vec3::new(r_out + 8.0, 0.0, z_pos)),
                         );
                         let ear = make_box(proj, thk, proj * 1.1);
                         local_mesh.append_transformed(
                             &ear,
-                            rot * Mat4::from_translation(Vec3::new(r + proj * 0.5, 0.0, z_pos)),
+                            rot * Mat4::from_translation(Vec3::new(
+                                r_out + 16.0 + proj * 0.5,
+                                0.0,
+                                z_pos,
+                            )),
                         );
                     }
                     LiftingLugKind::TrunnionShaft => {
                         let pad = make_box(20.0, proj * 1.1, proj * 1.1);
                         local_mesh.append_transformed(
                             &pad,
-                            rot * Mat4::from_translation(Vec3::new(r + 8.0, 0.0, z_pos)),
+                            rot * Mat4::from_translation(Vec3::new(r_out + 10.0, 0.0, z_pos)),
                         );
                         let shaft_r = (35.0 + (*rated_load_ton as f32) * 1.8).clamp(38.0, 120.0);
                         let shaft = make_solid_cylinder(shaft_r, proj, 18);
                         let to_radial = Quat::from_rotation_arc(Vec3::Z, Vec3::X);
                         local_mesh.append_transformed(
                             &shaft,
-                            rot * Mat4::from_translation(Vec3::new(r, 0.0, z_pos))
+                            rot * Mat4::from_translation(Vec3::new(r_out, 0.0, z_pos))
                                 * Mat4::from_quat(to_radial),
                         );
                         let keeper = make_solid_cylinder(shaft_r * 1.32, 18.0, 18);
                         local_mesh.append_transformed(
                             &keeper,
-                            rot * Mat4::from_translation(Vec3::new(r + proj, 0.0, z_pos))
+                            rot * Mat4::from_translation(Vec3::new(r_out + proj, 0.0, z_pos))
                                 * Mat4::from_quat(to_radial),
                         );
                     }
@@ -215,24 +247,28 @@ pub(super) fn build_process_attachment(
                         local_mesh.append_transformed(
                             &ear,
                             rot * Mat4::from_translation(Vec3::new(
-                                r * 0.55,
+                                r_in * 0.55,
                                 0.0,
                                 z_pos + proj * 0.6,
                             )),
                         );
                     }
                     LiftingLugKind::TailLug => {
-                        // 裙座底部重型翻转尾吊耳（垫板 + 双耳板 + 销轴套筒）
+                        // 裙座底部重型翻转尾吊耳（垫板 + 双耳板 + 销轴套筒，紧贴真实外半径 r_out）
                         let pad = make_box(22.0, proj * 1.35, proj * 1.55);
                         local_mesh.append_transformed(
                             &pad,
-                            rot * Mat4::from_translation(Vec3::new(r + 11.0, 0.0, z_pos)),
+                            rot * Mat4::from_translation(Vec3::new(r_out + 11.0, 0.0, z_pos)),
                         );
                         for dy in [-thk * 1.35, thk * 1.35] {
                             let cheek = make_box(proj, thk * 0.9, proj * 1.15);
                             local_mesh.append_transformed(
                                 &cheek,
-                                rot * Mat4::from_translation(Vec3::new(r + proj * 0.5, dy, z_pos)),
+                                rot * Mat4::from_translation(Vec3::new(
+                                    r_out + 22.0 + proj * 0.5,
+                                    dy,
+                                    z_pos,
+                                )),
                             );
                         }
                         let pin = make_solid_cylinder(thk * 1.05, thk * 4.2, 16);
@@ -240,7 +276,7 @@ pub(super) fn build_process_attachment(
                         local_mesh.append_transformed(
                             &pin,
                             rot * Mat4::from_translation(Vec3::new(
-                                r + proj * 0.72,
+                                r_out + 22.0 + proj * 0.72,
                                 -thk * 2.1,
                                 z_pos,
                             )) * Mat4::from_quat(to_tangential),
@@ -506,7 +542,9 @@ pub(super) fn build_process_attachment(
             insulation_thickness_mm,
             has_ground_lug,
         } => {
-            let r = parent_radius_mm as f32;
+            let r = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
+                as f32
+                + shell_wall_thickness_mm(&parent.kind) as f32;
             let standoff = (*insulation_thickness_mm as f32 + 45.0).clamp(45.0, 260.0);
             let ang = (*angle_deg as f32).to_radians();
             let rot = Mat4::from_rotation_z(ang);
@@ -756,8 +794,8 @@ pub(super) fn build_process_attachment(
             projection_mm,
             axial_offset_mm,
             angle_deg,
+            pn_mpa,
             is_quick_open,
-            ..
         } => {
             let local_r =
                 shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm);
@@ -765,27 +803,45 @@ pub(super) fn build_process_attachment(
             let r_out = r_in + 8.0;
             let proj = (*projection_mm as f32).max(local_r as f32 + 120.0);
             let start_r = (local_r as f32 * 0.86).max(10.0);
+            let dn_u32 = dn_mm.round().max(100.0) as u32;
+            // 优先查 HG/T 21514~21535 手孔标准原表驱动法兰外径、厚度、盖板厚与螺栓孔圆
+            let std_hh = pv_standards::find_manhole_handhole(true, dn_u32, *pn_mpa)
+                .filter(|m| m.dn_mm.abs_diff(dn_u32) <= 25);
+            let flg_ro = std_hh
+                .map(|m| (m.flange_od_mm as f32 * 0.5).max(r_out + 24.0))
+                .unwrap_or_else(|| r_out + (r_out * 0.45).clamp(36.0, 80.0));
+            let flg_thk = std_hh
+                .map(|m| (m.flange_thk_mm as f32).clamp(14.0, 60.0))
+                .unwrap_or(18.0);
+            let cover_thk = std_hh
+                .map(|m| (m.cover_thk_mm as f32).clamp(12.0, 60.0))
+                .unwrap_or(20.0);
+            let hh_n_bolts = std_hh
+                .map(|m| m.bolt_count)
+                .filter(|&n| n >= 4)
+                .unwrap_or(if *dn_mm >= 200.0 { 12 } else { 8 });
+            let hh_hole_r = std_hh
+                .map(|m| (m.bolt_hole_dia_mm as f32 * 0.5).clamp(5.0, 20.0))
+                .unwrap_or_else(|| ((flg_ro - r_out) * 0.16).clamp(5.0, 13.0));
+            let hh_bcd = std_hh
+                .map(|m| {
+                    (m.bolt_circle_mm as f32 * 0.5).clamp(
+                        r_out + hh_hole_r + 2.0,
+                        (flg_ro - hh_hole_r - 2.0).max(r_out + hh_hole_r + 2.0),
+                    )
+                })
+                .unwrap_or((r_out + flg_ro) * 0.52);
+            let flg_z0 = (proj - flg_thk).max(start_r + 20.0);
             let mut local_mesh =
-                make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, proj - 26.0, 28, true);
-            let flg_ro = r_out + (r_out * 0.45).clamp(36.0, 80.0);
-            let hh_n_bolts = if *dn_mm >= 200.0 { 12 } else { 8 };
-            let hh_bcd = (r_out + flg_ro) * 0.52;
-            let hh_hole_r = ((flg_ro - r_out) * 0.16).clamp(5.0, 13.0);
+                make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, flg_z0, 28, true);
             let flange = make_perforated_flange_ring(
-                r_in,
-                flg_ro,
-                proj - 26.0,
-                proj - 8.0,
-                hh_bcd,
-                hh_hole_r,
-                hh_n_bolts,
-                true,
+                r_in, flg_ro, flg_z0, proj, hh_bcd, hh_hole_r, hh_n_bolts, true,
             );
             local_mesh.append_transformed(&flange, Mat4::IDENTITY);
             let cover = make_perforated_blind_flange(
                 flg_ro,
-                proj - 8.0,
-                proj + 12.0,
+                proj + 3.0,
+                proj + 3.0 + cover_thk,
                 hh_bcd,
                 hh_hole_r,
                 hh_n_bolts,
@@ -796,12 +852,12 @@ pub(super) fn build_process_attachment(
                 let hinge = make_box(flg_ro * 0.7, 26.0, 36.0);
                 local_mesh.append_transformed(
                     &hinge,
-                    Mat4::from_translation(Vec3::new(flg_ro * 0.95, 0.0, proj + 14.0)),
+                    Mat4::from_translation(Vec3::new(flg_ro * 0.95, 0.0, proj + 3.0 + cover_thk)),
                 );
                 let handle = make_box(24.0, flg_ro * 0.75, 42.0);
                 local_mesh.append_transformed(
                     &handle,
-                    Mat4::from_translation(Vec3::new(0.0, 0.0, proj + 24.0)),
+                    Mat4::from_translation(Vec3::new(0.0, 0.0, proj + 13.0 + cover_thk)),
                 );
             }
             let ang = (*angle_deg as f32).to_radians();
@@ -814,10 +870,12 @@ pub(super) fn build_process_attachment(
             world_mesh.append_transformed(&local_mesh, xform);
             let aabb = world_mesh.compute_aabb();
             scene.total_aabb.union(&aabb);
-            let tip_world = xform.transform_point3(Vec3::new(0.0, 0.0, proj + 75.0));
-            let pipe_len = (f64::from(proj) - parent_radius_mm).max(120.0);
+            let tip_world = xform.transform_point3(Vec3::new(0.0, 0.0, proj + cover_thk + 65.0));
+            let pipe_len = (f64::from(proj) - local_r).max(120.0);
             let pipe_vol = formulas::cylinder_solid_volume_m3(*dn_mm, 8.0, pipe_len);
-            let cover_vol = PI * (f64::from(flg_ro) / 1000.0).powi(2) * 0.038;
+            let cover_vol = PI
+                * (f64::from(flg_ro) / 1000.0).powi(2)
+                * (f64::from(flg_thk + cover_thk) / 1000.0);
             let solid_vol = pipe_vol + cover_vol * if *is_quick_open { 1.18 } else { 1.0 };
             let weight = solid_vol * rho;
             let cg = aabb.center();
@@ -864,7 +922,9 @@ pub(super) fn build_process_attachment(
             ring_width_mm,
             ring_thickness_mm,
         } => {
-            let ri = parent_radius_mm as f32 + 8.0;
+            let ri = shell_local_inner_radius_mm(&parent.kind, *axial_start_mm, parent_radius_mm)
+                as f32
+                + shell_wall_thickness_mm(&parent.kind) as f32;
             let ro = ri + (*ring_width_mm as f32).clamp(30.0, 200.0);
             let thk = (*ring_thickness_mm as f32).clamp(4.0, 20.0);
             let n = (*ring_count).clamp(1, 32);
@@ -932,10 +992,7 @@ pub(super) fn build_process_attachment(
             thickness_mm,
             start_angle_deg,
         } => {
-            let shell_thk = match &parent.kind {
-                MainComponentKind::Cylinder { thickness_mm, .. } => *thickness_mm as f32,
-                _ => 8.0,
-            };
+            let shell_thk = shell_wall_thickness_mm(&parent.kind) as f32;
             let r_shell = parent_radius_mm as f32 + shell_thk;
             let w = (*width_mm as f32).clamp(40.0, 450.0);
             let thk = (*thickness_mm as f32).clamp(4.0, 30.0);

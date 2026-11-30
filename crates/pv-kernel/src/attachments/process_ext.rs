@@ -1,5 +1,6 @@
 //! 工艺与辅助附属件扩展几何生成（内部防冲/导流件、支承支座、安全泄放、夹套盘管、搅拌器、呼吸阀阻火器、牺牲阳极、排净放空）
 
+use crate::main_parts::shell_wall_thickness_mm;
 use crate::mesh_builders::{
     make_box, make_helical_tube_mesh, make_hollow_frustum, make_perforated_flange_ring,
     make_solid_cylinder, make_spherical_dished_head, make_uv_sphere,
@@ -284,6 +285,8 @@ pub(super) fn build_process_attachment_ext(
                         ft_ri,
                         cap_thk,
                         dome_h,
+                        crown_r,
+                        0.0,
                         15.0,
                         false,
                         36,
@@ -740,7 +743,7 @@ pub(super) fn build_process_attachment_ext(
             wall_thickness_mm,
             coil_pitch_mm,
         } => {
-            let r_shell = parent_radius_mm as f32 + 12.0;
+            let r_shell = parent_radius_mm as f32 + shell_wall_thickness_mm(&parent.kind) as f32;
             let z0 = *axial_start_mm as f32;
             let j_len = (*jacket_length_mm as f32).max(200.0);
             let thk = (*wall_thickness_mm as f32).clamp(4.0, 30.0);

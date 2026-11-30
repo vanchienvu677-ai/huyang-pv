@@ -586,6 +586,74 @@ pub(crate) fn build_revolved_shell_with_openings(
                 }
                 continue;
             }
+            // 对角正负（marching squares 5/10 歧义）：拆成两块独立三角形与两段孔壁，杜绝 bowtie 非水密面
+            let pos = [sds[0] >= 0.0, sds[1] >= 0.0, sds[2] >= 0.0, sds[3] >= 0.0];
+            let diagonal_ambiguous = (pos[0] && pos[2] && !pos[1] && !pos[3])
+                || (!pos[0] && !pos[2] && pos[1] && pos[3]);
+            if diagonal_ambiguous {
+                let crossing = |k: usize| -> (f32, f32) {
+                    let kn = (k + 1) % 4;
+                    let s0 = sds[k];
+                    let s1 = sds[kn];
+                    let denom = s0 - s1;
+                    let frac = if denom.abs() > 1e-6 {
+                        (s0 / denom).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    (
+                        corners[k].0 + (corners[kn].0 - corners[k].0) * frac,
+                        corners[k].1 + (corners[kn].1 - corners[k].1) * frac,
+                    )
+                };
+                let emit_tri_pair = |m: &mut CadMesh, p: [(f32, f32); 3]| {
+                    let (o0, no0) = pt_on(outer_profile, p[0].0, p[0].1, false);
+                    let (oa, noa) = pt_on(outer_profile, p[1].0, p[1].1, false);
+                    let (ob, nob) = pt_on(outer_profile, p[2].0, p[2].1, false);
+                    let (i0, ni0) = pt_on(inner_profile, p[0].0, p[0].1, true);
+                    let (ia, nia) = pt_on(inner_profile, p[1].0, p[1].1, true);
+                    let (ib, nib) = pt_on(inner_profile, p[2].0, p[2].1, true);
+                    if flipped {
+                        push_tri(m, o0, ob, oa, no0, nob, noa);
+                        push_tri(m, i0, ia, ib, ni0, nia, nib);
+                    } else {
+                        push_tri(m, o0, oa, ob, no0, noa, nob);
+                        push_tri(m, i0, ib, ia, ni0, nib, nia);
+                    }
+                };
+                let emit_bore = |m: &mut CadMesh, a: (f32, f32), b: (f32, f32)| {
+                    let (a_out, _) = pt_on(outer_profile, a.0, a.1, false);
+                    let (b_out, _) = pt_on(outer_profile, b.0, b.1, false);
+                    let (a_in, _) = pt_on(inner_profile, a.0, a.1, true);
+                    let (b_in, _) = pt_on(inner_profile, b.0, b.1, true);
+                    if flipped {
+                        let n_bore = (a_out - a_in).cross(b_in - a_in).normalize_or_zero();
+                        push_quad(m, a_in, a_out, b_out, b_in, n_bore, n_bore, n_bore, n_bore);
+                    } else {
+                        let n_bore = (b_in - a_in).cross(a_out - a_in).normalize_or_zero();
+                        push_quad(m, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore);
+                    }
+                    m.edge_positions.extend_from_slice(&[
+                        a_out.to_array(),
+                        b_out.to_array(),
+                        a_in.to_array(),
+                        b_in.to_array(),
+                    ]);
+                };
+                let e = [crossing(0), crossing(1), crossing(2), crossing(3)];
+                if pos[0] {
+                    emit_tri_pair(&mut mesh, [corners[0], e[0], e[3]]);
+                    emit_tri_pair(&mut mesh, [corners[2], e[2], e[1]]);
+                    emit_bore(&mut mesh, e[0], e[3]);
+                    emit_bore(&mut mesh, e[2], e[1]);
+                } else {
+                    emit_tri_pair(&mut mesh, [corners[1], e[1], e[0]]);
+                    emit_tri_pair(&mut mesh, [corners[3], e[3], e[2]]);
+                    emit_bore(&mut mesh, e[1], e[0]);
+                    emit_bore(&mut mesh, e[3], e[2]);
+                }
+                continue;
+            }
             let mut poly: Vec<(f32, f32)> = Vec::with_capacity(6);
             let mut exits: Vec<(f32, f32)> = Vec::with_capacity(2);
             let mut entries: Vec<(f32, f32)> = Vec::with_capacity(2);
@@ -980,6 +1048,68 @@ pub(crate) fn make_hollow_frustum_with_openings(
             let zb = z_lines[j + 1];
             let corners = [(ta, za), (tb, za), (tb, zb), (ta, zb)];
 
+            // 对角正负（marching squares 5/10 歧义）：拆成两块独立三角形与两段孔壁，杜绝 bowtie 非水密面
+            let pos = [sds[0] >= 0.0, sds[1] >= 0.0, sds[2] >= 0.0, sds[3] >= 0.0];
+            let diagonal_ambiguous = (pos[0] && pos[2] && !pos[1] && !pos[3])
+                || (!pos[0] && !pos[2] && pos[1] && pos[3]);
+            if diagonal_ambiguous {
+                let crossing = |k: usize| -> (f32, f32) {
+                    let kn = (k + 1) % 4;
+                    let s0 = sds[k];
+                    let s1 = sds[kn];
+                    let denom = s0 - s1;
+                    let frac = if denom.abs() > 1e-6 {
+                        (s0 / denom).clamp(0.0, 1.0)
+                    } else {
+                        0.5
+                    };
+                    (
+                        corners[k].0 + (corners[kn].0 - corners[k].0) * frac,
+                        corners[k].1 + (corners[kn].1 - corners[k].1) * frac,
+                    )
+                };
+                let emit_tri_pair = |m: &mut CadMesh, p: [(f32, f32); 3]| {
+                    let (o0, no0) = pt_out(p[0].0, p[0].1);
+                    let (oa, noa) = pt_out(p[1].0, p[1].1);
+                    let (ob, nob) = pt_out(p[2].0, p[2].1);
+                    push_tri(m, o0, oa, ob, no0, noa, nob);
+                    let (i0, ni0) = pt_in(p[0].0, p[0].1);
+                    let (ia, nia) = pt_in(p[1].0, p[1].1);
+                    let (ib, nib) = pt_in(p[2].0, p[2].1);
+                    push_tri(m, i0, ib, ia, ni0, nib, nia);
+                };
+                let emit_bore = |m: &mut CadMesh, a: (f32, f32), b: (f32, f32)| {
+                    let (a_out, _) = pt_out(a.0, a.1);
+                    let (b_out, _) = pt_out(b.0, b.1);
+                    let (a_in, _) = pt_in(a.0, a.1);
+                    let (b_in, _) = pt_in(b.0, b.1);
+                    let n_bore = (b_in - a_in).cross(a_out - a_in).normalize_or_zero();
+                    push_quad(m, a_in, b_in, b_out, a_out, n_bore, n_bore, n_bore, n_bore);
+                    if with_edges {
+                        m.edge_positions.extend_from_slice(&[
+                            a_out.to_array(),
+                            b_out.to_array(),
+                            a_in.to_array(),
+                            b_in.to_array(),
+                        ]);
+                    }
+                };
+                let e = [crossing(0), crossing(1), crossing(2), crossing(3)];
+                if pos[0] {
+                    emit_tri_pair(&mut mesh, [corners[0], e[0], e[3]]);
+                    emit_tri_pair(&mut mesh, [corners[2], e[2], e[1]]);
+                    emit_bore(&mut mesh, e[0], e[3]);
+                    emit_bore(&mut mesh, e[2], e[1]);
+                } else {
+                    emit_tri_pair(&mut mesh, [corners[1], e[1], e[0]]);
+                    emit_tri_pair(&mut mesh, [corners[3], e[3], e[2]]);
+                    emit_bore(&mut mesh, e[1], e[0]);
+                    emit_bore(&mut mesh, e[3], e[2]);
+                }
+                j += 1;
+                continue;
+            }
+
             // 混合单元（cut-cell）：沿零等值面精确线性插值裁剪，并生成孔壁厚度面与相贯线轮廓边
             let mut poly: Vec<(f32, f32)> = Vec::with_capacity(6);
             let mut exits: Vec<(f32, f32)> = Vec::with_capacity(2);
@@ -1198,43 +1328,66 @@ pub(crate) fn make_saddle_cut_nozzle_pipe(
     mesh
 }
 
-/// 生成贴合母壳外圆柱曲率的马鞍曲面补强圈网格
+/// 生成贴合母壳外圆柱曲率的马鞍曲面补强圈网格（支持偏心距 `ecc`、斜交角 `tilt_rad` 与同心等厚外表面）
 ///
 /// 严格消除与接管、母壳的共面串色（Z-fighting）：
-/// 1. 曲面方程附加 +0.35mm 显示微偏置，彻底分离母壳外表面三角形，消除底面撕裂闪烁；
-/// 2. 补全内孔圆柱壁四边形，避免背向透视穿孔；
-/// 3. 轮廓硬边添加内孔上下环边，提升 CAD 渲染品质。
+/// 1. 曲面方程与 `make_saddle_cut_nozzle_pipe` 完全一致（含 `ecc` 与 `tilt_rad`），底面附加 +0.35mm 显示微偏置；
+/// 2. 顶面取同心外圆柱 `shell_r_out + repad_thk` 交线，保证曲面各处法向壁厚一致（与 B-Rep 布尔求交对齐）；
+/// 3. 补全内孔圆柱壁四边形，避免背向透视穿孔，并保留内外上下轮廓硬边。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn make_saddle_cut_repad(
     r_in: f32,
     r_out: f32,
     shell_r_out: f32,
     repad_thk: f32,
+    ecc: f32,
+    tilt_rad: f32,
     segs: usize,
 ) -> CadMesh {
     let segs = scale_radial_segs(segs);
     let mut mesh = CadMesh::default();
-    // 附加 +0.35mm 微偏置，使补强圈底面物理微浮于母壳外表面，杜绝两层异色三角形产生 GPU 深度缓冲冲突
-    let z_surf = |x: f32| -> f32 { (shell_r_out * shell_r_out - x * x).max(0.0).sqrt() + 0.35 };
+    let sin_t = tilt_rad.sin();
+    let cos_t = tilt_rad.cos().abs().max(0.25);
+    let z_cyl = |r_cyl: f32, x: f32, y: f32| -> f32 {
+        let xe = x + ecc;
+        let sq = (r_cyl * r_cyl - xe * xe).max(0.0);
+        ((sq.sqrt() - y * sin_t) / cos_t).max(0.0)
+    };
+    // 底面贴合母壳外圆柱并附加 +0.35mm 微偏置；顶面贴合同心外圆柱 shell_r_out + repad_thk
+    let z_bot = |x: f32, y: f32| -> f32 { z_cyl(shell_r_out, x, y) + 0.35 };
+    let z_top = |x: f32, y: f32, zb: f32| -> f32 {
+        (z_cyl(shell_r_out + repad_thk, x, y) + 0.35).max(zb + repad_thk * 0.5)
+    };
     for i in 0..segs {
         let a0 = (i as f32 / segs as f32) * TAU;
         let a1 = ((i + 1) as f32 / segs as f32) * TAU;
         let (c0, s0) = (a0.cos(), a0.sin());
         let (c1, s1) = (a1.cos(), a1.sin());
 
-        let zi0 = z_surf(r_in * c0);
-        let zi1 = z_surf(r_in * c1);
-        let zo0 = z_surf(r_out * c0);
-        let zo1 = z_surf(r_out * c1);
+        let (xi0, yi0) = (r_in * c0, r_in * s0);
+        let (xi1, yi1) = (r_in * c1, r_in * s1);
+        let (xo0, yo0) = (r_out * c0, r_out * s0);
+        let (xo1, yo1) = (r_out * c1, r_out * s1);
 
-        let ib0 = Vec3::new(r_in * c0, r_in * s0, zi0);
-        let ib1 = Vec3::new(r_in * c1, r_in * s1, zi1);
-        let it0 = Vec3::new(r_in * c0, r_in * s0, zi0 + repad_thk);
-        let it1 = Vec3::new(r_in * c1, r_in * s1, zi1 + repad_thk);
+        let zi0 = z_bot(xi0, yi0);
+        let zi1 = z_bot(xi1, yi1);
+        let zo0 = z_bot(xo0, yo0);
+        let zo1 = z_bot(xo1, yo1);
 
-        let ob0 = Vec3::new(r_out * c0, r_out * s0, zo0);
-        let ob1 = Vec3::new(r_out * c1, r_out * s1, zo1);
-        let ot0 = Vec3::new(r_out * c0, r_out * s0, zo0 + repad_thk);
-        let ot1 = Vec3::new(r_out * c1, r_out * s1, zo1 + repad_thk);
+        let zit0 = z_top(xi0, yi0, zi0);
+        let zit1 = z_top(xi1, yi1, zi1);
+        let zot0 = z_top(xo0, yo0, zo0);
+        let zot1 = z_top(xo1, yo1, zo1);
+
+        let ib0 = Vec3::new(xi0, yi0, zi0);
+        let ib1 = Vec3::new(xi1, yi1, zi1);
+        let it0 = Vec3::new(xi0, yi0, zit0);
+        let it1 = Vec3::new(xi1, yi1, zit1);
+
+        let ob0 = Vec3::new(xo0, yo0, zo0);
+        let ob1 = Vec3::new(xo1, yo1, zo1);
+        let ot0 = Vec3::new(xo0, yo0, zot0);
+        let ot1 = Vec3::new(xo1, yo1, zot1);
 
         // 外圆柱壁（法向朝外）
         let no0 = Vec3::new(c0, s0, 0.0);
@@ -1271,7 +1424,10 @@ pub(crate) fn make_saddle_cut_repad(
 
 #[cfg(test)]
 mod tests {
-    use super::make_perforated_profile_with_openings;
+    use super::{
+        ShellOpening, make_hollow_frustum_with_openings, make_perforated_profile_with_openings,
+        make_saddle_cut_repad,
+    };
     use glam::Vec3;
 
     #[test]
@@ -1319,5 +1475,53 @@ mod tests {
                 (center.x - hole_center.0).hypot(center.y - hole_center.1) >= hole_radius * 0.7
             );
         }
+    }
+
+    #[test]
+    fn saddle_cut_repad_eccentric_tilted_tracks_outer_cylinder() {
+        let shell_r_out = 612.0_f32;
+        let repad_thk = 12.0_f32;
+        let ecc = 120.0_f32;
+        let tilt_rad = 15.0_f32.to_radians();
+        let mesh = make_saddle_cut_repad(110.0, 195.0, shell_r_out, repad_thk, ecc, tilt_rad, 36);
+        assert!(!mesh.indices.is_empty());
+        let (sin_t, cos_t) = tilt_rad.sin_cos();
+        let mut checked = 0usize;
+        for v in &mesh.vertices {
+            let p = Vec3::from_array(v.position);
+            assert!(p.is_finite());
+            // 验证所有顶点落在母壳外表面与补强圈同心外表面之间
+            let z_adj = p.z - 0.35;
+            let x_shell = p.x + ecc;
+            let z_shell = p.y * sin_t + z_adj * cos_t;
+            let r_actual = x_shell.hypot(z_shell);
+            assert!(
+                ((shell_r_out - 0.5)..=(shell_r_out + repad_thk + 0.5)).contains(&r_actual),
+                "顶点半径 {r_actual} 偏离同心母壳范围 [{shell_r_out}, {}]",
+                shell_r_out + repad_thk
+            );
+            checked += 1;
+        }
+        assert!(checked > 0);
+    }
+
+    #[test]
+    fn hollow_frustum_with_eccentric_tilted_opening_produces_valid_mesh() {
+        let openings = [ShellOpening {
+            axial_z: 800.0,
+            angle_rad: 0.5,
+            hole_r: 120.0,
+            eccentricity: 100.0,
+            tilt_rad: 12.0_f32.to_radians(),
+        }];
+        let mesh = make_hollow_frustum_with_openings(
+            600.0, 612.0, 600.0, 612.0, 0.0, 1600.0, 48, true, &openings,
+        );
+        assert!(!mesh.indices.is_empty());
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| Vec3::from_array(v.position).is_finite())
+        );
     }
 }
