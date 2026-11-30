@@ -2079,7 +2079,7 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
             );
             return true;
         }
-        let conds = pv_engine::batch_build::collect_batch_spec_files(p, 4);
+        let conds = pv_ai::planner::batch_build::collect_batch_spec_files(p, 4);
         if !conds.is_empty() {
             let paths: Vec<String> = conds
                 .into_iter()

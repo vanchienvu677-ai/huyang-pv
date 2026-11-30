@@ -2,7 +2,7 @@
 
 use crate::PvStudioApp;
 use crate::ai_modeling_panel::AiChatMessage;
-use pv_engine::planner::{Planner as _, PlannerInput, TemplatePlanner};
+use pv_ai::planner::{Planner as _, PlannerInput, TemplatePlanner};
 use pv_engine::{EngineCommand, ExportCommand};
 use std::path::Path;
 
@@ -104,10 +104,10 @@ fn ingest_json_file(app: &mut PvStudioApp, path: &str) {
     if let Ok(specs) = serde_json::from_str::<Vec<pv_model::spec::DesignSpec>>(&raw)
         && specs.len() >= 2
     {
-        let entries: Vec<pv_engine::batch_build::BatchSpecEntry> = specs
+        let entries: Vec<pv_ai::planner::batch_build::BatchSpecEntry> = specs
             .into_iter()
             .enumerate()
-            .map(|(i, spec)| pv_engine::batch_build::BatchSpecEntry {
+            .map(|(i, spec)| pv_ai::planner::batch_build::BatchSpecEntry {
                 source_label: format!("JSON#{}", i + 1),
                 spec,
             })
@@ -157,7 +157,8 @@ fn ingest_csv_or_spec_csv(app: &mut PvStudioApp, path: &str) {
         }
     };
 
-    let list_entries = pv_engine::batch_build::parse_equipment_list_csv(&raw, "设备一览表 CSV");
+    let list_entries =
+        pv_ai::planner::batch_build::parse_equipment_list_csv(&raw, "设备一览表 CSV");
     if list_entries.len() >= 2 {
         run_batch_build_and_report(app, &list_entries, "设备一览表 CSV");
         return;
@@ -327,7 +328,7 @@ fn ingest_docx_condition_file(app: &mut PvStudioApp, path: &str) {
 /// 4c. Excel 工艺条件表与管口表（`.xlsx`）：零新增依赖提取多工作表，优先整机规划，回退纯管口表批量挂载
 fn ingest_xlsx_condition_file(app: &mut PvStudioApp, path: &str) {
     // 优先检测设备一览表或多工作表批量建机
-    if let Ok(batch_entries) = pv_engine::batch_build::parse_xlsx_batch_specs(Path::new(path))
+    if let Ok(batch_entries) = pv_ai::planner::batch_build::parse_xlsx_batch_specs(Path::new(path))
         && batch_entries.len() >= 2
     {
         run_batch_build_and_report(app, &batch_entries, "Excel 批量设备表 (.xlsx)");
@@ -515,10 +516,10 @@ fn run_spec_build_and_report(
 /// 执行多台设备批量建机并输出汇总卡片与 `batch_summary.csv`
 pub(crate) fn run_batch_build_and_report(
     app: &mut PvStudioApp,
-    entries: &[pv_engine::batch_build::BatchSpecEntry],
+    entries: &[pv_ai::planner::batch_build::BatchSpecEntry],
     source_label: &str,
 ) {
-    let report = pv_engine::batch_build::run_batch_build(&mut app.engine, entries);
+    let report = pv_ai::planner::batch_build::run_batch_build(&mut app.engine, entries);
     let summary_csv_path = app.export_file_path("batch_summary.csv");
     app.request_export_text_file(
         "批量建机汇总台账 (CSV)",
@@ -582,7 +583,7 @@ pub(crate) fn ingest_batch_files_into_ai_chat(app: &mut PvStudioApp, paths: &[St
     let mut all_entries = Vec::new();
     let mut parse_errors = Vec::new();
     for p in paths.iter().take(24) {
-        match pv_engine::batch_build::load_batch_specs_from_path(Path::new(p)) {
+        match pv_ai::planner::batch_build::load_batch_specs_from_path(Path::new(p)) {
             Ok(mut entries) if !entries.is_empty() => all_entries.append(&mut entries),
             Ok(_) => parse_errors.push(format!("{p}：未提取到有效设备规格")),
             Err(e) => parse_errors.push(format!("{p}：{e}")),

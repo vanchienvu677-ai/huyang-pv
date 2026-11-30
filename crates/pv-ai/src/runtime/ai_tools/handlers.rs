@@ -1,13 +1,14 @@
 //! HuyangPV AI 工具具体执行逻辑（对齐 SolidCraft：自检闭环 · 批量原子回滚 · 参数试算 · 精确测距）
 
 use super::skill_ref::skill_reference_text;
-use super::{AiToolContext, AiToolResult, command_path_fields, resolve_workspace_path_in};
-use crate::{
+use super::{AiToolContext, AiToolResult, resolve_workspace_path_in};
+use pv_calc::validation::IssueSeverity;
+use pv_engine::{
     DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, EngineCommand, ExportCommand,
     FabricationDxfOptions, HlrDxfOptions, HlrViewPreset, MeshExportFormat, MeshExportOptions,
-    MeshExportQuality, PvEngine, StepExportMode, StepExportOptions, export_command_path_fields,
+    MeshExportQuality, PvEngine, StepExportMode, StepExportOptions, command_path_fields,
+    export_command_path_fields,
 };
-use pv_calc::validation::IssueSeverity;
 use pv_fab_quote::PricingProfile;
 use pv_geom::{Aabb, mesh_pair_clearance_mm};
 use pv_kernel::RenderPart;
@@ -339,7 +340,7 @@ pub(super) fn dispatch_inner(
                 .ok_or_else(|| (-32602, "缺少 spec_json 参数".to_string()))?;
             let spec = pv_model::spec::parse_spec_json(&spec_val.to_string())
                 .map_err(|e| (-32602, format!("DesignSpec 解析失败: {e}")))?;
-            let report = crate::selfcheck::build_from_spec(engine, &spec)
+            let report = pv_engine::selfcheck::build_from_spec(engine, &spec)
                 .map_err(|e| (-32000, format!("构建失败: {e:?}")))?;
             summary_line = format!("按 DesignSpec 构建完成（converged={}）", report.converged);
             report_summary(&report)
@@ -359,7 +360,7 @@ pub(super) fn dispatch_inner(
             let spec = pv_model::spec::parse_spec_json(&spec_val.to_string())
                 .map_err(|e| (-32602, format!("DesignSpec 解析失败: {e}")))?;
             let idx = engine.active_tab;
-            let report = crate::selfcheck::run_selfcheck_on_tab(engine, &spec, idx);
+            let report = pv_engine::selfcheck::run_selfcheck_on_tab(engine, &spec, idx);
             report_summary(&report)
         }
         "export_designspec_schema" => {
@@ -599,8 +600,11 @@ fn handle_describe_command(args: &Value) -> Result<Value, (i32, String)> {
 }
 
 /// `EngineError` → 旧 `CommandOutcome` 形状（供 AI 工具 JSON 负载保持兼容）
-fn outcome_from_error(engine: &PvEngine, err: &crate::EngineError) -> crate::CommandOutcome {
-    crate::CommandOutcome {
+fn outcome_from_error(
+    engine: &PvEngine,
+    err: &pv_engine::EngineError,
+) -> pv_engine::CommandOutcome {
+    pv_engine::CommandOutcome {
         ok: false,
         message: err.to_string(),
         active_tab: engine.active_tab,
@@ -1406,7 +1410,7 @@ fn handle_compute_quote(engine: &mut PvEngine, args: &Value) -> Result<Value, (i
     }
 }
 
-fn report_summary(report: &crate::selfcheck::SelfcheckReport) -> Value {
+fn report_summary(report: &pv_engine::selfcheck::SelfcheckReport) -> Value {
     json!({
         "converged": report.converged,
         "tab_index": report.tab_index,
@@ -1419,7 +1423,7 @@ fn report_summary(report: &crate::selfcheck::SelfcheckReport) -> Value {
     })
 }
 
-fn snapshot_trial_metrics(tab: &crate::DocumentTab) -> Value {
+fn snapshot_trial_metrics(tab: &pv_engine::DocumentTab) -> Value {
     let issues = tab.validate_engineering_gates();
     let drc_errors = issues
         .iter()
@@ -1641,9 +1645,9 @@ fn attach_selection_and_undo(mut payload: Value, engine: &PvEngine) -> Value {
             });
             map.entry("selection").or_insert(sel_json);
             map.entry("undo_depth")
-                .or_insert_with(|| json!(tab.undo_stack.len()));
+                .or_insert_with(|| json!(tab.undo_depth()));
             map.entry("redo_depth")
-                .or_insert_with(|| json!(tab.redo_stack.len()));
+                .or_insert_with(|| json!(tab.redo_depth()));
         }
     }
     payload

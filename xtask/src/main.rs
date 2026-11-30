@@ -19,7 +19,7 @@ fn crate_layer(name: &str) -> Option<u8> {
         "pv-viewport" | "pv-storage" | "pv-fab-quote" | "pv-export" => Some(3),
         "pv-engine" => Some(4),
         "pv-ui-kit" | "pv-viewport-gpu" | "pv-viewport-egui" | "pv-desktop" | "pv-server"
-        | "pv-cli" => Some(5),
+        | "pv-cli" | "pv-ai" | "pv-ext" => Some(5),
         _ => None,
     }
 }
@@ -31,7 +31,7 @@ const FORBIDDEN_HEADLESS_DEPS: &[&str] = &["egui", "eframe", "egui-wgpu", "wgpu"
 /// —— 这些成员禁止依赖桌面 GUI/GPU 库（Linux 服务器无头编译与部署红线，审查中危2）
 #[must_use]
 fn is_headless_critical(name: &str, layer: u8) -> bool {
-    layer <= 4 || name == "pv-server" || name == "pv-cli"
+    layer <= 4 || name == "pv-server" || name == "pv-cli" || name == "pv-ai" || name == "pv-ext"
 }
 
 /// 解析某个 Cargo.toml 的 `[dependencies]` 键名

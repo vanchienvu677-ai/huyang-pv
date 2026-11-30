@@ -9,7 +9,9 @@
 //!
 //! BYOK 规划器只留 trait（真实 HTTP 实现属 L5，本代不接）。
 
-use crate::selfcheck::SelfcheckReport;
+pub mod batch_build;
+
+use pv_engine::selfcheck::SelfcheckReport;
 use pv_model::spec::{
     DesignConditions, DesignSpec, EquipmentIdentity, EquipmentKind, HeadSpec, NozzleSpec,
     Provenance, ShellSpec, Sourced, SupportKind, SupportsSpec,

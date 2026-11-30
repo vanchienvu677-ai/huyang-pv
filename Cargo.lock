@@ -2057,6 +2057,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
+name = "pv-ai"
+version = "2.3.0"
+dependencies = [
+ "pv-calc",
+ "pv-engine",
+ "pv-fab-quote",
+ "pv-geom",
+ "pv-kernel",
+ "pv-model",
+ "pv-storage",
+ "pv-viewport",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pv-calc"
 version = "2.3.0"
 dependencies = [
@@ -2074,6 +2091,7 @@ dependencies = [
 name = "pv-cli"
 version = "2.3.0"
 dependencies = [
+ "pv-ai",
  "pv-engine",
  "pv-export",
  "pv-fab-quote",
@@ -2094,6 +2112,7 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "getrandom 0.3.4",
+ "pv-ai",
  "pv-engine",
  "pv-export",
  "pv-geom",
@@ -2151,6 +2170,14 @@ dependencies = [
  "solidcore-tess",
  "thiserror 2.0.21",
  "zip",
+]
+
+[[package]]
+name = "pv-ext"
+version = "2.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2223,6 +2250,7 @@ name = "pv-server"
 version = "2.3.0"
 dependencies = [
  "image",
+ "pv-ai",
  "pv-engine",
  "pv-export",
  "pv-fab-quote",

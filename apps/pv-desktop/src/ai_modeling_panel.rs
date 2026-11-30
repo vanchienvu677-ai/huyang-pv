@@ -16,8 +16,8 @@ use crate::ai_agent::{
     resolve_env_api_key, run_tool_on_engine,
 };
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
+use pv_ai::runtime::ai_tools::{AiToolContext, dispatch_ai_tool};
 use pv_engine::EngineCommand;
-use pv_engine::ai_tools::{AiToolContext, dispatch_ai_tool};
 use pv_model::{AttachmentKind, MainComponentKind, NozzleFlangeSpec, PartVisual, SaddleDetailSpec};
 use pv_ui_kit::theme;
 use serde_json::json;

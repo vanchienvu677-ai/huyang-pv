@@ -6,6 +6,7 @@
 //! `AppCommand::Export` 统一路由；`BatchTransaction` 的子命令列表类型仍是
 //! `EngineCommand`，因此在类型系统层面天然禁止把外部 I/O 混入 CoW 事务。
 
+use crate::commands::EngineCommand;
 use crate::engine_error::EngineError;
 use pv_export::{
     DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions,
@@ -274,5 +275,71 @@ pub(crate) fn validate_export_target(cmd: &ExportCommand) -> Result<(), EngineEr
             Ok(())
         }
         ExportCommand::GenerateCappCard { .. } => Ok(()),
+    }
+}
+
+pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
+    match cmd {
+        EngineCommand::LoadReferenceMesh { path, .. } => vec![path.as_str()],
+        EngineCommand::CrossCheckSw6 { sw6_json_path } => vec![sw6_json_path.as_str()],
+        EngineCommand::BatchTransaction { commands, .. } => {
+            commands.iter().flat_map(command_path_fields).collect()
+        }
+        EngineCommand::NewEmptyDocument
+        | EngineCommand::OpenPreset { .. }
+        | EngineCommand::AddAssemblyPoint { .. }
+        | EngineCommand::ToggleOrientation { .. }
+        | EngineCommand::AppendMainComponent { .. }
+        | EngineCommand::UpdateMainComponent { .. }
+        | EngineCommand::AttachToMain { .. }
+        | EngineCommand::DeleteNode { .. }
+        | EngineCommand::FlipEllipticalHead { .. }
+        | EngineCommand::SetPartVisual { .. }
+        | EngineCommand::SetMfgStage { .. }
+        | EngineCommand::UpdateMfgStatus { .. }
+        | EngineCommand::SetWorkMode { .. }
+        | EngineCommand::UpdateLining { .. }
+        | EngineCommand::ToggleStressTubeBundle
+        | EngineCommand::AddReviewNote { .. }
+        | EngineCommand::ToggleNoteResolved { .. }
+        | EngineCommand::SaveCheckpoint { .. }
+        | EngineCommand::RestoreCheckpoint { .. }
+        | EngineCommand::ShowAllParts
+        | EngineCommand::IsolatePart { .. }
+        | EngineCommand::ToggleSubPartVisible { .. }
+        | EngineCommand::IsolateSubPart { .. }
+        | EngineCommand::SetComponentStandard { .. }
+        | EngineCommand::AutoAssignColors
+        | EngineCommand::ComputeQuote { .. }
+        | EngineCommand::UpdatePricingProfile { .. }
+        | EngineCommand::InspectWeldSummary
+        | EngineCommand::BatchAddTowerPlatforms { .. }
+        | EngineCommand::RunStorageTankCalc { .. }
+        | EngineCommand::RunSphereTankCalc { .. }
+        | EngineCommand::RunSiloCalc { .. }
+        | EngineCommand::RunWoundTubeCalc { .. }
+        | EngineCommand::InsertMainComponent { .. }
+        | EngineCommand::MoveMainComponent { .. }
+        | EngineCommand::DuplicateNode { .. }
+        | EngineCommand::UpdateAttachment { .. }
+        | EngineCommand::UpdateAssemblyPoint { .. }
+        | EngineCommand::DuplicateAssemblyPoint { .. }
+        | EngineCommand::DeleteAssemblyPoint { .. }
+        | EngineCommand::BatchAttachNozzles { .. }
+        | EngineCommand::ApplyNozzleSchedule { .. }
+        | EngineCommand::GenerateFromWizard { .. }
+        | EngineCommand::UpdateProjectMeta { .. }
+        | EngineCommand::UpdateMaterialPreset { .. }
+        | EngineCommand::SetNodeCladAndDesignCond { .. }
+        | EngineCommand::SetMainPartExtraMeta { .. }
+        | EngineCommand::SetPlatformDetailSpec { .. }
+        | EngineCommand::UpdateEnterpriseProfile { .. }
+        | EngineCommand::InsertReusableComponent { .. }
+        | EngineCommand::ApplyMaterialToNode { .. }
+        | EngineCommand::ApplyMaterialToAllShells { .. }
+        | EngineCommand::ToggleReferenceMeshesVisible
+        | EngineCommand::ClearReferenceMeshes
+        | EngineCommand::Undo
+        | EngineCommand::Redo => Vec::new(),
     }
 }

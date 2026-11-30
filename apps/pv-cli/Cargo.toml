@@ -15,6 +15,7 @@ solidcore-brep = ["pv-engine/solidcore-brep", "pv-export/solidcore-brep"]
 
 [dependencies]
 pv-engine = { workspace = true }
+pv-ai = { workspace = true }
 pv-model = { workspace = true }
 pv-kernel = { workspace = true }
 pv-viewport = { workspace = true }

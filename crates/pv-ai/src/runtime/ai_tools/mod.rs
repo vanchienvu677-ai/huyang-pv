@@ -6,7 +6,7 @@
 mod handlers;
 pub mod skill_ref;
 
-use crate::{EngineCommand, PvEngine};
+use pv_engine::PvEngine;
 use pv_model::NodeId;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -39,78 +39,6 @@ pub fn dispatch_ai_tool(
     ctx: &AiToolContext<'_>,
 ) -> Result<AiToolResult, (i32, String)> {
     handlers::dispatch_inner(engine, name, args, ctx)
-}
-
-/// 穷举提取 `EngineCommand` 中全部磁盘读写路径（无通配臂，新增含路径命令变体时编译期强制登记）
-///
-/// 导出与文档文件 I/O 命令域的路径提取见
-/// [`crate::export_command_path_fields`]（`EngineCommand` 现仅保留
-/// 参考底模读取与 SW6 计算书读取两处输入 I/O 路径）。
-#[must_use]
-pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
-    match cmd {
-        EngineCommand::LoadReferenceMesh { path, .. } => vec![path.as_str()],
-        EngineCommand::CrossCheckSw6 { sw6_json_path } => vec![sw6_json_path.as_str()],
-        EngineCommand::BatchTransaction { commands, .. } => {
-            commands.iter().flat_map(command_path_fields).collect()
-        }
-        EngineCommand::NewEmptyDocument
-        | EngineCommand::OpenPreset { .. }
-        | EngineCommand::AddAssemblyPoint { .. }
-        | EngineCommand::ToggleOrientation { .. }
-        | EngineCommand::AppendMainComponent { .. }
-        | EngineCommand::UpdateMainComponent { .. }
-        | EngineCommand::AttachToMain { .. }
-        | EngineCommand::DeleteNode { .. }
-        | EngineCommand::FlipEllipticalHead { .. }
-        | EngineCommand::SetPartVisual { .. }
-        | EngineCommand::SetMfgStage { .. }
-        | EngineCommand::UpdateMfgStatus { .. }
-        | EngineCommand::SetWorkMode { .. }
-        | EngineCommand::UpdateLining { .. }
-        | EngineCommand::ToggleStressTubeBundle
-        | EngineCommand::AddReviewNote { .. }
-        | EngineCommand::ToggleNoteResolved { .. }
-        | EngineCommand::SaveCheckpoint { .. }
-        | EngineCommand::RestoreCheckpoint { .. }
-        | EngineCommand::ShowAllParts
-        | EngineCommand::IsolatePart { .. }
-        | EngineCommand::ToggleSubPartVisible { .. }
-        | EngineCommand::IsolateSubPart { .. }
-        | EngineCommand::SetComponentStandard { .. }
-        | EngineCommand::AutoAssignColors
-        | EngineCommand::ComputeQuote { .. }
-        | EngineCommand::UpdatePricingProfile { .. }
-        | EngineCommand::InspectWeldSummary
-        | EngineCommand::BatchAddTowerPlatforms { .. }
-        | EngineCommand::RunStorageTankCalc { .. }
-        | EngineCommand::RunSphereTankCalc { .. }
-        | EngineCommand::RunSiloCalc { .. }
-        | EngineCommand::RunWoundTubeCalc { .. }
-        | EngineCommand::InsertMainComponent { .. }
-        | EngineCommand::MoveMainComponent { .. }
-        | EngineCommand::DuplicateNode { .. }
-        | EngineCommand::UpdateAttachment { .. }
-        | EngineCommand::UpdateAssemblyPoint { .. }
-        | EngineCommand::DuplicateAssemblyPoint { .. }
-        | EngineCommand::DeleteAssemblyPoint { .. }
-        | EngineCommand::BatchAttachNozzles { .. }
-        | EngineCommand::ApplyNozzleSchedule { .. }
-        | EngineCommand::GenerateFromWizard { .. }
-        | EngineCommand::UpdateProjectMeta { .. }
-        | EngineCommand::UpdateMaterialPreset { .. }
-        | EngineCommand::SetNodeCladAndDesignCond { .. }
-        | EngineCommand::SetMainPartExtraMeta { .. }
-        | EngineCommand::SetPlatformDetailSpec { .. }
-        | EngineCommand::UpdateEnterpriseProfile { .. }
-        | EngineCommand::InsertReusableComponent { .. }
-        | EngineCommand::ApplyMaterialToNode { .. }
-        | EngineCommand::ApplyMaterialToAllShells { .. }
-        | EngineCommand::ToggleReferenceMeshesVisible
-        | EngineCommand::ClearReferenceMeshes
-        | EngineCommand::Undo
-        | EngineCommand::Redo => Vec::new(),
-    }
 }
 
 /// 解析并校验工作区白名单路径：拒绝 `..` 逃逸、根外绝对路径与经符号链接逃逸（含目标尚不存在的场景）

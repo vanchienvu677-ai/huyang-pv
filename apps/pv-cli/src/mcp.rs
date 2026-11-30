@@ -1,12 +1,12 @@
 //! HuyangPV 标准 JSON-RPC 2.0 over stdio MCP Server（双模：桌面实时直连 + 本地无头回退）
 //!
-//! 统一复用 `pv_engine::ai_tools` 工具核心（含 `inspect_design` / `measure` / `batch` /
+//! 统一复用 `pv_ai::runtime::ai_tools` 工具核心（含 `inspect_design` / `measure` / `batch` /
 //! `check_parameters` / `skill_reference` / `describe_command` / `screenshot` / `build_from_spec` 等）：
 //! - 若指定桌面控制地址（默认 `127.0.0.1:27888`）在线，自动透传请求至桌面实时视口；
 //! - 若桌面未运行或传 `--headless`，无缝以本地无头 `PvEngine` 执行并严格执行工作区路径白名单。
 
+use pv_ai::runtime::ai_tools::{AiToolContext, ai_tool_definitions, dispatch_ai_tool};
 use pv_engine::PvEngine;
-use pv_engine::ai_tools::{AiToolContext, ai_tool_definitions, dispatch_ai_tool};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -161,7 +161,7 @@ fn workspace_root() -> Result<PathBuf, String> {
 
 /// 解析并校验工作区白名单路径（委托给 `pv-engine::ai_tools::resolve_workspace_path_in`）
 pub fn resolve_workspace_path_in(root: &Path, raw: &str) -> Result<PathBuf, String> {
-    pv_engine::ai_tools::resolve_workspace_path_in(root, raw)
+    pv_ai::runtime::ai_tools::resolve_workspace_path_in(root, raw)
 }
 
 /// 处理单条 MCP JSON-RPC 请求（无 `id` 的通知返回 `None`）

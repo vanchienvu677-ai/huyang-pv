@@ -11,7 +11,7 @@
 //! 评分：字段级准确率 = 命中期望点位数 / 期望点位总数；不变量通过率 = 通过例数 / 例数。
 //! 两条通道独立复跑（`--mode template` 确定性规划器 / `--mode spec-dir` 外部智能体手写规格）交叉验证。
 
-use pv_engine::planner::{Planner, PlannerInput, TemplatePlanner};
+use pv_ai::planner::{Planner, PlannerInput, TemplatePlanner};
 use pv_engine::selfcheck::build_from_spec;
 use pv_model::spec::{self, DesignSpec, extract_spec};
 use serde_json::{Value, json};

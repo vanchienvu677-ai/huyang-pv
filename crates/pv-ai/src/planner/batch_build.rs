@@ -5,9 +5,9 @@
 //! - 多 Sheet / 多文件模式：对每个工作表或条件文件调用 `TemplatePlanner` 规划规格；
 //! - 统一经 `selfcheck::build_from_spec` 构建并自检，汇总结构化 `BatchBuildReport` 与 UTF-8 BOM CSV 台账。
 
-use crate::PvEngine;
 use crate::planner::{Planner as _, PlannerInput, TemplatePlanner};
-use crate::selfcheck::build_from_spec;
+use pv_engine::PvEngine;
+use pv_engine::selfcheck::build_from_spec;
 use pv_model::spec::{
     DesignConditions, DesignSpec, EquipmentIdentity, EquipmentKind, HeadKind, HeadSpec, Provenance,
     ShellSpec, Sourced, SupportKind, SupportsSpec,

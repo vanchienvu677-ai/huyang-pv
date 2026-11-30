@@ -1,0 +1,27 @@
+[package]
+name = "pv-ai"
+description = "L5 无头 AI 部门：规划器（DesignSpec/底模/批量建机）、大模型对话与 ACP 运行时、AI 工具面与无头文档解析（仅向 L4 输出 Vec<EngineCommand>）"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["solidcore-brep"]
+solidcore-brep = ["pv-engine/solidcore-brep"]
+
+[dependencies]
+pv-engine = { workspace = true }
+pv-model = { workspace = true }
+pv-storage = { workspace = true }
+pv-calc = { workspace = true }
+pv-fab-quote = { workspace = true }
+pv-geom = { workspace = true }
+pv-kernel = { workspace = true }
+pv-viewport = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+schemars = { workspace = true }
