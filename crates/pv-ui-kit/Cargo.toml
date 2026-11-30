@@ -11,4 +11,5 @@ workspace = true
 
 [dependencies]
 egui = { workspace = true }
+pv-geom = { workspace = true }
 resvg = { workspace = true }
