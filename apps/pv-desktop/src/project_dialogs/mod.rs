@@ -19,8 +19,8 @@ pub use file_io::{
 use crate::PvStudioApp;
 use egui::Context;
 use pv_engine::{
-    CappProcessCard, DxfExportOptions, EngineCommand, MediumHazardGroup, PricingProfile,
-    QuoteReport, StepExportOptions, StrengthCalcReport,
+    CappProcessCard, DxfExportOptions, MediumHazardGroup, PricingProfile, QuoteReport,
+    StepExportOptions, StrengthCalcReport,
 };
 use pv_model::ProjectMeta;
 use std::sync::Arc;
@@ -135,7 +135,7 @@ pub enum BomViewTab {
 pub(super) struct ProjectDialogFrameState {
     pub keep_open: bool,
     pub close_clicked: bool,
-    pub cmds: Vec<EngineCommand>,
+    pub cmds: Vec<pv_engine::AppCommand>,
     pub toast_msg: Option<String>,
     pub open_formula_report: Option<pv_engine::FormulaReport>,
     pub rescan_local_files: bool,
@@ -215,11 +215,19 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
 
     let mut saved_doc = false;
     for c in frame.cmds {
-        if let EngineCommand::SaveDocument { ref path } = c {
+        if let pv_engine::AppCommand::Export(pv_engine::ExportCommand::SaveDocument { ref path }) =
+            c
+        {
             saved_doc = true;
             record_recent_file(&mut app.recent_files, path);
         }
-        app.dispatch_or_confirm_export(c);
+        match c {
+            pv_engine::AppCommand::Export(export_cmd) => app.dispatch_or_confirm_export(export_cmd),
+            pv_engine::AppCommand::Core(core_cmd) => {
+                app.engine.dispatch(core_cmd);
+            }
+            pv_engine::AppCommand::Ai(ai_cmd) => match ai_cmd {},
+        }
     }
     if saved_doc && app.engine.current().is_some_and(|t| !t.doc.dirty) {
         app.advance_pending_close_after_save(ctx);

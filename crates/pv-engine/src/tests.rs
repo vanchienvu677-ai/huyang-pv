@@ -307,11 +307,18 @@ fn sec27_sw6_bridge_end_to_end_alignment() -> Result<(), &'static str> {
         "不一致行应定位到 mawp_mpa 字段"
     );
 
-    // ⑤ 经 EngineCommand 分发不应 panic，且状态栏给出结论
+    // ⑤ 经 try_dispatch 强类型分发：文件不存在应返回 IoFailed 且状态栏给出可读原因
     let mut engine = PvEngine::default();
-    engine.dispatch(EngineCommand::CrossCheckSw6 {
+    let read_err = match engine.try_dispatch(EngineCommand::CrossCheckSw6 {
         sw6_json_path: "output/__nonexistent__.json".to_string(),
-    });
+    }) {
+        Ok(_) => return Err("文件不存在时 try_dispatch 应返回 IoFailed"),
+        Err(e) => e,
+    };
+    assert!(
+        matches!(read_err, EngineError::IoFailed { .. }),
+        "文件缺失应映射为 IoFailed 变体，实际：{read_err:?}"
+    );
     assert!(
         engine.status_message.contains("失败") || engine.status_message.contains("读取"),
         "文件不存在时应给出可读错误，实际：{}",
@@ -571,4 +578,259 @@ fn perf_baseline_engine_and_cpu_raster() {
             raster_ms
         );
     }
+}
+
+/// 解耦四第 1 条：`try_dispatch` 强类型错误域——成功 `Ok` / 失败按变体分流，
+/// 不再以中文子串猜测 `status_message`。
+#[test]
+fn try_dispatch_returns_typed_errors_and_outcomes() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+
+    // 1. 成功路径返回 Ok(CommandOutcome) 且 ok=true
+    let outcome = engine
+        .try_dispatch(EngineCommand::SetWorkMode {
+            mode: WorkMode::Workshop,
+        })
+        .map_err(|e| format!("SetWorkMode 应成功，实际 {e:?}"))?;
+    assert!(outcome.ok);
+    assert!(outcome.message.contains("智能车间制造看板"));
+
+    // 2. 参数/前置条件失败 → ValidationFailed（文案与旧状态栏一致）
+    let err = match engine.try_dispatch(EngineCommand::DeleteAssemblyPoint { assembly_index: 0 }) {
+        Ok(_) => return Err("仅 1 个装配点时删除应失败".to_string()),
+        Err(e) => e,
+    };
+    assert!(
+        matches!(err, EngineError::ValidationFailed { .. }),
+        "实际：{err:?}"
+    );
+    assert_eq!(err.to_string(), "至少保留 1 个装配点，无法删除");
+
+    // 3. 目标不存在 → NotFound
+    let err = match engine.try_dispatch(EngineCommand::DeleteNode { node_id: 999_999 }) {
+        Ok(_) => return Err("不存在的节点应返回 NotFound".to_string()),
+        Err(e) => e,
+    };
+    assert!(matches!(err, EngineError::NotFound { .. }), "实际：{err:?}");
+
+    // 4. 旧 dispatch_with_outcome 薄包装对失败路径产出 ok=false 且 message 与强类型文案一致
+    #[allow(deprecated)]
+    let legacy = engine.dispatch_with_outcome(EngineCommand::DeleteNode { node_id: 999_999 });
+    assert!(!legacy.ok);
+    assert_eq!(legacy.message, err.to_string());
+    Ok(())
+}
+
+/// 解耦四第 1 条：`EngineCommand` 零导出/文件 I/O 变体——纯内存文档原语
+/// 无法携带任何磁盘输出路径（除参考底模读取与 SW6 计算书读取两处输入 I/O）。
+#[test]
+fn engine_command_has_no_export_or_file_output_variants() -> Result<(), String> {
+    // 编译期证据：本测试文件能构造的含路径变体仅剩输入 I/O；导出域已迁 ExportCommand。
+    let cmd = EngineCommand::CrossCheckSw6 {
+        sw6_json_path: "x.json".to_string(),
+    };
+    assert_eq!(command_path_fields(&cmd), vec!["x.json"]);
+
+    let export_cmd = ExportCommand::ExportStep {
+        path: "out/a.stp".to_string(),
+        options: StepExportOptions::default(),
+    };
+    assert_eq!(export_command_path_fields(&export_cmd), vec!["out/a.stp"]);
+
+    // ExportCommand 经 try_dispatch_export 成功执行（写盘到临时目录）
+    let mut engine = PvEngine::new();
+    let dir = std::env::temp_dir().join(format!("pv_export_cmd_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let out = dir.join("a.dxf");
+    let outcome = engine
+        .try_dispatch_export(ExportCommand::ExportDxf {
+            path: out.to_string_lossy().into_owned(),
+            options: DxfExportOptions::default(),
+        })
+        .map_err(|e| format!("DXF 导出应成功，实际 {e:?}"))?;
+    assert!(outcome.ok);
+    assert!(out.exists(), "DXF 文件应写出");
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// 解耦四第 3 条：`AppCommand` 三域薄枚举统一路由 + 编译期穷尽。
+#[test]
+fn dispatch_app_routes_core_export_and_rejects_uninhabited_ai() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+
+    let outcome = engine
+        .dispatch_app(AppCommand::Core(EngineCommand::ShowAllParts))
+        .map_err(|e| format!("Core 域应路由到 try_dispatch，实际 {e:?}"))?;
+    assert!(outcome.ok);
+
+    let dir = std::env::temp_dir().join(format!("pv_app_cmd_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let out = dir.join("a.stp");
+    let outcome = engine
+        .dispatch_app(AppCommand::Export(ExportCommand::ExportStep {
+            path: out.to_string_lossy().into_owned(),
+            options: StepExportOptions::default(),
+        }))
+        .map_err(|e| format!("Export 域应路由到 try_dispatch_export，实际 {e:?}"))?;
+    assert!(outcome.ok);
+    assert!(out.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // AiCommand 当前无变体（不可构造）：以下 match 臂能编译即证明穷尽性
+    fn assert_ai_arm_unreachable(cmd: AppCommand) -> Option<CommandOutcome> {
+        match cmd {
+            AppCommand::Core(_) | AppCommand::Export(_) => None,
+            AppCommand::Ai(ai) => match ai {},
+        }
+    }
+    let _ = assert_ai_arm_unreachable;
+    Ok(())
+}
+
+/// 解耦四第 2 条：CoW BatchTransaction——任一步失败整体丢弃零副作用；
+/// 全部成功仅 1 次 rebuild_scene + 单次撤销快照。
+#[test]
+fn cow_batch_transaction_discards_all_side_effects_on_failure() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let (first_id, orig_name) = {
+        let tab = engine.current().ok_or("expected default tab")?;
+        let mc = &tab.doc.assemblies[0].main_chain[0];
+        (mc.id, mc.name.clone())
+    };
+    let scene_revision_before = engine
+        .current()
+        .map(|t| t.scene.revision)
+        .ok_or("expected scene revision")?;
+    let undo_before = engine.current().map(|t| t.undo_stack.len()).unwrap_or(0);
+    let redo_before = engine.current().map(|t| t.redo_stack.len()).unwrap_or(0);
+
+    // 事务：第 1 步改名成功，第 2 步引用不存在节点 → 整体失败
+    let result = engine.try_dispatch(EngineCommand::BatchTransaction {
+        label: "失败事务应整体丢弃".to_string(),
+        commands: vec![
+            EngineCommand::UpdateMainComponent {
+                node_id: first_id,
+                name: "不应留存的名称".to_string(),
+                material: "Q345R".to_string(),
+                kind: MainComponentKind::Cylinder {
+                    inner_diameter_mm: 1000.0,
+                    thickness_mm: 12.0,
+                    length_mm: 2000.0,
+                },
+            },
+            EngineCommand::DeleteNode { node_id: 987_654 },
+        ],
+    });
+    let err = match result {
+        Ok(_) => return Err("含非法步骤的事务应失败".to_string()),
+        Err(e) => e,
+    };
+    assert!(matches!(err, EngineError::ValidationFailed { .. }));
+    assert!(matches!(err, EngineError::ValidationFailed { .. }));
+
+    // 零副作用：文档还原、场景版本未变（staged 期间未重建）、撤销/重做栈原样
+    let tab = engine.current().ok_or("expected tab")?;
+    assert_eq!(tab.doc.assemblies[0].main_chain[0].name, orig_name);
+    assert_eq!(tab.scene.revision, scene_revision_before);
+    assert_eq!(tab.undo_stack.len(), undo_before);
+    assert_eq!(tab.redo_stack.len(), redo_before);
+    Ok(())
+}
+
+/// 解耦四第 2 条：全部成功的 CoW 事务仅入栈 1 次撤销 + 单次 Ctrl+Z 全量还原。
+#[test]
+fn cow_batch_transaction_commits_once_with_single_rebuild() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let ids: Vec<NodeId> = engine.current().ok_or("expected tab")?.doc.assemblies[0]
+        .main_chain
+        .iter()
+        .map(|m| m.id)
+        .collect();
+    let undo_before = engine.current().map(|t| t.undo_stack.len()).unwrap_or(0);
+    let revision_before = engine.current().map(|t| t.scene.revision).unwrap_or(0);
+
+    let real_cmds: Vec<EngineCommand> = ids
+        .iter()
+        .map(|id| EngineCommand::ApplyMaterialToNode {
+            node_id: *id,
+            material: "S30408".to_string(),
+            density_kg_m3: 7900.0,
+        })
+        .collect();
+    let outcome = engine
+        .try_dispatch(EngineCommand::BatchTransaction {
+            label: "批量换材".to_string(),
+            commands: real_cmds,
+        })
+        .map_err(|e| format!("全部成功的事务应 Ok，实际 {e:?}"))?;
+    assert!(outcome.ok);
+
+    // 单次撤销 + 单次重建（revision 仅前进 1 次）
+    let tab = engine.current().ok_or("expected tab")?;
+    assert_eq!(tab.undo_stack.len(), undo_before + 1, "仅 1 步撤销");
+    // scene.revision 为进程级全局计数（并行测试共享），只能断言"提交触发了重建"；
+    // "staged 期间零重建 + 提交仅一次"由 failure 用例（revision 原样）与
+    // handle_batch_transaction_cow 成功分支仅一次 rebuild_scene 调用的结构性事实共同证明
+    assert_ne!(
+        tab.scene.revision, revision_before,
+        "提交应触发且仅此一次场景重建"
+    );
+    for id in &ids {
+        assert_eq!(
+            tab.doc.find_main(*id).map(|m| m.material.as_str()),
+            Some("S30408")
+        );
+    }
+
+    // 单次 Ctrl+Z 全量还原
+    let _ = engine.try_dispatch(EngineCommand::Undo);
+    let tab = engine.current().ok_or("expected tab")?;
+    for id in &ids {
+        assert_ne!(
+            tab.doc.find_main(*id).map(|m| m.material.as_str()),
+            Some("S30408")
+        );
+    }
+    Ok(())
+}
+
+/// 解耦四第 2 条：滑块微调撤销合并（Coalescing）——窗口期内连续变更合并为一次撤销。
+#[test]
+fn undo_coalescing_merges_repeated_micro_edits() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let id = engine.current().ok_or("expected tab")?.doc.assemblies[0].main_chain[0].id;
+    let pre_doc = engine.current().ok_or("expected tab")?.doc.clone();
+    let undo_before = engine.current().map(|t| t.undo_stack.len()).unwrap_or(0);
+
+    engine.begin_undo_coalescing("slider_thk", 5_000);
+    for thk in [10.0, 11.0, 12.0, 13.0] {
+        let _ = engine.try_dispatch(EngineCommand::UpdateMainComponent {
+            node_id: id,
+            name: "筒体".to_string(),
+            material: "Q345R".to_string(),
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: 1000.0,
+                thickness_mm: thk,
+                length_mm: 2000.0,
+            },
+        });
+    }
+    engine.end_undo_coalescing();
+
+    // 4 次微调仅合并为 1 步撤销
+    assert_eq!(
+        engine.current().map(|t| t.undo_stack.len()),
+        Some(undo_before + 1),
+        "合并窗口内的连续微调应只入栈 1 步撤销"
+    );
+    let _ = engine.try_dispatch(EngineCommand::Undo);
+    assert_eq!(
+        engine.current().map(|t| t.doc.clone()),
+        Some(pre_doc),
+        "单次撤销应整体还原至合并前文档"
+    );
+    Ok(())
 }

@@ -99,7 +99,7 @@ pub fn show_enterprise_db_window(
     keep_open: &mut bool,
     default_size: [f32; 2],
     state: &mut EnterpriseDbDialogState,
-    cmds: &mut Vec<EngineCommand>,
+    cmds: &mut Vec<pv_engine::AppCommand>,
     toast_msg: &mut Option<String>,
 ) -> bool {
     let mut close_clicked = ctx.input(|i| i.key_pressed(egui::Key::Escape));
@@ -262,9 +262,12 @@ pub fn show_enterprise_db_window(
                             }
                             Err(e) => *toast_msg = Some(e),
                         }
-                        cmds.push(EngineCommand::UpdateEnterpriseProfile {
-                            profile: state.db.profile.clone(),
-                        });
+                        cmds.push(
+                            EngineCommand::UpdateEnterpriseProfile {
+                                profile: state.db.profile.clone(),
+                            }
+                            .into(),
+                        );
                         close_clicked = true;
                     }
                 });
@@ -717,7 +720,7 @@ fn render_reusable_components_tab(
     app: &PvStudioApp,
     ui: &mut egui::Ui,
     state: &mut EnterpriseDbDialogState,
-    cmds: &mut Vec<EngineCommand>,
+    cmds: &mut Vec<pv_engine::AppCommand>,
     toast_msg: &mut Option<String>,
 ) {
     // 顶部：将当前 3D 选中构件一键入库
@@ -907,10 +910,13 @@ fn render_reusable_components_tab(
                                         )
                                         .clicked()
                                     {
-                                        cmds.push(EngineCommand::InsertReusableComponent {
-                                            item: item.clone(),
-                                            parent_main_id: sel_parent,
-                                        });
+                                        cmds.push(
+                                            EngineCommand::InsertReusableComponent {
+                                                item: item.clone(),
+                                                parent_main_id: sel_parent,
+                                            }
+                                            .into(),
+                                        );
                                     }
                                 },
                             );

@@ -1,15 +1,13 @@
-//! L4 统一引擎命令枚举（Everything is a Command）
+//! L4 纯文档变更原语命令枚举（Everything is a Command · 解耦四第 1 条）
 //!
-//! 所有来自 GUI Ribbon、弹窗、树右键、命令面板、CLI/MCP 与 Server 的写操作
-//! 均序列化为 `EngineCommand` 并经由 `PvEngine::dispatch` 统一执行。
+//! 所有来自 GUI Ribbon、弹窗、树右键、命令面板、CLI/MCP 与 Server 的**纯内存
+//! 文档变更**均序列化为 `EngineCommand` 并经由 `PvEngine::try_dispatch` /
+//! `dispatch` 统一执行。导出与文档磁盘 I/O 命令已剥离至
+//! [`crate::ExportCommand`]，AI 规划命令域预留为 [`AiCommand`]（Phase 2
+//! `pv-ai` 落地后填充），三者经 [`AppCommand`] 统一路由。
 
 use crate::nozzle_schedule;
 use crate::wizard::{BatchNozzleSpec, EquipmentWizardSpec};
-use pv_export::{
-    DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions,
-    FeaExportOptions, HlrDxfOptions, HtmlDeliveryOptions, MeshExportOptions, PdmsExportOptions,
-    StepExportOptions,
-};
 use pv_fab_quote::PricingProfile;
 use pv_model::{
     AttachmentKind, CladSpec, ComponentDesignCondition, EnterpriseProfile, LiningSpec,
@@ -19,7 +17,10 @@ use pv_model::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// 统一引擎动作（序列化兼容，为 CLI/MCP/Server 预留直通通道）
+/// 统一引擎动作：纯内存文档变更原语（序列化兼容，为 CLI/MCP/Server 预留直通通道）
+///
+/// 本枚举**不包含任何导出或文档文件 I/O 变体**——含磁盘路径的命令一律走
+/// [`crate::ExportCommand`]；`BatchTransaction` 的子命令域因此天然禁入外部 I/O。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub enum EngineCommand {
     /// 新建空白文档
@@ -189,93 +190,6 @@ pub enum EngineCommand {
     },
     /// 检查并摘要汇报当前设备的 A/B/C/D/E 类焊缝总长与焊材消耗
     InspectWeldSummary,
-    /// 导出 ISO 10303-21 STEP AP214 三维装配模型（支持中文属性树与万管复用/精简模式）
-    ExportStep {
-        /// 目标输出文件路径（如 `output/3E-128.stp`）
-        path: String,
-        /// STEP 导出配置
-        options: StepExportOptions,
-    },
-    /// 导出 AutoCAD R12 (AC1009) 2D DXF 工程施工图
-    ExportDxf {
-        /// 目标输出文件路径（如 `output/3E-128.dxf`）
-        path: String,
-        /// DXF 导出配置
-        options: DxfExportOptions,
-    },
-    /// 导出原生二进制 AutoCAD `.dwg` 2D 工程施工图（默认 AutoCAD 2018 AC1032）
-    ExportDwg {
-        /// 目标输出文件路径（如 `output/3E-128.dwg`）
-        path: String,
-        /// 原生 DWG 导出配置
-        options: DwgExportOptions,
-    },
-    /// 批量导出 4 类高频独立部件图（管板/支座/法兰人孔/筒节封头下料图，支持 DXF + 原生 DWG）
-    ExportPartDrawings {
-        /// 目标输出目录（如 `output/3E-128_部件图集`）
-        output_dir: String,
-        /// DXF 字符编码策略
-        encoding: DxfTextEncoding,
-        /// 是否同步输出原生二进制 `.dwg`
-        also_export_dwg: bool,
-        /// 目标 DWG 版本
-        dwg_version: DwgVersion,
-        /// 可选：仅导出用户勾选的零件图号列表（`None` 时导出全部）
-        #[serde(default)]
-        selected_part_nos: Option<Vec<String>>,
-    },
-    /// 导出独立车间制造排板与开孔下料图 DXF（壳体/裙座按板宽分幅、纵环缝错缝、马鞍开孔与环板下料）
-    ExportFabricationDxf {
-        /// 目标输出文件路径（如 `output/Y-101_制造图.dxf`）
-        path: String,
-        /// 制造图导出配置
-        options: FabricationDxfOptions,
-    },
-    /// 导出「当前可见构件」的正交投影轮廓 AC1009 DXF（对齐高惠手册 §3.9）
-    ExportVisibleProjectionDxf {
-        /// 目标输出文件路径（如 `output/3E-128_可见轮廓.dxf`）
-        path: String,
-        /// 字符编码策略
-        encoding: DxfTextEncoding,
-    },
-    /// 导出高精度三维网格（STL / 3MF / GLB，支持 Standard / Fine / Finest 弦高档位）
-    ExportMesh {
-        /// 目标输出文件路径（扩展名自动识别或按 options 指定）
-        path: String,
-        /// 网格导出配置
-        options: MeshExportOptions,
-    },
-    /// 基于 SolidCore `hlr` 导出真三维 B-Rep 精确消隐等轴测图 / 任意正交视图 AC1009 DXF
-    ExportHlrIsometricDxf {
-        /// 目标输出文件路径（如 `output/V-1101_HLR消隐轴测.dxf`）
-        path: String,
-        /// HLR 消隐投影配置
-        options: HlrDxfOptions,
-    },
-    /// 导出土建基础提资包（地脚螺栓孔定位条件图 AC1009 DXF + 基础载荷参数表 CSV）
-    ExportFoundationPackage {
-        /// 地脚螺栓孔定位条件图 DXF 输出路径
-        dxf_path: String,
-        /// 土建基础载荷参数表 CSV 输出路径
-        csv_path: String,
-        /// DXF 字符编码策略
-        encoding: DxfTextEncoding,
-    },
-    /// 将当前文档原子保存为 `.pvdoc` 或高惠 `.ghpv` 文件
-    SaveDocument {
-        /// 目标保存路径
-        path: String,
-    },
-    /// 将当前文档导出为高惠 V2.1 兼容 `.ghpv` 工程归档包
-    ExportGhpv {
-        /// 目标 `.ghpv` 文件路径（如 `output/V-1101.ghpv`）
-        path: String,
-    },
-    /// 从磁盘加载 `.pvdoc` 或高惠 `.ghpv` 文档并作为新标签页打开
-    LoadDocument {
-        /// 源 `.pvdoc` / `.ghpv` 文件路径
-        path: String,
-    },
     /// 批量生成多层塔器平台与交错直梯（HG/T 21543，10 秒批量 20 层）
     BatchAddTowerPlatforms {
         /// 父主构件节点 ID
@@ -316,59 +230,10 @@ pub enum EngineCommand {
         /// 卸料锥斗高（mm）
         hopper_height_mm: f64,
     },
-    /// 导出有限元（FEA）中面壳单元前处理文件（ABAQUS `.inp` S4R）
-    ExportFeaInp {
-        /// 目标输出文件路径（如 `output/V-1101_midsurface.inp`）
-        path: String,
-        /// 抽中面网格划分配置
-        options: FeaExportOptions,
-    },
-    /// SEC-27：导出 SW6-2011 结构化数据中转文件（JSON）
-    ExportSw6Transfer {
-        /// 目标输出文件路径（如 `output/V-1101_sw6_transfer.json`）
-        path: String,
-    },
     /// SEC-27：读入 SW6-2011 计算书输出（JSON）并与自研强度报告逐字段核对
     CrossCheckSw6 {
         /// SW6 计算书 JSON 文件路径
         sw6_json_path: String,
-    },
-    /// 导出 AVEVA PDMS / E3D 设备与管口配管提资宏脚本（`.mac`）
-    ExportPdmsMacro {
-        /// 目标输出文件路径（如 `output/3E-128.mac`）
-        path: String,
-        /// PDMS 导出配置
-        options: PdmsExportOptions,
-    },
-    /// 导出配管专业管口提资表 CSV（供 SP3D / PDMS / 管道专业对接，对齐高惠手册 §3.9）
-    ExportNozzleDataCsv {
-        /// 目标输出文件路径（如 `output/3E-128_管口提资表.csv`）
-        path: String,
-    },
-    /// 导出 GHPV View 风格零依赖离线 HTML 数字化交付看图包（`.html`）
-    ExportHtmlDelivery {
-        /// 目标输出文件路径（如 `output/3E-128_View.html`）
-        path: String,
-        /// HTML 交付包配置
-        options: HtmlDeliveryOptions,
-    },
-    /// 一键打包导出全套工程与商务交付包（DXF + STEP + 强度计算书 + 14列报价 + 高惠BOM + CAPP工艺卡 + View看图包 + .pvdoc + 总目录 index.html）
-    ExportDeliveryBundle {
-        /// 目标交付目录（如 `output/3E-128_工程交付包`）
-        output_dir: String,
-        /// 2D DXF 导出选项
-        dxf_opts: DxfExportOptions,
-        /// STEP AP214 导出选项
-        step_opts: StepExportOptions,
-        /// 是否按第一组极度/高度危害或易爆介质划类（`false` 为第二组一般介质）
-        high_hazard_medium: bool,
-        /// 是否附加全负压 (-0.1 MPa) 外压稳定性校核
-        check_full_vacuum: bool,
-    },
-    /// 生成规则驱动 CAPP 压力容器制造工艺过程卡（可选写出 Markdown 文件）
-    GenerateCappCard {
-        /// 可选输出 Markdown 路径
-        output_md_path: Option<String>,
     },
     /// 执行绕管式换热器多层螺旋缠绕传热面积与管束重量计算
     RunWoundTubeCalc {
@@ -488,11 +353,11 @@ pub enum EngineCommand {
         /// 平台细部规格
         spec: PlatformDetailSpec,
     },
-    /// 批量原子事务（将多条修改命令合并为单次 Undo 快照，避免逐件入栈导致撤销碎片化）
+    /// Copy-on-Write 批量原子事务（staged 文档上顺序执行，全部成功一次性提交仅 1 次 rebuild_scene，任一步失败整体丢弃零副作用）
     BatchTransaction {
         /// 事务摘要标签（用于状态栏提示）
         label: String,
-        /// 按顺序执行的子命令列表
+        /// 按顺序执行的子命令列表（纯文档变更原语，类型系统层面禁止混入导出/文件 I/O）
         commands: Vec<EngineCommand>,
     },
     /// 更新企业基础数据与图纸/BOM 表头模板
@@ -538,4 +403,41 @@ pub enum EngineCommand {
     Undo,
     /// 重做
     Redo,
+}
+
+/// AI 规划命令域预留位（解耦四第 3 条）
+///
+/// 现状核查结论：现行 `EngineCommand` 全量变体中不存在 AI 规划类变体——
+/// AI 建模闭环（DesignSpec 规划、模板规划器、自检回灌）以函数入口
+/// `spec_builder`/`planner`/`selfcheck` 输出 `Vec<EngineCommand>`，不占命令枚举。
+/// Phase 2 抽离 L5 无头 `pv-ai` 后，此枚举承接规划指令变体；当前保持无变体
+/// （不可构造），`AppCommand::Ai` 的 match 臂以编译期穷尽方式直接拒绝。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiCommand {}
+
+/// L5 统一应用命令薄枚举（解耦四第 3 条：纯文档原语 / 导出文件 I/O / AI 规划三域统一路由）
+///
+/// 上层（桌面端 / CLI / MCP / Server）经 [`crate::PvEngine::dispatch_app`]
+/// 统一分发，保持编译期 `match` 穷尽检查，零 L4↔L5 回调死锁。
+#[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // 瞬态路由枚举：按值传递、随即分发销毁，不长期驻留内存
+pub enum AppCommand {
+    /// 纯文档变更原语（`EngineCommand` 命令域）
+    Core(EngineCommand),
+    /// 导出与文档文件 I/O（`ExportCommand` 命令域）
+    Export(crate::ExportCommand),
+    /// AI 规划命令域（当前无变体，Phase 2 `pv-ai` 落地后承接）
+    Ai(AiCommand),
+}
+
+impl From<EngineCommand> for AppCommand {
+    fn from(cmd: EngineCommand) -> Self {
+        Self::Core(cmd)
+    }
+}
+
+impl From<crate::ExportCommand> for AppCommand {
+    fn from(cmd: crate::ExportCommand) -> Self {
+        Self::Export(cmd)
+    }
 }

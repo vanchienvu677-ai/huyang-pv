@@ -3,7 +3,7 @@
 use crate::dialogs::ActiveDialog;
 use crate::{PendingCloseAction, PendingDeleteAction, PendingExportAction, PvStudioApp};
 use eframe::egui;
-use pv_engine::EngineCommand;
+use pv_engine::{EngineCommand, ExportCommand};
 use pv_ui_kit::theme;
 
 impl PvStudioApp {
@@ -707,8 +707,8 @@ impl PvStudioApp {
                 let clean_extra = extra_path.map(|s| s.trim().to_string());
                 let is_dir_cmd = matches!(
                     *command,
-                    EngineCommand::ExportPartDrawings { .. }
-                        | EngineCommand::ExportDeliveryBundle { .. }
+                    ExportCommand::ExportPartDrawings { .. }
+                        | ExportCommand::ExportDeliveryBundle { .. }
                 );
                 let p = std::path::Path::new(&clean_target);
                 if is_dir_cmd {
@@ -726,8 +726,8 @@ impl PvStudioApp {
                 {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                apply_export_command_path(&mut command, clean_target, clean_extra);
-                self.engine.dispatch(*command);
+                pv_engine::apply_export_command_target(&mut command, clean_target, clean_extra);
+                self.engine.dispatch_export(*command);
             }
             PendingExportAction::TextFile {
                 target_path,
@@ -805,45 +805,5 @@ impl PvStudioApp {
         if dismiss {
             self.status_toast = None;
         }
-    }
-}
-
-fn apply_export_command_path(
-    cmd: &mut EngineCommand,
-    target_path: String,
-    extra_path: Option<String>,
-) {
-    match cmd {
-        EngineCommand::ExportStep { path, .. }
-        | EngineCommand::ExportDxf { path, .. }
-        | EngineCommand::ExportDwg { path, .. }
-        | EngineCommand::ExportFabricationDxf { path, .. }
-        | EngineCommand::ExportVisibleProjectionDxf { path, .. }
-        | EngineCommand::ExportMesh { path, .. }
-        | EngineCommand::ExportHlrIsometricDxf { path, .. }
-        | EngineCommand::ExportGhpv { path }
-        | EngineCommand::ExportFeaInp { path, .. }
-        | EngineCommand::ExportPdmsMacro { path, .. }
-        | EngineCommand::ExportNozzleDataCsv { path }
-        | EngineCommand::ExportHtmlDelivery { path, .. }
-        | EngineCommand::ExportSw6Transfer { path } => {
-            *path = target_path;
-        }
-        EngineCommand::ExportPartDrawings { output_dir, .. }
-        | EngineCommand::ExportDeliveryBundle { output_dir, .. } => {
-            *output_dir = target_path;
-        }
-        EngineCommand::ExportFoundationPackage {
-            dxf_path, csv_path, ..
-        } => {
-            *dxf_path = target_path;
-            if let Some(ep) = extra_path {
-                *csv_path = ep;
-            }
-        }
-        EngineCommand::GenerateCappCard { output_md_path } => {
-            *output_md_path = Some(target_path);
-        }
-        _ => {}
     }
 }

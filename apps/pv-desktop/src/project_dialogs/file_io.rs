@@ -5,8 +5,8 @@ use crate::PvStudioApp;
 use crate::dialog_helpers::{cad_modal_dialog, gh_group_box};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
-    DxfExportOptions, DxfTextEncoding, EngineCommand, PaperSize, StepExportMode, StepExportOptions,
-    StepUpAxis,
+    AppCommand, DxfExportOptions, DxfTextEncoding, EngineCommand, ExportCommand, PaperSize,
+    StepExportMode, StepExportOptions, StepUpAxis,
 };
 use pv_ui_kit::theme;
 use std::sync::Arc;
@@ -343,13 +343,16 @@ pub(super) fn try_show_export_and_file_io(
                                             if dir.is_empty() {
                                                 *toast_msg = Some("请先输入有效的交付包输出目录。".to_string());
                                             } else {
-                                                cmds.push(EngineCommand::ExportDeliveryBundle {
-                                                    output_dir: dir.to_string(),
-                                                    dxf_opts: dxf_opts.clone(),
-                                                    step_opts: step_opts.clone(),
-                                                    high_hazard_medium: *high_hazard_medium,
-                                                    check_full_vacuum: *check_full_vacuum,
-                                                });
+                                                cmds.push(
+                                                    ExportCommand::ExportDeliveryBundle {
+                                                        output_dir: dir.to_string(),
+                                                        dxf_opts: dxf_opts.clone(),
+                                                        step_opts: step_opts.clone(),
+                                                        high_hazard_medium: *high_hazard_medium,
+                                                        check_full_vacuum: *check_full_vacuum,
+                                                    }
+                                                    .into(),
+                                                );
                                             }
                                         }
                                     });
@@ -386,10 +389,13 @@ pub(super) fn try_show_export_and_file_io(
                                                 .to_string(),
                                         );
                                     } else {
-                                        cmds.push(EngineCommand::ExportStep {
-                                            path: p.to_string(),
-                                            options: step_opts.clone(),
-                                        });
+                                        cmds.push(
+                                            ExportCommand::ExportStep {
+                                                path: p.to_string(),
+                                                options: step_opts.clone(),
+                                            }
+                                            .into(),
+                                        );
                                     }
                                 }
                                 if ui
@@ -429,10 +435,13 @@ pub(super) fn try_show_export_and_file_io(
                                             "请先在高级配置中输入有效的 DXF 输出路径。".to_string(),
                                         );
                                     } else {
-                                        cmds.push(EngineCommand::ExportDxf {
-                                            path: p.to_string(),
-                                            options: dxf_opts.clone(),
-                                        });
+                                        cmds.push(
+                                            ExportCommand::ExportDxf {
+                                                path: p.to_string(),
+                                                options: dxf_opts.clone(),
+                                            }
+                                            .into(),
+                                        );
                                     }
                                 }
                                 if ui.button("焊缝展开图").clicked() {
@@ -737,10 +746,13 @@ pub(super) fn try_show_export_and_file_io(
                                                             .to_string(),
                                                     );
                                                 } else {
-                                                    cmds.push(EngineCommand::ExportDxf {
-                                                        path: p.to_string(),
-                                                        options: dxf_opts.clone(),
-                                                    });
+                                                    cmds.push(
+                                                        ExportCommand::ExportDxf {
+                                                            path: p.to_string(),
+                                                            options: dxf_opts.clone(),
+                                                        }
+                                                        .into(),
+                                                    );
                                                 }
                                             }
                                             if ui
@@ -848,10 +860,13 @@ pub(super) fn try_show_export_and_file_io(
                                         if p.is_empty() {
                                             *toast_msg = Some("请先输入有效的 STEP 输出文件路径。".to_string());
                                         } else {
-                                            cmds.push(EngineCommand::ExportStep {
-                                                path: p.to_string(),
-                                                options: step_opts.clone(),
-                                            });
+                                            cmds.push(
+                                                ExportCommand::ExportStep {
+                                                    path: p.to_string(),
+                                                    options: step_opts.clone(),
+                                                }
+                                                .into(),
+                                            );
                                         }
                                     }
                                 });
@@ -913,10 +928,13 @@ pub(super) fn try_show_export_and_file_io(
                         let mut slim = step_opts.clone();
                         slim.mode = StepExportMode::PipingSimplified;
                         let path = app.export_file_path(&format!("{eq_tag}_配管提资精简.stp"));
-                        cmds.push(EngineCommand::ExportStep {
-                            path,
-                            options: slim,
-                        });
+                        cmds.push(
+                            ExportCommand::ExportStep {
+                                path,
+                                options: slim,
+                            }
+                            .into(),
+                        );
                     }
                     PendingAppExport::NativeDwg => {
                         let p = dxf_path.trim();
@@ -932,35 +950,44 @@ pub(super) fn try_show_export_and_file_io(
                                 format!("{p}.dwg")
                             }
                         };
-                        cmds.push(EngineCommand::ExportDwg {
-                            path: dwg_out,
-                            options: pv_engine::DwgExportOptions {
-                                dxf_options: dxf_opts.clone(),
-                                ..Default::default()
-                            },
-                        });
+                        cmds.push(
+                            ExportCommand::ExportDwg {
+                                path: dwg_out,
+                                options: pv_engine::DwgExportOptions {
+                                    dxf_options: dxf_opts.clone(),
+                                    ..Default::default()
+                                },
+                            }
+                            .into(),
+                        );
                     }
                     PendingAppExport::PartDrawings => {
                         let output_dir = app.export_file_path(&format!("{eq_tag}_部件图集"));
-                        cmds.push(EngineCommand::ExportPartDrawings {
-                            output_dir,
-                            encoding: dxf_opts.encoding,
-                            also_export_dwg: true,
-                            dwg_version: pv_engine::DwgVersion::R2018,
-                            selected_part_nos: None,
-                        });
+                        cmds.push(
+                            ExportCommand::ExportPartDrawings {
+                                output_dir,
+                                encoding: dxf_opts.encoding,
+                                also_export_dwg: true,
+                                dwg_version: pv_engine::DwgVersion::R2018,
+                                selected_part_nos: None,
+                            }
+                            .into(),
+                        );
                     }
                     PendingAppExport::FabDxf => {
                         let path = app.export_file_path(&format!("{eq_tag}_环纵焊缝展开图.dxf"));
-                        cmds.push(EngineCommand::ExportFabricationDxf {
-                            path,
-                            options: pv_engine::FabricationDxfOptions {
-                                paper_size: dxf_opts.paper_size,
-                                forced_scale: dxf_opts.forced_scale,
-                                encoding: dxf_opts.encoding,
-                                ..pv_engine::FabricationDxfOptions::default()
-                            },
-                        });
+                        cmds.push(
+                            ExportCommand::ExportFabricationDxf {
+                                path,
+                                options: pv_engine::FabricationDxfOptions {
+                                    paper_size: dxf_opts.paper_size,
+                                    forced_scale: dxf_opts.forced_scale,
+                                    encoding: dxf_opts.encoding,
+                                    ..pv_engine::FabricationDxfOptions::default()
+                                },
+                            }
+                            .into(),
+                        );
                     }
                     PendingAppExport::Ghpv(sp) => {
                         let out_path = if sp.is_empty() {
@@ -968,39 +995,51 @@ pub(super) fn try_show_export_and_file_io(
                         } else {
                             derive_ghpv_path(&sp)
                         };
-                        cmds.push(EngineCommand::ExportGhpv { path: out_path });
+                        cmds.push(ExportCommand::ExportGhpv { path: out_path }.into());
                     }
                     PendingAppExport::Html => {
                         let path = app.export_file_path(&format!("{eq_tag}_离线3D看图.html"));
-                        cmds.push(EngineCommand::ExportHtmlDelivery {
-                            path,
-                            options: pv_engine::HtmlDeliveryOptions::default(),
-                        });
+                        cmds.push(
+                            ExportCommand::ExportHtmlDelivery {
+                                path,
+                                options: pv_engine::HtmlDeliveryOptions::default(),
+                            }
+                            .into(),
+                        );
                     }
                     PendingAppExport::FeaInp => {
                         let path = app.export_file_path(&format!("{eq_tag}_fea.inp"));
-                        cmds.push(EngineCommand::ExportFeaInp {
-                            path,
-                            options: pv_engine::FeaExportOptions::default(),
-                        });
+                        cmds.push(
+                            ExportCommand::ExportFeaInp {
+                                path,
+                                options: pv_engine::FeaExportOptions::default(),
+                            }
+                            .into(),
+                        );
                     }
                     PendingAppExport::HlrIsoDxf => {
                         let path = app.export_file_path(&format!("{eq_tag}_HLR消隐轴测图.dxf"));
-                        cmds.push(EngineCommand::ExportHlrIsometricDxf {
-                            path,
-                            options: pv_engine::HlrDxfOptions {
-                                paper_size: dxf_opts.paper_size,
-                                encoding: dxf_opts.encoding,
-                                ..pv_engine::HlrDxfOptions::default()
-                            },
-                        });
+                        cmds.push(
+                            ExportCommand::ExportHlrIsometricDxf {
+                                path,
+                                options: pv_engine::HlrDxfOptions {
+                                    paper_size: dxf_opts.paper_size,
+                                    encoding: dxf_opts.encoding,
+                                    ..pv_engine::HlrDxfOptions::default()
+                                },
+                            }
+                            .into(),
+                        );
                     }
                     PendingAppExport::PdmsMac => {
                         let path = app.export_file_path(&format!("{eq_tag}_pdms.mac"));
-                        cmds.push(EngineCommand::ExportPdmsMacro {
-                            path,
-                            options: pv_engine::PdmsExportOptions::default(),
-                        });
+                        cmds.push(
+                            ExportCommand::ExportPdmsMacro {
+                                path,
+                                options: pv_engine::PdmsExportOptions::default(),
+                            }
+                            .into(),
+                        );
                     }
                     PendingAppExport::MeshExport(format, quality) => {
                         let ext = match format {
@@ -1010,14 +1049,17 @@ pub(super) fn try_show_export_and_file_io(
                             pv_engine::MeshExportFormat::Glb => "glb",
                         };
                         let path = app.export_file_path(&format!("{eq_tag}.{ext}"));
-                        cmds.push(EngineCommand::ExportMesh {
-                            path,
-                            options: pv_engine::MeshExportOptions {
-                                format,
-                                quality,
-                                ..pv_engine::MeshExportOptions::default()
-                            },
-                        });
+                        cmds.push(
+                            ExportCommand::ExportMesh {
+                                path,
+                                options: pv_engine::MeshExportOptions {
+                                    format,
+                                    quality,
+                                    ..pv_engine::MeshExportOptions::default()
+                                },
+                            }
+                            .into(),
+                        );
                     }
                 }
             }
@@ -1029,13 +1071,16 @@ pub(super) fn try_show_export_and_file_io(
                     if dir.is_empty() {
                         *toast_msg = Some("请先输入有效的交付包输出目录。".to_string());
                     } else {
-                        cmds.push(EngineCommand::ExportDeliveryBundle {
-                            output_dir: dir.to_string(),
-                            dxf_opts: dxf_opts.clone(),
-                            step_opts: step_opts.clone(),
-                            high_hazard_medium: *high_hazard_medium,
-                            check_full_vacuum: *check_full_vacuum,
-                        });
+                        cmds.push(
+                            ExportCommand::ExportDeliveryBundle {
+                                output_dir: dir.to_string(),
+                                dxf_opts: dxf_opts.clone(),
+                                step_opts: step_opts.clone(),
+                                high_hazard_medium: *high_hazard_medium,
+                                check_full_vacuum: *check_full_vacuum,
+                            }
+                            .into(),
+                        );
                     }
                 }
                 ExportFooterAction::SavePrefs => {
@@ -1247,9 +1292,12 @@ pub(super) fn try_show_export_and_file_io(
                                         .clicked()
                                 {
                                     for fpath in folder_scanned_files.iter().take(12) {
-                                        cmds.push(EngineCommand::LoadDocument {
-                                            path: fpath.clone(),
-                                        });
+                                        cmds.push(
+                                            ExportCommand::LoadDocument {
+                                                path: fpath.clone(),
+                                            }
+                                            .into(),
+                                        );
                                     }
                                     *close_clicked = true;
                                 }
@@ -1293,10 +1341,12 @@ pub(super) fn try_show_export_and_file_io(
                                     && ui.small_button("全部叠加(≤6)").clicked()
                                 {
                                     for mpath in folder_ref_meshes.iter().take(6) {
-                                        cmds.push(EngineCommand::LoadReferenceMesh {
-                                            path: mpath.clone(),
-                                            scale: *ref_mesh_scale,
-                                        });
+                                        cmds.push(AppCommand::Core(
+                                            EngineCommand::LoadReferenceMesh {
+                                                path: mpath.clone(),
+                                                scale: *ref_mesh_scale,
+                                            },
+                                        ));
                                     }
                                     *close_clicked = true;
                                 }
@@ -1314,10 +1364,12 @@ pub(super) fn try_show_export_and_file_io(
                                                         .color(theme::TEXT_SECONDARY),
                                                 );
                                                 if ui.small_button("叠加底模").clicked() {
-                                                    cmds.push(EngineCommand::LoadReferenceMesh {
-                                                        path: mpath.clone(),
-                                                        scale: *ref_mesh_scale,
-                                                    });
+                                                    cmds.push(AppCommand::Core(
+                                                        EngineCommand::LoadReferenceMesh {
+                                                            path: mpath.clone(),
+                                                            scale: *ref_mesh_scale,
+                                                        },
+                                                    ));
                                                     *close_clicked = true;
                                                 }
                                             });
@@ -2042,12 +2094,18 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         return false;
     }
     if is_reference_mesh_file(p) {
-        let outcome = app
-            .engine
-            .dispatch_with_outcome(EngineCommand::LoadReferenceMesh {
-                path: trimmed.to_string(),
-                scale: 1.0,
-            });
+        let outcome = match app.engine.try_dispatch(EngineCommand::LoadReferenceMesh {
+            path: trimmed.to_string(),
+            scale: 1.0,
+        }) {
+            Ok(outcome) => outcome,
+            Err(err) => pv_engine::CommandOutcome {
+                ok: false,
+                message: err.to_string(),
+                active_tab: app.engine.active_tab,
+                scene_revision: 0,
+            },
+        };
         if outcome.ok {
             record_recent_file(&mut app.recent_files, trimmed);
         }
@@ -2060,11 +2118,17 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         record_recent_file(&mut app.recent_files, trimmed);
         return true;
     }
-    let outcome = app
-        .engine
-        .dispatch_with_outcome(EngineCommand::LoadDocument {
-            path: trimmed.to_string(),
-        });
+    let outcome = match app.engine.try_dispatch_export(ExportCommand::LoadDocument {
+        path: trimmed.to_string(),
+    }) {
+        Ok(outcome) => outcome,
+        Err(err) => pv_engine::CommandOutcome {
+            ok: false,
+            message: err.to_string(),
+            active_tab: app.engine.active_tab,
+            scene_revision: 0,
+        },
+    };
     if outcome.ok {
         record_recent_file(&mut app.recent_files, trimmed);
     }

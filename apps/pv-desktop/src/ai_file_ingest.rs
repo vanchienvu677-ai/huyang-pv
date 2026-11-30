@@ -2,8 +2,8 @@
 
 use crate::PvStudioApp;
 use crate::ai_modeling_panel::AiChatMessage;
-use pv_engine::EngineCommand;
 use pv_engine::planner::{Planner as _, PlannerInput, TemplatePlanner};
+use pv_engine::{EngineCommand, ExportCommand};
 use std::path::Path;
 
 /// 统一入口：根据扩展名自动分派工程文件解析与 AI 建模闭环
@@ -38,11 +38,17 @@ pub(crate) fn ingest_file_into_ai_chat(app: &mut PvStudioApp, raw_path: &str) {
 
 /// 1. 既有工程文件（`.pvdoc` / `.ghpv`）：加载并反提 `DesignSpec` 作为参考底模（以旧改新）
 fn ingest_model_as_reference(app: &mut PvStudioApp, path: &str) {
-    let outcome = app
-        .engine
-        .dispatch_with_outcome(EngineCommand::LoadDocument {
-            path: path.to_string(),
-        });
+    let outcome = match app.engine.try_dispatch_export(ExportCommand::LoadDocument {
+        path: path.to_string(),
+    }) {
+        Ok(outcome) => outcome,
+        Err(err) => pv_engine::CommandOutcome {
+            ok: false,
+            message: err.to_string(),
+            active_tab: app.engine.active_tab,
+            scene_revision: 0,
+        },
+    };
     if !outcome.ok {
         app.ai_modeling.messages.push(AiChatMessage {
             is_user: false,
@@ -113,11 +119,17 @@ fn ingest_json_file(app: &mut PvStudioApp, path: &str) {
         run_spec_build_and_report(app, &spec, "DesignSpec JSON");
         return;
     }
-    let outcome = app
-        .engine
-        .dispatch_with_outcome(EngineCommand::CrossCheckSw6 {
-            sw6_json_path: path.to_string(),
-        });
+    let outcome = match app.engine.try_dispatch(EngineCommand::CrossCheckSw6 {
+        sw6_json_path: path.to_string(),
+    }) {
+        Ok(outcome) => outcome,
+        Err(err) => pv_engine::CommandOutcome {
+            ok: false,
+            message: err.to_string(),
+            active_tab: app.engine.active_tab,
+            scene_revision: 0,
+        },
+    };
     app.ai_modeling.messages.push(AiChatMessage {
         is_user: false,
         summary: if outcome.ok {
