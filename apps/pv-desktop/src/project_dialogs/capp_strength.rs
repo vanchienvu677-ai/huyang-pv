@@ -1,8 +1,6 @@
 //! 规则驱动 CAPP 制造工艺过程卡 & GB/T 150 强度校核与设计计算书业务弹窗
 
-use super::{
-    CappWeldsCache, ProjectDialog, ProjectDialogFrameState, StrengthCalcCache,
-};
+use super::{CappWeldsCache, ProjectDialog, ProjectDialogFrameState, StrengthCalcCache};
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
@@ -718,7 +716,6 @@ pub(super) fn try_show_capp_strength(
                             picked = StrBtn::Close;
                         }
                         if has_rep.get() {
-
                             if ui.button("导出 Markdown").clicked() {
                                 picked = StrBtn::ExportMd;
                             }

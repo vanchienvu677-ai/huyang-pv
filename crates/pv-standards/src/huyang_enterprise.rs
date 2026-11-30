@@ -2831,8 +2831,7 @@ pub fn find_huyang_ptfe_elbow_tee_cross(dn_mm: u32) -> Option<&'static PtfeElbow
 pub const HUYANG_PTFE_ELBOW_TEE_CROSS_APPROVED: bool = false;
 
 /// 未核准状态下随表展示的强提示文案（UI 各展示处必须原样可见，禁止静默）
-pub const HUYANG_PTFE_ELBOW_TEE_CROSS_UNAPPROVED_NOTE: &str =
-    "⚠ 待核准：本表数值存在几何矛盾（总长小于中心高），须对照 HG/T 20538-2016 核准后方可用于下料与出图";
+pub const HUYANG_PTFE_ELBOW_TEE_CROSS_UNAPPROVED_NOTE: &str = "⚠ 待核准：本表数值存在几何矛盾（总长小于中心高），须对照 HG/T 20538-2016 核准后方可用于下料与出图";
 
 #[cfg(test)]
 mod tests {

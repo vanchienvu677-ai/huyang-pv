@@ -140,8 +140,6 @@ impl BomSummary {
         }
         csv
     }
-
-
 }
 
 fn bom_csv_escape(s: &str) -> String {

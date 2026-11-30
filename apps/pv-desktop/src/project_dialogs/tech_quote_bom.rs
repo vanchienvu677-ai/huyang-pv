@@ -1,8 +1,6 @@
 //! 技术特性表 + GB/T 150 材料库、14 列报价单与高惠三视图 BOM 业务弹窗
 
-use super::{
-    BomDialogCache, BomViewTab, ProjectDialog, ProjectDialogFrameState, Quote14Cache,
-};
+use super::{BomDialogCache, BomViewTab, ProjectDialog, ProjectDialogFrameState, Quote14Cache};
 use crate::PvStudioApp;
 use crate::dialog_helpers::{cad_form_row, cad_modal_window, cad_modal_window_canvas};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
@@ -639,9 +637,11 @@ pub(super) fn try_show_tech_quote_bom(
                                     if ui.small_button("保存单价表 JSON").clicked() {
                                         let path = app.export_file_path("pricing_profile.json");
                                         match serde_json::to_string_pretty(profile) {
-                                            Ok(json) => {
-                                                app.request_export_text_file("报价单价配置 (JSON)", path, json)
-                                            }
+                                            Ok(json) => app.request_export_text_file(
+                                                "报价单价配置 (JSON)",
+                                                path,
+                                                json,
+                                            ),
                                             Err(e) => *toast_msg = Some(format!("序列化失败: {e}")),
                                         }
                                     }
@@ -1017,7 +1017,6 @@ pub(super) fn try_show_tech_quote_bom(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-
                                     if ui.button("导出 14 列报价单 CSV").clicked() {
                                         let path = app.export_file_path(&format!(
                                             "{}_14列报价单.csv",

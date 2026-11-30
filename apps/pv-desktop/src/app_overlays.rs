@@ -639,8 +639,8 @@ impl PvStudioApp {
                                 .desired_width((ui.available_width() - 8.0).max(200.0)),
                         );
                     });
-                    extra_exists = !extra.trim().is_empty()
-                        && std::path::Path::new(extra.trim()).exists();
+                    extra_exists =
+                        !extra.trim().is_empty() && std::path::Path::new(extra.trim()).exists();
                 }
                 if target_exists || extra_exists {
                     ui.add_space(6.0);

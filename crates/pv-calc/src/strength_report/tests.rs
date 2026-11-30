@@ -25,7 +25,6 @@ fn strength_report_evaluates_presets_with_full_standard_citations() {
         let md = StrengthReportEngine::to_markdown(&rep);
         assert!(md.contains("压力容器强度校核与设计计算书"));
         assert!(md.contains("TSG 21-2016 《固定式压力容器安全技术监察规程》"));
-
     }
 }
 

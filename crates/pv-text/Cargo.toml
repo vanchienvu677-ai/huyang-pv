@@ -1,0 +1,12 @@
+[package]
+name = "pv-text"
+description = "L0 纯文本工具：HTML / JS 上下文转义单一真源"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]

@@ -553,4 +553,3 @@ fn bom_manhole_uses_standard_table_including_atmospheric() -> Result<(), FabQuot
     ));
     Ok(())
 }
-

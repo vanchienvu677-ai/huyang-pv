@@ -2064,6 +2064,7 @@ dependencies = [
  "pv-lining",
  "pv-model",
  "pv-standards",
+ "pv-text",
  "schemars",
  "serde",
  "serde_json",
@@ -2137,6 +2138,7 @@ dependencies = [
  "pv-lining",
  "pv-model",
  "pv-standards",
+ "pv-text",
  "schemars",
  "serde",
  "serde_json",
@@ -2248,6 +2250,10 @@ dependencies = [
  "thiserror 2.0.21",
  "zip",
 ]
+
+[[package]]
+name = "pv-text"
+version = "2.3.0"
 
 [[package]]
 name = "pv-ui-kit"

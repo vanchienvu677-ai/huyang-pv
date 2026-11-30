@@ -426,7 +426,9 @@ fn render_delivery_bundle_manifest_md(
         capp.steps.len()
     );
     let _ = writeln!(out, "- 14 列含税报价汇总：{quote_note}\n");
-    out.push_str("## 交付文件清单\n\n| 交付项 | 文件名 | 大小 | 说明 |\n| :--- | :--- | ---: | :--- |\n");
+    out.push_str(
+        "## 交付文件清单\n\n| 交付项 | 文件名 | 大小 | 说明 |\n| :--- | :--- | ---: | :--- |\n",
+    );
     for (title, desc, filename, byte_len) in entries {
         let kb = (*byte_len as f64) / 1024.0;
         let _ = writeln!(out, "| {title} | `{filename}` | {kb:.1} KB | {desc} |");

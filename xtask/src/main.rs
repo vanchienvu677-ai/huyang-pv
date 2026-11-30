@@ -12,7 +12,7 @@ use std::process::ExitCode;
 /// 定义严格分层级别（数值越小越底层）
 fn crate_layer(name: &str) -> Option<u8> {
     match name {
-        "pv-geom" | "pv-standards" => Some(0),
+        "pv-geom" | "pv-standards" | "pv-text" => Some(0),
         "pv-model" | "pv-lining" => Some(1),
         "pv-kernel" | "pv-calc" => Some(2),
         "pv-viewport" | "pv-storage" | "pv-fab-quote" | "pv-export" => Some(3),

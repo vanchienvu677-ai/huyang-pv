@@ -453,7 +453,6 @@ impl StrengthReportEngine {
         csv
     }
 
-
     /// 将 `StrengthCalcReport` 转换为高惠风格可视化公式计算书 `FormulaReport`（供 `CalculateView` 展示与导出）
     #[must_use]
     pub fn to_formula_report(rep: &StrengthCalcReport) -> crate::silo::FormulaReport {
@@ -829,4 +828,3 @@ impl StrengthReportEngine {
         }
     }
 }
-

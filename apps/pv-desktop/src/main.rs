@@ -1209,9 +1209,7 @@ impl PvStudioApp {
             EngineCommand::ExportVisibleProjectionDxf { path, .. } => {
                 Some(("当前可见模型投影轮廓 (DXF)", path.clone(), None))
             }
-            EngineCommand::ExportMesh { path, .. } => {
-                Some(("三维网格模型", path.clone(), None))
-            }
+            EngineCommand::ExportMesh { path, .. } => Some(("三维网格模型", path.clone(), None)),
             EngineCommand::ExportHlrIsometricDxf { path, .. } => {
                 Some(("HLR 消隐轴测图 (DXF)", path.clone(), None))
             }

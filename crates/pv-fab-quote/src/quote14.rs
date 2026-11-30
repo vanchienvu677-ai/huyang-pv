@@ -537,20 +537,64 @@ impl QuoteReport {
         use std::fmt::Write as _;
         let c = &self.columns;
         let rows: [(&str, &str, f64); 14] = [
-            ("第01列", "主材费（碳钢/不锈钢/复合板，含利用率折算）", c.col01_main_material),
-            ("第02列", "外购标准件及附件费（法兰/螺栓/垫片）", c.col02_standard_parts),
-            ("第03列", "特种防腐内衬费（含管口附加系数）", c.col03_lining_cost),
-            ("第04列", "焊材与保护气费（按坡口截面与工艺定额核算）", c.col04_welding_consumables),
-            ("第05列", "冷作与机加工费（含管板数控钻孔）", c.col05_cold_machining),
-            ("第06列", "焊接人工费（按燃弧工时与暂载率折算）", c.col06_welding_labor),
-            ("第07列", "无损检测与检验试验费（RT/PT/水压/电火花）", c.col07_ndt_inspection),
+            (
+                "第01列",
+                "主材费（碳钢/不锈钢/复合板，含利用率折算）",
+                c.col01_main_material,
+            ),
+            (
+                "第02列",
+                "外购标准件及附件费（法兰/螺栓/垫片）",
+                c.col02_standard_parts,
+            ),
+            (
+                "第03列",
+                "特种防腐内衬费（含管口附加系数）",
+                c.col03_lining_cost,
+            ),
+            (
+                "第04列",
+                "焊材与保护气费（按坡口截面与工艺定额核算）",
+                c.col04_welding_consumables,
+            ),
+            (
+                "第05列",
+                "冷作与机加工费（含管板数控钻孔）",
+                c.col05_cold_machining,
+            ),
+            (
+                "第06列",
+                "焊接人工费（按燃弧工时与暂载率折算）",
+                c.col06_welding_labor,
+            ),
+            (
+                "第07列",
+                "无损检测与检验试验费（RT/PT/水压/电火花）",
+                c.col07_ndt_inspection,
+            ),
             ("第08列", "焊后热处理（PWHT）费", c.col08_pwht),
-            ("第09列", "表面处理与涂装费（油漆/酸洗钝化）", c.col09_surface_coating),
-            ("第10列", "包装与运输吊装费（含超限运输系数）", c.col10_packing_transport),
+            (
+                "第09列",
+                "表面处理与涂装费（油漆/酸洗钝化）",
+                c.col09_surface_coating,
+            ),
+            (
+                "第10列",
+                "包装与运输吊装费（含超限运输系数）",
+                c.col10_packing_transport,
+            ),
             ("第11列", "设计、监检与工厂管理费", c.col11_design_mgmt),
-            ("第12列", "制造成本小计（第01~11列合计）", c.col12_total_cost),
+            (
+                "第12列",
+                "制造成本小计（第01~11列合计）",
+                c.col12_total_cost,
+            ),
             ("第13列", "预期利润", c.col13_profit),
-            ("第14列", "含税出厂总报价（含增值税）", c.col14_tax_inclusive_total),
+            (
+                "第14列",
+                "含税出厂总报价（含增值税）",
+                c.col14_tax_inclusive_total,
+            ),
         ];
         let mut csv = String::from("\u{feff}列号,费用项目,金额(元),单价状态\n");
         for (idx, (col_no, desc, val)) in rows.iter().enumerate() {
@@ -683,7 +727,6 @@ mod tests {
         Ok(())
     }
 
-
     #[test]
     fn glass_flake_vessel_exempts_vacuum_test_fee_and_keeps_vent_hole_false()
     -> Result<(), FabQuoteError> {
@@ -706,5 +749,4 @@ mod tests {
         assert!(report.columns.audit_invariants_ok());
         Ok(())
     }
-
 }
