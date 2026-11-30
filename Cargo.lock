@@ -2261,6 +2261,7 @@ name = "pv-ui-kit"
 version = "2.3.0"
 dependencies = [
  "egui",
+ "pv-geom",
  "resvg",
 ]
 

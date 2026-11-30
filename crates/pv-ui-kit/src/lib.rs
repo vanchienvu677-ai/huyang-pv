@@ -6,6 +6,7 @@
 //! - 工业 Ribbon 大图标按钮与分组容器
 //! - 高惠标志性蓝色工程尺寸示意图绘制器（用于三段式参数弹窗）
 
+pub mod canvas_2d;
 pub mod diagrams;
 pub mod icons;
 pub mod theme;
