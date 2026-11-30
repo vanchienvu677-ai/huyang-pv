@@ -511,6 +511,7 @@ impl FormulaReport {
         let prec = decimals.min(6);
         let mut out = String::from(
             "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\
+             <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'\">\
              <title>工程计算书</title><style>\
              @page{size:A4 portrait;margin:16mm 14mm;}\
              body{font-family:'PingFang SC','Microsoft YaHei',sans-serif;max-width:920px;margin:24px auto;padding:0 20px;color:#1f2937;line-height:1.7;}\
@@ -741,6 +742,24 @@ mod tests {
         assert!((res.damping_factor_eta2 - 1.15625).abs() < 0.01);
         assert!(res.equivalent_mass_kg > res.silo_body_mass_kg);
         assert!(!res.formula_report.sections.is_empty());
-        assert!(res.formula_report.to_html(3).contains("η_2"));
+        let html = res.formula_report.to_html(3);
+        assert!(html.contains("η_2"));
+        // P1-S5：计算书 HTML 必须携带 CSP meta（禁外链资源）
+        assert!(
+            html.contains(r#"<meta http-equiv="Content-Security-Policy""#),
+            "工程计算书 HTML 缺少 CSP meta"
+        );
+    }
+
+    /// P1-S5：计算书标题等用户可控内容必须经 HTML 转义后嵌入。
+    #[test]
+    fn formula_report_escapes_user_controlled_title() {
+        let report = FormulaReport {
+            title: r#"<script>alert('s')</script>"#.to_string(),
+            ..FormulaReport::default()
+        };
+        let html = report.to_html(3);
+        assert!(!html.contains("<script>alert"), "标题载荷未被转义");
+        assert!(html.contains("&lt;script&gt;"), "标题应转义为 HTML 实体");
     }
 }

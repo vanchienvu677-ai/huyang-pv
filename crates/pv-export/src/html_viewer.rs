@@ -167,6 +167,7 @@ pub fn export_html_delivery_to_string(
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <title>{tag} {name} — PVStudio View 数字化交付包</title>
 <style>
 *{{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}}
@@ -288,6 +289,12 @@ footer{{height:24px;background:#f5f7fa;border-top:1px solid #d4dce6;padding:0 10
 const PARTS = {parts_json};
 const CENTER = [{cx:.1},{cy:.1},{cz:.1}];
 const DIAG = {diag:.1};
+// P1-S5：PARTS 以内嵌 JS 字面量载入，构件字符串仍含原始尖括号与 &，
+// 回填 innerHTML 前必须做 HTML 转义，防止构件名/规格中的
+// img onerror 等标签载荷在选中单体卡片时被执行。
+function escHtml(s){{
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}}
 let yaw = -0.78, pitch = 0.32, zoom = 1.0, panX = 0, panY = 0;
 let explode = 0.0, workshopMode = {default_workshop}, showNozzles = true, selectedId = null;
 const canvas = document.getElementById('cadCanvas');
@@ -387,7 +394,7 @@ function renderTree(){{
     row.onclick = () => {{
       selectedId = p.id;
       document.getElementById('selTag').textContent = p.name;
-      document.getElementById('selCard').innerHTML = '<b>'+p.name+'</b> ('+p.type+')<br>规格：'+p.spec+'<br>单重：<b>'+p.weight.toFixed(2)+' kg</b>';
+      document.getElementById('selCard').innerHTML = '<b>'+escHtml(p.name)+'</b> ('+escHtml(p.type)+')<br>规格：'+escHtml(p.spec)+'<br>单重：<b>'+p.weight.toFixed(2)+' kg</b>';
       renderTree(); draw();
     }};
     el.appendChild(row);
@@ -490,20 +497,40 @@ pub fn export_html_delivery_to_file(
     })
 }
 
+/// HTML 文本转义（P1-S5：含单引号纵深，覆盖以 `'` 定界的属性/JS 字符串上下文）
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
+/// JS 字符串字面量转义（嵌入 `<script>` 内 JSON 字符串值时使用）。
+///
+/// P1-S5 纵深：除常规引号/反斜杠外，还拦截 `</script>` 断言向量（`<` `>`）、
+/// 换行/回车、其余 C0 控制字符与 U+2028/U+2029 行终止符，防止载荷跨出
+/// 字符串字面量或 script 标签边界。
 fn escape_js(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('\n', " ")
-        .replace('\r', "")
+    let mut out = String::with_capacity(s.len() + 8);
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\'' => out.push_str("\\'"),
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '\n' => out.push(' '),
+            '\r' => {}
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -567,5 +594,82 @@ mod tests {
             "构件名 JSON 上下文应对 < 做 \\u003c 转义"
         );
         Ok(())
+    }
+
+    /// P1-S5：项目名/建设单位/构件名等用户可控内容注入 `<script>` 载荷后，
+    /// 导出 HTML 必须全部转义，不得出现可执行载荷；且页面必须带 CSP meta。
+    #[test]
+    fn html_delivery_escapes_script_payload_and_emits_csp() -> Result<(), ExportError> {
+        let mut doc = preset_3e_128_kettle_exchanger();
+        doc.meta.equipment_name = r#"<script>alert('xss')</script>"#.to_string();
+        doc.meta.client = r#"<img src=x onerror=alert(1)>"#.to_string();
+        doc.meta.medium = r#"</Script><svg onload=alert(2)>"#.to_string();
+        // 构件级载荷：装配点名与主构件名（进入 parts_json 与 BOM 行）
+        if let Some(ap) = doc.assemblies.first_mut() {
+            ap.name = r#"<script>alert('part')</script>"#.to_string();
+        }
+        if let Some(ap) = doc.assemblies.first_mut()
+            && let Some(mc) = ap.main_chain.first_mut()
+        {
+            mc.name = r#"<b onmouseover=alert(3)>筒体"#.to_string();
+        }
+        let scene = evaluate_document(&doc);
+        let (html, _) = export_html_delivery_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &HtmlDeliveryOptions::default(),
+        )?;
+
+        // CSP meta 存在且禁外链资源（离线单文件只允许内联脚本与内联样式）
+        assert!(
+            html.contains(
+                r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">"#
+            ),
+            "导出页必须携带 CSP meta"
+        );
+
+        // 任何原始可执行载荷都不得出现在输出中
+        assert!(!html.contains("<script>alert"), "项目名载荷未被转义");
+        assert!(!html.contains("<img src=x"), "建设单位载荷未被转义");
+        assert!(!html.contains("<svg onload"), "介质载荷未被转义");
+        assert!(!html.contains("<b onmouseover"), "构件名载荷未被转义");
+        assert!(!html.contains("</Script>"), "载荷闭合标签未被转义");
+
+        // HTML 上下文：标签与单引号均被转义
+        assert!(
+            html.contains("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;"),
+            "项目名应转义为 HTML 实体"
+        );
+        // JS/JSON 字符串上下文：`<` 被转义为 \u003c，防止 </script> 提前闭合脚本块
+        assert!(
+            html.contains("\\u003cb onmouseover"),
+            "主构件名应转义为 JS unicode 转义"
+        );
+
+        // 运行时 innerHTML 回填路径必须经过 escHtml（JSON.parse 后字符串含原始 < >）
+        assert!(html.contains("function escHtml("), "缺少 JS 侧转义函数");
+        assert!(html.contains("escHtml(p.name)"), "单体卡片回填未转义构件名");
+        Ok(())
+    }
+
+    /// P1-S5：escape_js 纵深——控制字符 / U+2028/2029 / 引号 / 尖括号全覆盖。
+    #[test]
+    fn escape_js_neutralizes_control_chars_and_line_separators() {
+        let input = "<\"\u{0001}a\nb\u{2028}\u{2029}c\\'";
+        assert_eq!(
+            escape_js(input),
+            "\\u003c\\\"\\u0001a b\\u2028\\u2029c\\\\\\'"
+        );
+    }
+
+    /// P1-S5：escape_html 单引号纵深（属性上下文防逃逸）。
+    #[test]
+    fn escape_html_neutralizes_single_quotes() {
+        assert_eq!(
+            escape_html(r#"<a href='x'>&"#,),
+            "&lt;a href=&#39;x&#39;&gt;&amp;"
+        );
     }
 }

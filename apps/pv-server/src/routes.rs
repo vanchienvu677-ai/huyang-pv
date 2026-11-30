@@ -104,6 +104,7 @@ fn root_page_html() -> &'static str {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>PVStudio Server — 压力容器数字孪生协同服务</title>
 <style>
   body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;background:#f0f6fb;color:#1e2a36;line-height:1.6;}
@@ -558,7 +559,10 @@ mod tests {
         assert!(body.contains("req-"), "响应体应携带请求追踪 ID: {body}");
         // 内部细节（绝对路径 / 错误链 / os error）不得出现在响应体
         assert!(!body.contains("/Users"), "响应体泄露绝对路径: {body}");
-        assert!(!body.contains("workshop_logs"), "响应体泄露存储子目录: {body}");
+        assert!(
+            !body.contains("workshop_logs"),
+            "响应体泄露存储子目录: {body}"
+        );
         assert!(!body.contains("解析失败"), "响应体泄露错误链细节: {body}");
         assert!(!body.contains("os error"), "响应体泄露系统错误: {body}");
     }
@@ -589,7 +593,10 @@ mod tests {
             !body.contains(&dir.display().to_string()),
             "响应体泄露服务端存储绝对路径: {body}"
         );
-        assert!(!body.contains("遍历项目目录"), "响应体泄露内部错误文本: {body}");
+        assert!(
+            !body.contains("遍历项目目录"),
+            "响应体泄露内部错误文本: {body}"
+        );
         assert!(!body.contains("os error"), "响应体泄露系统错误细节: {body}");
 
         let _ = std::fs::remove_dir_all(&dir);

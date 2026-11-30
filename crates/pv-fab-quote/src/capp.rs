@@ -375,7 +375,9 @@ impl CappEngine {
         let mut out = String::with_capacity(8192);
         let _ = writeln!(
             out,
-            "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"UTF-8\">\n<title>CAPP制造工艺过程卡 - {}</title>\n<style>",
+            "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"UTF-8\">\n\
+             <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'\">\n\
+             <title>CAPP制造工艺过程卡 - {}</title>\n<style>",
             html_escape(&card.equipment_tag)
         );
         out.push_str(
@@ -511,6 +513,11 @@ mod tests {
         assert!(html.contains("@page"));
         assert!(html.contains("工艺编制"));
         assert!(html.contains("玻璃鳞片严禁开设通气检漏孔"));
+        // P1-S5：CAPP 打印 HTML 必须携带 CSP meta（禁外链资源，仅放行内联脚本/样式）
+        assert!(
+            html.contains(r#"<meta http-equiv="Content-Security-Policy""#),
+            "CAPP HTML 缺少 CSP meta"
+        );
         Ok(())
     }
 

@@ -632,6 +632,7 @@ impl QuoteReport {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'" />
 <title>设备制造 14 列报价单 — {tag} ({name})</title>
 <style>
   @page {{ size: A4 portrait; margin: 15mm 13mm; }}
@@ -779,11 +780,13 @@ impl QuoteReport {
     }
 }
 
+/// HTML 文本转义（P1-S5：含单引号纵深，覆盖以 `'` 定界的属性/JS 字符串上下文）
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 #[cfg(test)]
@@ -897,6 +900,27 @@ mod tests {
                 .seams
                 .iter()
                 .any(|s| s.weld_class == crate::weld_extractor::WeldClass::TubeToTubesheet)
+        );
+        Ok(())
+    }
+
+    /// P1-S5：报价单 HTML 必须携带 CSP meta，且用户可控的设备名称载荷必须被转义。
+    #[test]
+    fn quote14_printable_html_carries_csp_and_escapes_user_fields() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_3e_128_kettle_exchanger();
+        doc.meta.equipment_name = r#"<script>alert('q')</script>"#.to_string();
+        let scene = evaluate_document(&doc);
+        let profile = test_fixture_profile();
+        let report = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        let html = report.to_printable_html("示例制造单位", "示例建设单位");
+        assert!(
+            html.contains(r#"<meta http-equiv="Content-Security-Policy""#),
+            "报价单 HTML 缺少 CSP meta"
+        );
+        assert!(!html.contains("<script>alert"), "设备名载荷未被转义");
+        assert!(
+            html.contains("&lt;script&gt;alert(&#39;q&#39;)&lt;/script&gt;"),
+            "设备名应转义为 HTML 实体"
         );
         Ok(())
     }

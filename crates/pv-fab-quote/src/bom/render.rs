@@ -170,6 +170,7 @@ impl BomSummary {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'" />
 <title>压力容器 BOM 零部件明细与材料汇总表 — {tag} ({name})</title>
 <style>
   @page {{ size: A4 landscape; margin: 12mm 11mm; }}

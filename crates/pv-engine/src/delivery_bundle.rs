@@ -436,7 +436,9 @@ fn render_delivery_bundle_index_html(
     let mut out = String::with_capacity(6144);
     let _ = writeln!(
         out,
-        "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"UTF-8\">\n<title>{} 全套工程与商务交付包</title>\n<style>",
+        "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"UTF-8\">\n\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'\">\n\
+         <title>{} 全套工程与商务交付包</title>\n<style>",
         bundle_html_escape(&doc.meta.equipment_tag)
     );
     out.push_str(
