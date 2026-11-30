@@ -12,7 +12,6 @@ use crate::{
 use pv_standards::{PwhtRule, gb150_pwht_rule};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 /// 自定义企业数据库文件魔数标识
 pub const PVEDB_FORMAT_MAGIC: &str = "PVSTUDIO_ENTERPRISE_DB";
@@ -844,66 +843,6 @@ impl EnterpriseDatabase {
         Ok(db)
     }
 
-    /// 原子写出 `.pvedb` 文件至磁盘（自动创建父目录并刷新 `updated_at`）
-    pub fn save_to_file(&self, path: impl AsRef<Path>) -> Result<usize, String> {
-        let p = path.as_ref();
-        if let Some(parent) = p.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("创建目录 {} 失败: {e}", parent.display()))?;
-        }
-        let mut copy = self.clone();
-        copy.updated_at = current_ymd_string();
-        let content = copy.to_pvedb_string()?;
-        let tmp_name = format!(
-            ".{}.tmp",
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("enterprise_db.pvedb")
-        );
-        let tmp_path = p.with_file_name(tmp_name);
-        std::fs::write(&tmp_path, content.as_bytes())
-            .map_err(|e| format!("写入临时文件 {} 失败: {e}", tmp_path.display()))?;
-        std::fs::rename(&tmp_path, p).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp_path);
-            format!("原子替换 {} 失败: {e}", p.display())
-        })?;
-        Ok(content.len())
-    }
-
-    /// 从磁盘读取 `.pvedb` 文件
-    pub fn load_from_file(path: impl AsRef<Path>) -> Result<Self, String> {
-        let p = path.as_ref();
-        let raw =
-            std::fs::read_to_string(p).map_err(|e| format!("读取 {} 失败: {e}", p.display()))?;
-        Self::from_pvedb_str(&raw)
-    }
-
-    /// 加载默认 `.pvedb` 文件；若不存在则自动尝试迁移旧版 `config/enterprise_profile.json` 到默认种子库
-    #[must_use]
-    pub fn load_or_default(path: impl AsRef<Path>) -> Self {
-        let p = path.as_ref();
-        match Self::load_from_file(p) {
-            Ok(db) => db,
-            Err(err) => {
-                let mut db = Self::default_seed();
-                if p.exists() {
-                    db.load_warning = Some(format!(
-                        "企业库 {} 加载失败（{err}），已临时回退至示例种子库，不作为正式制造准入依据",
-                        p.display()
-                    ));
-                }
-                if let Ok(raw) = std::fs::read_to_string("config/enterprise_profile.json")
-                    && let Ok(old_profile) = serde_json::from_str::<EnterpriseProfile>(&raw)
-                {
-                    db.profile = old_profile;
-                }
-                db
-            }
-        }
-    }
-
     /// 基于当前设备全部承压主构件，自动审计企业焊评库（PQR）与持证焊工库覆盖状态
     #[must_use]
     pub fn audit_document(&self, doc: &PvDocument) -> EnterpriseAuditReport {
@@ -1055,7 +994,7 @@ impl EnterpriseDatabase {
 }
 
 /// 计算当前 UTC 日期字符串（`YYYY-MM-DD`，零外部时间库依赖）
-fn current_ymd_string() -> String {
+pub fn current_ymd_string() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

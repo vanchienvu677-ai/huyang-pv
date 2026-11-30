@@ -5,8 +5,11 @@
 //! - 严禁依赖同层 L3 crate（`pv-fab-quote` / `pv-export` / `pv-viewport`）与任何 GUI/GPU 库
 //! - 全线零 `unsafe`、`unwrap`、`expect`、`panic`、`todo!`
 
+pub mod app_paths;
+pub mod atomic_fs;
 pub mod correction_store;
 pub mod docx_text;
+pub mod enterprise_store;
 pub mod error;
 pub mod ghpv;
 pub mod pvdoc;
