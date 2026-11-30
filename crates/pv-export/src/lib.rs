@@ -11,6 +11,7 @@ pub mod dxf;
 pub mod error;
 pub mod fea;
 pub mod html_viewer;
+pub mod issue_gate;
 pub mod mesh_export;
 pub mod pdms;
 pub mod sei_gate;
@@ -22,18 +23,22 @@ pub use dwg::{
     DwgExportOptions, DwgVersion, ExternalDwgSummary, export_dwg_to_file, inspect_external_dwg,
 };
 pub use dxf::{
-    DrawingLanguage, DxfExportOptions, DxfTextEncoding, FabricationDxfOptions,
-    FoundationLoadSummary, FoundationSupportKind, HlrDxfOptions, HlrViewPreset, PaperSize,
-    PartDrawingBundleReport, PartDrawingEntry, PartDrawingFileItem, PartDrawingKind,
-    SaddleFoundationPoint, ShellWeldSeamEntry, ShellWeldSeamReport, WeldingDetailKind,
-    WeldingDetailParams, analyze_shell_weld_seams, build_foundation_layout_sheet,
-    build_hlr_projection_sheet, collect_part_drawings, export_all_part_drawings,
-    export_dxf_to_file, export_dxf_to_string, export_fabrication_dxf_to_file,
-    export_fabrication_dxf_to_string, export_foundation_dxf_to_file,
-    export_foundation_dxf_to_string, export_foundation_load_csv, export_hlr_projection_dxf_to_file,
-    export_hlr_projection_dxf_to_string, export_selected_part_drawings,
-    export_visible_projection_dxf_to_file, export_visible_projection_dxf_to_string,
-    extract_foundation_load_summary, extract_welding_detail_params, roman_detail_index,
+    DrawingLanguage, DxfExportOptions, DxfTextEncoding, EllipticalHeadBlankSheetParams,
+    FabricationDxfOptions, FoundationLoadSummary, FoundationSupportKind, HlrDxfOptions,
+    HlrViewPreset, NozzleManholeSheetParams, PaperSize, PartDrawingBundleReport, PartDrawingEntry,
+    PartDrawingFileItem, PartDrawingKind, PipeFlangeSheetParams, SaddleFoundationPoint,
+    SaddleSheetParams, SheetPickKind, ShellWeldSeamEntry, ShellWeldSeamReport,
+    TubesheetLayoutSheetParams, VesselFlangeSheetParams, WeldingDetailKind, WeldingDetailParams,
+    analyze_shell_weld_seams, build_elliptical_head_blank_sheet, build_foundation_layout_sheet,
+    build_hlr_projection_sheet, build_nozzle_manhole_sheet, build_pipe_flange_sheet,
+    build_saddle_sheet, build_tubesheet_layout_sheet, build_vessel_flange_sheet,
+    collect_part_drawings, decode_pick_tag, export_all_part_drawings, export_dxf_to_file,
+    export_dxf_to_string, export_fabrication_dxf_to_file, export_fabrication_dxf_to_string,
+    export_foundation_dxf_to_file, export_foundation_dxf_to_string, export_foundation_load_csv,
+    export_hlr_projection_dxf_to_file, export_hlr_projection_dxf_to_string,
+    export_selected_part_drawings, export_visible_projection_dxf_to_file,
+    export_visible_projection_dxf_to_string, extract_foundation_load_summary,
+    extract_welding_detail_params, roman_detail_index,
 };
 pub use error::ExportError;
 pub use fea::{FeaExportOptions, export_fea_inp_to_file, export_fea_inp_to_string};

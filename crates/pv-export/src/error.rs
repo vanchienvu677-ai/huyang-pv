@@ -27,6 +27,10 @@ pub enum ExportError {
     #[error("无效导出参数: {0}")]
     InvalidParameter(String),
 
+    /// 签发拦截门阻断：正式签发路径存在未闭环 TBD/None 必填项且无结构化豁免
+    #[error("签发拦截门阻断: {0}")]
+    IssueGateBlocked(String),
+
     /// 字符编码回退告警（仅在严格模式下升级为错误）
     #[error("字符编码不兼容: {0}")]
     EncodingFallback(String),
