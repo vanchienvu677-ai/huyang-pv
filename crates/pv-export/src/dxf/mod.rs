@@ -1,6 +1,7 @@
 //! AutoCAD R12 (AC1009) 2D 工程图与制造排板图导出子模块
 
 pub mod details;
+pub mod dialog_sheets;
 pub mod fabrication;
 pub mod foundation;
 pub mod hlr_iso;
@@ -15,6 +16,13 @@ pub mod sheet;
 pub use details::{
     WeldingDetailKind, WeldingDetailParams, extract_welding_detail_params, roman_detail_index,
     select_welding_details_for_doc,
+};
+pub use dialog_sheets::{
+    EllipticalHeadBlankSheetParams, NozzleManholeSheetParams, PipeFlangeSheetParams,
+    SaddleSheetParams, SheetPickKind, TubesheetLayoutSheetParams, VesselFlangeSheetParams,
+    build_elliptical_head_blank_sheet, build_nozzle_manhole_sheet, build_pipe_flange_sheet,
+    build_saddle_sheet, build_tubesheet_layout_sheet, build_vessel_flange_sheet, decode_pick_tag,
+    make_pick_tag, validate_dialog_sheet,
 };
 pub use fabrication::{
     FabricationDxfOptions, ShellWeldSeamEntry, ShellWeldSeamReport, StiffeningRingWeldSpec,
