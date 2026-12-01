@@ -22,12 +22,15 @@ pub struct PlatformMeta {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformStandardItem {
-    /// 标准图号（由 parser 从文件根 meta.standard 注入，如 `D-CV510901C-2024`，保证可溯源）
+    /// 标准图号（由 parser 从文件根 meta.standard 注入，如 `D-CV510901C-2024` / `HG/T 21543-2009`，保证可溯源）
     #[serde(default)]
     pub standard: String,
     pub type_key: String,
     pub title: String,
     pub source: String,
+    /// 待对照原版标准图册逐项核定的字段清单（严禁无依据编造参数）
+    #[serde(default)]
+    pub todo_fields: Vec<String>,
     pub ladder: PlatformLadderSpec,
     pub cage: PlatformCageSpec,
     pub lug_center: PlatformLugCenterSpec,
@@ -122,6 +125,15 @@ pub struct PlatformTreadSpec {
     pub post_spacing: f64,
     pub rail_tube_diameter: f64,
     pub rail_tube_wall: f64,
+    /// 该标准支持的常规平台走道宽度档位（mm）
+    #[serde(default)]
+    pub supported_widths: Vec<f64>,
+    /// 该标准支持的常规平台设计载荷档位（kN/m²）
+    #[serde(default)]
+    pub design_loads_kn_m2: Vec<f64>,
+    /// 相邻托架最大允许弦距参考上限（mm）
+    #[serde(default)]
+    pub max_bracket_chord_mm: Option<f64>,
     #[serde(default, rename = "_note")]
     pub note: Option<String>,
 }

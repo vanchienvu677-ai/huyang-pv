@@ -312,6 +312,37 @@ fn test_sei_platform_standards() {
     assert_eq!(p.platform.tread_depth, 900.0);
     assert_eq!(p.platform.grating_bar_pitch, 30.0);
     assert_eq!(p.gate.height, 700.0);
+    assert!(!p.todo_fields.is_empty());
+}
+
+#[test]
+fn test_hgt21543_and_platform_catalog_lookup() -> Result<(), &'static str> {
+    let all = StandardsCatalog::list_platform_standards();
+    assert!(all.len() >= 2, "平台标准库不应仅含单一条目");
+
+    let hg = StandardsCatalog::find_platform_standard("HG/T 21543-2009")
+        .ok_or("HG/T 21543-2009 should be found")?;
+    assert_eq!(hg.standard, "HG/T 21543-2009");
+    assert_eq!(hg.ladder.width, 450.0);
+    assert_eq!(hg.lug_center.pad_diameter, 230.0);
+    assert_eq!(hg.gate.height, 700.0);
+    assert_eq!(hg.platform.max_bracket_chord_mm, Some(1600.0));
+    assert!(
+        hg.platform.supported_widths.contains(&900.0),
+        "应包含常规 900mm 平台宽度"
+    );
+    assert!(
+        !hg.todo_fields.is_empty(),
+        "未持有原册逐页核定处须在 todoFields 诚实留痕"
+    );
+
+    let sei = StandardsCatalog::find_platform_standard("D-CV510901C-2024")
+        .ok_or("D-CV510901C-2024 should be found")?;
+    assert_eq!(sei.standard, "D-CV510901C-2024");
+    assert_eq!(sei.ladder.width, 500.0);
+
+    assert!(StandardsCatalog::find_platform_standard("GB 4053.1-2009").is_none());
+    Ok(())
 }
 
 #[test]

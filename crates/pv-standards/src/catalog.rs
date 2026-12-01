@@ -48,7 +48,7 @@ use crate::pipe_fittings::{
     Elbow45Spec, ForgedFittingKind, ForgedFittingSpec, PipeCapSpec, ReducerSpec, TeeSpec,
     find_elbow_45, find_forged_fitting, find_pipe_cap, find_reducer, find_tee,
 };
-use crate::platform::parser::load_platform_standards;
+use crate::platform::parser::{load_all_platform_standards, load_platform_standards};
 use crate::platform::types::{PlatformStandardItem, SeiPlatformStandard};
 use crate::saddle::tables::SADDLE_STANDARDS;
 use crate::saddle::types::{SaddleIndexKey, SaddleStandardRecord};
@@ -81,6 +81,7 @@ pub(crate) struct StandardsStorage {
     pub(crate) saddles: HashMap<SaddleIndexKey, SaddleStandardRecord>,
     pub(crate) forgings: HashMap<ForgingIndexKey, ForgingNeckSpec>,
     pub(crate) platform: PlatformStandardItem,
+    pub(crate) platforms: Vec<PlatformStandardItem>,
     pub(crate) vessel_flanges: HashMap<VesselFlangeIndexKey, VesselFlangeRecord>,
 }
 
@@ -111,6 +112,7 @@ impl StandardsStorage {
 
         let forgings = load_all_forgings();
         let platform = load_platform_standards();
+        let platforms = load_all_platform_standards();
 
         let mut vessel_flanges = HashMap::new();
         for vf in VESSEL_FLANGE_STANDARDS {
@@ -132,6 +134,7 @@ impl StandardsStorage {
             saddles,
             forgings,
             platform,
+            platforms,
             vessel_flanges,
         }
     }
@@ -345,6 +348,38 @@ impl StandardsCatalog {
     #[inline]
     pub fn get_sei_platform_standards() -> &'static SeiPlatformStandard {
         &STORAGE.platform
+    }
+
+    /// 获取全部已收录平台标准图规范条目（含 `D-CV510901C-2024` 与 `HG/T 21543-2009`）
+    #[inline]
+    #[must_use]
+    pub fn list_platform_standards() -> &'static [PlatformStandardItem] {
+        &STORAGE.platforms
+    }
+
+    /// 按标准代号检索平台标准条目（支持 `D-CV510901C` / `SEI` 与 `HG/T 21543` 系列）
+    #[must_use]
+    pub fn find_platform_standard(standard_code: &str) -> Option<&'static PlatformStandardItem> {
+        let upper = standard_code.trim().to_ascii_uppercase();
+        if upper.is_empty() {
+            return None;
+        }
+        if upper.contains("D-CV510901C") || upper.contains("SEI") {
+            return STORAGE
+                .platforms
+                .iter()
+                .find(|p| p.standard.to_ascii_uppercase().contains("D-CV510901C"));
+        }
+        if upper.contains("21543") {
+            return STORAGE
+                .platforms
+                .iter()
+                .find(|p| p.standard.contains("21543"));
+        }
+        STORAGE
+            .platforms
+            .iter()
+            .find(|p| p.standard.eq_ignore_ascii_case(standard_code.trim()))
     }
 
     /// NB/T 47021~47023-2012 压力容器设备法兰检索 (O(1))

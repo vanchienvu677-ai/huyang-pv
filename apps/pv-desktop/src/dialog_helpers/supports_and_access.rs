@@ -602,6 +602,18 @@ pub fn show_platform_dialog(
             ui.add_space(3.0);
             // 与批量规划共用 pv-calc 唯一口径；仅锁定标准时才回填，允许非标覆写
             // （该函数是规则推导恒有值，非查表——无未命中分支，故不接 current_lookup_found）
+            let plat_std = StandardsCatalog::find_platform_standard(&std_hdr.standard_code);
+            let width_options: &[f64] = plat_std
+                .map(|s| s.platform.supported_widths.as_slice())
+                .filter(|w| !w.is_empty())
+                .unwrap_or(&[600.0, 800.0, 900.0, 1000.0, 1200.0, 1400.0, 1500.0]);
+            let load_options: &[f64] = plat_std
+                .map(|s| s.platform.design_loads_kn_m2.as_slice())
+                .filter(|l| !l.is_empty())
+                .unwrap_or(&[2.0, 4.0]);
+            let max_chord_limit_mm = plat_std
+                .and_then(|s| s.platform.max_bracket_chord_mm)
+                .unwrap_or(1600.0);
             let std_guardrail_h =
                 guardrail_height_for_standard(&std_hdr.standard_code, *elevation_mm);
             if hdr_out.standard_applied && std_hdr.lock_to_standard {
@@ -669,7 +681,7 @@ pub fn show_platform_dialog(
                                     .selected_text(format!("{:.0} mm", *width_mm))
                                     .width(96.0)
                                     .show_ui(ui, |ui| {
-                                        for w in [600.0, 800.0, 900.0, 1000.0, 1200.0, 1400.0, 1500.0] {
+                                        for &w in width_options {
                                             if ui.selectable_label((*width_mm - w).abs() < 1.0, format!("{w:.0}")).clicked() {
                                                 *width_mm = w;
                                             }
@@ -688,7 +700,7 @@ pub fn show_platform_dialog(
                                     .selected_text(format!("{:.1}", pspec.load_kn_m2))
                                     .width(96.0)
                                     .show_ui(ui, |ui| {
-                                        for ld in [2.0, 4.0] {
+                                        for &ld in load_options {
                                             if ui.selectable_label((pspec.load_kn_m2 - ld).abs() < 0.1, format!("{ld:.1}")).clicked() {
                                                 pspec.load_kn_m2 = ld;
                                             }
@@ -761,15 +773,33 @@ pub fn show_platform_dialog(
                                 ui.end_row();
                             });
                         ui.horizontal(|ui| {
+                            let chord_exceeded = max_chord_mm > max_chord_limit_mm;
                             ui.label(
                                 RichText::new(format!(
-                                    "推荐相邻托架夹角: {:.0}° | 直梯与相邻托架夹角: {:.0}° | 相邻托架最大间距: {max_chord_mm:.2} mm",
+                                    "推荐相邻托架夹角: {:.0}° | 直梯与相邻托架夹角: {:.0}° | 相邻托架最大间距: {max_chord_mm:.2} / {max_chord_limit_mm:.0} mm",
                                     pspec.bracket_step_deg, pspec.ladder_bracket_deg
                                 ))
                                 .size(10.5)
-                                .color(theme::ACCENT_DARK),
+                                .color(if chord_exceeded {
+                                    Color32::from_rgb(196, 102, 16)
+                                } else {
+                                    theme::ACCENT_DARK
+                                }),
                             );
                         });
+                        if let Some(std_item) = plat_std
+                            && !std_item.todo_fields.is_empty()
+                        {
+                            ui.label(
+                                RichText::new(format!(
+                                    "溯源注记（{}）：{} 项详图字段待对照原册核定 (TODO)",
+                                    std_item.standard,
+                                    std_item.todo_fields.len()
+                                ))
+                                .size(10.0)
+                                .color(theme::TEXT_MUTED),
+                            );
+                        }
                     });
                 });
 
@@ -903,47 +933,73 @@ pub fn show_ladder_dialog(
                 && ((modern_straight && span_mm > 3000.0)
                     || (legacy_straight && span_mm > 7000.0));
             let bracket_count = ((span_mm / 1500.0).ceil() as u32 + 1).max(2);
-            // SEI D-CV510901C-2024 平台直爬梯 LD5n：梯梁 / 踏步 / 栏杆 / 护笼标准参数
+            // 按所选标准检索平台/直梯规范条目（SEI D-CV510901C-2024 / HG/T 21543-2009），未命中图集时仅展示通用梯宽规则
+            let plat_std = StandardsCatalog::find_platform_standard(&std_hdr.standard_code);
             let sei = StandardsCatalog::get_sei_platform_standards();
+            let active_std = plat_std.unwrap_or(sei);
             let std_straight_width = default_ladder_width_for_standard(&std_hdr.standard_code);
             if hdr_out.standard_applied && std_hdr.lock_to_standard && !*is_spiral {
                 *width_mm = std_straight_width;
             }
-            let rung_count = (span_mm / sei.ladder.rung_spacing.max(1.0)).round() as u32;
+            let rung_spacing = active_std.ladder.rung_spacing.max(1.0);
+            let rung_count = (span_mm / rung_spacing).round() as u32;
+            let ladder_summary = if let Some(std_item) = plat_std {
+                if std_item.ladder.rail_depth > 0.0 {
+                    format!(
+                        "{} 直爬梯：梯梁 −{:.0}×{:.0} | 梯宽{:.0} | 踏步Φ{:.0}@{:.0}（约{rung_count}级）| 栏杆Φ{:.0}×{:.1} 高{:.0}",
+                        std_item.standard,
+                        std_item.ladder.rail_depth,
+                        std_item.ladder.rail_thick,
+                        std_straight_width,
+                        std_item.ladder.rung_diameter,
+                        std_item.ladder.rung_spacing,
+                        std_item.ladder.handrail_diameter,
+                        std_item.ladder.handrail_wall,
+                        std_item.ladder.handrail_height,
+                    )
+                } else {
+                    format!(
+                        "{} 直梯：梯宽{:.0} | 踏步@{:.0}（约{rung_count}级）| 门栏宽=梯宽−{:.0} 高{:.0}（型钢截面待原册核定 TODO）",
+                        std_item.standard,
+                        std_straight_width,
+                        std_item.ladder.rung_spacing,
+                        std_item.gate.width_reduction,
+                        std_item.gate.height,
+                    )
+                }
+            } else {
+                format!(
+                    "{} 钢直梯：标准默认梯宽 {:.0} mm | 估算踏步 {rung_count} 级（@{rung_spacing:.0} mm）",
+                    std_hdr.standard_code,
+                    std_straight_width,
+                )
+            };
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!(
-                        "{} 直爬梯：梯梁 −{:.0}×{:.0} | 梯宽{:.0} | 踏步Φ{:.0}@{:.0}（约{rung_count}级）| 栏杆Φ{:.0}×{:.1} 高{:.0}",
-                        sei.standard,
-                        sei.ladder.rail_depth,
-                        sei.ladder.rail_thick,
-                        std_straight_width,
-                        sei.ladder.rung_diameter,
-                        sei.ladder.rung_spacing,
-                        sei.ladder.handrail_diameter,
-                        sei.ladder.handrail_wall,
-                        sei.ladder.handrail_height,
-                    ))
-                    .size(10.8)
-                    .color(theme::ACCENT_DARK),
+                    RichText::new(ladder_summary)
+                        .size(10.8)
+                        .color(theme::ACCENT_DARK),
                 );
                 if !*is_spiral && ui.small_button("按标准填充梯宽").clicked() {
                     *width_mm = std_straight_width;
                 }
             });
-            if *has_safety_cage {
+            if *has_safety_cage
+                && let Some(std_item) = plat_std
+                && std_item.cage.hoop_height > 0.0
+            {
                 ui.label(
                     RichText::new(format!(
                         "护笼 {}：环板{:.0}×{:.0}@{:.0} | 扁钢{:.0}×{:.0}@{:.0} | 笼体{:.0}宽×{:.0}深",
-                        sei.standard,
-                        sei.cage.hoop_height,
-                        sei.cage.hoop_thick,
-                        sei.cage.hoop_spacing,
-                        sei.cage.rod_length,
-                        sei.cage.rod_thick,
-                        sei.cage.rod_spacing,
-                        sei.cage.width,
-                        sei.cage.depth,
+                        std_item.standard,
+                        std_item.cage.hoop_height,
+                        std_item.cage.hoop_thick,
+                        std_item.cage.hoop_spacing,
+                        std_item.cage.rod_length,
+                        std_item.cage.rod_thick,
+                        std_item.cage.rod_spacing,
+                        std_item.cage.width,
+                        std_item.cage.depth,
                     ))
                     .size(10.8)
                     .color(theme::ACCENT_DARK),
