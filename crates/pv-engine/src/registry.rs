@@ -614,6 +614,14 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             palette_visible: false,
         },
         RegisteredCommand {
+            id: "model.set_main_placement",
+            title: "设置主构件三维偏心定位覆写",
+            category: "主构件",
+            shortcut: "",
+            description: "覆写径向偏心、轴向间隙与锥壳终端偏心过渡定位",
+            palette_visible: false,
+        },
+        RegisteredCommand {
             id: "edit.delete_node",
             title: "删除节点",
             category: "编辑",

@@ -1385,6 +1385,42 @@ impl PvEngine {
                 self.status_message = msg.clone();
                 Ok(self.ok_outcome(msg))
             }
+            EngineCommand::SetMainPlacementOverride { node_id, placement } => {
+                let Some(tab) = self.current_mut() else {
+                    return Err(EngineError::NoActiveDocument);
+                };
+                let target_id = if node_id == 0 {
+                    tab.selected_node
+                } else {
+                    Some(node_id)
+                };
+                let Some(nid) = target_id else {
+                    return Err(EngineError::ValidationFailed {
+                        message: "请先选中一个主构件再设置三维偏心定位覆写".to_string(),
+                    });
+                };
+                if tab.doc.find_main(nid).is_none() {
+                    return Err(EngineError::NotFound {
+                        message: format!("节点 {nid} 不是主构件，无法设置三维偏心定位覆写"),
+                    });
+                }
+                tab.push_undo();
+                tab.doc.set_main_placement(nid, &placement);
+                // 偏心/跳变参与内核装配链定位，须整机重建场景
+                tab.rebuild_scene();
+                let msg = if placement.is_empty() {
+                    "已清除主构件三维偏心定位覆写".to_string()
+                } else {
+                    format!(
+                        "已设置主构件三维偏心覆写：径向 ({:.1}, {:.1}) mm，轴向间隙 {:.1} mm",
+                        placement.radial_offset_mm[0],
+                        placement.radial_offset_mm[1],
+                        placement.axial_gap_mm
+                    )
+                };
+                self.status_message = msg.clone();
+                Ok(self.ok_outcome(msg))
+            }
             EngineCommand::SetPlatformDetailSpec { node_id, spec } => {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);

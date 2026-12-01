@@ -8,7 +8,8 @@ use crate::PvStudioApp;
 use egui::{Frame, Margin, RichText, Ui};
 use pv_engine::EngineCommand;
 use pv_model::{
-    AttachmentKind, CladSpec, ComponentDesignCondition, MainComponent, MainComponentKind, NodeId,
+    AttachmentKind, CladSpec, ComponentDesignCondition, MainComponent, MainComponentKind,
+    MainPlacementOverride, NodeId,
 };
 use pv_ui_kit::theme;
 
@@ -335,14 +336,24 @@ pub(super) fn render_inline_node_editors(
     }
 
     // 2. 主构件「单构件设计条件（覆写总工况）」独立折叠编辑区
-    if let Some(mc) = live_main {
+    if let Some(mc) = live_main.as_ref() {
         let mut fctx = FieldEditCtx {
             ak: active_hint_key,
             hovered_hint,
             editing: &mut false,
             commit: &mut false,
         };
-        render_design_cond_section(app, ui, &mc, rev, &proj_meta, &mut fctx);
+        render_design_cond_section(app, ui, mc, rev, &proj_meta, &mut fctx);
+    }
+    // 3. 主构件「三维偏心定位覆写」独立折叠编辑区（票1 E4③）
+    if let Some(mc) = live_main.as_ref() {
+        let mut fctx = FieldEditCtx {
+            ak: active_hint_key,
+            hovered_hint,
+            editing: &mut false,
+            commit: &mut false,
+        };
+        render_main_placement_section(app, ui, mc, rev, &mut fctx);
     }
 }
 
@@ -1097,5 +1108,123 @@ fn render_design_cond_section(
         }
     } else {
         ui.ctx().data_mut(|d| d.insert_temp(dc_id, dstate));
+    }
+}
+
+/// 三维偏心定位覆写的就地编辑草稿（票1 E4③）
+#[derive(Clone, Debug)]
+struct PlacementDraft {
+    tab_uid: u64,
+    revision: u64,
+    node_id: NodeId,
+    placement: MainPlacementOverride,
+}
+
+/// 票1 E4③：主构件三维偏心与轴向跳变定位覆写（径向偏心 U1/V1、轴向间隙 J、
+/// 终端偏心 U2/V2）就地编辑节——草稿态失焦一次提交撤销，全零自动清理覆写
+fn render_main_placement_section(
+    app: &mut PvStudioApp,
+    ui: &mut Ui,
+    mc: &MainComponent,
+    rev: u64,
+    ctx: &mut FieldEditCtx<'_>,
+) {
+    let Some(tab) = app.engine.current() else {
+        return;
+    };
+    let tab_uid = tab.tab_uid;
+    let live_placement = tab.doc.get_main_placement(mc.id);
+    let p_id = egui::Id::NULL.with("pv_inline_placement_draft");
+
+    let mut pstate = ui.ctx().data_mut(|d| {
+        if let Some(prev) = d.get_temp::<PlacementDraft>(p_id)
+            && prev.tab_uid == tab_uid
+            && prev.revision == rev
+            && prev.node_id == mc.id
+        {
+            return prev;
+        }
+        PlacementDraft {
+            tab_uid,
+            revision: rev,
+            node_id: mc.id,
+            placement: live_placement,
+        }
+    });
+
+    ui.add_space(4.0);
+    Frame::new()
+        .inner_margin(Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            let hdr_lbl = if live_placement.is_empty() {
+                "三维偏心定位覆写 (未启用)"
+            } else {
+                "三维偏心定位覆写 (已生效)"
+            };
+            egui::CollapsingHeader::new(
+                RichText::new(hdr_lbl)
+                    .size(11.0)
+                    .family(theme::semibold_family())
+                    .color(theme::ACCENT_DARK),
+            )
+            .id_salt(("pv_placement_hdr", mc.id))
+            .default_open(!live_placement.is_empty())
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new("常用于釜式换热器径向偏心、阶梯筒节轴向跳变与斜锥终端偏心过渡")
+                        .size(10.5)
+                        .color(theme::TEXT_MUTED),
+                );
+                cad_prop_grid(ui, ("pv_placement_grid", mc.id), |ui| {
+                    drag_f64_row(
+                        ui,
+                        "径向偏心 U1(mm)",
+                        &mut pstate.placement.radial_offset_mm[0],
+                        DragRange::new(-3_000.0, 3_000.0, 5.0, 1),
+                        ctx,
+                    );
+                    drag_f64_row(
+                        ui,
+                        "径向偏心 V1(mm)",
+                        &mut pstate.placement.radial_offset_mm[1],
+                        DragRange::new(-3_000.0, 3_000.0, 5.0, 1),
+                        ctx,
+                    );
+                    drag_f64_row(
+                        ui,
+                        "轴向间隙 J(mm)",
+                        &mut pstate.placement.axial_gap_mm,
+                        DragRange::new(-2_000.0, 2_000.0, 2.0, 1),
+                        ctx,
+                    );
+                    drag_f64_row(
+                        ui,
+                        "终端偏心 U2(mm)",
+                        &mut pstate.placement.end_radial_offset_mm[0],
+                        DragRange::new(-3_000.0, 3_000.0, 5.0, 1),
+                        ctx,
+                    );
+                    drag_f64_row(
+                        ui,
+                        "终端偏心 V2(mm)",
+                        &mut pstate.placement.end_radial_offset_mm[1],
+                        DragRange::new(-3_000.0, 3_000.0, 5.0, 1),
+                        ctx,
+                    );
+                });
+            });
+        });
+
+    if *ctx.commit && pstate.placement != live_placement {
+        if app.can_mutate_geometry("设置三维偏心定位覆写") {
+            app.engine
+                .dispatch(EngineCommand::SetMainPlacementOverride {
+                    node_id: mc.id,
+                    placement: pstate.placement,
+                });
+            ui.ctx().data_mut(|d| d.remove::<PlacementDraft>(p_id));
+        }
+    } else {
+        ui.ctx().data_mut(|d| d.insert_temp(p_id, pstate));
     }
 }

@@ -11,8 +11,8 @@ use crate::wizard::{BatchNozzleSpec, EquipmentWizardSpec};
 use pv_fab_quote::PricingProfile;
 use pv_model::{
     AttachmentKind, CladSpec, ComponentDesignCondition, EnterpriseProfile, LiningSpec,
-    MainComponentKind, MainPartExtraMeta, MaterialPreset, MfgStage, MfgStatus, NodeId, Orientation,
-    PartVisual, PlatformDetailSpec, ProjectMeta, WorkMode,
+    MainComponentKind, MainPartExtraMeta, MainPlacementOverride, MaterialPreset, MfgStage,
+    MfgStatus, NodeId, Orientation, PartVisual, PlatformDetailSpec, ProjectMeta, WorkMode,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -345,6 +345,13 @@ pub enum EngineCommand {
         node_id: NodeId,
         /// 主构件工艺扩展元数据
         meta: MainPartExtraMeta,
+    },
+    /// 设置主构件三维偏心与轴向跳变定位覆写（node_id=0 时自动作用于当前选中构件；全空时清除覆写）
+    SetMainPlacementOverride {
+        /// 目标主构件节点 ID（0 表示作用于当前选中节点）
+        node_id: NodeId,
+        /// 三维偏心与轴向跳变覆写
+        placement: MainPlacementOverride,
     },
     /// 设置 HG/T 21543 平台托架角度、槽钢方向与绝热细部（node_id=0 时自动作用于当前选中构件）
     SetPlatformDetailSpec {

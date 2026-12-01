@@ -333,6 +333,7 @@ pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
         | EngineCommand::SetNodeCladAndDesignCond { .. }
         | EngineCommand::SetMainPartExtraMeta { .. }
         | EngineCommand::SetPlatformDetailSpec { .. }
+        | EngineCommand::SetMainPlacementOverride { .. }
         | EngineCommand::UpdateEnterpriseProfile { .. }
         | EngineCommand::InsertReusableComponent { .. }
         | EngineCommand::ApplyMaterialToNode { .. }
