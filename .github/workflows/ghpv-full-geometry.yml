@@ -1,21 +1,18 @@
 name: GHPV full geometry
 
 on:
-  schedule:
-    - cron: "0 18 * * *"
   workflow_dispatch:
     inputs:
       reference_archive_url:
-        description: Public URL of the 2.1模型参考.zip archive. Scheduled runs use the GHPV_REFERENCE_ARCHIVE_URL repository variable.
-        required: false
+        description: Public, downloadable URL of the 2.1模型参考.zip archive.
+        required: true
         type: string
 
 jobs:
   full-geometry:
-    if: github.event_name == 'workflow_dispatch' || vars.GHPV_REFERENCE_ARCHIVE_URL != ''
     runs-on: ubuntu-latest
     env:
-      GHPV_REFERENCE_ARCHIVE_URL: ${{ inputs.reference_archive_url || vars.GHPV_REFERENCE_ARCHIVE_URL }}
+      GHPV_REFERENCE_ARCHIVE_URL: ${{ inputs.reference_archive_url }}
       GHPV_REFERENCE_DIR: ${{ runner.temp }}/ghpv-reference
     steps:
       - uses: actions/checkout@v4
@@ -42,10 +39,6 @@ jobs:
 
       - name: Download reference models
         run: |
-          if [ -z "$GHPV_REFERENCE_ARCHIVE_URL" ]; then
-            echo "Set the workflow_dispatch reference_archive_url input or GHPV_REFERENCE_ARCHIVE_URL repository variable." >&2
-            exit 1
-          fi
           mkdir -p "$GHPV_REFERENCE_DIR"
           curl --fail --location --retry 3 "$GHPV_REFERENCE_ARCHIVE_URL" --output "$RUNNER_TEMP/ghpv-reference.zip"
           unzip -q "$RUNNER_TEMP/ghpv-reference.zip" -d "$GHPV_REFERENCE_DIR"
