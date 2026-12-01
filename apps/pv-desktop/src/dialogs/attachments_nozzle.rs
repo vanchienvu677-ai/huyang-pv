@@ -970,11 +970,18 @@ pub(super) fn try_show_nozzle_dialog(
                         // 右侧固定列：VCAD 蓝图矢量预览窗 + 全密封面标准法兰明细卡片
                         ui.vertical(|ui| {
                             ui.set_width(254.0);
+                            let sheet_cache_id =
+                                egui::Id::NULL.with(("pv_dlg_sheet_nozzle", edit_id.unwrap_or(0)));
+                            let mut show_std_sheet = false;
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 for (pm, lbl) in [(0_u8, "智能"), (2_u8, "法兰剖面"), (1_u8, "接管装配"), (3_u8, "人孔图")] {
                                     ui.selectable_value(&mut noz_ui.preview_mode, pm, RichText::new(lbl).size(10.0));
                                 }
+                            });
+                            ui.horizontal(|ui| {
+                                show_std_sheet =
+                                    dialog_sheet_toggle_ui(ui, ctx, sheet_cache_id);
                             });
                             let effective_mode = match noz_ui.preview_mode {
                                 1..=3 => noz_ui.preview_mode,
@@ -985,6 +992,165 @@ pub(super) fn try_show_nozzle_dialog(
                                     _ => 1,
                                 },
                             };
+                            if show_std_sheet {
+                                let tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
+                                let ft_code = flange_type_code(*flange_type);
+                                let std_lbl = flange_standard_label_by_code(
+                                    flange_standard_code,
+                                    *flange_standard,
+                                );
+                                if effective_mode == 2
+                                    && let Some(flg) = std_flg
+                                {
+                                    let rf_dia = flg
+                                        .facing_dims
+                                        .mfmtg_dia_d
+                                        .or(flg.rf_diameter)
+                                        .unwrap_or(flg.dn_mm + 30.0);
+                                    let rf_height = flg.rf_height.unwrap_or(0.0);
+                                    let params_hash = sheet_params_hash(|h| {
+                                        use std::hash::Hash;
+                                        2_u8.hash(h);
+                                        std_lbl.hash(h);
+                                        flg.pressure_str.hash(h);
+                                        ft_code.hash(h);
+                                        facing.hash(h);
+                                        flg.dn_mm.to_bits().hash(h);
+                                        flg.flange_od.to_bits().hash(h);
+                                        flg.bolt_circle.to_bits().hash(h);
+                                        flg.bolt_hole_dia.to_bits().hash(h);
+                                        flg.bolt_count.hash(h);
+                                        flg.bolt_spec.hash(h);
+                                        flg.flange_thickness.to_bits().hash(h);
+                                        flg.total_height.to_bits().hash(h);
+                                        rf_dia.to_bits().hash(h);
+                                        rf_height.to_bits().hash(h);
+                                    });
+                                    render_dialog_sheet_preview(
+                                        ui,
+                                        ctx,
+                                        &DialogSheetPreviewSpec {
+                                            cache_id: sheet_cache_id,
+                                            tab_uid,
+                                            params_hash,
+                                            view_kind: pv_ui_kit::canvas_2d::view_kind::PIPE_FLANGE,
+                                            desired_size: Vec2::new(252.0, 200.0),
+                                            enlarged_title: "管法兰对接国标图纸",
+                                        },
+                                        || {
+                                            pv_export::build_pipe_flange_sheet(
+                                                &pv_export::PipeFlangeSheetParams {
+                                                    standard: std_lbl,
+                                                    pressure_label: &flg.pressure_str,
+                                                    flange_type: ft_code,
+                                                    facing,
+                                                    dn_mm: flg.dn_mm,
+                                                    flange_od_mm: flg.flange_od,
+                                                    bolt_circle_k_mm: flg.bolt_circle,
+                                                    bolt_hole_l_mm: flg.bolt_hole_dia,
+                                                    bolt_count: flg.bolt_count,
+                                                    bolt_spec: &flg.bolt_spec,
+                                                    thickness_c_mm: flg.flange_thickness,
+                                                    total_height_h_mm: flg.total_height,
+                                                    rf_dia_d_mm: rf_dia,
+                                                    f1_mm: rf_height,
+                                                    gasket_thk_mm: 3.0,
+                                                },
+                                            )
+                                        },
+                                    );
+                                } else {
+                                    let is_mh_view = *is_manhole || effective_mode == 3;
+                                    let mh_std_str = matched_mh.map(|m| m.standard).unwrap_or(
+                                        if manhole_standard.is_empty() {
+                                            "HG/T 21517-2014"
+                                        } else {
+                                            manhole_standard.as_str()
+                                        },
+                                    );
+                                    let flg_std = if is_mh_view { mh_std_str } else { std_lbl };
+                                    let flg_od = std_flg
+                                        .map(|f| f.flange_od)
+                                        .or_else(|| matched_mh.map(|m| m.flange_od_mm))
+                                        .unwrap_or(*dn_mm + 90.0);
+                                    let flg_c = std_flg.map(|f| f.flange_thickness).unwrap_or(22.0);
+                                    let flg_h = std_flg
+                                        .map(|f| f.total_height)
+                                        .or_else(|| matched_mh.map(|m| m.total_height_mm))
+                                        .unwrap_or(if is_mh_view {
+                                            noz_ui.manhole_h1_mm
+                                        } else {
+                                            55.0
+                                        });
+                                    let pipe_od = std_flg
+                                        .map(|f| f.pipe_od)
+                                        .unwrap_or(*dn_mm + *wall_thickness_mm * 2.0);
+                                    let params_hash = sheet_params_hash(|h| {
+                                        use std::hash::Hash;
+                                        effective_mode.hash(h);
+                                        name.hash(h);
+                                        dn_mm.to_bits().hash(h);
+                                        pn_mpa.to_bits().hash(h);
+                                        projection_mm.to_bits().hash(h);
+                                        internal_projection_mm.to_bits().hash(h);
+                                        angle_deg.to_bits().hash(h);
+                                        tilt_angle_deg.to_bits().hash(h);
+                                        has_repad.hash(h);
+                                        has_blind_flange.hash(h);
+                                        ft_code.hash(h);
+                                        facing.hash(h);
+                                        flg_std.hash(h);
+                                        flg_od.to_bits().hash(h);
+                                        flg_c.to_bits().hash(h);
+                                        flg_h.to_bits().hash(h);
+                                        pipe_od.to_bits().hash(h);
+                                        wall_thickness_mm.to_bits().hash(h);
+                                        is_mh_view.hash(h);
+                                        host_kind_label.hash(h);
+                                    });
+                                    render_dialog_sheet_preview(
+                                        ui,
+                                        ctx,
+                                        &DialogSheetPreviewSpec {
+                                            cache_id: sheet_cache_id,
+                                            tab_uid,
+                                            params_hash,
+                                            view_kind: pv_ui_kit::canvas_2d::view_kind::NOZZLE_MANHOLE,
+                                            desired_size: Vec2::new(252.0, 200.0),
+                                            enlarged_title: if is_mh_view {
+                                                "人孔装配国标图纸"
+                                            } else {
+                                                "接管装配国标图纸"
+                                            },
+                                        },
+                                        || {
+                                            pv_export::build_nozzle_manhole_sheet(
+                                                &pv_export::NozzleManholeSheetParams {
+                                                    tag: name,
+                                                    dn_mm: *dn_mm,
+                                                    pn_mpa: *pn_mpa,
+                                                    projection_mm: *projection_mm,
+                                                    internal_projection_mm: *internal_projection_mm,
+                                                    angle_deg: *angle_deg,
+                                                    tilt_angle_deg: *tilt_angle_deg,
+                                                    has_repad: *has_repad,
+                                                    has_blind: *has_blind_flange,
+                                                    flange_type: ft_code,
+                                                    facing,
+                                                    flange_standard: flg_std,
+                                                    flange_od_mm: flg_od,
+                                                    flange_thickness_c_mm: flg_c,
+                                                    flange_total_h_mm: flg_h,
+                                                    pipe_od_mm: pipe_od,
+                                                    pipe_wall_mm: *wall_thickness_mm,
+                                                    is_manhole: is_mh_view,
+                                                    host_label: host_kind_label,
+                                                },
+                                            )
+                                        },
+                                    );
+                                }
+                            } else {
                             let (rect, _) = diagrams::adaptive_diagram_rect(ui, 252.0, 205.0);
                             match effective_mode {
                                 2 => {
@@ -1106,6 +1272,7 @@ pub(super) fn try_show_nozzle_dialog(
                                         },
                                     );
                                 }
+                            }
                             }
                             ui.add_space(4.0);
                             gh_group_box(ui, "标准法兰明细与全密封面数据", |ui| {
@@ -1409,6 +1576,12 @@ pub(super) fn try_show_nozzle_dialog(
                 }
             }
             ctx.data_mut(|d| d.insert_temp(noz_ui_id, noz_ui));
+            if !keep_open || close_clicked {
+                clear_dialog_sheet_preview(
+                    ctx,
+                    egui::Id::NULL.with(("pv_dlg_sheet_nozzle", edit_id.unwrap_or(0))),
+                );
+            }
         }
         _ => {
             handled = false;

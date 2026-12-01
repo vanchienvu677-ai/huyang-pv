@@ -6,9 +6,14 @@
 //! - 依附主构件上下文与绝对标高 EL 换算 + 轴向越界提醒
 //! - 补齐裙座、垫片(含径向扩大)、固定管板(毛重/净重)、平盖、立式耳座、外加强圈、塔器/卧式平台、直梯/盘梯 8 个专属弹窗
 
+mod sheet_preview;
 mod skirt_and_parts;
 mod supports_and_access;
 
+pub use sheet_preview::{
+    DialogSheetPreviewSpec, clear_dialog_sheet_preview, dialog_sheet_toggle_ui,
+    render_dialog_sheet_preview, sheet_params_hash,
+};
 pub use skirt_and_parts::{
     show_flat_cover_dialog, show_gasket_dialog, show_skirt_dialog, show_tubesheet_dialog,
 };

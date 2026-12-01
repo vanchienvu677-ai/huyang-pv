@@ -278,6 +278,19 @@ pub fn draw_drawing_sheet_canvas(
         ui.available_width().max(320.0),
         (ui.available_height() - 6.0).max(380.0),
     );
+    draw_drawing_sheet_canvas_in(ui, desired, sheet, zoom, pan, opts);
+}
+
+/// 在指定尺寸区域内绘制 2D CAD 工程图纸矢量画布（适用于弹窗侧栏等紧凑容器）
+pub fn draw_drawing_sheet_canvas_in(
+    ui: &mut egui::Ui,
+    desired: Vec2,
+    sheet: &DrawingSheet,
+    zoom: &mut f32,
+    pan: &mut Vec2,
+    opts: &DrawingCanvasOptions,
+) {
+    let desired = Vec2::new(desired.x.max(120.0), desired.y.max(120.0));
     let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click_and_drag());
     if resp.double_clicked() {
         *zoom = 1.0;
