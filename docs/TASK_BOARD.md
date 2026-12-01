@@ -43,6 +43,7 @@
 
 | 架构解耦 Phase 2-2：抽离 L5 无头 `pv-ai`（planner/runtime/ingest）与 `pv-ext`（mcp 三级权限 + plugins 零 unsafe 沙箱参数）双部门并入无头纯净名单 | 闲时任务-解耦施工C（主会话接手续完） | PR #87（`4f7e833`） | 已合 | 2026-12-01 CI 三绿合并；pv-ai 14 + pv-ext 5 测试在册；`command_path_fields` 归位 pv-engine（穷举门禁语义不变）；TODO：ingest/ 随 ai_file_ingest 瘦身迁入、AiCommand 变体承接待规划器产出定版、控制桥 egui::Context 唤醒闭包反转随 Phase 2-1 |
 | 架构解耦 Phase 2-1：桌面 `PvStudioApp` 五子状态解构（WorkspaceUiState/DialogManager/IoCoordinator/AgentBridgeState/ReviewOverlayState + 自由函数面板 + Vec<UiAction> 单帧结算）+ 超 50ms 后台任务管线（doc_revision + CancellationToken）+ tracing/op_id 脱敏日志 + UI 心跳看门狗 + 一键脱敏诊断包 | 待认领 | `feat/arch-desktop-state` | 待认领（本轮余量不足留 TODO） | 详见 `docs/ARCHITECTURE_DECOUPLING_PLAN_2026-11-27.md`（v1.3）解耦五第 1/4 条；建议拆 2~3 个连续 PR（状态拆分 → 后台管线 → tracing/诊断包）；main.rs 现 2440 行起点 |
+| 修复 `.ghpv` 往返测试跨平台不稳定的归档长度断言 | Codex | `feat/fix-ghpv-roundtrip-flake` | 待审 | 改为校验 `save_document` 返回值与实际落盘文件长度一致；目标测试连续 10 次通过，四件套全绿 |
 
 > **在途分支盘点（2026-11-30，按本地引用）**：`feat/audit-legacy-closeout` 已经 PR #75（`79a96da`）合入主干（人孔/手孔查表静默降级收口 + audit-v2 UI 批次逐项评估 + 风震保守修复核查），远端分支随合并清理，工位可清理；`feat/audit-v2-full`（23 个提交，含审计第二轮 UI/安全批次与账本）已备份推送远端，其 8 项可移植内容由本表 `feat/audit-v2-port` 行承接；PR #64 `feat/cli-part-drawings` 已关闭未合入（内容与 PR #65 相近）。
 
