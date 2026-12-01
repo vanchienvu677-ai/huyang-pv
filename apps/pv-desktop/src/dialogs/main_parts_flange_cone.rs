@@ -199,10 +199,11 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 });
                             }
                         });
-                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 240.0, 195.0);
+                        let canvas =
+                            diagrams::diagram_zoom_canvas(ui, "cone_zoom", 240.0, 195.0);
                         diagrams::draw_cone_diagram(
-                            ui.painter(),
-                            rect,
+                            canvas.painter(),
+                            canvas.rect(),
                             *d1_mm,
                             *d2_mm,
                             *thickness_mm,
@@ -571,11 +572,15 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                     },
                                 );
                             } else {
-                                let (rect, _) =
-                                    ui.allocate_exact_size(Vec2::new(225.0, 205.0), egui::Sense::hover());
+                                let canvas = diagrams::diagram_zoom_canvas(
+                                    ui,
+                                    "vessel_flange_zoom",
+                                    225.0,
+                                    205.0,
+                                );
                                 diagrams::draw_vessel_flange_detail_diagram(
-                                    ui.painter(),
-                                    rect,
+                                    canvas.painter(),
+                                    canvas.rect(),
                                     vf_kind_code,
                                     facing,
                                     *di_mm,

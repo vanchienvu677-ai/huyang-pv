@@ -1167,7 +1167,15 @@ pub(super) fn try_show_nozzle_dialog(
                                     );
                                 }
                             } else {
-                            let (rect, _) = diagrams::adaptive_diagram_rect(ui, 252.0, 205.0);
+                            // 接管 / 人孔示意图：滚轮缩放、左键拖动、双击复位
+                            let canvas = diagrams::diagram_zoom_canvas(
+                                ui,
+                                "nozzle_manhole_diagram_zoom",
+                                252.0,
+                                205.0,
+                            );
+                            let rect = canvas.rect();
+                            let painter = canvas.painter();
                             match effective_mode {
                                 2 => {
                                     if let Some(flg) = std_flg {
@@ -1175,7 +1183,7 @@ pub(super) fn try_show_nozzle_dialog(
                                         let ft_code = flange_type_code(*flange_type);
                                         let std_lbl = flange_standard_label_by_code(flange_standard_code, *flange_standard);
                                         diagrams::draw_pipe_flange_detail_diagram(
-                                            ui.painter(),
+                                            painter,
                                             rect,
                                             &diagrams::PipeFlangeDiagramInput {
                                                 standard: std_lbl,
@@ -1203,7 +1211,7 @@ pub(super) fn try_show_nozzle_dialog(
                                         );
                                     } else {
                                         diagrams::draw_nozzle_detail_diagram(
-                                            ui.painter(),
+                                            painter,
                                             rect,
                                             &diagrams::NozzleDetailInput {
                                                 name,
@@ -1247,7 +1255,7 @@ pub(super) fn try_show_nozzle_dialog(
                                     let mh_od = matched_mh.map(|m| m.flange_od_mm).unwrap_or(*dn_mm + 160.0);
                                     let mh_bolts = matched_mh.map_or(16, |m| m.bolt_count);
                                     diagrams::draw_manhole_handhole_detail(
-                                        ui.painter(),
+                                        painter,
                                         rect,
                                         &diagrams::ManholeDiagramInput {
                                             is_handhole: false,
@@ -1269,7 +1277,7 @@ pub(super) fn try_show_nozzle_dialog(
                                 }
                                 _ => {
                                     diagrams::draw_nozzle_detail_diagram(
-                                        ui.painter(),
+                                        painter,
                                         rect,
                                         &diagrams::NozzleDetailInput {
                                             name,
