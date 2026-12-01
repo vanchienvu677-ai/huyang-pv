@@ -211,43 +211,46 @@ pub(super) fn try_show_capp_strength(
 
                         ui.add_space(6.0);
                         ui.separator();
-                        ScrollArea::vertical().max_height(415.0).show(ui, |ui| {
-                            Grid::new("capp_steps_grid")
-                                .striped(true)
-                                .num_columns(6)
-                                .spacing([10.0, 5.0])
-                                .show(ui, |ui| {
-                                    for h in [
-                                        "工序号",
-                                        "工序名称",
-                                        "承制车间",
-                                        "质控点",
-                                        "依据标准",
-                                        "工艺参数与检验要点",
-                                    ] {
-                                        ui.label(RichText::new(h).strong());
-                                    }
-                                    ui.end_row();
-                                    for step in &card.steps {
-                                        ui.label(format!("{:02}", step.step_no));
-                                        ui.label(RichText::new(&step.operation_name).strong());
-                                        ui.label(&step.workshop);
-                                        let qc_col = match step.qc_point.code() {
-                                            "H" => Color32::from_rgb(206, 42, 42),
-                                            "W" => Color32::from_rgb(212, 128, 22),
-                                            _ => theme::ACCENT_DARK,
-                                        };
-                                        ui.label(
-                                            RichText::new(step.qc_point.code())
-                                                .strong()
-                                                .color(qc_col),
-                                        );
-                                        ui.label(&step.standard_ref);
-                                        ui.label(&step.key_requirements);
+                        // 外层 cad_modal_dialog 已提供纵向滚动，内层仅保留横向滚动，避免双纵向滚动条
+                        ScrollArea::horizontal()
+                            .id_salt("capp_steps_hscroll")
+                            .show(ui, |ui| {
+                                Grid::new("capp_steps_grid")
+                                    .striped(true)
+                                    .num_columns(6)
+                                    .spacing([10.0, 5.0])
+                                    .show(ui, |ui| {
+                                        for h in [
+                                            "工序号",
+                                            "工序名称",
+                                            "承制车间",
+                                            "质控点",
+                                            "依据标准",
+                                            "工艺参数与检验要点",
+                                        ] {
+                                            ui.label(RichText::new(h).strong());
+                                        }
                                         ui.end_row();
-                                    }
-                                });
-                        });
+                                        for step in &card.steps {
+                                            ui.label(format!("{:02}", step.step_no));
+                                            ui.label(RichText::new(&step.operation_name).strong());
+                                            ui.label(&step.workshop);
+                                            let qc_col = match step.qc_point.code() {
+                                                "H" => Color32::from_rgb(206, 42, 42),
+                                                "W" => Color32::from_rgb(212, 128, 22),
+                                                _ => theme::ACCENT_DARK,
+                                            };
+                                            ui.label(
+                                                RichText::new(step.qc_point.code())
+                                                    .strong()
+                                                    .color(qc_col),
+                                            );
+                                            ui.label(&step.standard_ref);
+                                            ui.label(&step.key_requirements);
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
                     }
                 },
                 |ui| {
@@ -562,9 +565,9 @@ pub(super) fn try_show_capp_strength(
                             });
                             ui.separator();
 
-                            ScrollArea::vertical()
-                                .id_salt("strength_calc_scroll")
-                                .max_height(320.0)
+                            // 外层已纵向滚动，强度校核表仅保留横向滚动
+                            ScrollArea::horizontal()
+                                .id_salt("strength_calc_hscroll")
                                 .show(ui, |ui| {
                                     Grid::new("strength_calc_grid")
                                         .striped(true)
@@ -639,9 +642,8 @@ pub(super) fn try_show_capp_strength(
                             )
                             .default_open(true)
                             .show(ui, |ui| {
-                                ScrollArea::vertical()
-                                    .id_salt("nozzle_reinf_scroll")
-                                    .max_height(150.0)
+                                ScrollArea::horizontal()
+                                    .id_salt("nozzle_reinf_hscroll")
                                     .show(ui, |ui| {
                                         Grid::new("nozzle_reinf_grid")
                                             .striped(true)

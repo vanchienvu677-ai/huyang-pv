@@ -727,27 +727,83 @@ pub fn cad_modal_dialog<R>(
                         });
                 });
 
-            // 钉死底部贴边全宽 Footer 条（顶部 1px 分割线）
-            let footer = Frame::new()
-                .fill(Color32::from_rgb(234, 238, 243))
-                .corner_radius(CornerRadius {
-                    nw: 0,
-                    ne: 0,
-                    sw: 3,
-                    se: 3,
-                })
-                .inner_margin(Margin::symmetric(10, 6))
+            footer_out = Some(cad_modal_footer(ui, add_footer));
+        },
+    ) {
+        *keep_open = false;
+    }
+    footer_out
+}
+
+/// 三段式弹窗共用的钉死 Footer 条：全宽贴边 `#eaeef3` 底 + 顶部 1px 分割线，不随正文滚动
+fn cad_modal_footer<R>(ui: &mut Ui, add_footer: impl FnOnce(&mut Ui) -> R) -> R {
+    let footer = Frame::new()
+        .fill(Color32::from_rgb(234, 238, 243))
+        .corner_radius(CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: 3,
+            se: 3,
+        })
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            add_footer(ui)
+        });
+    ui.painter().line_segment(
+        [
+            footer.response.rect.left_top(),
+            footer.response.rect.right_top(),
+        ],
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+    );
+    footer.inner
+}
+
+/// 大画布 / 大表格弹窗的固定 Footer 变体：正文由外壳提供唯一一条纵向滚动条，底部操作条钉在
+/// 视口内，适合报价单这类「顶部工具行 + 可展开配置 + 大表格」内容。
+///
+/// 与 [`cad_modal_window_canvas`]（不包裹滚动区）不同，本函数保证正文只有一个纵向滚动入口，
+/// 调用方不再需要在内部叠加纵向 ScrollArea；独立成函数是为了不改变 BOM / CAPP 既有调用。
+/// 返回 Footer 内回调的输出；点击 `×` 或传入 `keep_open=false` 时返回 `None`。
+pub fn cad_modal_window_canvas_with_footer<R>(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    desired_size: [f32; 2],
+    keep_open: &mut bool,
+    add_body: impl FnOnce(&mut Ui),
+    add_footer: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    if !*keep_open {
+        return None;
+    }
+    let mut footer_out: Option<R> = None;
+    if cad_modal_shell(
+        ctx,
+        id,
+        title,
+        desired_size[0],
+        desired_size[1],
+        true,
+        |ui, screen_rect| {
+            let max_body_h = gh_modal_body_max_height(screen_rect.height());
+            Frame::new()
+                .fill(theme::SURFACE_TOP)
+                .inner_margin(Margin::symmetric(10, 8))
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
-                    footer_out = Some(add_footer(ui));
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("pv_cad_canvas_footer_scroll", id))
+                        .max_height(max_body_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            add_body(ui);
+                        });
                 });
-            ui.painter().line_segment(
-                [
-                    footer.response.rect.left_top(),
-                    footer.response.rect.right_top(),
-                ],
-                Stroke::new(1.0, theme::BORDER_LIGHT),
-            );
+            footer_out = Some(cad_modal_footer(ui, add_footer));
         },
     ) {
         *keep_open = false;
