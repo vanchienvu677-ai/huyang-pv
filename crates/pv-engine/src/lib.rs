@@ -521,7 +521,28 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
-                let mat_density = lookup_gb150_material(&material, 16.0, 20.0).density_kg_m3;
+                // E1：材质未变时保留既有密度（用户可能经 ApplyMaterialToNode 设过自定义密度）；
+                // 材质变更时按该构件实际壁厚与项目设计温度查 GB/T 150.2，不再写死 16mm/20℃
+                let (prev_material, prev_density, prev_thickness, design_temp) = {
+                    let doc = &tab.doc;
+                    match doc.find_main(node_id) {
+                        Some(mc) => (
+                            Some(mc.material.clone()),
+                            Some(mc.density_kg_m3),
+                            mc.kind.nominal_thickness_mm(),
+                            doc.meta.design_temp_a_c,
+                        ),
+                        None => (None, None, None, doc.meta.design_temp_a_c),
+                    }
+                };
+                let mat_density = if prev_material.as_deref() == Some(material.as_str()) {
+                    prev_density.unwrap_or_else(|| {
+                        lookup_gb150_material(&material, 16.0, 20.0).density_kg_m3
+                    })
+                } else {
+                    let thk = prev_thickness.unwrap_or(16.0);
+                    lookup_gb150_material(&material, thk, design_temp).density_kg_m3
+                };
                 if tab.doc.find_main(node_id).is_none() {
                     return Err(EngineError::NotFound {
                         message: format!("未找到主构件节点 {node_id}，主构件参数未更新"),

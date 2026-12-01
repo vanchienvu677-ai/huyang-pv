@@ -834,3 +834,82 @@ fn undo_coalescing_merges_repeated_micro_edits() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// E1 回归：材质未变时 `UpdateMainComponent` 不得重置密度——
+/// 先经 `ApplyMaterialToNode` 设置自定义密度（如按实磅 8020 kg/m³），
+/// 再编辑壁厚/长度等参数，密度必须原样保留；
+/// 材质变更时按该构件实际壁厚与项目设计温度查 GB/T 150.2 重算。
+#[test]
+fn update_main_component_preserves_custom_density_and_recomputes_on_material_change()
+-> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let (cyl_id, base_kind) = {
+        let tab = engine.current().ok_or("expected default tab")?;
+        let mc = tab.doc.assemblies[0]
+            .main_chain
+            .first()
+            .ok_or("default template should have a main component")?;
+        (mc.id, mc.kind.clone())
+    };
+    let thickness = base_kind.nominal_thickness_mm().unwrap_or(16.0);
+    let edited_kind = MainComponentKind::Cylinder {
+        inner_diameter_mm: 1000.0,
+        thickness_mm: (thickness + 6.0).max(18.0),
+        length_mm: 2400.0,
+    };
+
+    let _ = engine.try_dispatch(EngineCommand::ApplyMaterialToNode {
+        node_id: cyl_id,
+        material: "Q345R".to_string(),
+        density_kg_m3: 8020.0,
+    });
+    let _ = engine.try_dispatch(EngineCommand::UpdateMainComponent {
+        node_id: cyl_id,
+        name: "筒体".to_string(),
+        material: "Q345R".to_string(),
+        kind: edited_kind.clone(),
+    });
+    let density_kept = engine
+        .current()
+        .ok_or("tab after edit")?
+        .doc
+        .find_main(cyl_id)
+        .ok_or("main component should exist")?
+        .density_kg_m3;
+    assert!(
+        (density_kept - 8020.0).abs() < 1e-6,
+        "材质未变时自定义密度不得被覆写，实际 {density_kept}（旧实现会重置为查表 7850）"
+    );
+
+    // ② 材质变更：按实际壁厚与项目设计温度查表重算
+    let design_temp = engine
+        .current()
+        .ok_or("tab before material change")?
+        .doc
+        .meta
+        .design_temp_a_c;
+    let expected =
+        lookup_gb150_material("S30408", (thickness + 6.0).max(18.0), design_temp).density_kg_m3;
+    let _ = engine.try_dispatch(EngineCommand::UpdateMainComponent {
+        node_id: cyl_id,
+        name: "筒体".to_string(),
+        material: "S30408".to_string(),
+        kind: edited_kind.clone(),
+    });
+    let density_recomputed = engine
+        .current()
+        .ok_or("tab after material change")?
+        .doc
+        .find_main(cyl_id)
+        .ok_or("main component should exist")?
+        .density_kg_m3;
+    assert!(
+        (density_recomputed - expected).abs() < 1e-6,
+        "换材后密度应按实际壁厚与设计温度 {design_temp}℃ 查表，实际 {density_recomputed} 期望 {expected}"
+    );
+    assert!(
+        (density_recomputed - 8020.0).abs() > 1e-6,
+        "换材后不得沿用旧材质的自定义密度"
+    );
+    Ok(())
+}

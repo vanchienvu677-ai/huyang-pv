@@ -833,6 +833,31 @@ const fn default_expansion_ply_count() -> u32 {
     1
 }
 
+impl MainComponentKind {
+    /// 构件名义壁厚 δn（mm），用于换材时按实际厚度查 GB/T 150.2 密度表；
+    /// 无壁厚语义的构件（如设备法兰的总高为结构高度而非壁厚）返回 `None`
+    #[must_use]
+    pub fn nominal_thickness_mm(&self) -> Option<f64> {
+        match self {
+            Self::Cylinder { thickness_mm, .. }
+            | Self::EllipticalHead { thickness_mm, .. }
+            | Self::Cone { thickness_mm, .. }
+            | Self::Gasket { thickness_mm, .. }
+            | Self::Tubesheet { thickness_mm, .. }
+            | Self::SphereShell { thickness_mm, .. }
+            | Self::FlatCover { thickness_mm, .. }
+            | Self::Skirt { thickness_mm, .. }
+            | Self::TankRoof { thickness_mm, .. }
+            | Self::SphericalDishedHead { thickness_mm, .. }
+            | Self::ExpansionJoint { thickness_mm, .. } => Some(*thickness_mm),
+            Self::TankBottom {
+                plate_thickness_mm, ..
+            } => Some(*plate_thickness_mm),
+            Self::EquipmentFlange { .. } => None,
+        }
+    }
+}
+
 /// 球形/碟形/球冠形封头型式（GB/T 25198）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub enum SphericalHeadKind {
@@ -1310,6 +1335,44 @@ mod tests {
         assert_eq!(tray_number(40, -1, 39), 1);
         assert_eq!(tray_number(2, -1, 5), 0);
         assert_eq!(tray_number(1, 2, 3), 7);
+    }
+
+    /// E1 前置：名义壁厚提取覆盖带壁厚构件；设备法兰总高为结构高度，不得当作壁厚
+    #[test]
+    fn nominal_thickness_mm_extracts_wall_and_rejects_flange_height() {
+        assert_eq!(
+            MainComponentKind::Cylinder {
+                inner_diameter_mm: 1000.0,
+                thickness_mm: 34.0,
+                length_mm: 2000.0,
+            }
+            .nominal_thickness_mm(),
+            Some(34.0)
+        );
+        assert_eq!(
+            MainComponentKind::TankBottom {
+                diameter_mm: 8500.0,
+                plate_thickness_mm: 8.0,
+                annular_ring_thickness_mm: 10.0,
+                slope_ratio: 0.015,
+            }
+            .nominal_thickness_mm(),
+            Some(8.0)
+        );
+        assert_eq!(
+            MainComponentKind::EquipmentFlange {
+                inner_diameter_mm: 1000.0,
+                outer_diameter_mm: 1140.0,
+                height_mm: 130.0,
+                bolt_count: 36,
+                facing: "RF".to_string(),
+                pn_mpa: 1.6,
+                flipped: false,
+            }
+            .nominal_thickness_mm(),
+            None,
+            "设备法兰总高为结构高度，不得误作壁厚参与查表"
+        );
     }
 
     #[test]
