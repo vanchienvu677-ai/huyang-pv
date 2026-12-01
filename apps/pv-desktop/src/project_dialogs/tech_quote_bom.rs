@@ -2,7 +2,9 @@
 
 use super::{BomDialogCache, BomViewTab, ProjectDialog, ProjectDialogFrameState, Quote14Cache};
 use crate::PvStudioApp;
-use crate::dialog_helpers::{cad_form_row, cad_modal_window, cad_modal_window_canvas};
+use crate::dialog_helpers::{
+    cad_form_row, cad_modal_window, cad_modal_window_canvas, cad_modal_window_canvas_with_footer,
+};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
     EngineCommand, GrooveParams, GrooveType, PricingProfile, QuoteEngine, WeightSource,
@@ -147,10 +149,13 @@ pub(super) fn try_show_tech_quote_bom(
                                 .color(theme::ACCENT_DARK),
                         );
                         cols[0].add_space(4.0);
-                        ScrollArea::vertical()
-                            .id_salt("tech_spec_scroll")
-                            .max_height(390.0)
-                            .show(&mut cols[0], |ui| {
+                        // 外层 cad_modal_window 已提供纵向滚动，内层只保留横向滚动；
+                        // 用左栏宽度钳住横向内容宽，避免 ScrollArea 把表单撑成无界宽度
+                        let spec_col_w = cols[0].available_width();
+                        ScrollArea::horizontal().id_salt("tech_spec_hscroll").show(
+                            &mut cols[0],
+                            |ui| {
+                                ui.set_max_width(spec_col_w);
                                 let field_w = (ui.available_width() - 96.0).max(120.0);
                                 cad_form_row(ui, 86.0, "设备位号:", |ui| {
                                     ui.add(
@@ -261,7 +266,8 @@ pub(super) fn try_show_tech_quote_bom(
                                         ui.end_row();
                                     });
                                 cols_extra_ui(ui, meta);
-                            });
+                            },
+                        );
 
                         // 右栏：GB/T 150 材料库选择器
                         cols[1].label(
@@ -279,10 +285,11 @@ pub(super) fn try_show_tech_quote_bom(
                         cols[1].add_space(4.0);
                         let q = mat_query.trim().to_lowercase();
                         let sel_id = app.engine.current().and_then(|t| t.selected_node);
-                        ScrollArea::vertical()
-                            .id_salt("mat_catalog_scroll")
-                            .max_height(360.0)
+                        let catalog_col_w = cols[1].available_width();
+                        ScrollArea::horizontal()
+                            .id_salt("mat_catalog_hscroll")
                             .show(&mut cols[1], |ui| {
+                                ui.set_max_width(catalog_col_w);
                                 for item in GB150_MATERIAL_CATALOG {
                                     if !q.is_empty()
                                         && !item.grade.to_lowercase().contains(&q)
@@ -364,10 +371,11 @@ pub(super) fn try_show_tech_quote_bom(
                     )
                     .default_open(false)
                     .show(ui, |ui| {
-                        ScrollArea::vertical()
-                            .id_salt("adopted_standards_scroll")
-                            .max_height(150.0)
+                        let standards_w = ui.available_width();
+                        ScrollArea::horizontal()
+                            .id_salt("adopted_standards_hscroll")
                             .show(ui, |ui| {
+                                ui.set_max_width(standards_w);
                                 Grid::new("adopted_standards_grid")
                                     .striped(true)
                                     .num_columns(3)
@@ -501,7 +509,7 @@ pub(super) fn try_show_tech_quote_bom(
             cache,
         } => {
             let mut keep_open = !*close_clicked;
-            cad_modal_window_canvas(
+            let footer_action = cad_modal_window_canvas_with_footer(
                 ctx,
                 "pv_proj_quote14",
                 "压力容器 14 列设备报价单与单价配置",
@@ -515,31 +523,6 @@ pub(super) fn try_show_tech_quote_bom(
                                 .desired_width(180.0),
                         );
                         ui.checkbox(show_profile_editor, "展开厂内单价与费率配置面板");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("应用单价并重算 14 列报价")
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(theme::ACCENT_BLUE),
-                                )
-                                .clicked()
-                            {
-                                cmds.push(
-                                    EngineCommand::UpdatePricingProfile {
-                                        profile: profile.clone(),
-                                    }
-                                    .into(),
-                                );
-                                cmds.push(
-                                    EngineCommand::ComputeQuote {
-                                        profile_override: Some(profile.clone()),
-                                    }
-                                    .into(),
-                                );
-                            }
-                        });
                     });
 
                     if *show_profile_editor {
@@ -889,45 +872,54 @@ pub(super) fn try_show_tech_quote_bom(
                                 c.col14_tax_inclusive_total,
                             ),
                         ];
-                        ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                            Grid::new("quote14_table")
-                                .striped(true)
-                                .num_columns(3)
-                                .spacing([16.0, 4.0])
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new("列号").strong());
-                                    ui.label(RichText::new("14 列费用项目").strong());
-                                    ui.label(RichText::new("金额（元 CNY，按分圆整）").strong());
-                                    ui.end_row();
-                                    for (idx, (col_no, desc, val)) in rows.iter().enumerate() {
-                                        let col_idx = u8::try_from(idx + 1).unwrap_or(14);
-                                        let is_tbd = rep.column_is_tbd(col_idx);
-                                        let amt_txt = rep.format_column_amount(col_idx, *val);
-                                        let highlight = idx == 11 || idx == 13;
-                                        let txt_col = if idx == 13 {
-                                            theme::ACCENT_DARK
-                                        } else {
-                                            theme::TEXT_PRIMARY
-                                        };
-                                        let amt_col = if is_tbd {
-                                            Color32::from_rgb(186, 102, 16)
-                                        } else {
-                                            txt_col
-                                        };
-                                        ui.label(RichText::new(*col_no).color(txt_col).strong());
-                                        if highlight {
-                                            ui.label(RichText::new(*desc).color(txt_col).strong());
-                                            ui.label(
-                                                RichText::new(amt_txt).color(amt_col).strong(),
-                                            );
-                                        } else {
-                                            ui.label(*desc);
-                                            ui.label(RichText::new(amt_txt).color(amt_col));
-                                        }
+                        // 纵向滚动已由弹窗外壳统一接管，表格仅保留横向滚动，避免双纵向滚动条
+                        ScrollArea::horizontal()
+                            .id_salt("quote14_table_hscroll")
+                            .show(ui, |ui| {
+                                Grid::new("quote14_table")
+                                    .striped(true)
+                                    .num_columns(3)
+                                    .spacing([16.0, 4.0])
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("列号").strong());
+                                        ui.label(RichText::new("14 列费用项目").strong());
+                                        ui.label(
+                                            RichText::new("金额（元 CNY，按分圆整）").strong(),
+                                        );
                                         ui.end_row();
-                                    }
-                                });
-                        });
+                                        for (idx, (col_no, desc, val)) in rows.iter().enumerate() {
+                                            let col_idx = u8::try_from(idx + 1).unwrap_or(14);
+                                            let is_tbd = rep.column_is_tbd(col_idx);
+                                            let amt_txt = rep.format_column_amount(col_idx, *val);
+                                            let highlight = idx == 11 || idx == 13;
+                                            let txt_col = if idx == 13 {
+                                                theme::ACCENT_DARK
+                                            } else {
+                                                theme::TEXT_PRIMARY
+                                            };
+                                            let amt_col = if is_tbd {
+                                                Color32::from_rgb(186, 102, 16)
+                                            } else {
+                                                txt_col
+                                            };
+                                            ui.label(
+                                                RichText::new(*col_no).color(txt_col).strong(),
+                                            );
+                                            if highlight {
+                                                ui.label(
+                                                    RichText::new(*desc).color(txt_col).strong(),
+                                                );
+                                                ui.label(
+                                                    RichText::new(amt_txt).color(amt_col).strong(),
+                                                );
+                                            } else {
+                                                ui.label(*desc);
+                                                ui.label(RichText::new(amt_txt).color(amt_col));
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
                         ui.add_space(4.0);
                         egui::CollapsingHeader::new(
                             RichText::new("🔧 焊接节点坡口型式配置与熔敷量试算 (GB/T 985.1)")
@@ -1060,7 +1052,38 @@ pub(super) fn try_show_tech_quote_bom(
                         });
                     }
                 },
+                |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let apply_clicked = ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("应用单价并重算 14 列报价").color(Color32::WHITE),
+                                )
+                                .fill(theme::ACCENT_BLUE),
+                            )
+                            .clicked();
+                        if ui.button("关闭").clicked() {
+                            *close_clicked = true;
+                        }
+                        apply_clicked
+                    })
+                    .inner
+                },
             );
+            if footer_action == Some(true) {
+                cmds.push(
+                    EngineCommand::UpdatePricingProfile {
+                        profile: profile.clone(),
+                    }
+                    .into(),
+                );
+                cmds.push(
+                    EngineCommand::ComputeQuote {
+                        profile_override: Some(profile.clone()),
+                    }
+                    .into(),
+                );
+            }
             if !keep_open {
                 *close_clicked = true;
             }
