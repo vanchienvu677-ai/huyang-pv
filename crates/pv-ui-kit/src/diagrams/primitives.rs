@@ -1,7 +1,7 @@
 //! VCAD 风格工程矢量图共享基元库（45° 剖面斜线填充、焊缝坡口、点划线轴线、字母代号标尺、密封面轮廓）
 
 use crate::theme;
-use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2};
+use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// 全局工程预览图黑底 CAD 模式开关（false=亮色蓝图白底，true=经典 CAD 暗黑底色）
@@ -110,7 +110,7 @@ const DIAGRAM_MAX_HEIGHT: f32 = 420.0;
 /// 取代弹窗里写死的 `allocate_exact_size(230×H)` 尺寸死锁：右栏变宽时示意图随之放大
 /// （消除宽屏留白），右栏窄于原固定宽时保持原尺寸。宽高比锁死，绘制函数无需改动。
 #[must_use]
-pub fn adaptive_diagram_size(available_w: f32, fixed_w: f32, fixed_h: f32) -> egui::Vec2 {
+pub fn adaptive_diagram_size(available_w: f32, fixed_w: f32, fixed_h: f32) -> Vec2 {
     // 退化输入（非有限值 / 非正数）兜底为 1px，保证除法与钳位有意义
     let fixed_w = if fixed_w.is_finite() && fixed_w > 0.0 {
         fixed_w
@@ -386,6 +386,311 @@ pub fn draw_leader_note(
         FontId::proportional(9.5),
         pal.text_accent,
     );
+}
+
+/// 示意图缩放平移变换：`scale` 为相对原始画布的倍率，`offset` 为相对画布中心的屏幕像素偏移。
+///
+/// 只做纯几何计算，不涉及 egui 输入状态，便于单元测试缩放钳位与锚点不变量。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DiagramTransform {
+    pub scale: f32,
+    pub offset: Vec2,
+}
+
+impl DiagramTransform {
+    /// 允许的最小缩放倍率
+    pub const MIN_SCALE: f32 = 0.6;
+    /// 允许的最大缩放倍率
+    pub const MAX_SCALE: f32 = 3.0;
+
+    /// 1:1 原始视图
+    #[must_use]
+    pub fn identity() -> Self {
+        Self {
+            scale: 1.0,
+            offset: Vec2::ZERO,
+        }
+    }
+
+    /// 把缩放倍率钳到 `[MIN_SCALE, MAX_SCALE]`，非有限值回落 1.0
+    #[must_use]
+    pub fn clamped_scale(scale: f32) -> f32 {
+        if scale.is_finite() {
+            scale.clamp(Self::MIN_SCALE, Self::MAX_SCALE)
+        } else {
+            1.0
+        }
+    }
+
+    /// 复位为 1:1 原始视图
+    pub fn reset(&mut self) {
+        *self = Self::identity();
+    }
+
+    /// 按屏幕滚动量换算缩放因子（指数映射，滚轮一格约 12%）
+    #[must_use]
+    pub fn zoom_factor_for_scroll(scroll_delta: f32) -> f32 {
+        if scroll_delta.is_finite() {
+            (scroll_delta * 0.0025).exp()
+        } else {
+            1.0
+        }
+    }
+
+    /// 以 `anchor` 为不动点缩放（锚点下的图形在缩放前后保持在同一屏幕位置）
+    ///
+    /// 返回缩放倍率是否真的发生变化（已到上下限时返回 `false`）。
+    pub fn zoom_by(&mut self, factor: f32, anchor: Pos2, viewport: Rect) -> bool {
+        if !factor.is_finite() || factor <= 0.0 {
+            return false;
+        }
+        let old_scale = self.scale;
+        let new_scale = Self::clamped_scale(old_scale * factor);
+        if (new_scale - old_scale).abs() < f32::EPSILON {
+            return false;
+        }
+        let center = viewport.center();
+        let anchor_vec = anchor - center;
+        let ratio = new_scale / old_scale;
+        self.offset = anchor_vec - (anchor_vec - self.offset) * ratio;
+        self.scale = new_scale;
+        self.clamp_offset(viewport);
+        true
+    }
+
+    /// 左键拖动平移（`delta` 为屏幕像素位移）
+    pub fn pan(&mut self, delta: Vec2) {
+        if delta.is_finite() {
+            self.offset += delta;
+        }
+    }
+
+    /// 把偏移钳到“图形始终覆盖视口”的范围内：
+    /// 放大时允许平移查看四周，未放大时保持居中，图形永远不会被拖出视口。
+    pub fn clamp_offset(&mut self, viewport: Rect) {
+        let max_x = (viewport.width() * (self.scale - 1.0) * 0.5).max(0.0);
+        let max_y = (viewport.height() * (self.scale - 1.0) * 0.5).max(0.0);
+        self.offset.x = self.offset.x.clamp(-max_x, max_x);
+        self.offset.y = self.offset.y.clamp(-max_y, max_y);
+    }
+
+    /// 变换后的图形绘制矩形（以视口中心为缩放中心）
+    #[must_use]
+    pub fn diagram_rect(&self, viewport: Rect) -> Rect {
+        Rect::from_center_size(
+            viewport.center() + self.offset,
+            viewport.size() * self.scale,
+        )
+    }
+}
+
+/// 可缩放平移的示意图画布：由 [`diagram_zoom_canvas`] 分配，调用方用其 painter 与 rect 绘制原有示意图。
+pub struct DiagramZoomCanvas {
+    viewport: Rect,
+    rect: Rect,
+    scale: f32,
+    painter: Painter,
+}
+
+impl DiagramZoomCanvas {
+    /// 视口矩形（命中测试与裁剪范围）
+    #[must_use]
+    pub fn viewport(&self) -> Rect {
+        self.viewport
+    }
+
+    /// 当前变换后供示意图函数使用的绘制矩形
+    #[must_use]
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
+    /// 当前缩放倍率
+    #[must_use]
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    /// 已按视口裁剪的 painter
+    #[must_use]
+    pub fn painter(&self) -> &Painter {
+        &self.painter
+    }
+}
+
+/// 包裹一张工程示意图，提供滚轮缩放（0.6×~3.0×）、左键拖动平移与双击复位。
+///
+/// 返回值保留原有 `adaptive_diagram_rect` 的视口占位与自适应尺寸行为；示意图仍按
+/// `(painter, rect)` 旧签名绘制，只是 `rect` 会随缩放/平移变化，并由 painter 裁剪到视口内。
+/// 轮滚事件在示意图上被消费，避免与外层页面 ScrollArea 的纵向滚动互相抢事件。
+pub fn diagram_zoom_canvas(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    fixed_w: f32,
+    fixed_h: f32,
+) -> DiagramZoomCanvas {
+    let size = adaptive_diagram_size(ui.available_width(), fixed_w, fixed_h);
+    let (viewport, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    let state_id = ui.scope_id().with(("pv_diagram_zoom", id_salt));
+    let mut transform = ui
+        .data(|d| d.get_temp::<DiagramTransform>(state_id))
+        .unwrap_or_else(DiagramTransform::identity);
+    let mut changed = false;
+
+    if response.double_clicked() {
+        transform.reset();
+        changed = true;
+    }
+
+    if response.hovered()
+        && let Some(anchor) = ui.input(|i| i.pointer.hover_pos())
+    {
+        let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+        if scroll_y.abs() > 0.01
+            && transform.zoom_by(
+                DiagramTransform::zoom_factor_for_scroll(scroll_y),
+                anchor,
+                viewport,
+            )
+        {
+            // 消费滚轮：示意图上滚轮只缩放，不再带动外层页面滚动
+            ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+            changed = true;
+        }
+    }
+
+    if response.dragged_by(egui::PointerButton::Primary) {
+        transform.pan(response.drag_delta());
+        transform.clamp_offset(viewport);
+        changed = true;
+    }
+
+    if changed {
+        ui.data_mut(|d| d.insert_temp(state_id, transform));
+    }
+
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(if response.dragged() {
+            egui::CursorIcon::Grabbing
+        } else {
+            egui::CursorIcon::Grab
+        });
+    }
+    let _ = response.on_hover_text("滚轮缩放 · 左键拖动平移 · 双击复位");
+
+    let painter = ui.painter().with_clip_rect(viewport);
+    let pal = DiagramPalette::current();
+    painter.rect_filled(viewport, 2.0, pal.bg);
+    painter.rect_stroke(
+        viewport,
+        2.0,
+        Stroke::new(1.0, pal.border),
+        egui::StrokeKind::Inside,
+    );
+
+    DiagramZoomCanvas {
+        viewport,
+        rect: transform.diagram_rect(viewport),
+        scale: transform.scale,
+        painter,
+    }
+}
+
+#[cfg(test)]
+mod diagram_transform_tests {
+    use super::DiagramTransform;
+    use egui::{Rect, pos2, vec2};
+
+    fn viewport() -> Rect {
+        Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 160.0))
+    }
+
+    #[test]
+    fn scale_is_clamped_to_supported_range() {
+        assert!(
+            (DiagramTransform::clamped_scale(0.1) - DiagramTransform::MIN_SCALE).abs() < 1e-6,
+            "低于下限应钳到 0.6"
+        );
+        assert!(
+            (DiagramTransform::clamped_scale(9.0) - DiagramTransform::MAX_SCALE).abs() < 1e-6,
+            "高于上限应钳到 3.0"
+        );
+        assert!(
+            (DiagramTransform::clamped_scale(f32::NAN) - 1.0).abs() < 1e-6,
+            "非有限值应回落 1.0"
+        );
+        assert!(
+            (DiagramTransform::clamped_scale(-2.0) - DiagramTransform::MIN_SCALE).abs() < 1e-6,
+            "负倍率应钳到下限"
+        );
+    }
+
+    #[test]
+    fn zoom_by_keeps_anchor_point_stable() {
+        let vp = viewport();
+        let anchor = pos2(160.0, 120.0);
+        let mut tf = DiagramTransform::identity();
+        let before = tf.diagram_rect(vp);
+        // 锚点在原始画布中的归一化位置
+        let u = (anchor - before.min) / before.size();
+        assert!(tf.zoom_by(1.75, anchor, vp), "应接受缩放");
+        let after = tf.diagram_rect(vp);
+        let anchor_after = after.min + u * after.size();
+        assert!(
+            (anchor_after.x - anchor.x).abs() < 1e-3 && (anchor_after.y - anchor.y).abs() < 1e-3,
+            "缩放后锚点应保持不动: {anchor_after:?} vs {anchor:?}"
+        );
+    }
+
+    #[test]
+    fn zoom_stops_at_limits_and_reports_no_change() {
+        let vp = viewport();
+        let mut tf = DiagramTransform::identity();
+        for _ in 0..20 {
+            tf.zoom_by(2.0, vp.center(), vp);
+        }
+        assert!((tf.scale - DiagramTransform::MAX_SCALE).abs() < 1e-6);
+        assert!(
+            !tf.zoom_by(2.0, vp.center(), vp),
+            "到达上限后不应报告缩放变化"
+        );
+        for _ in 0..30 {
+            tf.zoom_by(0.5, vp.center(), vp);
+        }
+        assert!((tf.scale - DiagramTransform::MIN_SCALE).abs() < 1e-6);
+        assert!(
+            !tf.zoom_by(0.5, vp.center(), vp),
+            "到达下限后不应报告缩放变化"
+        );
+    }
+
+    #[test]
+    fn offset_is_clamped_and_reset_restores_identity() {
+        let vp = viewport();
+        let mut tf = DiagramTransform::identity();
+        tf.pan(vec2(500.0, -400.0));
+        tf.clamp_offset(vp);
+        assert!(
+            tf.offset.length() < 1e-6,
+            "1:1 时拖动不应把图形移出视口: {:?}",
+            tf.offset
+        );
+
+        tf.zoom_by(2.0, vp.center(), vp);
+        tf.pan(vec2(10_000.0, 10_000.0));
+        tf.clamp_offset(vp);
+        let max_x = vp.width() * 0.5;
+        let max_y = vp.height() * 0.5;
+        assert!(tf.offset.x <= max_x + 1e-3 && tf.offset.y <= max_y + 1e-3);
+        assert!(tf.offset.x >= -max_x - 1e-3 && tf.offset.y >= -max_y - 1e-3);
+
+        tf.reset();
+        assert_eq!(tf, DiagramTransform::identity());
+        let rect = tf.diagram_rect(vp);
+        assert!((rect.width() - vp.width()).abs() < 1e-6);
+        assert!((rect.height() - vp.height()).abs() < 1e-6);
+        assert!(rect.center().distance(vp.center()) < 1e-6);
+    }
 }
 
 #[cfg(test)]

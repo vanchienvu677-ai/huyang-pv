@@ -32,7 +32,8 @@ pub use nozzle_manhole::{
     draw_manhole_handhole_diagram, draw_nozzle_detail_diagram,
 };
 pub use primitives::{
-    DiagramPalette, adaptive_diagram_rect, is_dark_cad_diagram_mode, set_dark_cad_diagram_mode,
+    DiagramPalette, DiagramTransform, DiagramZoomCanvas, adaptive_diagram_rect,
+    diagram_zoom_canvas, is_dark_cad_diagram_mode, set_dark_cad_diagram_mode,
 };
 pub use special_parts::{
     draw_flat_cover_diagram, draw_gasket_diagram, draw_lug_support_diagram, draw_skirt_diagram,
