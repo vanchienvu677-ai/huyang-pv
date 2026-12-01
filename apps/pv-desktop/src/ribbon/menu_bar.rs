@@ -8,6 +8,18 @@ use pv_engine::EngineCommand;
 use pv_ui_kit::theme;
 use pv_viewport::{DisplayMode, NavigationPreset, StandardView};
 
+/// 平台化快捷键提示：macOS 使用 ⌘/⇧ 符号，其余平台使用 Ctrl/Shift。
+fn shortcut_label(keys: &str) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        format!("⌘{}", keys.replace("Shift+", "⇧").replace("Alt+", "⌥"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        format!("Ctrl+{keys}")
+    }
+}
+
 /// 供 3D 视口右键与左树右键共用的 6 分组附属件添加菜单
 pub(crate) fn render_shared_attachment_submenu(
     app: &PvStudioApp,
@@ -173,11 +185,17 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ));
             ui.close();
         }
-        if ui.button("新建空白文档 (Ctrl+N)").clicked() {
+        if ui
+            .button(format!("新建空白文档 ({})", shortcut_label("N")))
+            .clicked()
+        {
             app.engine.dispatch(EngineCommand::NewEmptyDocument);
             ui.close();
         }
-        if ui.button("打开文件 (Ctrl+O)...").clicked() {
+        if ui
+            .button(format!("打开文件 ({})...", shortcut_label("O")))
+            .clicked()
+        {
             app.trigger_native_open_project(ui.ctx());
             ui.close();
         }
@@ -218,11 +236,20 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             }
         });
         ui.separator();
-        if ui.button("保存当前文档 (Ctrl+S)").clicked() {
+        if ui
+            .button(format!("保存当前文档 ({})", shortcut_label("S")))
+            .clicked()
+        {
             let _ = app.quick_save_current_document(ui.ctx());
             ui.close();
         }
-        if ui.button("另存为 (.pvdoc) (Ctrl+Shift+S)...").clicked() {
+        if ui
+            .button(format!(
+                "另存为 (.pvdoc) ({})...",
+                shortcut_label("Shift+S")
+            ))
+            .clicked()
+        {
             app.trigger_native_save_pvdoc(ui.ctx());
             ui.close();
         }
@@ -265,7 +292,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         if ui
             .add_enabled(
                 app.engine.tabs.len() > 1,
-                egui::Button::new("关闭当前标签 (Ctrl+W)"),
+                egui::Button::new(format!("关闭当前标签 ({})", shortcut_label("W"))),
             )
             .clicked()
         {
@@ -282,9 +309,9 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .map(|t| (t.undo_depth(), t.redo_depth()))
             .unwrap_or((0, 0));
         let undo_lbl = if undo_depth > 0 {
-            format!("撤销 (Ctrl+Z · 剩余 {undo_depth} 步)")
+            format!("撤销 ({} · 剩余 {undo_depth} 步)", shortcut_label("Z"))
         } else {
-            "撤销 (Ctrl+Z)".to_string()
+            format!("撤销 ({})", shortcut_label("Z"))
         };
         if ui
             .add_enabled(undo_depth > 0, egui::Button::new(undo_lbl))
@@ -294,9 +321,9 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         let redo_lbl = if redo_depth > 0 {
-            format!("重做 (Ctrl+Y · 剩余 {redo_depth} 步)")
+            format!("重做 ({} · 剩余 {redo_depth} 步)", shortcut_label("Y"))
         } else {
-            "重做 (Ctrl+Y)".to_string()
+            format!("重做 ({})", shortcut_label("Y"))
         };
         if ui
             .add_enabled(redo_depth > 0, egui::Button::new(redo_lbl))
@@ -314,7 +341,10 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui
-            .add_enabled(has_sel, egui::Button::new("复制选中构件 (Ctrl+D)"))
+            .add_enabled(
+                has_sel,
+                egui::Button::new(format!("复制选中构件 ({})", shortcut_label("D"))),
+            )
             .clicked()
         {
             if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
@@ -366,13 +396,13 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
     ui.menu_button("视图", |ui| {
         ui.menu_button("标准视角", |ui| {
             for (sv, sc) in [
-                (StandardView::Front, "Ctrl+1"),
-                (StandardView::Back, "Ctrl+2"),
-                (StandardView::Left, "Ctrl+3"),
-                (StandardView::Right, "Ctrl+4"),
-                (StandardView::Top, "Ctrl+5"),
-                (StandardView::Bottom, "Ctrl+6"),
-                (StandardView::Isometric, "Ctrl+7"),
+                (StandardView::Front, shortcut_label("1")),
+                (StandardView::Back, shortcut_label("2")),
+                (StandardView::Left, shortcut_label("3")),
+                (StandardView::Right, shortcut_label("4")),
+                (StandardView::Top, shortcut_label("5")),
+                (StandardView::Bottom, shortcut_label("6")),
+                (StandardView::Isometric, shortcut_label("7")),
             ] {
                 if ui.button(format!("{} ({sc})", sv.label())).clicked() {
                     app.engine.apply_standard_view(sv);
@@ -750,7 +780,11 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
     ui.menu_button("帮助", |ui| {
         if ui.button("快捷键与手势速查").clicked() {
             app.engine.status_message =
-                "快捷键：F适配全机 | Home复位等轴测 | X半透明 | H隐藏 | Shift+H全显 | Ctrl+D复制 | Ctrl+1~7标准视角 | Esc退测距/取消选中 | S命令面板"
+                format!(
+                    "快捷键：F 适配全机 | Home 复位等轴测 | X 半透明 | H 隐藏 | Shift+H 全显 | {} 复制 | {} 标准视角 | Esc 退测距/取消选中 | S 命令面板",
+                    shortcut_label("D"),
+                    shortcut_label("1~7")
+                )
                     .to_string();
             ui.close();
         }

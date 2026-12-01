@@ -519,7 +519,7 @@ pub(super) fn try_show_tech_quote_bom(
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("应用单价并重算14列报价")
+                                        RichText::new("应用单价并重算 14 列报价")
                                             .color(Color32::WHITE),
                                     )
                                     .fill(theme::ACCENT_BLUE),

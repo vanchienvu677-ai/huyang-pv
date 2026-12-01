@@ -46,11 +46,7 @@ pub(super) fn try_show_process_attachment_dialog(
                 .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
                 .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47065.2-2018"));
             let is_edit = edit_id.is_some();
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
@@ -292,11 +288,7 @@ pub(super) fn try_show_process_attachment_dialog(
                 (s.dry_weight_kg, s.lining_weight_kg, s.cg_world_mm)
             });
             let is_edit = edit_id.is_some();
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
@@ -659,11 +651,7 @@ pub(super) fn try_show_process_attachment_dialog(
                 (*pn_mpa * 10.0).round() as u32,
             );
             let is_edit = edit_id.is_some();
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
@@ -860,11 +848,7 @@ pub(super) fn try_show_process_attachment_dialog(
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
@@ -1047,11 +1031,7 @@ pub(super) fn try_show_process_attachment_dialog(
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
@@ -1228,11 +1208,7 @@ pub(super) fn try_show_process_attachment_dialog(
                 *center_distance_mm,
             );
             let is_edit = edit_id.is_some();
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
@@ -1432,11 +1408,7 @@ pub(super) fn try_show_process_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let parent_r_out = pctx.as_ref().map(|p| p.parent_di_mm * 0.5).unwrap_or(0.0);
             let is_edit = edit_id.is_some();
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let matched_hh = StandardsCatalog::find_manhole_handhole_exact(
                 true,
                 None,

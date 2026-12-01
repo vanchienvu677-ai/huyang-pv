@@ -428,7 +428,7 @@ impl PvStudioApp {
                 );
                 ui.label(
                     egui::RichText::new(
-                        "鼠标：左键旋转 | 右键上下拖/滚轮缩放 | 中键或 Shift+左键平移 | 单击拾取 | 双击编辑参数\n触摸板：双指捏合缩放 | 双指滑旋转（或 Option+双指）| Shift+双指平移 | Cmd/Ctrl+双指缩放\n快捷键：S 命令面板 | F 适配全机 | X 透视 | W 车间模式 | Ctrl+Z/Y 撤销重做 | Ctrl+S/Shift+S/O 原生保存打开",
+                        "鼠标：左键旋转 | 右键上下拖/滚轮缩放 | 中键或 Shift+左键平移 | 单击拾取 | 双击编辑参数\n触摸板：双指捏合缩放 | 双指滑旋转（或 Option+双指）| Shift+双指平移 | Cmd/Ctrl+双指缩放\n快捷键：S 命令面板 | F 适配全机 | X 透视 | W 车间模式 | ⌘/Ctrl+Z/Y 撤销重做 | ⌘/Ctrl+S、Shift+S、O 原生保存打开",
                     )
                     .size(11.0)
                     .color(theme::TEXT_SECONDARY),
@@ -513,12 +513,12 @@ impl PvStudioApp {
                     PendingDeleteAction::Node {
                         name, child_count, ..
                     } => format!(
-                        "主构件「{name}」下挂有 {child_count} 个附属件，删除后将一并移除（可按 Ctrl+Z 撤销）。是否继续？"
+                        "主构件「{name}」下挂有 {child_count} 个附属件，删除后将一并移除（可按 ⌘/Ctrl+Z 撤销）。是否继续？"
                     ),
                     PendingDeleteAction::AssemblyPoint {
                         name, part_count, ..
                     } => format!(
-                        "装配点「{name}」包含 {part_count} 个个主构件及其附属件，删除后将整体移除（可按 Ctrl+Z 撤销）。是否继续？"
+                        "装配点「{name}」包含 {part_count} 个主构件及其附属件，删除后将整体移除（可按 ⌘/Ctrl+Z 撤销）。是否继续？"
                     ),
                 };
                 ui.label(egui::RichText::new(msg).size(12.2));

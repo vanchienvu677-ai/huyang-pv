@@ -36,11 +36,7 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_1",
@@ -206,11 +202,7 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_2",
@@ -388,11 +380,7 @@ pub(super) fn try_show_special_attachment_dialog(
             });
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_3",
@@ -577,11 +565,7 @@ pub(super) fn try_show_special_attachment_dialog(
             let std_rd = StandardsCatalog::find_rupture_disc(dn_u, pn_bar_u);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_4",
@@ -777,11 +761,7 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_5",
@@ -974,11 +954,7 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_6",
@@ -1111,11 +1087,7 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_7",
@@ -1345,11 +1317,7 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_8",
@@ -1505,11 +1473,7 @@ pub(super) fn try_show_special_attachment_dialog(
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_9",
@@ -1747,11 +1711,7 @@ pub(super) fn try_show_special_attachment_dialog(
             };
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
-            let btn = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn = "确定";
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_att_spec_10",

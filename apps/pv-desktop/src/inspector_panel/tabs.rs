@@ -143,7 +143,7 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             }),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("核算14列").clicked() {
+            if ui.small_button("核算 14 列").clicked() {
                 trigger_quote = true;
             }
         });
@@ -192,7 +192,7 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 );
                 prop_row(
                     ui,
-                    "14列 含税总报价",
+                    "14 列含税总报价",
                     &format!(
                         "¥{:.2} ({:.2} 万元)",
                         c.col14_display_cents(),
@@ -200,7 +200,7 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     ),
                 );
             } else {
-                prop_row(ui, "14列 含税总报价", "待核算（点击「核算14列」）");
+                prop_row(ui, "14 列含税总报价", "待核算（点击「核算 14 列」）");
             }
         });
 

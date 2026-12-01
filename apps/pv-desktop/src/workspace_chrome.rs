@@ -70,21 +70,21 @@ pub fn show_status_bar_panel(
                     let quote_label = if let Some(q) = &tab.quote_cache {
                         let total_cny = q.columns.col14_display_cents();
                         if q.missing_tbd_fields.is_empty() {
-                            format!("14列含税总价: ¥{total_cny:.2}")
+                            format!("14 列含税总价：¥{total_cny:.2}")
                         } else {
                             format!(
-                                "14列含税总价: ¥{total_cny:.2} ({}项TBD)",
+                                "14 列含税总价：¥{total_cny:.2}（{} 项 TBD）",
                                 q.missing_tbd_fields.len()
                             )
                         }
                     } else {
-                        "14列报价: 待核算".to_string()
+                        "14 列报价：待核算".to_string()
                     };
                     if drc_cnt == 0 {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    egui::RichText::new("✓ DRC合规")
+                                    egui::RichText::new("✓ DRC 合规")
                                         .size(11.0)
                                         .color(egui::Color32::from_rgb(16, 132, 58)),
                                 )
@@ -103,7 +103,7 @@ pub fn show_status_bar_panel(
                         };
                         if ui
                             .small_button(
-                                egui::RichText::new(format!("⚠ DRC: {drc_cnt}项告警"))
+                                egui::RichText::new(format!("⚠ DRC：{drc_cnt} 项告警"))
                                     .size(11.0)
                                     .strong()
                                     .color(drc_col),
@@ -130,10 +130,10 @@ pub fn show_status_bar_panel(
                     );
                     ui.separator();
                     let wt_txt = if status_w < 1220.0 {
-                        format!("净重: {:.0}kg", s.dry_weight_kg)
+                        format!("净重：{:.0} kg", s.dry_weight_kg)
                     } else {
                         format!(
-                            "净重: {:.0}kg | 操作重: {:.0}kg | 试压重: {:.0}kg",
+                            "净重：{:.0} kg | 操作重：{:.0} kg | 试压重：{:.0} kg",
                             s.dry_weight_kg, s.operating_weight_kg, s.hydro_test_weight_kg
                         )
                     };
@@ -146,7 +146,7 @@ pub fn show_status_bar_panel(
                         ui.separator();
                         ui.label(
                             egui::RichText::new(format!(
-                                "面数: {} | 实例管: {} | {}",
+                                "面数：{} | 实例管：{} | {}",
                                 s.triangle_count, s.instance_count, s.tsg21_category
                             ))
                             .size(11.0)

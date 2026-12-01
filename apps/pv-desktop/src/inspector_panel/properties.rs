@@ -2549,9 +2549,9 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 );
 
                 for (axis_idx, axis_lbl) in [
-                    (0usize, "起始 X(mm)"),
-                    (1usize, "起始 Y(mm)"),
-                    (2usize, "起始 Z(mm)"),
+                    (0usize, "起始 X (mm)"),
+                    (1usize, "起始 Y (mm)"),
+                    (2usize, "起始 Z (mm)"),
                 ] {
                     glossary_custom_row(
                         ui,

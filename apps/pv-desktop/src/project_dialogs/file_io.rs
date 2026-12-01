@@ -476,7 +476,7 @@ pub(super) fn try_show_export_and_file_io(
                                 title: "第三方兼容工程模型包 (.ghpv)",
                                 recommended: false,
                                 description: "标准 ZIP 归档结构，包含整机技术特性表、装配点、主构件与附属件全量参数，支持跨软件互导。",
-                                compatible_hint: "适用：高惠 PV · 湖阳压力容器桌面端",
+                                compatible_hint: "适用：支持 .ghpv 格式的第三方工程软件",
                             },
                             |ui| {
                                 if ui.button("导出 .ghpv").clicked() {

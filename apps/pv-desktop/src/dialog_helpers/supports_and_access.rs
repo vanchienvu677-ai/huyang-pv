@@ -31,11 +31,7 @@ pub fn show_support_lug_dialog(
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47065.3-2018"));
     let is_edit = edit_id.is_some();
-    let btn = if is_edit {
-        "保存修改"
-    } else {
-        "确定挂载"
-    };
+    let btn = "确定";
     let action = crate::dialog_helpers::cad_modal_dialog(
         ctx,
         "pv_dlg_supp_acc_1",
@@ -474,12 +470,10 @@ pub fn show_stiffening_ring_dialog(
             batch_cnt_cell.set(ui_st.batch_count);
         },
         |ui| {
-            let btn = if is_edit {
-                "保存修改"
-            } else if batch_cnt_cell.get() > 1 {
+            let btn = if batch_cnt_cell.get() > 1 {
                 "批量挂载加强圈"
             } else {
-                "确定挂载"
+                "确定"
             };
             dialog_footer_buttons_ui(ui, is_edit, true, btn)
         },
@@ -588,7 +582,7 @@ pub fn show_platform_dialog(
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
         .unwrap_or_else(|| StandardDrivenHeaderState::new("HG/T 21543-2009"));
     let is_edit = edit_id.is_some();
-    let btn = if is_edit { "保存修改" } else { "确定" };
+    let btn = "确定";
     let action = crate::dialog_helpers::cad_modal_dialog(
         ctx,
         "pv_dlg_supp_acc_3",
@@ -792,7 +786,7 @@ pub fn show_platform_dialog(
                         {
                             ui.label(
                                 RichText::new(format!(
-                                    "溯源注记（{}）：{} 项详图字段待对照原册核定 (TODO)",
+                                    "溯源注记（{}）：{} 项详图字段暂按经验取值，待对照原册核定",
                                     std_item.standard,
                                     std_item.todo_fields.len()
                                 ))
@@ -909,11 +903,7 @@ pub fn show_ladder_dialog(
             })
         });
     let is_edit = edit_id.is_some();
-    let btn = if is_edit {
-        "保存修改"
-    } else {
-        "确定挂载"
-    };
+    let btn = "确定";
     let action = crate::dialog_helpers::cad_modal_dialog(
         ctx,
         "pv_dlg_supp_acc_4",
@@ -959,7 +949,7 @@ pub fn show_ladder_dialog(
                     )
                 } else {
                     format!(
-                        "{} 直梯：梯宽{:.0} | 踏步@{:.0}（约{rung_count}级）| 门栏宽=梯宽−{:.0} 高{:.0}（型钢截面待原册核定 TODO）",
+                        "{} 直梯：梯宽{:.0} | 踏步@{:.0}（约{rung_count}级）| 门栏宽=梯宽−{:.0} 高{:.0}（型钢截面暂按经验取值）",
                         std_item.standard,
                         std_straight_width,
                         std_item.ladder.rung_spacing,

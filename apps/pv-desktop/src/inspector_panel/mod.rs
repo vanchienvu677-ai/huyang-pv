@@ -31,7 +31,7 @@ pub enum InspectorTab {
 impl InspectorTab {
     const ALL: [(Self, &'static str, &'static str); 5] = [
         (Self::Properties, "属性", "构件工程属性、外观与详细参数"),
-        (Self::AiModeling, "AI建模", "自然语言建模与工艺条件表导入"),
+        (Self::AiModeling, "AI 建模", "自然语言建模与工艺条件表导入"),
         (Self::LiningQuote, "报价", "特种防腐内衬与 14 列快速报价"),
         (Self::WorkshopMfg, "报工", "制造进度追踪与完工变绿"),
         (Self::NotesCheckpoints, "批注", "3D 审图批注与方案快照"),
@@ -249,7 +249,7 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
     summary_rect
 }
 
-/// 渲染底部 22px 横向 5 页签切换条（属性 / AI建模 / 报价 / 报工 / 批注）
+/// 渲染底部 22px 横向 5 页签切换条（属性 / AI 建模 / 报价 / 报工 / 批注）
 fn show_inspector_bottom_tab_bar(app: &mut PvStudioApp, ui: &mut Ui, panel_w: f32) {
     let w = panel_w.max(120.0);
     let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::hover());
@@ -452,13 +452,13 @@ fn show_inspector_summary_strip(
             ui.set_width(inner_w);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("总重: {:.1} kg", s.dry_weight_kg))
+                    RichText::new(format!("总重：{:.1} kg", s.dry_weight_kg))
                         .size(10.8)
                         .strong()
                         .color(theme::TEXT_PRIMARY),
                 )
                 .on_hover_text(format!(
-                    "金属净重: {:.1} kg\n操作总重: {:.1} kg\n充水试压重: {:.1} kg",
+                    "金属净重：{:.1} kg\n操作总重：{:.1} kg\n充水试压重：{:.1} kg",
                     s.dry_weight_kg, s.operating_weight_kg, s.hydro_test_weight_kg
                 ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
