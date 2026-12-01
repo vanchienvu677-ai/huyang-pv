@@ -476,6 +476,23 @@ impl ActiveDialog {
                         mesh_path.clone(),
                         *scale,
                     ),
+                    pv_model::CustomPartShape::ImportedBrep {
+                        source_file, scale, ..
+                    } => (
+                        3,
+                        240.0,
+                        180.0,
+                        160.0,
+                        220.0,
+                        180.0,
+                        "60,0
+110,40
+90,140
+60,180"
+                            .to_string(),
+                        source_file.clone(),
+                        *scale,
+                    ),
                 };
                 Some(Self::CustomPart {
                     edit_id: Some(att.id),
@@ -491,6 +508,14 @@ impl ActiveDialog {
                     profile_text,
                     mesh_path,
                     mesh_scale,
+                    imported_brep: match shape {
+                        pv_model::CustomPartShape::ImportedBrep { .. } => Some(shape.clone()),
+                        _ => None,
+                    },
+                    add_cylindrical_cut: false,
+                    cut_origin_mm: [0.0, 0.0, -1.0],
+                    cut_radius_mm: 10.0,
+                    cut_height_mm: 250.0,
                     axial_offset_mm: *axial_offset_mm,
                     angle_deg: *angle_deg,
                     radial_offset_mm: *radial_offset_mm,

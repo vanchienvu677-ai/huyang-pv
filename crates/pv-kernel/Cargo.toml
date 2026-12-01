@@ -17,6 +17,7 @@ solidcore-brep = [
     "dep:solidcore-ops",
     "dep:solidcore-record",
     "dep:solidcore-tess",
+    "dep:solidcore-step",
     "dep:serde_json",
     "dep:zip",
 ]
@@ -30,6 +31,7 @@ serde = { workspace = true }
 solidcore = { workspace = true, optional = true }
 solidcore-ops = { workspace = true, optional = true }
 solidcore-record = { workspace = true, optional = true }
+solidcore-step = { workspace = true, optional = true }
 solidcore-tess = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 zip = { workspace = true, optional = true }

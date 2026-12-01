@@ -504,11 +504,32 @@ pub enum CustomPartShape {
     },
     /// 2D 回转截面轮廓（`[r_mm, z_mm]` 点列绕局部 Z 轴旋转 360°，适合非标锻件/异径过渡段）
     RevolvedProfile { profile_rz_mm: Vec<[f64; 2]> },
-    /// 外部 `.stl` / `.obj` 网格模型（绑定父主构件坐标系并正式计重进 BOM）
+    /// 外部 `.stl` / `.obj` 网格或 `.step` / `.stp` 精确几何模型（绑定父主构件坐标系并正式计重进 BOM）
     ExternalMesh {
         mesh_path: String,
         #[serde(default = "default_custom_scale")]
         scale: f64,
+    },
+    /// 已导入并持久化的 SolidCore B-Rep 记录及可回放特征历史。
+    ImportedBrep {
+        source_file: String,
+        brep_record_json: String,
+        #[serde(default = "default_custom_scale")]
+        scale: f64,
+        #[serde(default)]
+        features: Vec<CustomPartFeature>,
+    },
+}
+
+/// 可编辑非标件的参数化操作记录。操作按列表顺序从导入底模重放。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "feature_kind")]
+pub enum CustomPartFeature {
+    /// 沿局部 Z 轴放置圆柱刀具体执行布尔切除。
+    CylindricalCut {
+        origin_mm: [f64; 3],
+        radius_mm: f64,
+        height_mm: f64,
     },
 }
 
@@ -521,6 +542,7 @@ impl CustomPartShape {
             Self::Cylinder { .. } => "圆柱/管",
             Self::RevolvedProfile { .. } => "回转截面",
             Self::ExternalMesh { .. } => "外部网格",
+            Self::ImportedBrep { .. } => "可编辑 STEP 实体",
         }
     }
 
@@ -556,6 +578,18 @@ impl CustomPartShape {
                     .unwrap_or(mesh_path);
                 format!("{fname} ({scale:.1}×)")
             }
+            Self::ImportedBrep {
+                source_file,
+                scale,
+                features,
+                ..
+            } => {
+                let fname = std::path::Path::new(source_file)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(source_file);
+                format!("{fname} ({scale:.1}×, {} 个特征)", features.len())
+            }
         }
     }
 
@@ -588,7 +622,7 @@ impl CustomPartShape {
                 }
                 (vol_mm3 * 1e-9).max(1e-5)
             }
-            Self::ExternalMesh { .. } => 0.006,
+            Self::ExternalMesh { .. } | Self::ImportedBrep { .. } => 0.006,
         }
     }
 
@@ -622,7 +656,7 @@ impl CustomPartShape {
                 }
                 (area_mm2 * 1e-6).max(0.05)
             }
-            Self::ExternalMesh { .. } => 0.35,
+            Self::ExternalMesh { .. } | Self::ImportedBrep { .. } => 0.35,
         }
     }
 
@@ -650,7 +684,7 @@ impl CustomPartShape {
                 let max_z = profile_rz_mm.iter().map(|p| p[1]).fold(100.0_f64, f64::max);
                 [max_r * 2.0, max_r * 2.0, (max_z - min_z).max(20.0)]
             }
-            Self::ExternalMesh { .. } => [240.0, 240.0, 240.0],
+            Self::ExternalMesh { .. } | Self::ImportedBrep { .. } => [240.0, 240.0, 240.0],
         }
     }
 

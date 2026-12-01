@@ -2221,6 +2221,7 @@ dependencies = [
  "solidcore",
  "solidcore-ops",
  "solidcore-record",
+ "solidcore-step",
  "solidcore-tess",
  "zip",
 ]

@@ -1725,6 +1725,11 @@ pub(super) fn try_show_special_attachment_dialog(
             profile_text,
             mesh_path,
             mesh_scale,
+            imported_brep,
+            add_cylindrical_cut,
+            cut_origin_mm,
+            cut_radius_mm,
+            cut_height_mm,
             axial_offset_mm,
             angle_deg,
             radial_offset_mm,
@@ -1761,7 +1766,7 @@ pub(super) fn try_show_special_attachment_dialog(
                         ui.selectable_value(shape_mode, 0, "长方体");
                         ui.selectable_value(shape_mode, 1, "圆柱/圆管");
                         ui.selectable_value(shape_mode, 2, "2D回转截面");
-                        ui.selectable_value(shape_mode, 3, "外部STL/OBJ");
+                        ui.selectable_value(shape_mode, 3, "导入模型(STL/OBJ/STEP)");
                     });
                     ui.separator();
                     Grid::new("custom_part_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
@@ -1799,7 +1804,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                 ui.end_row();
                             }
                             _ => {
-                                ui.label("STL/OBJ 路径:");
+                                ui.label("模型路径 (STL/OBJ/STEP):");
                                 ui.add(egui::TextEdit::singleline(mesh_path).desired_width(260.0));
                                 ui.end_row();
                                 ui.label("网格比例:");
@@ -1808,6 +1813,37 @@ pub(super) fn try_show_special_attachment_dialog(
                                     ui.selectable_value(mesh_scale, 1000.0, "1000× (m→mm)");
                                 });
                                 ui.end_row();
+                                if let Some(pv_model::CustomPartShape::ImportedBrep {
+                                    source_file,
+                                    ..
+                                }) = imported_brep.as_ref()
+                                    && mesh_path.trim() == source_file.trim()
+                                {
+                                    ui.label("特征编辑:");
+                                    ui.checkbox(add_cylindrical_cut, "追加圆柱切除");
+                                    ui.end_row();
+                                    if *add_cylindrical_cut {
+                                        ui.label("刀具中心 X/Y/Z (mm):");
+                                        ui.horizontal(|ui| {
+                                            for coordinate in cut_origin_mm.iter_mut() {
+                                                ui.add(egui::DragValue::new(coordinate).speed(1.0));
+                                            }
+                                        });
+                                        ui.end_row();
+                                        ui.label("切除半径 / 高度 (mm):");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(cut_radius_mm)
+                                                    .range(0.1..=10000.0),
+                                            );
+                                            ui.add(
+                                                egui::DragValue::new(cut_height_mm)
+                                                    .range(0.1..=50000.0),
+                                            );
+                                        });
+                                        ui.end_row();
+                                    }
+                                }
                             }
                         }
                         ui.label("轴向 / 方位 / 径向:");
@@ -1847,6 +1883,15 @@ pub(super) fn try_show_special_attachment_dialog(
                     if name.trim().is_empty() {
                         errors.push("部件名称不能为空".to_string());
                     }
+                    if *add_cylindrical_cut
+                        && (!cut_origin_mm.iter().all(|value| value.is_finite())
+                            || !cut_radius_mm.is_finite()
+                            || *cut_radius_mm <= 0.0
+                            || !cut_height_mm.is_finite()
+                            || *cut_height_mm <= 0.0)
+                    {
+                        errors.push("圆柱切除特征的中心、半径和高度必须为有效数值".to_string());
+                    }
                     can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
                 },
                 |ui| dialog_footer_checked_buttons_ui(ui, is_edit, true, btn, can_confirm_cell.get()),
@@ -1860,7 +1905,7 @@ pub(super) fn try_show_special_attachment_dialog(
                     | DialogAction::ConfirmAndContinue
                     | DialogAction::ConfirmClose
             ) {
-                let shape = match *shape_mode {
+                let mut shape = match *shape_mode {
                     0 => pv_model::CustomPartShape::Box {
                         length_mm: *length_mm,
                         width_mm: *width_mm,
@@ -1876,11 +1921,34 @@ pub(super) fn try_show_special_attachment_dialog(
                             profile_text,
                         ),
                     },
-                    _ => pv_model::CustomPartShape::ExternalMesh {
-                        mesh_path: mesh_path.trim().to_string(),
-                        scale: *mesh_scale,
+                    _ => match imported_brep.as_ref() {
+                        Some(existing)
+                            if matches!(
+                                existing,
+                                pv_model::CustomPartShape::ImportedBrep { source_file, .. }
+                                if mesh_path.trim() == source_file.trim()
+                            ) =>
+                        {
+                            existing.clone()
+                        }
+                        _ => pv_model::CustomPartShape::ExternalMesh {
+                            mesh_path: mesh_path.trim().to_string(),
+                            scale: *mesh_scale,
+                        },
                     },
                 };
+                if let pv_model::CustomPartShape::ImportedBrep { scale, .. } = &mut shape {
+                    *scale = *mesh_scale;
+                }
+                if *add_cylindrical_cut {
+                    if let pv_model::CustomPartShape::ImportedBrep { features, .. } = &mut shape {
+                        features.push(pv_model::CustomPartFeature::CylindricalCut {
+                            origin_mm: *cut_origin_mm,
+                            radius_mm: *cut_radius_mm,
+                            height_mm: *cut_height_mm,
+                        });
+                    }
+                }
                 let kind = AttachmentKind::CustomPart {
                     part_no: part_no.trim().to_string(),
                     shape,
