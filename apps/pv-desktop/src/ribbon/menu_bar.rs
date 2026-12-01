@@ -683,7 +683,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             if app.io.plugins.plugins.is_empty() {
                 ui.label(
                     RichText::new("plugins/ 目录下暂无插件")
-                        .size(11.0)
+                        .size(theme::FONT_LABEL)
                         .color(theme::TEXT_MUTED),
                 );
             } else {
@@ -755,7 +755,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             if let Some(tab) = app.engine.current_mut() {
                 ui.label(
                     RichText::new("鼠标导航按键方案")
-                        .size(11.0)
+                        .size(theme::FONT_LABEL)
                         .color(theme::TEXT_MUTED),
                 );
                 for preset in NavigationPreset::ALL {
@@ -799,7 +799,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         ui.label(
             RichText::new(format!("当前版本：v{}", env!("CARGO_PKG_VERSION")))
-                .size(11.0)
+                .size(theme::FONT_LABEL)
                 .color(theme::TEXT_MUTED),
         );
     });

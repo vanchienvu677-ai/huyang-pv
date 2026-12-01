@@ -65,7 +65,7 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             if ui
                                 .selectable_label(
                                     tab.viewport.camera.orthographic,
-                                    RichText::new(ortho_lbl).size(11.0),
+                                    RichText::new(ortho_lbl).size(theme::FONT_LABEL),
                                 )
                                 .on_hover_text("切换正交投影 / 透视投影")
                                 .clicked()
@@ -191,16 +191,18 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                 "爆炸/抽芯".to_string()
                             };
                             ui.menu_button(
-                                RichText::new(exp_lbl).size(11.0).color(if exp_active {
-                                    theme::ACCENT_DARK
-                                } else {
-                                    theme::TEXT_PRIMARY
-                                }),
+                                RichText::new(exp_lbl).size(theme::FONT_LABEL).color(
+                                    if exp_active {
+                                        theme::ACCENT_DARK
+                                    } else {
+                                        theme::TEXT_PRIMARY
+                                    },
+                                ),
                                 |ui| {
                                     ui.set_min_width(245.0);
                                     ui.label(
                                         RichText::new("整机爆炸、管束抽芯与 5 阶段工序动画")
-                                            .size(11.5)
+                                            .size(theme::FONT_BODY)
                                             .strong(),
                                     );
                                     if ui
@@ -226,7 +228,7 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                     );
                                     ui.separator();
                                     ui.horizontal(|ui| {
-                                        ui.label(RichText::new("动画:").size(11.0));
+                                        ui.label(RichText::new("动画:").size(theme::FONT_LABEL));
                                         ui.selectable_value(
                                             &mut tab.viewport.assembly_anim.mode,
                                             pv_viewport::AssemblyAnimMode::StagedAssembly,
@@ -246,7 +248,7 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                                 "当前工序：{}",
                                                 tab.viewport.current_assembly_stage_label()
                                             ))
-                                            .size(11.0)
+                                            .size(theme::FONT_LABEL)
                                             .strong()
                                             .color(theme::ACCENT_DARK),
                                         );
@@ -314,7 +316,7 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                         }
                                     });
                                     ui.horizontal(|ui| {
-                                        ui.label(RichText::new("倍速:").size(11.0));
+                                        ui.label(RichText::new("倍速:").size(theme::FONT_LABEL));
                                         for spd in [0.5_f32, 1.0, 1.5, 2.0] {
                                             ui.selectable_value(
                                                 &mut tab.viewport.assembly_anim.speed,
