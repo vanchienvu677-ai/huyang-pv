@@ -128,11 +128,12 @@ impl ActiveDialog {
                 if extra.cone_r2_mm > 0.0 {
                     *r2_mm = extra.cone_r2_mm;
                 }
-                if extra.cone_h1_mm > 0.0 {
-                    *h1_mm = extra.cone_h1_mm;
+                // 直边高度 0 为用户显式选择（无直边），必须与未设置的 None 区分，往返不得漂移为默认 25 mm
+                if let Some(v) = extra.cone_h1_mm {
+                    *h1_mm = v;
                 }
-                if extra.cone_h2_mm > 0.0 {
-                    *h2_mm = extra.cone_h2_mm;
+                if let Some(v) = extra.cone_h2_mm {
+                    *h2_mm = v;
                 }
             }
             _ => {}

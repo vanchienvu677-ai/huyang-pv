@@ -278,8 +278,8 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         cone_kind: cone_kind.clone(),
                         cone_r1_mm: *r1_mm,
                         cone_r2_mm: *r2_mm,
-                        cone_h1_mm: *h1_mm,
-                        cone_h2_mm: *h2_mm,
+                        cone_h1_mm: Some(*h1_mm),
+                        cone_h2_mm: Some(*h2_mm),
                         ..Default::default()
                     },
                 });

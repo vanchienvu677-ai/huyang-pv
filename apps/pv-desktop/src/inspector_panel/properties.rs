@@ -3478,11 +3478,13 @@ fn render_main_extra_meta_rows(
             hovered_hint,
         );
     }
-    if extra.cone_h1_mm > 0.0 || extra.cone_h2_mm > 0.0 {
+    let cone_h1 = extra.cone_h1_mm.unwrap_or(0.0);
+    let cone_h2 = extra.cone_h2_mm.unwrap_or(0.0);
+    if cone_h1 > 0.0 || cone_h2 > 0.0 {
         glossary_prop_row(
             ui,
             "直边高度 h1 / h2",
-            &format!("{:.0} / {:.0} mm", extra.cone_h1_mm, extra.cone_h2_mm),
+            &format!("{cone_h1:.0} / {cone_h2:.0} mm"),
             active_hint_key,
             hovered_hint,
         );

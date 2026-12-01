@@ -564,3 +564,91 @@ fn from_attachment_covers_all_26_variants() {
         );
     }
 }
+
+/// 构造带单个附加主构件的最小文档（供反建 + 回填往返测试复用）
+fn doc_with_main(mc: &MainComponent) -> pv_model::PvDocument {
+    let mut doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+    doc.assemblies[0].main_chain.push(mc.clone());
+    doc
+}
+
+/// E7 回归：锥壳直边高度存 0（无直边）再二次编辑不得漂移为默认 25 mm；
+/// 侧表缺失时仍回落弹窗默认 25 mm。
+#[test]
+fn cone_zero_straight_flange_survives_reopen_without_drift() {
+    let cone = MainComponent {
+        id: 9101,
+        name: "锥壳变径段".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cone {
+            d1_mm: 1400.0,
+            d2_mm: 1000.0,
+            thickness_mm: 14.0,
+            length_mm: 1000.0,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    };
+
+    // 侧表记录显式 0 值（无直边）
+    let mut doc = doc_with_main(&cone);
+    doc.set_main_extra_meta(
+        cone.id,
+        &pv_model::MainPartExtraMeta {
+            cone_kind: "双折边".to_string(),
+            cone_r1_mm: 80.0,
+            cone_r2_mm: 120.0,
+            cone_h1_mm: Some(0.0),
+            cone_h2_mm: Some(0.0),
+            ..Default::default()
+        },
+    );
+    let mut dlg = ActiveDialog::from_main_component(&cone);
+    dlg.hydrate_from_doc(&doc);
+    assert!(
+        matches!(
+            dlg,
+            ActiveDialog::Cone {
+                edit_id: Some(_),
+                ..
+            }
+        ),
+        "锥壳主构件应反建为锥壳编辑弹窗: {dlg:?}"
+    );
+    if let ActiveDialog::Cone {
+        cone_kind,
+        r1_mm,
+        r2_mm,
+        h1_mm,
+        h2_mm,
+        ..
+    } = &dlg
+    {
+        assert_eq!(*h1_mm, 0.0, "显式无直边 h1=0 二次打开不得漂移为默认 25");
+        assert_eq!(*h2_mm, 0.0, "显式无直边 h2=0 二次打开不得漂移为默认 25");
+        assert_eq!(*r1_mm, 80.0);
+        assert_eq!(*r2_mm, 120.0);
+        assert_eq!(cone_kind, "双折边");
+    }
+
+    // 侧表缺失：回落弹窗默认 25 mm（旧行为保持）
+    let doc_no_meta = doc_with_main(&cone);
+    let mut dlg_default = ActiveDialog::from_main_component(&cone);
+    dlg_default.hydrate_from_doc(&doc_no_meta);
+    assert!(
+        matches!(
+            dlg_default,
+            ActiveDialog::Cone {
+                edit_id: Some(_),
+                ..
+            }
+        ),
+        "锥壳主构件应反建为锥壳编辑弹窗: {dlg_default:?}"
+    );
+    if let ActiveDialog::Cone { h1_mm, h2_mm, .. } = &dlg_default {
+        assert_eq!(*h1_mm, 25.0, "侧表缺失时应回落默认直边高 25");
+        assert_eq!(*h2_mm, 25.0);
+    }
+}
