@@ -1594,11 +1594,7 @@ mod custom_part_mesh_tests {
 
     #[test]
     fn step_custom_part_is_imported_and_tessellated() -> Result<(), String> {
-        let path = std::env::temp_dir().join(format!(
-            "pv-custom-part-{}-{}.step",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
-        ));
+        let path = std::env::temp_dir().join(format!("pv-custom-part-{}.step", std::process::id()));
         write_test_step_cube(&path, 100.0)?;
 
         let result = load_custom_part_mesh(&path);
