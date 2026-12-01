@@ -340,12 +340,12 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut tube_wt_draft_next: Option<(u64, NodeId, f64)> = None;
     let mut hovered_hint: Option<(String, String)> = None;
     let active_tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
-    let active_hint_key = app.active_field_hint.as_ref().map(|(k, _)| k.clone());
+    let active_hint_key = app.ui.active_field_hint.as_ref().map(|(k, _)| k.clone());
 
     let (drc_err_cnt, drc_total_cnt) = app.cached_drc_counts();
 
     // 顶部紧凑四联子页签条：构件属性 / 整机参数 / 附加与用户 / DRC 门禁
-    let mut subtab = app.prop_subtab;
+    let mut subtab = app.ui.prop_subtab;
     let sub_bar = Frame::new()
         .fill(theme::SURFACE_SUBHEADER)
         .inner_margin(Margin::symmetric(8, 3))
@@ -383,9 +383,9 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         ],
         Stroke::new(1.0, theme::BORDER_LIGHT),
     );
-    if subtab != app.prop_subtab {
-        app.prop_subtab = subtab;
-        app.active_field_hint = None;
+    if subtab != app.ui.prop_subtab {
+        app.ui.prop_subtab = subtab;
+        app.ui.active_field_hint = None;
     }
 
     // 1. 「构件属性」子页签（支持：4级子零件详情卡 / 单体属性表 / 装配点快速属性编辑）
@@ -405,6 +405,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 .unwrap_or_default();
             let ak = active_hint_key.as_deref();
             let has_active_sub = app
+                .ui
                 .selected_sub_part
                 .as_ref()
                 .filter(|(sub_parent_id, _, _)| *sub_parent_id == sel_id)
@@ -1477,7 +1478,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         *tube_od_mm,
                                         *tube_wall_thickness_mm,
                                     );
-                                    let mut wt = match app.inspector_tube_wt_draft {
+                                    let mut wt = match app.ui.inspector_tube_wt_draft {
                                         Some((tuid, nid, v))
                                             if tuid == active_tab_uid && nid == att.id =>
                                         {
@@ -2474,13 +2475,14 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     });
                 });
             }
-        } else if let Some(ap_idx) = app.selected_assembly_idx
+        } else if let Some(ap_idx) = app.ui.selected_assembly_idx
             && let Some(ap) = tab.doc.assemblies.get(ap_idx)
         {
             // 装配点快速属性面板
             ap_draft_touched = true;
             let ak = active_hint_key.as_deref();
-            let (mut ap_name, mut ap_origin, mut ap_orient) = match &app.inspector_assembly_draft {
+            let (mut ap_name, mut ap_origin, mut ap_orient) = match &app.ui.inspector_assembly_draft
+            {
                 Some((tuid, aidx, n, o, ori)) if *tuid == active_tab_uid && *aidx == ap_idx => {
                     (n.clone(), *o, *ori)
                 }
@@ -2628,26 +2630,26 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     );
                     ui.add_space(6.0);
                     if ui.small_button("切换到整机参数 →").clicked() {
-                        app.prop_subtab = 1;
+                        app.ui.prop_subtab = 1;
                     }
                 });
         }
     }
 
     if clear_sub_part {
-        app.selected_sub_part = None;
-        app.active_field_hint = None;
+        app.ui.selected_sub_part = None;
+        app.ui.active_field_hint = None;
     }
     if let Some(cmd) = ap_update_cmd {
         if app.can_mutate_geometry("修改装配点属性") {
             app.engine.dispatch(cmd);
         }
-        app.inspector_assembly_draft = None;
+        app.ui.inspector_assembly_draft = None;
     } else if ap_draft_touched {
-        app.inspector_assembly_draft = ap_draft_next;
+        app.ui.inspector_assembly_draft = ap_draft_next;
     }
 
-    app.inspector_tube_wt_draft = tube_wt_draft_next;
+    app.ui.inspector_tube_wt_draft = tube_wt_draft_next;
     if let Some((node_id, name, material, kind)) = quick_att_update
         && app.can_mutate_geometry("修改换热管壁厚")
     {
@@ -2686,7 +2688,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 });
             });
 
-        let mut meta = match &app.inspector_meta_draft {
+        let mut meta = match &app.ui.inspector_meta_draft {
             Some((tuid, draft)) if *tuid == active_tab_uid => draft.clone(),
             _ => tab.doc.meta.clone(),
         };
@@ -2963,9 +2965,9 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             app.engine
                 .dispatch(EngineCommand::UpdateProjectMeta { meta });
         }
-        app.inspector_meta_draft = None;
+        app.ui.inspector_meta_draft = None;
     } else if meta_draft_touched {
-        app.inspector_meta_draft = meta_draft_next;
+        app.ui.inspector_meta_draft = meta_draft_next;
     }
 
     // 3. 「附加/用户」子页签（工程附加参数 + 用户自定义数据 + GHPV 来源溯源）
@@ -3214,15 +3216,15 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     }
 
     if let Some(hint) = hovered_hint {
-        app.active_field_hint = Some(hint);
+        app.ui.active_field_hint = Some(hint);
     }
 
     if let Some(nid) = focus_drc_node {
         if let Some(tab) = app.engine.current_mut() {
             tab.selected_node = Some(nid);
         }
-        app.selected_sub_part = None;
-        app.selected_assembly_idx = None;
+        app.ui.selected_sub_part = None;
+        app.ui.selected_assembly_idx = None;
         app.engine.fit_selected_node();
     }
     if let Some(cmd) = fix_drc_cmd {

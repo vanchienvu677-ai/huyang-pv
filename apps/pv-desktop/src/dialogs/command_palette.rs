@@ -4,7 +4,7 @@ use super::*;
 
 /// SolidCraft 风格快捷命令搜索面板（按 `S` 呼出，模糊搜索所有注册命令，支持方向键与回车执行）
 pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
-    if !app.show_palette {
+    if !app.dialogs.show_palette {
         return;
     }
     let sel_id = egui::Id::NULL.with("pv_palette_selected_idx");
@@ -13,11 +13,11 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
     let prev_query = ctx
         .data_mut(|d| d.get_temp::<String>(prev_q_id))
         .unwrap_or_default();
-    if prev_query != app.palette_query {
+    if prev_query != app.dialogs.palette_query {
         selected_idx = 0;
     }
 
-    let q = app.palette_query.trim().to_lowercase();
+    let q = app.dialogs.palette_query.trim().to_lowercase();
     let all = PvEngine::registered_commands();
     // 只展示桌面已接线的命令（palette_visible）：API-only 条目进面板就是点了没反应的死条目
     let matched: Vec<_> = all
@@ -58,7 +58,7 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
     } else {
         None
     };
-    let mut open = app.show_palette;
+    let mut open = app.dialogs.show_palette;
 
     if crate::dialog_helpers::cad_command_palette_window(
         ctx,
@@ -68,7 +68,7 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
         [0.0, 110.0],
         |ui| {
             let te = ui.add(
-                egui::TextEdit::singleline(&mut app.palette_query)
+                egui::TextEdit::singleline(&mut app.dialogs.palette_query)
                     .hint_text("输入中文关键词或命令 ID，例如：筒体、封头、接管、球壳、强度、报价、导出...")
                     .desired_width(ui.available_width()),
             );
@@ -147,15 +147,15 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
             i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
         });
     }
-    app.show_palette = open;
+    app.dialogs.show_palette = open;
 
     ctx.data_mut(|d| {
         d.insert_temp(sel_id, if open { selected_idx } else { 0 });
-        d.insert_temp(prev_q_id, app.palette_query.clone());
+        d.insert_temp(prev_q_id, app.dialogs.palette_query.clone());
     });
 
     if let Some(id) = triggered {
-        app.show_palette = false;
+        app.dialogs.show_palette = false;
         app.trigger_registered_command(ctx, id);
     }
 }

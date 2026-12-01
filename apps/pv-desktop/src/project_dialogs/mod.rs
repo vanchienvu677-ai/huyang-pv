@@ -151,7 +151,7 @@ pub(super) fn clamp_dialog_size(ctx: &Context, w: f32, h: f32) -> [f32; 2] {
 
 /// 渲染当前打开的项目/报价/BOM/CAPP 业务弹窗
 pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bool) {
-    let Some(mut dlg) = app.project_dialog.take() else {
+    let Some(mut dlg) = app.dialogs.project_dialog.take() else {
         return;
     };
     let mut frame = ProjectDialogFrameState {
@@ -219,7 +219,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
             c
         {
             saved_doc = true;
-            record_recent_file(&mut app.recent_files, path);
+            record_recent_file(&mut app.io.recent_files, path);
         }
         match c {
             pv_engine::AppCommand::Export(export_cmd) => app.dispatch_or_confirm_export(export_cmd),
@@ -241,7 +241,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
         app.engine.status_message = msg;
     }
     if let Some(report) = frame.open_formula_report {
-        app.active_dialog = Some(crate::dialogs::ActiveDialog::FormulaCalcView {
+        app.dialogs.active_dialog = Some(crate::dialogs::ActiveDialog::FormulaCalcView {
             report,
             math_mode: true,
             decimals: 2,
@@ -249,9 +249,9 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
         });
     }
     if frame.keep_open && !frame.close_clicked {
-        app.project_dialog = Some(dlg);
+        app.dialogs.project_dialog = Some(dlg);
     } else if matches!(dlg, ProjectDialog::ProjectFileIo { .. }) {
-        app.pending_after_save_close = None;
+        app.dialogs.pending_after_save_close = None;
     }
 }
 

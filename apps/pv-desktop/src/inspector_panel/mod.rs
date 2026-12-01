@@ -75,7 +75,7 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
         Stroke::new(1.0, theme::BORDER_LIGHT),
     );
 
-    if app.inspector_tab == InspectorTab::Properties {
+    if app.ui.inspector_tab == InspectorTab::Properties {
         let key_w = properties::key_col_width(hdr_rect.width(), content_ui.ctx());
         let split_x = hdr_rect.left() + key_w;
         content_ui.painter().text(
@@ -103,7 +103,7 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
         content_ui.painter().text(
             egui::pos2(hdr_rect.left() + 8.0, hdr_rect.center().y),
             egui::Align2::LEFT_CENTER,
-            app.inspector_tab.title(),
+            app.ui.inspector_tab.title(),
             egui::FontId::new(11.0, theme::semibold_family()),
             theme::TEXT_PRIMARY,
         );
@@ -133,11 +133,11 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
         theme::TEXT_MUTED,
     );
     if close_resp.clicked() {
-        app.show_inspector_panel = false;
+        app.ui.show_inspector_panel = false;
     }
 
     // 1. 构件外观头区仅在「属性」页签内渲染，其余页签释放有效高度
-    if app.inspector_tab == InspectorTab::Properties {
+    if app.ui.inspector_tab == InspectorTab::Properties {
         show_selection_header(app, &mut content_ui);
     }
 
@@ -154,18 +154,18 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
         .unwrap_or(0);
     let bottom_h_id = egui::Id::NULL.with((
         "pv_inspector_bottom_h",
-        app.inspector_tab as u8,
+        app.ui.inspector_tab as u8,
         dock_open,
         dock_tab,
     ));
-    let default_bottom_h = estimate_bottom_stack_height(app.inspector_tab, dock_open, dock_tab);
+    let default_bottom_h = estimate_bottom_stack_height(app.ui.inspector_tab, dock_open, dock_tab);
     let cached_bottom_h = content_ui
         .ctx()
         .data_mut(|d| d.get_temp::<f32>(bottom_h_id))
         .unwrap_or(default_bottom_h);
     let body_max_h = (content_ui.available_height() - cached_bottom_h).max(40.0);
 
-    if app.inspector_tab == InspectorTab::AiModeling {
+    if app.ui.inspector_tab == InspectorTab::AiModeling {
         content_ui.allocate_ui_with_layout(
             egui::vec2(panel_w, body_max_h),
             egui::Layout::top_down(egui::Align::LEFT),
@@ -180,7 +180,7 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
             },
         );
     } else {
-        let is_props = app.inspector_tab == InspectorTab::Properties;
+        let is_props = app.ui.inspector_tab == InspectorTab::Properties;
         ScrollArea::vertical()
             .id_salt("ghpv_inspector_scroll")
             .max_width(panel_w)
@@ -204,7 +204,7 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
                 Frame::new().inner_margin(margin).show(ui, |ui| {
                     let inner_w = (panel_w - f32::from(margin.left + margin.right)).max(80.0);
                     ui.set_max_width(inner_w);
-                    match app.inspector_tab {
+                    match app.ui.inspector_tab {
                         InspectorTab::Properties => properties::render_properties_tab(app, ui),
                         InspectorTab::AiModeling => {}
                         InspectorTab::LiningQuote => tabs::render_lining_quote_tab(app, ui),
@@ -233,7 +233,7 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
     );
     bottom_ui.spacing_mut().item_spacing.y = 0.0;
     // 工程释义联动条与底部抽屉互斥：抽屉展开时收起释义条，避免两段重叠挤压汇总条
-    if app.inspector_tab == InspectorTab::Properties && !dock_open {
+    if app.ui.inspector_tab == InspectorTab::Properties && !dock_open {
         show_field_glossary_strip(app, &mut bottom_ui, panel_w);
     }
     show_inspector_bottom_tab_bar(app, &mut bottom_ui, panel_w);
@@ -284,7 +284,7 @@ fn show_inspector_bottom_tab_bar(app: &mut PvStudioApp, ui: &mut Ui, panel_w: f3
                 egui::Sense::click(),
             )
             .on_hover_text(*tip);
-        let active = app.inspector_tab == *tab;
+        let active = app.ui.inspector_tab == *tab;
         if active {
             ui.painter().rect_filled(rect, 0.0, theme::SURFACE_WHITE);
             ui.painter().line_segment(
@@ -321,7 +321,7 @@ fn show_inspector_bottom_tab_bar(app: &mut PvStudioApp, ui: &mut Ui, panel_w: f3
             },
         );
         if resp.clicked() {
-            app.inspector_tab = *tab;
+            app.ui.inspector_tab = *tab;
         }
     }
 }
@@ -349,6 +349,7 @@ const fn estimate_bottom_stack_height(tab: InspectorTab, dock_open: bool, dock_t
 /// 渲染属性面板底部的工程属性国标/行标释义条
 fn show_field_glossary_strip(app: &PvStudioApp, ui: &mut Ui, panel_w: f32) {
     let sub_fallback = app
+        .ui
         .selected_sub_part
         .as_ref()
         .and_then(|(pid, name, spec)| {
@@ -374,7 +375,7 @@ fn show_field_glossary_strip(app: &PvStudioApp, ui: &mut Ui, panel_w: f32) {
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                 .show(ui, |ui| {
                     ui.set_width((strip_w - 2.0).max(80.0));
-                    if let Some((label, meaning)) = &app.active_field_hint {
+                    if let Some((label, meaning)) = &app.ui.active_field_hint {
                         let mut job = egui::text::LayoutJob::default();
                         job.append(
                             &format!("{label}："),
@@ -615,7 +616,7 @@ fn show_docked_tools_panel(
                     }
                 });
                 if open_tri_dialog {
-                    app.active_dialog = Some(crate::dialogs::ActiveDialog::TriClip);
+                    app.dialogs.active_dialog = Some(crate::dialogs::ActiveDialog::TriClip);
                 }
             });
         });
@@ -951,7 +952,7 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
             };
             let has_hidden = tab.doc.has_any_hidden();
             let Some(sel_id) = tab.selected_node else {
-                if let Some(ap_idx) = app.selected_assembly_idx
+                if let Some(ap_idx) = app.ui.selected_assembly_idx
                     && let Some(ap) = tab.doc.assemblies.get(ap_idx)
                 {
                     ui.horizontal(|ui| {
@@ -1288,7 +1289,7 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
             .current()
             .and_then(|t| t.doc.assemblies.get(ap_idx))
     {
-        app.active_dialog = Some(crate::dialogs::ActiveDialog::AssemblyPointEditor {
+        app.dialogs.active_dialog = Some(crate::dialogs::ActiveDialog::AssemblyPointEditor {
             assembly_index: ap_idx,
             name: ap.name.clone(),
             origin_mm: ap.origin_mm,
@@ -1317,7 +1318,7 @@ mod tests {
             tab.selected_node = Some(first_main_id);
         }
         // 使用最长工程释义测试固定高度防撑爆
-        app.active_field_hint = Some((
+        app.ui.active_field_hint = Some((
             "展开尺寸(mm)".to_string(),
             field_glossary::lookup_field_meaning("展开尺寸(mm)").into_owned(),
         ));
@@ -1430,8 +1431,8 @@ mod tests {
             tab.selected_node = None;
         }
         let tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
-        app.selected_assembly_idx = Some(1);
-        app.inspector_assembly_draft = Some((
+        app.ui.selected_assembly_idx = Some(1);
+        app.ui.inspector_assembly_draft = Some((
             tab_uid,
             1,
             "草稿名".to_string(),
@@ -1444,8 +1445,8 @@ mod tests {
         app.engine
             .dispatch(EngineCommand::DeleteAssemblyPoint { assembly_index: 1 });
         app.reconcile_ui_selection_state();
-        assert_eq!(app.selected_assembly_idx, None);
-        assert!(app.inspector_assembly_draft.is_none());
+        assert_eq!(app.ui.selected_assembly_idx, None);
+        assert!(app.ui.inspector_assembly_draft.is_none());
         assert_eq!(crate::dialogs::resolve_active_assembly_index(&app), 0);
 
         // 选中主构件及其子零件后，若外部切换选中节点或撤销，失效子零件自动清理
@@ -1459,15 +1460,15 @@ mod tests {
         if let Some(tab) = app.engine.current_mut() {
             tab.selected_node = Some(first_id);
         }
-        app.selected_sub_part = Some((first_id, "法兰本体".to_string(), "PN1.6".to_string()));
+        app.ui.selected_sub_part = Some((first_id, "法兰本体".to_string(), "PN1.6".to_string()));
         app.reconcile_ui_selection_state();
-        assert!(app.selected_sub_part.is_some());
+        assert!(app.ui.selected_sub_part.is_some());
 
         if let Some(tab) = app.engine.current_mut() {
             tab.selected_node = None;
         }
         app.reconcile_ui_selection_state();
-        assert!(app.selected_sub_part.is_none());
+        assert!(app.ui.selected_sub_part.is_none());
 
         // 打开新标签页，在 Tab 0 留存草稿后关闭 Tab 0（使后序标签全部前移一格），验证 tab_uid 能识别并清理脏状态
         let before_len = app.engine.tabs.len();
@@ -1476,10 +1477,10 @@ mod tests {
         app.engine.active_tab = 0;
         app.reconcile_ui_selection_state();
         let tab0_uid = app.engine.current().map_or(0, |t| t.tab_uid);
-        app.selected_assembly_idx = Some(0);
-        app.active_field_hint = Some(("设备位号".to_string(), "旧标签提示".to_string()));
-        app.inspector_meta_draft = Some((tab0_uid, app.engine.tabs[0].doc.meta.clone()));
-        app.inspector_assembly_draft = Some((
+        app.ui.selected_assembly_idx = Some(0);
+        app.ui.active_field_hint = Some(("设备位号".to_string(), "旧标签提示".to_string()));
+        app.ui.inspector_meta_draft = Some((tab0_uid, app.engine.tabs[0].doc.meta.clone()));
+        app.ui.inspector_assembly_draft = Some((
             tab0_uid,
             0,
             "旧装配点".to_string(),
@@ -1490,10 +1491,10 @@ mod tests {
         app.engine.tabs.remove(0);
         app.engine.active_tab = 0;
         app.reconcile_ui_selection_state();
-        assert_eq!(app.selected_assembly_idx, None);
-        assert!(app.active_field_hint.is_none());
-        assert!(app.inspector_meta_draft.is_none());
-        assert!(app.inspector_assembly_draft.is_none());
+        assert_eq!(app.ui.selected_assembly_idx, None);
+        assert!(app.ui.active_field_hint.is_none());
+        assert!(app.ui.inspector_meta_draft.is_none());
+        assert!(app.ui.inspector_assembly_draft.is_none());
         Ok(())
     }
 
@@ -1512,7 +1513,7 @@ mod tests {
             (InspectorTab::LiningQuote, 2_u8),
             (InspectorTab::Properties, 1_u8),
         ] {
-            app.inspector_tab = tab;
+            app.ui.inspector_tab = tab;
             ctx.data_mut(|d| {
                 d.insert_temp(dock_open_id, true);
                 d.insert_temp(dock_tab_id, dock_tab);

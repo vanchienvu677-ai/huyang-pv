@@ -168,7 +168,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
     // 1. 文件
     ui.menu_button("文件", |ui| {
         if ui.button("设备建模向导...").clicked() {
-            app.active_dialog = Some(ActiveDialog::EquipmentWizard(
+            app.dialogs.active_dialog = Some(ActiveDialog::EquipmentWizard(
                 pv_engine::EquipmentWizardSpec::default(),
             ));
             ui.close();
@@ -185,7 +185,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             app.trigger_native_open_folder_dialog(ui.ctx());
             ui.close();
         }
-        let recents = app.recent_files.clone();
+        let recents = app.io.recent_files.clone();
         ui.menu_button("最近打开", |ui| {
             if recents.is_empty() {
                 ui.add_enabled(false, egui::Button::new("暂无记录"));
@@ -202,7 +202,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 }
                 ui.separator();
                 if ui.button("清空最近打开记录").clicked() {
-                    crate::project_dialogs::clear_recent_files(&mut app.recent_files);
+                    crate::project_dialogs::clear_recent_files(&mut app.io.recent_files);
                     ui.close();
                 }
             }
@@ -247,9 +247,9 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .button("批量建模（设备一览表 .xlsx/.csv 或条件文件）...")
             .clicked()
         {
-            app.show_inspector_panel = true;
-            app.inspector_tab = InspectorTab::AiModeling;
-            app.ai_modeling.show_attach_bar = true;
+            app.ui.show_inspector_panel = true;
+            app.ui.inspector_tab = InspectorTab::AiModeling;
+            app.agent.ai_modeling.show_attach_bar = true;
             app.engine.status_message =
                 "请在右侧 AI 建模栏点击「浏览」选取设备一览表 (.xlsx/.csv) 或直接拖入条件文件夹"
                     .to_string();
@@ -260,7 +260,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             app.perform_backup_now(true);
             ui.close();
         }
-        ui.checkbox(&mut app.auto_backup_enabled, "自动定时备份 (每 5 分钟)");
+        ui.checkbox(&mut app.io.auto_backup_enabled, "自动定时备份 (每 5 分钟)");
         ui.separator();
         if ui
             .add_enabled(
@@ -412,7 +412,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         ui.separator();
         if ui.button("三向剖视图 (X/Y/Z)...").clicked() {
-            app.active_dialog = Some(ActiveDialog::TriClip);
+            app.dialogs.active_dialog = Some(ActiveDialog::TriClip);
             ui.close();
         }
         if ui.button("缩放适配全机 (F)").clicked() {
@@ -506,12 +506,12 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             }
         });
         ui.menu_button("界面布局", |ui| {
-            ui.checkbox(&mut app.show_tree_panel, "显示左侧元件树");
-            ui.checkbox(&mut app.show_inspector_panel, "显示右侧属性栏");
+            ui.checkbox(&mut app.ui.show_tree_panel, "显示左侧元件树");
+            ui.checkbox(&mut app.ui.show_inspector_panel, "显示右侧属性栏");
             ui.separator();
             if ui.button("快捷命令面板 (S)").clicked() {
-                app.show_palette = true;
-                app.palette_query.clear();
+                app.dialogs.show_palette = true;
+                app.dialogs.palette_query.clear();
                 ui.close();
             }
         });
@@ -644,13 +644,13 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui.button("特种防腐内衬配置").clicked() {
-            app.show_inspector_panel = true;
-            app.inspector_tab = InspectorTab::LiningQuote;
+            app.ui.show_inspector_panel = true;
+            app.ui.inspector_tab = InspectorTab::LiningQuote;
             ui.close();
         }
         ui.separator();
         ui.menu_button("插件", |ui| {
-            if app.plugins.plugins.is_empty() {
+            if app.io.plugins.plugins.is_empty() {
                 ui.label(
                     RichText::new("plugins/ 目录下暂无插件")
                         .size(11.0)
@@ -658,6 +658,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 );
             } else {
                 let items: Vec<(usize, String, String)> = app
+                    .io
                     .plugins
                     .plugins
                     .iter()
@@ -753,9 +754,13 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                     .to_string();
             ui.close();
         }
+        if ui.button("导出脱敏诊断包 (.zip)...").clicked() {
+            app.trigger_export_diagnostic_bundle();
+            ui.close();
+        }
         ui.separator();
         if ui.button("关于 PVStudio / 软件说明...").clicked() {
-            app.show_about_dialog = true;
+            app.dialogs.show_about_dialog = true;
             ui.close();
         }
         ui.label(

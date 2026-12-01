@@ -160,7 +160,7 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                     let tab_idx = d.get_temp::<u8>(dock_tab_id).unwrap_or(0);
                                     open && tab_idx == 1
                                 });
-                                app.show_inspector_panel = true;
+                                app.ui.show_inspector_panel = true;
                                 ui.ctx().data_mut(|d| {
                                     d.insert_temp(dock_open_id, !was_clip);
                                     d.insert_temp(dock_tab_id, 1_u8);
@@ -173,7 +173,7 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                 }
                             });
                             if open_tri_clip {
-                                app.active_dialog = Some(ActiveDialog::TriClip);
+                                app.dialogs.active_dialog = Some(ActiveDialog::TriClip);
                             }
 
                             // 爆炸图 / 5 阶段组装动画 / 换热器抽芯：统一收归紧凑弹出菜单，保持工具条清爽纯图标感

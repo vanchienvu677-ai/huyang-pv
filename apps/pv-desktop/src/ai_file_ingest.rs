@@ -12,7 +12,7 @@ pub(crate) fn ingest_file_into_ai_chat(app: &mut PvStudioApp, raw_path: &str) {
     if path.is_empty() {
         return;
     }
-    app.ai_modeling.messages.push(AiChatMessage {
+    app.agent.ai_modeling.messages.push(AiChatMessage {
         is_user: true,
         summary: format!("+ 添加文件：{path}"),
         executed_steps: Vec::new(),
@@ -50,7 +50,7 @@ fn ingest_model_as_reference(app: &mut PvStudioApp, path: &str) {
         },
     };
     if !outcome.ok {
-        app.ai_modeling.messages.push(AiChatMessage {
+        app.agent.ai_modeling.messages.push(AiChatMessage {
             is_user: false,
             summary: format!("加载参考模型失败：{}", outcome.message),
             executed_steps: Vec::new(),
@@ -84,7 +84,7 @@ fn ingest_model_as_reference(app: &mut PvStudioApp, path: &str) {
             }
         }
     }
-    app.ai_modeling.messages.push(AiChatMessage {
+    app.agent.ai_modeling.messages.push(AiChatMessage {
         is_user: false,
         summary: "已导入参考设备，可基于当前模型执行增量改型。".to_string(),
         executed_steps: steps,
@@ -130,7 +130,7 @@ fn ingest_json_file(app: &mut PvStudioApp, path: &str) {
             scene_revision: 0,
         },
     };
-    app.ai_modeling.messages.push(AiChatMessage {
+    app.agent.ai_modeling.messages.push(AiChatMessage {
         is_user: false,
         summary: if outcome.ok {
             "已按 SW6 强度校核文件完成双向核对。".to_string()
@@ -180,7 +180,7 @@ fn ingest_csv_or_spec_csv(app: &mut PvStudioApp, path: &str) {
                 return;
             }
             Err(e) => {
-                app.ai_modeling.messages.push(AiChatMessage {
+                app.agent.ai_modeling.messages.push(AiChatMessage {
                     is_user: false,
                     summary: format!("两区设计数据表解析失败：{e:?}"),
                     executed_steps: Vec::new(),
@@ -197,7 +197,7 @@ fn ingest_csv_or_spec_csv(app: &mut PvStudioApp, path: &str) {
         + pv_engine::recommend_nozzle_projection_mm(100.0, 1.6, 0.0);
     let specs = pv_engine::parse_nozzle_csv_text(&raw, &default_mat, default_proj);
     if specs.is_empty() {
-        app.ai_modeling.messages.push(AiChatMessage {
+        app.agent.ai_modeling.messages.push(AiChatMessage {
             is_user: false,
             summary: "未从文件中解析出有效管口行。".to_string(),
             executed_steps: Vec::new(),
@@ -210,7 +210,7 @@ fn ingest_csv_or_spec_csv(app: &mut PvStudioApp, path: &str) {
     }
     let count = specs.len();
     let Some(pid) = crate::dialogs::resolve_target_main_id(app) else {
-        app.ai_modeling.messages.push(AiChatMessage {
+        app.agent.ai_modeling.messages.push(AiChatMessage {
             is_user: false,
             summary: "当前文档无主构件，请先建立筒体或封头后再导入纯管口表。".to_string(),
             executed_steps: Vec::new(),
@@ -222,7 +222,7 @@ fn ingest_csv_or_spec_csv(app: &mut PvStudioApp, path: &str) {
         parent_main_id: pid,
         nozzles: specs,
     });
-    app.ai_modeling.messages.push(AiChatMessage {
+    app.agent.ai_modeling.messages.push(AiChatMessage {
         is_user: false,
         summary: format!("已从条件表批量挂载 {count} 个管口至当前主壳体。"),
         executed_steps: vec![format!(
@@ -243,7 +243,7 @@ fn ingest_dxf_text_file(app: &mut PvStudioApp, path: &str) {
     };
     let texts = extract_dxf_text_entities(&raw);
     if texts.is_empty() {
-        app.ai_modeling.messages.push(AiChatMessage {
+        app.agent.ai_modeling.messages.push(AiChatMessage {
             is_user: false,
             summary: "未从 DXF 文件中提取到有效 TEXT/MTEXT 文本实体。".to_string(),
             executed_steps: Vec::new(),
@@ -269,7 +269,7 @@ fn ingest_dxf_text_file(app: &mut PvStudioApp, path: &str) {
         }
         Err(_) => {
             let preview: Vec<String> = texts.into_iter().take(8).collect();
-            app.ai_modeling.messages.push(AiChatMessage {
+            app.agent.ai_modeling.messages.push(AiChatMessage {
                 is_user: false,
                 summary: "已提取 DXF 文字片段，但未识别出完整设备型式，请补充说明后建模。"
                     .to_string(),
@@ -293,7 +293,7 @@ fn ingest_docx_condition_file(app: &mut PvStudioApp, path: &str) {
         }
     };
     if text.trim().is_empty() {
-        app.ai_modeling.messages.push(AiChatMessage {
+        app.agent.ai_modeling.messages.push(AiChatMessage {
             is_user: false,
             summary: "未从 Word (.docx) 文档中提取到有效文字内容。".to_string(),
             executed_steps: Vec::new(),
@@ -313,7 +313,7 @@ fn ingest_docx_condition_file(app: &mut PvStudioApp, path: &str) {
         Err(e) => {
             let preview: Vec<&str> = text.lines().take(6).collect();
             let _ = append_ai_failure_log("docx_plan_failed", path, &format!("{e:?}"));
-            app.ai_modeling.messages.push(AiChatMessage {
+            app.agent.ai_modeling.messages.push(AiChatMessage {
                 is_user: false,
                 summary: format!("已提取 Word 条件书文本，但未识别出完整设备规格：{e:?}"),
                 executed_steps: vec![format!("提取片段：{}", preview.join(" | "))],
@@ -343,7 +343,7 @@ fn ingest_xlsx_condition_file(app: &mut PvStudioApp, path: &str) {
     };
     let flat_text = pv_engine::format_xlsx_sheets_as_text(&sheets);
     if flat_text.trim().is_empty() {
-        app.ai_modeling.messages.push(AiChatMessage {
+        app.agent.ai_modeling.messages.push(AiChatMessage {
             is_user: false,
             summary: "未从 Excel (.xlsx) 工作表中提取到有效单元格文本。".to_string(),
             executed_steps: Vec::new(),
@@ -373,7 +373,7 @@ fn ingest_xlsx_condition_file(app: &mut PvStudioApp, path: &str) {
             if !specs.is_empty() {
                 let count = specs.len();
                 let Some(pid) = crate::dialogs::resolve_target_main_id(app) else {
-                    app.ai_modeling.messages.push(AiChatMessage {
+                    app.agent.ai_modeling.messages.push(AiChatMessage {
                         is_user: false,
                         summary: format!(
                             "已从 Excel 解析出 {count} 个管口，但当前文档尚无主构件。"
@@ -387,7 +387,7 @@ fn ingest_xlsx_condition_file(app: &mut PvStudioApp, path: &str) {
                     parent_main_id: pid,
                     nozzles: specs,
                 });
-                app.ai_modeling.messages.push(AiChatMessage {
+                app.agent.ai_modeling.messages.push(AiChatMessage {
                     is_user: false,
                     summary: format!("已从 Excel (.xlsx) 批量挂载 {count} 个管口至当前主壳体。"),
                     executed_steps: vec![format!(
@@ -401,7 +401,7 @@ fn ingest_xlsx_condition_file(app: &mut PvStudioApp, path: &str) {
             }
             let preview: Vec<&str> = flat_text.lines().take(6).collect();
             let _ = append_ai_failure_log("xlsx_plan_failed", path, &format!("{e:?}"));
-            app.ai_modeling.messages.push(AiChatMessage {
+            app.agent.ai_modeling.messages.push(AiChatMessage {
                 is_user: false,
                 summary: format!("已提取 Excel ({sheet_cnt} 个工作表) 文本，但未识别出完整设备规格或管口表：{e:?}"),
                 executed_steps: vec![format!("提取片段：{}", preview.join(" | "))],
@@ -428,7 +428,7 @@ fn ingest_text_condition_file(app: &mut PvStudioApp, path: &str) {
     match TemplatePlanner.plan(&input) {
         Ok(spec) => run_spec_build_and_report(app, &spec, "工艺条件文本"),
         Err(e) => {
-            app.ai_modeling.messages.push(AiChatMessage {
+            app.agent.ai_modeling.messages.push(AiChatMessage {
                 is_user: false,
                 summary: format!("未从文本中解析出完整设备规格：{e:?}"),
                 executed_steps: Vec::new(),
@@ -485,7 +485,7 @@ fn run_spec_build_and_report(
                 );
                 let _ = append_ai_failure_log("selfcheck_unconverged", source_label, &detail);
             }
-            app.ai_modeling.messages.push(AiChatMessage {
+            app.agent.ai_modeling.messages.push(AiChatMessage {
                 is_user: false,
                 summary: format!("已根据「{source_label}」完成三维建模与自检。"),
                 executed_steps: steps,
@@ -497,7 +497,7 @@ fn run_spec_build_and_report(
             let _ = append_ai_failure_log("build_from_spec_failed", source_label, &err_str);
             let mut review = spec.open_questions.clone();
             review.push(format!("构建拦截原因：{err_str}"));
-            app.ai_modeling.messages.push(AiChatMessage {
+            app.agent.ai_modeling.messages.push(AiChatMessage {
                 is_user: false,
                 summary: format!("已解析「{source_label}」为 DesignSpec，但构建前校验未通过。"),
                 executed_steps: vec![format!(
@@ -559,7 +559,7 @@ pub(crate) fn run_batch_build_and_report(
             report.failed
         ));
     }
-    app.ai_modeling.messages.push(AiChatMessage {
+    app.agent.ai_modeling.messages.push(AiChatMessage {
         is_user: false,
         summary: format!(
             "批量建模完成（{source_label}）：共 {} 台，成功 {} 台，失败 {} 台。",
@@ -597,7 +597,7 @@ pub(crate) fn ingest_batch_files_into_ai_chat(app: &mut PvStudioApp, paths: &[St
         );
     }
     if !parse_errors.is_empty() {
-        app.ai_modeling.messages.push(AiChatMessage {
+        app.agent.ai_modeling.messages.push(AiChatMessage {
             is_user: false,
             summary: format!("另有 {} 份条件文件未能自动规划：", parse_errors.len()),
             executed_steps: Vec::new(),
@@ -651,7 +651,7 @@ pub(crate) fn append_ai_failure_log(
 }
 
 fn push_read_error(app: &mut PvStudioApp, kind_label: &str, err: &str) {
-    app.ai_modeling.messages.push(AiChatMessage {
+    app.agent.ai_modeling.messages.push(AiChatMessage {
         is_user: false,
         summary: format!("读取{kind_label}失败：{err}"),
         executed_steps: Vec::new(),

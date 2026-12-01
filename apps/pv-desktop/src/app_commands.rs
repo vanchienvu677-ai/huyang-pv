@@ -35,8 +35,8 @@ impl PvStudioApp {
             }
             "hx.stress_20k_tubes" => self.engine.dispatch(EngineCommand::ToggleStressTubeBundle),
             "lining.configure" => {
-                self.show_inspector_panel = true;
-                self.inspector_tab = InspectorTab::LiningQuote;
+                self.ui.show_inspector_panel = true;
+                self.ui.inspector_tab = InspectorTab::LiningQuote;
                 self.engine.status_message =
                     "已切换至右侧「内衬与报价」面板配置特种防腐内衬".to_string();
             }
@@ -47,7 +47,7 @@ impl PvStudioApp {
             "view.xray" => self.engine.toggle_xray(),
             "view.config_bg" => {
                 if let Some(tab) = self.engine.current() {
-                    self.active_dialog = Some(ActiveDialog::ViewportConfig {
+                    self.dialogs.active_dialog = Some(ActiveDialog::ViewportConfig {
                         scheme: tab.viewport.export_color_scheme("当前视口方案"),
                         scheme_path: "config/viewport_scheme.json".to_string(),
                     });
@@ -81,18 +81,18 @@ impl PvStudioApp {
                 if let Some(tab) = self.engine.current_mut() {
                     tab.viewport.highlight_clashes = !tab.viewport.highlight_clashes;
                 }
-                self.active_dialog = Some(ActiveDialog::ClashReport);
+                self.dialogs.active_dialog = Some(ActiveDialog::ClashReport);
             }
             "quote.compute" => {
-                self.show_inspector_panel = true;
-                self.inspector_tab = InspectorTab::LiningQuote;
+                self.ui.show_inspector_panel = true;
+                self.ui.inspector_tab = InspectorTab::LiningQuote;
                 self.engine.dispatch(EngineCommand::ComputeQuote {
                     profile_override: None,
                 });
             }
             "quote.update_profile" => {
-                self.show_inspector_panel = true;
-                self.inspector_tab = InspectorTab::LiningQuote;
+                self.ui.show_inspector_panel = true;
+                self.ui.inspector_tab = InspectorTab::LiningQuote;
                 self.engine.status_message =
                     "请在报价配置中注入厂内单价与焊材定额后执行「快速报价」".to_string();
             }
@@ -278,7 +278,7 @@ impl PvStudioApp {
                 });
             }
             "model.wizard" => {
-                self.active_dialog = Some(ActiveDialog::EquipmentWizard(
+                self.dialogs.active_dialog = Some(ActiveDialog::EquipmentWizard(
                     pv_engine::EquipmentWizardSpec::default(),
                 ));
             }
@@ -331,17 +331,17 @@ impl PvStudioApp {
             "attach.nozzle_schedule" => {
                 if let Some(tab) = self.engine.current() {
                     let dlg = ActiveDialog::new_nozzle_schedule_editor(&tab.doc);
-                    self.active_dialog = Some(dlg);
+                    self.dialogs.active_dialog = Some(dlg);
                 }
             }
             "ai.modeling_panel" => {
-                self.show_inspector_panel = true;
-                self.inspector_tab = InspectorTab::AiModeling;
+                self.ui.show_inspector_panel = true;
+                self.ui.inspector_tab = InspectorTab::AiModeling;
             }
             "edit.batch_material" => {
                 let default_mat = dialog_helpers::primary_shell_material(self)
                     .unwrap_or_else(|| "Q345R".to_string());
-                self.active_dialog = Some(ActiveDialog::BatchMaterialEdit {
+                self.dialogs.active_dialog = Some(ActiveDialog::BatchMaterialEdit {
                     scope: 1,
                     target_material: default_mat,
                     last_result: String::new(),
@@ -353,7 +353,7 @@ impl PvStudioApp {
                     .current()
                     .map(|t| t.viewport.liquid_level)
                     .unwrap_or(0.0);
-                self.active_dialog = Some(ActiveDialog::BatchLiquidInsulation {
+                self.dialogs.active_dialog = Some(ActiveDialog::BatchLiquidInsulation {
                     liquid_ratio: cur_liq,
                     insulation_thk_mm: 80.0,
                     insulation_density_kg_m3: 120.0,
@@ -375,7 +375,7 @@ impl PvStudioApp {
                     .unwrap_or((1.6, 2.8, 0.85, 0.0));
                 let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
                 let di = self.suggested_diameter_mm();
-                self.active_dialog = Some(ActiveDialog::CustomCalc {
+                self.dialogs.active_dialog = Some(ActiveDialog::CustomCalc {
                     title: "圆筒内压计算厚度".to_string(),
                     formula_expr: "P * D / (2 * S * phi - P) + C".to_string(),
                     unit: "mm".to_string(),
@@ -393,13 +393,13 @@ impl PvStudioApp {
     }
 
     pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let modal_open = self.active_dialog.is_some()
-            || self.project_dialog.is_some()
-            || self.show_about_dialog
-            || self.show_palette
-            || self.pending_close_action.is_some()
-            || self.pending_delete_action.is_some()
-            || self.viewport_context_menu.is_some();
+        let modal_open = self.dialogs.active_dialog.is_some()
+            || self.dialogs.project_dialog.is_some()
+            || self.dialogs.show_about_dialog
+            || self.dialogs.show_palette
+            || self.dialogs.pending_close_action.is_some()
+            || self.dialogs.pending_delete_action.is_some()
+            || self.ui.viewport_context_menu.is_some();
         if modal_open || ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -487,22 +487,22 @@ impl PvStudioApp {
                     cleared_sel = true;
                 }
             }
-            if self.selected_sub_part.take().is_some() {
+            if self.ui.selected_sub_part.take().is_some() {
                 cleared_sel = true;
             }
-            if self.selected_assembly_idx.take().is_some() {
+            if self.ui.selected_assembly_idx.take().is_some() {
                 cleared_sel = true;
             }
-            self.inspector_assembly_draft = None;
-            self.active_field_hint = None;
+            self.ui.inspector_assembly_draft = None;
+            self.ui.active_field_hint = None;
             if cleared_sel {
                 self.engine.status_message = "已取消选中".to_string();
             }
             return;
         }
         if press_s {
-            self.show_palette = !self.show_palette;
-            self.palette_query.clear();
+            self.dialogs.show_palette = !self.dialogs.show_palette;
+            self.dialogs.palette_query.clear();
         }
         if press_f {
             self.engine.fit_current_view();

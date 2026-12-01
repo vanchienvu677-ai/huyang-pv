@@ -334,16 +334,16 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                         .on_hover_text("收起结构树")
                         .clicked()
                     {
-                        app.show_tree_panel = false;
+                        app.ui.show_tree_panel = false;
                     }
                     if small_svg_btn(ui, CadIcon::TreeCollapseAll, "全部收起").clicked() {
-                        app.tree_expand_override = Some(false);
+                        app.ui.tree_expand_override = Some(false);
                     }
                     if small_svg_btn(ui, CadIcon::TreeExpandAll, "全部展开").clicked() {
-                        app.tree_expand_override = Some(true);
+                        app.ui.tree_expand_override = Some(true);
                     }
                     // 按需搜索展开开关
-                    let search_active = app.tree_search_open || !app.tree_search.is_empty();
+                    let search_active = app.ui.tree_search_open || !app.ui.tree_search.is_empty();
                     let search_btn = ui
                         .add(
                             egui::Button::new(RichText::new("搜").size(10.0).color(
@@ -368,11 +368,11 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                         )
                         .on_hover_text("展开/收起名称搜索框");
                     if search_btn.clicked() {
-                        if app.tree_search_open {
-                            app.tree_search_open = false;
-                            app.tree_search.clear();
+                        if app.ui.tree_search_open {
+                            app.ui.tree_search_open = false;
+                            app.ui.tree_search.clear();
                         } else {
-                            app.tree_search_open = true;
+                            app.ui.tree_search_open = true;
                         }
                     }
 
@@ -559,17 +559,17 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                     });
                 }
 
-                if app.tree_search_open || !app.tree_search.is_empty() {
+                if app.ui.tree_search_open || !app.ui.tree_search.is_empty() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 3.0;
-                        let clear_w = if app.tree_search.is_empty() { 0.0 } else { 20.0 };
+                        let clear_w = if app.ui.tree_search.is_empty() { 0.0 } else { 20.0 };
                         ui.add_sized(
                             [(ui.available_width() - clear_w).max(60.0), 21.0],
-                            egui::TextEdit::singleline(&mut app.tree_search)
+                            egui::TextEdit::singleline(&mut app.ui.tree_search)
                                 .hint_text("按名称/规格/材料筛选..."),
                         );
-                        if !app.tree_search.is_empty() && ui.small_button("×").clicked() {
-                            app.tree_search.clear();
+                        if !app.ui.tree_search.is_empty() && ui.small_button("×").clicked() {
+                            app.ui.tree_search.clear();
                         }
                     });
                 }
@@ -596,11 +596,11 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut copy_visual_node: Option<NodeId> = None;
     let mut paste_visual_node: Option<NodeId> = None;
 
-    let query = app.tree_search.trim().to_lowercase();
+    let query = app.ui.tree_search.trim().to_lowercase();
     let copied_available = app.engine.copied_visual.is_some();
-    let expand_override = app.tree_expand_override.take();
-    let active_sub_part = app.selected_sub_part.clone();
-    let active_ap_idx = app.selected_assembly_idx;
+    let expand_override = app.ui.tree_expand_override.take();
+    let active_sub_part = app.ui.selected_sub_part.clone();
+    let active_ap_idx = app.ui.selected_assembly_idx;
 
     ScrollArea::vertical()
         .id_salt("ghpv_tree_scroll")
@@ -1216,22 +1216,22 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         if let Some(tab) = app.engine.current_mut() {
             tab.selected_node = None;
         }
-        app.selected_sub_part = None;
-        app.selected_assembly_idx = Some(ap_idx);
-        app.active_field_hint = None;
-        app.inspector_assembly_draft = None;
-        if app.inspector_tab == crate::inspector_panel::InspectorTab::Properties {
-            app.prop_subtab = 0;
+        app.ui.selected_sub_part = None;
+        app.ui.selected_assembly_idx = Some(ap_idx);
+        app.ui.active_field_hint = None;
+        app.ui.inspector_assembly_draft = None;
+        if app.ui.inspector_tab == crate::inspector_panel::InspectorTab::Properties {
+            app.ui.prop_subtab = 0;
         }
     } else if let Some(id) = pending_select {
         if let Some(tab) = app.engine.current_mut() {
             tab.selected_node = Some(id);
         }
-        app.selected_assembly_idx = None;
-        app.selected_sub_part = pending_select_sub;
-        app.active_field_hint = None;
-        if app.inspector_tab == crate::inspector_panel::InspectorTab::Properties {
-            app.prop_subtab = 0;
+        app.ui.selected_assembly_idx = None;
+        app.ui.selected_sub_part = pending_select_sub;
+        app.ui.active_field_hint = None;
+        if app.ui.inspector_tab == crate::inspector_panel::InspectorTab::Properties {
+            app.ui.prop_subtab = 0;
         }
     }
     if pending_fit_node {
@@ -1275,7 +1275,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
             .current()
             .and_then(|t| t.doc.assemblies.get(ap_idx))
         {
-            app.active_dialog = Some(crate::dialogs::ActiveDialog::AssemblyPointEditor {
+            app.dialogs.active_dialog = Some(crate::dialogs::ActiveDialog::AssemblyPointEditor {
                 assembly_index: ap_idx,
                 name: ap.name.clone(),
                 origin_mm: ap.origin_mm,

@@ -2126,6 +2126,7 @@ dependencies = [
  "pv-viewport-gpu",
  "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

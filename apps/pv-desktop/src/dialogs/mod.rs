@@ -669,7 +669,7 @@ pub fn rollback_mesh_precision(app: &mut PvStudioApp) {
 }
 
 pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bool) {
-    let Some(mut dlg) = app.active_dialog.take() else {
+    let Some(mut dlg) = app.dialogs.active_dialog.take() else {
         return;
     };
     let shell_mat = primary_shell_material(app);
@@ -734,7 +734,7 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: boo
         app.engine.dispatch(cmd);
     }
     if state.keep_open && !state.close_clicked {
-        app.active_dialog = Some(dlg);
+        app.dialogs.active_dialog = Some(dlg);
     }
 }
 
@@ -1166,6 +1166,7 @@ pub(crate) fn resolve_active_assembly_index(app: &PvStudioApp) -> usize {
     };
     let Some(sel) = tab.selected_node else {
         return app
+            .ui
             .selected_assembly_idx
             .filter(|&idx| idx < tab.doc.assemblies.len())
             .unwrap_or(0);
@@ -1180,7 +1181,8 @@ pub(crate) fn resolve_active_assembly_index(app: &PvStudioApp) -> usize {
             return ap_idx;
         }
     }
-    app.selected_assembly_idx
+    app.ui
+        .selected_assembly_idx
         .filter(|&idx| idx < tab.doc.assemblies.len())
         .unwrap_or(0)
 }
