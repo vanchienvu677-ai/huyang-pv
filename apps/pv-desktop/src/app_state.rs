@@ -253,6 +253,12 @@ pub struct DialogManager {
     pub pending_delete_action: Option<PendingDeleteAction>,
     pub pending_export_action: Option<PendingExportAction>,
     pub allow_force_exit: bool,
+    /// 当前参数弹窗是否发生过文本编辑（用于 Esc/× 的丢弃确认）
+    pub active_dialog_dirty: bool,
+    /// 上一帧是否有参数弹窗（用于忽略打开弹窗的那次点击）
+    pub active_dialog_was_open: bool,
+    /// 是否正在显示「放弃未保存修改」确认框
+    pub confirm_discard_dialog: bool,
 }
 
 impl DialogManager {
