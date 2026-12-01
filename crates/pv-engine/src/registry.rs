@@ -158,6 +158,14 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             palette_visible: true,
         },
         RegisteredCommand {
+            id: "edit.edit_selected",
+            title: "编辑：编辑选中构件参数",
+            category: "编辑",
+            shortcut: "",
+            description: "打开选中主构件或附属件的参数弹窗修改几何与材质",
+            palette_visible: true,
+        },
+        RegisteredCommand {
             id: "inspect.clash",
             title: "检验：3D 干涉与 50mm 净距红线自检",
             category: "检验",
