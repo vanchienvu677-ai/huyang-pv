@@ -166,8 +166,8 @@ impl PvStudioApp {
             && self.dialogs.pending_close_action.is_none()
             && !self.dialogs.show_about_dialog
             && !self.dialogs.show_palette;
-        if ctx.input(|i| {
-            (allow_esc && i.key_pressed(egui::Key::Escape))
+        if ctx.input_mut(|i| {
+            (allow_esc && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
                 || (i.pointer.primary_clicked()
                     && i.pointer
                         .interact_pos()

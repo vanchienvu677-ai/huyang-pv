@@ -509,6 +509,11 @@ fn cad_modal_shell(
         screen_rect.left() + ((screen_rect.width() - clamped[0]) * 0.5).max(12.0),
         screen_rect.top() + ((screen_rect.height() - clamped[1]) * 0.5).max(18.0),
     );
+    // 自绘标题栏的拖动位置：单独存 temp，避免 egui 无 title_bar 时窗口不可移动。
+    let win_pos_key = win_id.with("manual_pos");
+    let mut win_pos = ctx
+        .data(|d| d.get_temp::<egui::Pos2>(win_pos_key))
+        .unwrap_or(default_pos);
     egui::Window::new(title)
         .id(win_id)
         .title_bar(false)
@@ -516,7 +521,7 @@ fn cad_modal_shell(
         .collapsible(false)
         .constrain(true)
         .order(egui::Order::Middle)
-        .default_pos(default_pos)
+        .current_pos(win_pos)
         .default_size(clamped)
         .frame(win_frame)
         .show(ctx, |ui| {
@@ -586,6 +591,36 @@ fn cad_modal_shell(
                     egui::Sense::click(),
                 )
                 .on_hover_text("关闭 (Esc)");
+
+            // 标题栏拖动（排除右上角关闭按钮），保证弹窗可移出遮挡的视口区域。
+            let drag_rect = egui::Rect::from_min_max(
+                hdr_rect.left_top(),
+                egui::pos2(close_rect.left() - 4.0, hdr_rect.bottom()),
+            );
+            let drag_resp = ui.interact(
+                drag_rect,
+                ui.scope_id().with(("pv_modal_drag", id)),
+                egui::Sense::click_and_drag(),
+            );
+            if drag_resp.dragged_by(egui::PointerButton::Primary) {
+                win_pos += drag_resp.drag_delta();
+                win_pos.x = win_pos.x.clamp(
+                    screen_rect.left() - clamped[0] + 80.0,
+                    screen_rect.right() - 80.0,
+                );
+                win_pos.y = win_pos.y.clamp(
+                    screen_rect.top(),
+                    (screen_rect.bottom() - 44.0).max(screen_rect.top()),
+                );
+                ctx.data_mut(|d| d.insert_temp(win_pos_key, win_pos));
+            }
+            if drag_resp.hovered() {
+                ctx.set_cursor_icon(if drag_resp.dragged() {
+                    egui::CursorIcon::Grabbing
+                } else {
+                    egui::CursorIcon::Grab
+                });
+            }
             if close_resp.hovered() {
                 ui.painter()
                     .rect_filled(close_rect, 2.0, Color32::from_rgb(254, 226, 226));

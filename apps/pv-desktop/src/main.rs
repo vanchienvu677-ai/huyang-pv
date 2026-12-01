@@ -1175,6 +1175,9 @@ impl PvStudioApp {
 
     /// 安全删除构件
     pub fn request_delete_node(&mut self, node_id: pv_model::NodeId) {
+        if !self.can_mutate_geometry("删除构件") {
+            return;
+        }
         let confirm = self.engine.current().and_then(|tab| {
             tab.doc.find_main(node_id).and_then(|mc| {
                 (!mc.attachments.is_empty()).then(|| PendingDeleteAction::Node {
@@ -1196,6 +1199,9 @@ impl PvStudioApp {
 
     /// 安全删除装配点
     pub fn request_delete_assembly(&mut self, index: usize) {
+        if !self.can_mutate_geometry("删除装配点") {
+            return;
+        }
         let confirm = self.engine.current().and_then(|tab| {
             tab.doc.assemblies.get(index).and_then(|ap| {
                 (!ap.main_chain.is_empty()).then(|| PendingDeleteAction::AssemblyPoint {
@@ -1596,7 +1602,7 @@ impl eframe::App for PvStudioApp {
         // 统一结算本帧产生的 UI 动作
         self.settle_ui_actions(&ctx, frame_actions);
 
-        // 6. 浮层：Esc 单一消费链
+        // 6. 浮层：Esc 单层消费链（后开先关：参数弹窗 → 项目弹窗 → 右键菜单 → 测距/选中）
         let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let top_modal_open = self.dialogs.pending_export_action.is_some()
             || self.dialogs.pending_delete_action.is_some()
@@ -1604,8 +1610,10 @@ impl eframe::App for PvStudioApp {
             || self.dialogs.show_about_dialog
             || self.dialogs.show_palette
             || self.ui.viewport_context_menu.is_some();
-        let project_esc = esc_pressed && !top_modal_open;
-        let active_esc = project_esc && self.dialogs.project_dialog.is_none();
+        // 参数弹窗可能由项目弹窗再打开（如公式计算书），Esc 必须先关参数弹窗，
+        // 否则会把下层项目弹窗关掉、把上层留在屏幕上。
+        let active_esc = esc_pressed && !top_modal_open;
+        let project_esc = active_esc && self.dialogs.active_dialog.is_none();
 
         self.show_viewport_context_menu(&ctx);
         show_active_dialog(self, &ctx, active_esc);

@@ -399,6 +399,7 @@ impl PvStudioApp {
             || self.dialogs.show_palette
             || self.dialogs.pending_close_action.is_some()
             || self.dialogs.pending_delete_action.is_some()
+            || self.dialogs.pending_export_action.is_some()
             || self.ui.viewport_context_menu.is_some();
         if modal_open || ctx.egui_wants_keyboard_input() {
             return;
