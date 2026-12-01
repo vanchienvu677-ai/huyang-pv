@@ -1286,20 +1286,37 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
             continue;
         }
 
-        // 0b. 保存 / 恢复检查点
-        if line.contains("保存检查点") || line.contains("创建检查点") {
+        // 0b. 保存 / 恢复方案快照（兼容旧称“检查点”）
+        let save_snapshot = [
+            "保存方案快照",
+            "创建方案快照",
+            "保存快照",
+            "创建快照",
+            "保存检查点",
+            "创建检查点",
+        ]
+        .iter()
+        .any(|key| line.contains(key));
+        if save_snapshot {
             if let Some(tx) = undo_tx.take() {
                 any_mutated |= mutated_model;
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
-            let label = line
-                .replace("保存检查点", "")
-                .replace("创建检查点", "")
-                .trim()
-                .to_string();
+            let mut label = line.to_string();
+            for key in [
+                "保存方案快照",
+                "创建方案快照",
+                "保存快照",
+                "创建快照",
+                "保存检查点",
+                "创建检查点",
+            ] {
+                label = label.replace(key, "");
+            }
+            let label = label.trim().to_string();
             let label = if label.is_empty() {
-                "AI检查点".to_string()
+                "AI 方案快照".to_string()
             } else {
                 label
             };
@@ -1314,12 +1331,13 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 &tctx,
             ) {
                 Ok(r) => executed.push(r.summary_line),
-                Err((_c, e)) => review.push(format!("保存检查点失败：{e}")),
+                Err((_c, e)) => review.push(format!("保存方案快照失败：{e}")),
             }
             undo_tx = app.engine.begin_undo_transaction();
             continue;
         }
-        if line.contains("恢复检查点") {
+        if line.contains("恢复方案快照") || line.contains("恢复快照") || line.contains("恢复检查点")
+        {
             if let Some(tx) = undo_tx.take() {
                 any_mutated |= mutated_model;
                 app.engine
@@ -1342,7 +1360,7 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                     executed.push(r.summary_line);
                     any_mutated = true;
                 }
-                Err((_c, e)) => review.push(format!("恢复检查点失败：{e}")),
+                Err((_c, e)) => review.push(format!("恢复方案快照失败：{e}")),
             }
             undo_tx = app.engine.begin_undo_transaction();
             continue;

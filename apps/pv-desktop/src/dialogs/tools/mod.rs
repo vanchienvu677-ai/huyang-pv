@@ -118,7 +118,7 @@ pub(super) fn try_show_tool_dialog(
                                 res = ApFooterAct::Cancel;
                             }
                             if ui
-                                .add(egui::Button::new(RichText::new("保存定位").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
+                                .add(egui::Button::new(RichText::new("确定").color(Color32::WHITE)).fill(theme::ACCENT_BLUE))
                                 .clicked()
                             {
                                 res = ApFooterAct::Save;

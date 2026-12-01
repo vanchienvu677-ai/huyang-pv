@@ -46,6 +46,7 @@
 | 修复 `.ghpv` 往返测试跨平台不稳定的归档长度断言 | Codex | PR #90（`feat/fix-ghpv-roundtrip-flake`） | 已合 | 改为校验 `save_document` 返回值与实际落盘文件长度一致；目标测试连续 10 次通过，四件套全绿 |
 | 直梯安全标准、防坠器与梯间平台全闭环（`GB 4053.1-2025` / `HG/T 21543-2009` 口径对齐 + 界面/几何/校核/GHPV 往返） | Antigravity | PR #93（`feat/ladder-standard`） | 已合 | 2026-12-01 CI 三绿合并；梯段拆分、防坠导轨、平台错位与分段安全校核落地 |
 | 补建 `HG/T 21543-2009` 独立平台标准表与原册待核定留痕 | Antigravity | PR #95（`feat/hgt21543-platform-std`） | 已合 | 2026-12-01 CI 三绿合并；解除仅含 SEI 单一条目局限，未持原册尺寸入 `todoFields` 显式标 TODO |
+| UI 优化批次 A：文案与术语统一（品牌泄露 / 错别字 / 界面 TODO / 按钮词表 / 检查点→方案快照 / 中英文间距与单位 / ⌘ 快捷键） | CodeBuddy 主会话 | `feat/ui-copy`（工位 `huyang-pv-ui-copy`） | 待审 | 审计约 90 项按四批推进；本批仅文案层，零业务逻辑改动；四件套绿；后续 B 弹窗/Esc、C 布局、D 主题与性能 |
 
 > **在途分支盘点（2026-11-30，按本地引用）**：`feat/audit-legacy-closeout` 已经 PR #75（`79a96da`）合入主干（人孔/手孔查表静默降级收口 + audit-v2 UI 批次逐项评估 + 风震保守修复核查），远端分支随合并清理，工位可清理；`feat/audit-v2-full`（23 个提交，含审计第二轮 UI/安全批次与账本）已备份推送远端，其 8 项可移植内容由本表 `feat/audit-v2-port` 行承接；PR #64 `feat/cli-part-drawings` 已关闭未合入（内容与 PR #65 相近）。
 

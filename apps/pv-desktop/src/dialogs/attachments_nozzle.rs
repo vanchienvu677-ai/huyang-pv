@@ -194,11 +194,7 @@ pub(super) fn try_show_nozzle_dialog(
             );
 
             let is_edit = edit_id.is_some();
-            let btn_lbl = if is_edit {
-                "保存修改"
-            } else {
-                "确定挂载"
-            };
+            let btn_lbl = "确定";
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_nozzle",

@@ -203,7 +203,7 @@ pub(super) fn render_inline_node_editors(
                         };
                         glossary_custom_row(
                             ui,
-                            "元件名称(改)",
+                            "元件名称",
                             PROP_CUSTOM_ROW_H,
                             active_hint_key,
                             hovered_hint,
@@ -222,7 +222,7 @@ pub(super) fn render_inline_node_editors(
                         );
                         glossary_custom_row(
                             ui,
-                            "材料牌号(改)",
+                            "材料牌号",
                             PROP_CUSTOM_ROW_H,
                             active_hint_key,
                             hovered_hint,
