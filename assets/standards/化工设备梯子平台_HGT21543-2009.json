@@ -1,0 +1,110 @@
+{
+  "meta": {
+    "standard": "HG/T 21543-2009",
+    "title": "圆形塔平台通用图",
+    "publisher": "中国石油和化学工业协会 / 化学工业出版社",
+    "pages": "图 18-18（中线支耳组）、页 34（安全门栏）及仓内已核实常规平台参数；未持有原册逐页尺寸处均标 TODO 待核",
+    "unit": "mm",
+    "note": "严禁无原册依据编造尺寸；凡值为 0 或在 todoFields 中列明者均需对照 HG/T 21543-2009 原图逐项核定"
+  },
+  "defaultType": "HGT-21543-2009",
+  "standards": [
+    {
+      "typeKey": "HGT-21543-2009",
+      "title": "HG/T 21543-2009 圆形塔平台与直梯通用参数",
+      "source": "HG/T 21543-2009（已核定节点：图 18-18、页 34；其余型钢详图待原册补录）",
+      "todoFields": [
+        "ladder.railDepth",
+        "ladder.railThick",
+        "ladder.rungDiameter",
+        "ladder.handrailDiameter",
+        "ladder.handrailWall",
+        "cage",
+        "bracket",
+        "platform.edgeAngle",
+        "platform.gratingSpec",
+        "platform.railTube"
+      ],
+      "ladder": {
+        "railDepth": 0.0,
+        "railThick": 0.0,
+        "width": 450.0,
+        "rungSpacing": 300.0,
+        "rungDiameter": 0.0,
+        "rungLengthExtra": 0.0,
+        "handrailDiameter": 0.0,
+        "handrailWall": 0.0,
+        "handrailHeight": 1050.0,
+        "_note": "常规直梯净宽 450、踏棍间距 300、上端扶手高 1050（对齐 GB 4053.1-2009）；TODO(原册核定): railDepth/railThick/rungDiameter/handrailDiameter/handrailWall 待对照 HG/T 21543-2009 原图补录"
+      },
+      "cage": {
+        "hoopHeight": 0.0,
+        "hoopThick": 0.0,
+        "rodLength": 0.0,
+        "rodThick": 0.0,
+        "width": 0.0,
+        "depth": 0.0,
+        "hoopSpacing": 0.0,
+        "rodSpacing": 0.0,
+        "_note": "TODO(原册核定): 护笼扁钢规格与箍间距待对照 HG/T 21543-2009 原图逐项录入（暂置 0.0 防误引用 SEI 口径）"
+      },
+      "lugCenter": {
+        "padDiameter": 230.0,
+        "padThick": 10.0,
+        "tubeDiameter": 168.0,
+        "tubeWall": 7.0,
+        "endWidth": 360.0,
+        "endHeight": 240.0,
+        "endThick": 12.0,
+        "plateWidth": 180.0,
+        "plateHeight": 250.0,
+        "plateThick": 6.0,
+        "boltDiameter": 16.0,
+        "boltHalfSpacing": 140.0,
+        "endOffset": 250.0,
+        "uPlateLen": 120.0,
+        "uPlateThick": 10.0,
+        "uPlateGap": 5.0,
+        "_note": "中线单件支耳组（HG/T 21543 图 18-18）：φ230×10 垫板 + φ168×7 管 + 360×240×12 端板 + 2×M16 @±140 + U 形板 −120×10"
+      },
+      "bracket": {
+        "plateWidth": 0.0,
+        "plateThick": 0.0,
+        "sideHeight": 0.0,
+        "sideThick": 0.0,
+        "boltSpacing": 0.0,
+        "boltDiameter": 0.0,
+        "_note": "TODO(原册核定): HG/T 21543-2009 梯梁侧向托架分档规格待对照原图录入"
+      },
+      "platform": {
+        "treadDepth": 900.0,
+        "widthExtra": 0.0,
+        "openingClearance": 0.0,
+        "edgeAngleLeg": 0.0,
+        "edgeAngleThick": 0.0,
+        "gratingBarPitch": 0.0,
+        "gratingBarThick": 0.0,
+        "gratingBarHeight": 0.0,
+        "gratingCrossPitch": 0.0,
+        "gratingCrossThick": 0.0,
+        "gratingCrossHeight": 0.0,
+        "gratingOffset": 0.0,
+        "railHeight": 1050.0,
+        "postSpacing": 0.0,
+        "railTubeDiameter": 0.0,
+        "railTubeWall": 0.0,
+        "supportedWidths": [600.0, 800.0, 900.0, 1000.0, 1200.0, 1400.0, 1500.0],
+        "designLoadsKnM2": [2.0, 4.0],
+        "maxBracketChordMm": 1600.0,
+        "_note": "平台常规走道宽 600~1500（默认 900）、载荷 2.0/4.0 kN/m²、托架最大弦距参考 1500~1600 mm、常规栏杆高 1050（≥20m 按 GB 4053.3 取 1200）；TODO(原册核定): 包边角钢/格栅型号/栏杆立柱管径及间距待对照原图补录"
+      },
+      "gate": {
+        "widthReduction": 75.0,
+        "tubeDiameter": 32.0,
+        "tubeWall": 2.5,
+        "height": 700.0,
+        "_note": "梯口安全门栏（HG/T 21543 页 34 构造）：门框 φ32×2.5、宽 = 梯宽 − 75、高 700"
+      }
+    }
+  ]
+}

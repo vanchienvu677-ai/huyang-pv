@@ -13,6 +13,15 @@
       "typeKey": "SEI-D-CV510901C",
       "title": "SEI 平台直爬梯 LD5n（D-CV510901C-2024）",
       "source": "第 55 / 56 / 57 / 60 页",
+      "todoFields": [
+        "ladder.handrailHeight",
+        "cage.depth",
+        "cage.hoopSpacing",
+        "lugCenter",
+        "platform.railHeight",
+        "platform.openingClearance",
+        "gate"
+      ],
       "ladder": {
         "railDepth": 100.0,
         "railThick": 10.0,
@@ -23,7 +32,7 @@
         "handrailDiameter": 38.0,
         "handrailWall": 2.5,
         "handrailHeight": 1050.0,
-        "_note": "梯梁 −100×10 扁钢；梯梁中心距 500（图上 250|250）；踏棍 ∇20；扶手 φ38×2.5、高 1050（取整假设：扶手高按 SEI 常规 1050）"
+        "_note": "梯梁 −100×10 扁钢；梯梁中心距 500（图上 250|250）；踏棍 ∇20；扶手 φ38×2.5、高 1050；TODO(原册核定): handrailHeight 暂按 SEI 常规 1050 取整假设"
       },
       "cage": {
         "hoopHeight": 40.0,
@@ -34,7 +43,7 @@
         "depth": 700.0,
         "hoopSpacing": 900.0,
         "rodSpacing": 250.0,
-        "_note": "护笼 −40×5；外廓 700、箍间距 900（取整假设：图注 700 为护笼外廓，箍间距按 900 取整）"
+        "_note": "护笼 −40×5；外廓 700、箍间距 900；TODO(原册核定): depth 按图注外廓 700、hoopSpacing 按 900 取整假设"
       },
       "lugCenter": {
         "padDiameter": 230.0,
@@ -53,7 +62,7 @@
         "uPlateLen": 120.0,
         "uPlateThick": 10.0,
         "uPlateGap": 5.0,
-        "_note": "中线单件支耳组（HG/T 21543 图 18-18 口径）：φ230×10 垫板 + φ168×7 管 + 360×240×12 端板 + 2×M16 @±140 + 横跨两梯梁的 U 形板 −120×10；SEI 图册未给等价总图，沿用该节点，待确认"
+        "_note": "中线单件支耳组（HG/T 21543 图 18-18 口径）：φ230×10 垫板 + φ168×7 管 + 360×240×12 端板 + 2×M16 @±140 + 横跨两梯梁的 U 形板 −120×10；TODO(原册核定): SEI 图册未给等价总图，暂沿用 HG/T 21543 节点"
       },
       "bracket": {
         "plateWidth": 110.0,
@@ -81,14 +90,17 @@
         "postSpacing": 1000.0,
         "railTubeDiameter": 38.0,
         "railTubeWall": 2.5,
-        "_note": "梯口平台踏板：钢格板 G255/30/100（承载扁钢 −25×5@30、横杆 −6×5@100）；平台处 L75×6 + 2-M16（开孔 φ17.5）；踏板深度 900 取自第 57 页；护栏高度 1050 为取整假设（图注 700 疑为扶手段）；openingClearance = 梯口每侧让量（取整假设 50，格栅断口与梯梁外缘之间）"
+        "supportedWidths": [800.0, 900.0, 1000.0, 1200.0],
+        "designLoadsKnM2": [2.0, 4.0],
+        "maxBracketChordMm": 1500.0,
+        "_note": "梯口平台踏板：钢格板 G255/30/100（承载扁钢 −25×5@30、横杆 −6×5@100）；平台处 L75×6 + 2-M16（开孔 φ17.5）；踏板深度 900 取自第 57 页；TODO(原册核定): railHeight=1050（图注 700 疑为扶手段）与 openingClearance=50 为取整假设"
       },
       "gate": {
         "widthReduction": 75.0,
         "tubeDiameter": 32.0,
         "tubeWall": 2.5,
         "height": 700.0,
-        "_note": "梯口安全门栏：门框 φ32×2.5、宽 = 梯宽 − 75、高 700（沿用 HG/T 21543 页 34 构造，SEI 图册未给独立门栏详图，待确认）"
+        "_note": "梯口安全门栏：门框 φ32×2.5、宽 = 梯宽 − 75、高 700（沿用 HG/T 21543 页 34 构造）；TODO(原册核定): SEI 图册未给独立门栏详图，待确认"
       }
     }
   ]
