@@ -1291,6 +1291,7 @@ pub(super) fn build_process_attachment_ext(
             override_weight_kg,
             ..
         } => {
+            let mut imported_exact_props = None;
             let local_mesh = match shape {
                 pv_model::CustomPartShape::Box {
                     length_mm,
@@ -1341,24 +1342,59 @@ pub(super) fn build_process_attachment_ext(
                 }
                 pv_model::CustomPartShape::ExternalMesh { mesh_path, scale } => {
                     let p = std::path::Path::new(mesh_path.trim());
-                    match pv_geom::load_reference_mesh_file(p) {
-                        Ok(loaded) if !loaded.vertices.is_empty() => {
-                            let s = (*scale as f32).clamp(0.001, 10000.0);
-                            if (s - 1.0).abs() < 1e-4 {
-                                loaded
-                            } else {
-                                let mut scaled = CadMesh::default();
-                                scaled
-                                    .append_transformed(&loaded, Mat4::from_scale(Vec3::splat(s)));
-                                scaled
-                            }
+                    match load_custom_part_mesh(p) {
+                        Ok(loaded) if !loaded.mesh.vertices.is_empty() => {
+                            let (mesh, scaled_props) = scale_loaded_custom_part(loaded, *scale);
+                            imported_exact_props = scaled_props;
+                            mesh
                         }
                         _ => make_box(240.0, 240.0, 240.0),
                     }
                 }
+                pv_model::CustomPartShape::ImportedBrep {
+                    brep_record_json,
+                    scale,
+                    features,
+                    ..
+                } => {
+                    #[cfg(feature = "solidcore-brep")]
+                    {
+                        match load_persisted_brep_custom_part(brep_record_json, features) {
+                            Ok(loaded) => {
+                                let (mesh, scaled_props) = scale_loaded_custom_part(loaded, *scale);
+                                imported_exact_props = scaled_props;
+                                mesh
+                            }
+                            Err(error) => {
+                                scene.modeling_warnings.push(crate::ModelingWarning {
+                                    node_id: Some(att.id),
+                                    part_name: att.name.clone(),
+                                    code: "CUSTOM_PART_BREP_REBUILD_FAILED",
+                                    message: format!("自定义件 B-Rep 重建失败：{error}"),
+                                    severity: crate::ModelingWarningSeverity::Error,
+                                });
+                                CadMesh::default()
+                            }
+                        }
+                    }
+                    #[cfg(not(feature = "solidcore-brep"))]
+                    {
+                        let _ = (brep_record_json, features, scale);
+                        scene.modeling_warnings.push(crate::ModelingWarning {
+                            node_id: Some(att.id),
+                            part_name: att.name.clone(),
+                            code: "CUSTOM_PART_BREP_FEATURE_REQUIRED",
+                            message: "自定义件需要启用 B-Rep 内核才能显示".to_string(),
+                            severity: crate::ModelingWarningSeverity::Error,
+                        });
+                        CadMesh::default()
+                    }
+                }
             };
 
-            let ext = shape.bounding_extents_mm();
+            let ext = imported_exact_props
+                .map(|props| props.bounding_extents_mm)
+                .unwrap_or_else(|| shape.bounding_extents_mm());
             let rad_r = if *radial_offset_mm > 1.0 {
                 *radial_offset_mm as f32
             } else {
@@ -1381,11 +1417,15 @@ pub(super) fn build_process_attachment_ext(
             world_mesh.append_transformed(&local_mesh, parent_to_world * local_xf);
             let aabb = world_mesh.compute_aabb();
             let cg = aabb.center();
-            let solid_vol = shape.estimated_volume_m3();
+            let solid_vol = imported_exact_props
+                .map(|props| props.volume_m3)
+                .unwrap_or_else(|| shape.estimated_volume_m3());
             let weight = override_weight_kg
                 .filter(|w| w.is_finite() && *w >= 0.0)
                 .unwrap_or(solid_vol * rho);
-            let outer_area = shape.estimated_outer_area_m2();
+            let outer_area = imported_exact_props
+                .map(|props| props.outer_area_m2)
+                .unwrap_or_else(|| shape.estimated_outer_area_m2());
             let props = PhysicalProps {
                 weight_kg: weight,
                 solid_volume_m3: solid_vol,
@@ -1421,5 +1461,161 @@ pub(super) fn build_process_attachment_ext(
             });
         }
         _ => {}
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ImportedExactProps {
+    volume_m3: f64,
+    outer_area_m2: f64,
+    bounding_extents_mm: [f64; 3],
+}
+
+struct LoadedCustomPartMesh {
+    mesh: CadMesh,
+    exact_props: Option<ImportedExactProps>,
+}
+
+/// 按统一缩放倍率缩放导入自定义件网格及其精确物理属性。
+fn scale_loaded_custom_part(
+    loaded: LoadedCustomPartMesh,
+    scale: f64,
+) -> (CadMesh, Option<ImportedExactProps>) {
+    let s = (scale as f32).clamp(0.001, 10000.0);
+    let scaled_props = loaded.exact_props.map(|mut props| {
+        props.volume_m3 *= f64::from(s).powi(3);
+        props.outer_area_m2 *= f64::from(s).powi(2);
+        props.bounding_extents_mm = props
+            .bounding_extents_mm
+            .map(|extent| extent * f64::from(s));
+        props
+    });
+    let mesh = if (s - 1.0).abs() < 1e-4 {
+        loaded.mesh
+    } else {
+        let mut scaled = CadMesh::default();
+        scaled.append_transformed(&loaded.mesh, Mat4::from_scale(Vec3::splat(s)));
+        scaled
+    };
+    (mesh, scaled_props)
+}
+
+/// 加载外部自定义件网格；STEP/STP 在启用 `solidcore-brep` 时走纯 Rust `solidcore-step` 精确离散与测算。
+fn load_custom_part_mesh(path: &std::path::Path) -> Result<LoadedCustomPartMesh, String> {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if extension != "step" && extension != "stp" {
+        return pv_geom::load_reference_mesh_file(path).map(|mesh| LoadedCustomPartMesh {
+            mesh,
+            exact_props: None,
+        });
+    }
+
+    #[cfg(feature = "solidcore-brep")]
+    {
+        let (solids, failures) = crate::step_import::import_step_file(path)?;
+        if solids.is_empty() {
+            return Err(format!(
+                "STEP 文件 {} 中没有可用实体{}",
+                path.display(),
+                if failures.is_empty() {
+                    String::new()
+                } else {
+                    format!("：{}", failures.join("；"))
+                }
+            ));
+        }
+        tessellate_solidcore_records(solids.iter().map(|solid| &solid.brep))
+    }
+    #[cfg(not(feature = "solidcore-brep"))]
+    {
+        Err("读取 STEP 非标件需要启用 solidcore-brep 编译特性".to_string())
+    }
+}
+
+#[cfg(feature = "solidcore-brep")]
+fn load_persisted_brep_custom_part(
+    brep_record_json: &str,
+    features: &[pv_model::CustomPartFeature],
+) -> Result<LoadedCustomPartMesh, String> {
+    let base: solidcore_record::brep::Brep = serde_json::from_str(brep_record_json)
+        .map_err(|error| format!("读取持久化 B-Rep 失败：{error}"))?;
+    let rebuilt = crate::step_import::replay_custom_part_features(&base, features)?;
+    tessellate_solidcore_records(std::iter::once(&rebuilt))
+}
+
+#[cfg(feature = "solidcore-brep")]
+fn tessellate_solidcore_records<'a>(
+    records: impl IntoIterator<Item = &'a solidcore_record::brep::Brep>,
+) -> Result<LoadedCustomPartMesh, String> {
+    let mut combined_mesh = CadMesh::default();
+    let mut volume_m3 = 0.0;
+    let mut outer_area_m2 = 0.0;
+    let mut min_pt = [f64::INFINITY; 3];
+    let mut max_pt = [f64::NEG_INFINITY; 3];
+
+    for record in records {
+        let (body, _) = solidcore_ops::Body::from_record(record, true)
+            .map_err(|error| format!("恢复 SolidCore B-Rep 失败：{error}"))?;
+        let body_props =
+            crate::brep::measure_body_physical_props(&body, 1.0, PhysicalProps::default());
+        let bounds = body.bounds().map_err(|error| error.to_string())?;
+        let mesh = crate::brep::body_to_cad_mesh(&body, 3)?;
+        combined_mesh.append_transformed(&mesh, Mat4::IDENTITY);
+        volume_m3 += body_props.solid_volume_m3;
+        outer_area_m2 += body_props.outer_area_m2;
+        for axis in 0..3 {
+            min_pt[axis] = min_pt[axis].min(bounds.0[axis]);
+            max_pt[axis] = max_pt[axis].max(bounds.1[axis]);
+        }
+    }
+
+    Ok(LoadedCustomPartMesh {
+        mesh: combined_mesh,
+        exact_props: Some(ImportedExactProps {
+            volume_m3,
+            outer_area_m2,
+            bounding_extents_mm: [
+                (max_pt[0] - min_pt[0]).abs(),
+                (max_pt[1] - min_pt[1]).abs(),
+                (max_pt[2] - min_pt[2]).abs(),
+            ],
+        }),
+    })
+}
+
+#[cfg(all(test, feature = "solidcore-brep"))]
+mod custom_part_mesh_tests {
+    use super::load_custom_part_mesh;
+    use crate::step_import::write_test_step_cube;
+
+    #[test]
+    fn step_custom_part_is_imported_and_tessellated() -> Result<(), String> {
+        let path = std::env::temp_dir().join(format!(
+            "pv-custom-part-{}-{}.step",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        write_test_step_cube(&path, 100.0)?;
+
+        let result = load_custom_part_mesh(&path);
+        let _ = std::fs::remove_file(&path);
+        let mesh = result?;
+        if mesh.mesh.vertices.is_empty() || mesh.mesh.indices.is_empty() {
+            return Err("STEP 实体未生成有效三角网格".to_string());
+        }
+        let props = mesh.exact_props.ok_or("STEP 几何属性缺失")?;
+        if props.volume_m3 <= 0.0
+            || props
+                .bounding_extents_mm
+                .iter()
+                .any(|extent| *extent <= 0.0)
+        {
+            return Err("STEP 实体的体积或包络尺寸无效".to_string());
+        }
+        Ok(())
     }
 }

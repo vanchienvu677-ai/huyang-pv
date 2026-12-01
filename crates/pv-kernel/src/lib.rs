@@ -19,6 +19,8 @@ mod mesh_builders;
 mod raycast;
 #[cfg(test)]
 mod skirt_chair;
+#[cfg(feature = "solidcore-brep")]
+pub mod step_import;
 
 pub use cache::{CacheEvalStats, GeometryCache};
 pub use raycast::{RayHit, pick_ray, pick_ray_multi_clip, pick_ray_with_clip_equations};

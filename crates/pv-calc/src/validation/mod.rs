@@ -1420,15 +1420,61 @@ fn validate_custom_part(
             }
         }
         pv_model::CustomPartShape::ExternalMesh { mesh_path, scale } => {
-            if mesh_path.trim().is_empty() || !scale.is_finite() || *scale <= 0.0 {
+            let extension = std::path::Path::new(mesh_path.trim())
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if mesh_path.trim().is_empty()
+                || !scale.is_finite()
+                || *scale <= 0.0
+                || !matches!(extension.as_str(), "stl" | "obj" | "step" | "stp")
+            {
                 issues.push(ValidationIssue {
                     node_id: None,
                     severity: IssueSeverity::Error,
                     component_tag: att.name.clone(),
-                    title: "[SEC-25] 自定义外部网格路径或缩放比例非法".to_string(),
+                    title: "[SEC-25] 自定义模型路径或缩放比例非法".to_string(),
                     message: format!(
-                        "外部 STL/OBJ 网格路径不能为空且缩放比例 {scale:.3} 必须大于 0"
+                        "模型路径需为 STL、OBJ、STEP 或 STP 文件，且缩放比例 {scale:.3} 必须大于 0"
                     ),
+                });
+            }
+        }
+        pv_model::CustomPartShape::ImportedBrep {
+            source_file,
+            brep_record_json,
+            scale,
+            features,
+        } => {
+            let valid_record = serde_json::from_str::<serde_json::Value>(brep_record_json).is_ok();
+            let valid_features = features.iter().all(|feature| match feature {
+                pv_model::CustomPartFeature::CylindricalCut {
+                    origin_mm,
+                    radius_mm,
+                    height_mm,
+                } => {
+                    origin_mm.iter().all(|value| value.is_finite())
+                        && radius_mm.is_finite()
+                        && *radius_mm > 0.0
+                        && height_mm.is_finite()
+                        && *height_mm > 0.0
+                }
+            });
+            if source_file.trim().is_empty()
+                || brep_record_json.is_empty()
+                || !valid_record
+                || !scale.is_finite()
+                || *scale <= 0.0
+                || !valid_features
+            {
+                issues.push(ValidationIssue {
+                    node_id: None,
+                    severity: IssueSeverity::Error,
+                    component_tag: att.name.clone(),
+                    title: "自定义 B-Rep 模型或特征参数非法".to_string(),
+                    message: "需提供有效的 STEP 来源、B-Rep 记录、正缩放比例和有效特征参数"
+                        .to_string(),
                 });
             }
         }

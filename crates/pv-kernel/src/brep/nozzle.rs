@@ -744,7 +744,8 @@ pub fn build_other_attachment_body(
                 )
                 .ok()?,
                 pv_model::CustomPartShape::RevolvedProfile { .. }
-                | pv_model::CustomPartShape::ExternalMesh { .. } => {
+                | pv_model::CustomPartShape::ExternalMesh { .. }
+                | pv_model::CustomPartShape::ImportedBrep { .. } => {
                     warnings.push(format!(
                         "自定义件 {} 为回转轮廓或外部三角网，SolidCore B-Rep 轨道暂跳过",
                         att.name

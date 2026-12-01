@@ -76,6 +76,52 @@ pub use pv_storage::{
     XlsxSheetRows, extract_docx_plain_text, extract_xlsx_plain_text, extract_xlsx_sheets,
     format_xlsx_sheets_as_text,
 };
+
+#[cfg(feature = "solidcore-brep")]
+fn persist_custom_part_step(mut kind: AttachmentKind) -> Result<AttachmentKind, String> {
+    let AttachmentKind::CustomPart { shape, .. } = &mut kind else {
+        return Ok(kind);
+    };
+    let pv_model::CustomPartShape::ExternalMesh { mesh_path, scale } = shape else {
+        return Ok(kind);
+    };
+    let source_file = mesh_path.trim().to_string();
+    let extension = std::path::Path::new(&source_file)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "step" | "stp") {
+        return Ok(kind);
+    }
+    let (mut solids, failures) =
+        pv_kernel::step_import::import_step_file(std::path::Path::new(&source_file))?;
+    if solids.len() != 1 || !failures.is_empty() {
+        return Err(format!(
+            "当前 STEP 可编辑导入要求文件恰含一个完整实体。读取到 {} 个实体，拒绝 {} 个。{}",
+            solids.len(),
+            failures.len(),
+            failures.join("；")
+        ));
+    }
+    let imported = solids
+        .pop()
+        .ok_or_else(|| "STEP 文件没有可编辑实体".to_string())?;
+    let brep_record_json = serde_json::to_string(&imported.brep)
+        .map_err(|error| format!("保存 STEP B-Rep 记录失败：{error}"))?;
+    *shape = pv_model::CustomPartShape::ImportedBrep {
+        source_file,
+        brep_record_json,
+        scale: *scale,
+        features: Vec::new(),
+    };
+    Ok(kind)
+}
+
+#[cfg(not(feature = "solidcore-brep"))]
+fn persist_custom_part_step(kind: AttachmentKind) -> Result<AttachmentKind, String> {
+    Ok(kind)
+}
 use pv_viewport::{DisplayMode, StandardView};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -504,6 +550,8 @@ impl PvEngine {
                 kind,
                 visual,
             } => {
+                let kind = persist_custom_part_step(kind)
+                    .map_err(|message| EngineError::ValidationFailed { message })?;
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
@@ -1112,6 +1160,8 @@ impl PvEngine {
                 material,
                 kind,
             } => {
+                let kind = persist_custom_part_step(kind)
+                    .map_err(|message| EngineError::ValidationFailed { message })?;
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };

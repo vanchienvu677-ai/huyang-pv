@@ -2332,6 +2332,17 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         CustomPartShape::ExternalMesh { mesh_path, scale } => {
                                             format!("网格 {mesh_path} (×{scale:.2})")
                                         }
+                                        CustomPartShape::ImportedBrep {
+                                            source_file,
+                                            scale,
+                                            features,
+                                            ..
+                                        } => {
+                                            format!(
+                                                "可编辑 STEP 实体 {source_file} (×{scale:.2}，{} 个特征)",
+                                                features.len()
+                                            )
+                                        }
                                     };
                                     glossary_prop_row(
                                         ui,
