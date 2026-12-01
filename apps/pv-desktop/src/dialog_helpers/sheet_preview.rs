@@ -12,6 +12,14 @@ use pv_ui_kit::canvas_2d::{
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 
+/// 参数键稳定多久后才允许重建（ms）：拖拽滑杆/连续输入期间不逐帧同步出图
+const SHEET_PREVIEW_COMMIT_DELAY_MS: u64 = 80;
+
+/// 参数键抖动或指针拖拽中不重建，交互结束且键稳定超过防抖窗才提交重建
+fn sheet_preview_can_commit(pointer_down: bool, key_stable_ms: u64) -> bool {
+    !pointer_down && key_stable_ms >= SHEET_PREVIEW_COMMIT_DELAY_MS
+}
+
 /// 弹窗国标图纸预览的瞬态 UI 状态（按弹窗 `egui::Id` 存放于 `Context` 临时存储）
 #[derive(Debug, Clone)]
 struct DialogSheetPreviewState {
@@ -22,6 +30,10 @@ struct DialogSheetPreviewState {
     enlarged_zoom: f32,
     enlarged_pan: Vec2,
     cache: SheetPreviewCache<DialogSheetCacheKey, DrawingSheet>,
+    /// 待重建的参数键（拖动/输入过程中只记录最新值，稳定后才真正出图）
+    pending_key: Option<DialogSheetCacheKey>,
+    /// 待重建键首次出现的时间（ms）
+    pending_since_ms: u64,
 }
 
 impl Default for DialogSheetPreviewState {
@@ -34,6 +46,8 @@ impl Default for DialogSheetPreviewState {
             enlarged_zoom: 1.0,
             enlarged_pan: Vec2::ZERO,
             cache: SheetPreviewCache::new(100),
+            pending_key: None,
+            pending_since_ms: 0,
         }
     }
 }
@@ -107,11 +121,30 @@ pub fn render_dialog_sheet_preview(
         layer_mask: LayerMask::all(),
         theme: 1,
     };
-    if state.cache.cached(&key).is_none()
-        && let Some(generation_id) = state.cache.begin_regeneration(&key, now_ms)
-    {
-        let sheet = build_fn();
-        state.cache.publish(key.clone(), generation_id, sheet);
+    if state.cache.cached(&key).is_none() {
+        let stable_since = match state.pending_key.as_ref() {
+            Some(pending) if *pending == key => state.pending_since_ms,
+            _ => {
+                state.pending_key = Some(key.clone());
+                state.pending_since_ms = now_ms;
+                now_ms
+            }
+        };
+        let stable_ms = now_ms.saturating_sub(stable_since);
+        let pointer_down = ctx.input(|i| i.pointer.any_down());
+        if sheet_preview_can_commit(pointer_down, stable_ms) {
+            if let Some(generation_id) = state.cache.begin_regeneration(&key, now_ms) {
+                let sheet = build_fn();
+                state.cache.publish(key.clone(), generation_id, sheet);
+            }
+            state.pending_key = None;
+        } else {
+            // 参数仍在抖动或用户仍按住指针：保持加载态，等交互结束后的防抖窗再出图
+            let wait_ms = SHEET_PREVIEW_COMMIT_DELAY_MS
+                .saturating_sub(stable_ms)
+                .max(16);
+            ctx.request_repaint_after(std::time::Duration::from_millis(wait_ms));
+        }
     }
 
     let opts = DrawingCanvasOptions {
@@ -181,6 +214,22 @@ mod tests {
             "Q345R".hash(h);
         });
         assert_ne!(h1, h2);
+    }
+
+    #[test]
+    fn sheet_preview_waits_for_pointer_release_and_stable_key() {
+        assert!(
+            !sheet_preview_can_commit(true, u64::MAX),
+            "指针拖拽中（滑杆/输入）不得同步重建"
+        );
+        assert!(
+            !sheet_preview_can_commit(false, SHEET_PREVIEW_COMMIT_DELAY_MS - 1),
+            "参数键抖动未过防抖窗时不得重建"
+        );
+        assert!(
+            sheet_preview_can_commit(false, SHEET_PREVIEW_COMMIT_DELAY_MS),
+            "指针释放且参数键稳定后应允许重建"
+        );
     }
 
     #[test]
