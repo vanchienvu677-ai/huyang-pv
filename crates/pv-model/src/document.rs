@@ -1024,6 +1024,9 @@ mod hidden_count_tests {
             flange_bcd_mm: 1180.0,
             flange_bolt_spec: "M30".to_string(),
             flange_standard: "NB/T 47023-2012".to_string(),
+            flange_paired_with_gasket: Some(true),
+            flange_gasket_thickness_mm: Some(4.5),
+            flange_bolt_dia_mm: Some(30.0),
         };
         doc.set_main_extra_meta(node_id, &meta);
         assert!(

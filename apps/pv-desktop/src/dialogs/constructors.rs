@@ -136,6 +136,37 @@ impl ActiveDialog {
                     *h2_mm = v;
                 }
             }
+            Self::EquipmentFlange {
+                edit_id: Some(id),
+                flange_type,
+                paired_with_gasket,
+                gasket_thickness_mm,
+                bolt_dia_mm,
+                ..
+            } => {
+                // E5：设备法兰二次编辑须从侧表还原持久化的标准型式与配对垫片参数，
+                // 不得退化为按几何反推（反推仅作侧表缺失时的兜底）
+                let extra = doc.get_main_extra_meta(*id);
+                if let Some(ft) = vessel_flange_type_from_stored_label(
+                    &extra.flange_type_label,
+                    &extra.flange_standard,
+                ) {
+                    *flange_type = ft;
+                }
+                if let Some(v) = extra.flange_bolt_dia_mm
+                    && v > 0.0
+                {
+                    *bolt_dia_mm = v;
+                }
+                if let Some(v) = extra.flange_gasket_thickness_mm
+                    && v > 0.0
+                {
+                    *gasket_thickness_mm = v;
+                }
+                if let Some(p) = extra.flange_paired_with_gasket {
+                    *paired_with_gasket = p;
+                }
+            }
             _ => {}
         }
 

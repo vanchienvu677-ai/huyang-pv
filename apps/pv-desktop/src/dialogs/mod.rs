@@ -922,6 +922,29 @@ pub(super) fn vessel_flange_type_label(ft: VesselFlangeType) -> &'static str {
     }
 }
 
+/// 由持久化的设备法兰型式标签 / 执行标准代号反查 NB/T 47021~47023 型式
+/// （E5 二次编辑反建还原用，命中优先级：标准代号 > 中文型式名）
+#[must_use]
+pub(super) fn vessel_flange_type_from_stored_label(
+    type_label: &str,
+    standard: &str,
+) -> Option<VesselFlangeType> {
+    let combined = format!("{type_label} {standard}");
+    if combined.contains("47021") {
+        Some(VesselFlangeType::TypeAFlatWeld)
+    } else if combined.contains("47022") {
+        Some(VesselFlangeType::TypeBFlatWeld)
+    } else if combined.contains("47023") || combined.contains("长颈") || combined.contains("WN") {
+        Some(VesselFlangeType::LongWeldNeck)
+    } else if combined.contains("甲型") || combined.contains("(A)") {
+        Some(VesselFlangeType::TypeAFlatWeld)
+    } else if combined.contains("乙型") || combined.contains("(B)") {
+        Some(VesselFlangeType::TypeBFlatWeld)
+    } else {
+        None
+    }
+}
+
 /// 全套 8 种管法兰标准清单 `(持久化代号, 显示标签, 底层真源枚举, 是否 Class 体系)`
 pub(super) const PIPE_FLANGE_STANDARD_OPTIONS: [(&str, &str, FlangeStandard, bool); 8] = [
     (

@@ -1089,6 +1089,15 @@ pub struct MainPartExtraMeta {
     /// 设备法兰执行标准（如 "NB/T 47023-2012"）
     #[serde(default)]
     pub flange_standard: String,
+    /// 设备法兰创建时是否勾选「法兰+垫片+配对法兰」组合（`None` = 未设置视同未勾选）
+    #[serde(default)]
+    pub flange_paired_with_gasket: Option<bool>,
+    /// 设备法兰配对垫片厚度（mm；`None` = 未设置沿用弹窗默认 4.5）
+    #[serde(default)]
+    pub flange_gasket_thickness_mm: Option<f64>,
+    /// 设备法兰螺柱公称直径 M（mm；`None` = 未设置按 NB/T 标准表由螺栓孔反推）
+    #[serde(default)]
+    pub flange_bolt_dia_mm: Option<f64>,
 }
 
 impl MainPartExtraMeta {
@@ -1108,6 +1117,9 @@ impl MainPartExtraMeta {
             && self.flange_bcd_mm <= 0.0
             && self.flange_bolt_spec.trim().is_empty()
             && self.flange_standard.trim().is_empty()
+            && !self.flange_paired_with_gasket.unwrap_or(false)
+            && self.flange_gasket_thickness_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_bolt_dia_mm.is_none_or(|v| v <= 0.0)
     }
 }
 

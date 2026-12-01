@@ -778,49 +778,6 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         kind: kind.clone(),
                         visual: PartVisual::rgb(132, 66, 206),
                     });
-                    if *paired_with_gasket {
-                        let (g_id, g_od) = if dn_u32 >= 300
-                            && let Some(vg) = StandardsCatalog::find_vessel_gasket(
-                                pv_standards::VesselGasketKind::SpiralWound,
-                                dn_u32,
-                            )
-                            && vg.outer_dia_mm < *do_mm - 10.0
-                        {
-                            (vg.inner_dia_mm, vg.outer_dia_mm)
-                        } else {
-                            (
-                                *di_mm,
-                                (*di_mm + (*do_mm - *di_mm) * 0.55).min(*do_mm - 20.0),
-                            )
-                        };
-                        extra_cmds.push(EngineCommand::AppendMainComponent {
-                            assembly_index: active_ap_idx,
-                            name: format!("{name}-垫片"),
-                            material: "金属缠绕垫".to_string(),
-                            kind: MainComponentKind::Gasket {
-                                inner_diameter_mm: g_id,
-                                outer_diameter_mm: g_od,
-                                thickness_mm: *gasket_thickness_mm,
-                            },
-                            visual: PartVisual::rgb(228, 76, 112),
-                        });
-                        let paired_kind = MainComponentKind::EquipmentFlange {
-                            inner_diameter_mm: *di_mm,
-                            outer_diameter_mm: *do_mm,
-                            height_mm: *height_mm,
-                            bolt_count: *bolt_count,
-                            facing: facing.clone(),
-                            pn_mpa: *pn_mpa,
-                            flipped: !*flipped,
-                        };
-                        extra_cmds.push(EngineCommand::AppendMainComponent {
-                            assembly_index: active_ap_idx,
-                            name: format!("{name}-配对"),
-                            material: material.clone(),
-                            kind: paired_kind,
-                            visual: PartVisual::rgb(112, 82, 214),
-                        });
-                    }
                 }
                 let flange_std_code = match flange_type {
                     VesselFlangeType::TypeAFlatWeld => "NB/T 47021-2012",
@@ -830,16 +787,67 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 let flange_bcd = exact_vf
                     .map(|vf| vf.bolt_circle)
                     .unwrap_or((*di_mm + *do_mm) * 0.5);
+                // E5：编辑态以既有侧表为基底（保留弹窗未管理的扩展字段，绝不静默覆写非空持久值），
+                // 弹窗表单管理的法兰字段随当前值落库；侧表缺失时按表单值写入。
+                // 本命令必须先于配对垫片/配对法兰的追加执行，否则 node_id=0 会命中最后追加的配对件。
+                let mut flange_meta = edit_id
+                    .and_then(|id| app.engine.current().map(|t| t.doc.get_main_extra_meta(id)))
+                    .unwrap_or_default();
+                flange_meta.flange_type_label = vessel_flange_type_label(*flange_type).to_string();
+                flange_meta.flange_bcd_mm = flange_bcd;
+                flange_meta.flange_bolt_spec = format!("M{bolt_dia_mm:.0}");
+                flange_meta.flange_standard = flange_std_code.to_string();
+                flange_meta.flange_bolt_dia_mm = (*bolt_dia_mm > 0.0).then_some(*bolt_dia_mm);
+                flange_meta.flange_gasket_thickness_mm =
+                    (*gasket_thickness_mm > 0.0).then_some(*gasket_thickness_mm);
+                flange_meta.flange_paired_with_gasket = (*paired_with_gasket).then_some(true);
                 extra_cmds.push(EngineCommand::SetMainPartExtraMeta {
                     node_id: edit_id.unwrap_or(0),
-                    meta: pv_model::MainPartExtraMeta {
-                        flange_type_label: vessel_flange_type_label(*flange_type).to_string(),
-                        flange_bcd_mm: flange_bcd,
-                        flange_bolt_spec: format!("M{bolt_dia_mm:.0}"),
-                        flange_standard: flange_std_code.to_string(),
-                        ..Default::default()
-                    },
+                    meta: flange_meta,
                 });
+                if edit_id.is_none() && *paired_with_gasket {
+                    let (g_id, g_od) = if dn_u32 >= 300
+                        && let Some(vg) = StandardsCatalog::find_vessel_gasket(
+                            pv_standards::VesselGasketKind::SpiralWound,
+                            dn_u32,
+                        )
+                        && vg.outer_dia_mm < *do_mm - 10.0
+                    {
+                        (vg.inner_dia_mm, vg.outer_dia_mm)
+                    } else {
+                        (
+                            *di_mm,
+                            (*di_mm + (*do_mm - *di_mm) * 0.55).min(*do_mm - 20.0),
+                        )
+                    };
+                    extra_cmds.push(EngineCommand::AppendMainComponent {
+                        assembly_index: active_ap_idx,
+                        name: format!("{name}-垫片"),
+                        material: "金属缠绕垫".to_string(),
+                        kind: MainComponentKind::Gasket {
+                            inner_diameter_mm: g_id,
+                            outer_diameter_mm: g_od,
+                            thickness_mm: *gasket_thickness_mm,
+                        },
+                        visual: PartVisual::rgb(228, 76, 112),
+                    });
+                    let paired_kind = MainComponentKind::EquipmentFlange {
+                        inner_diameter_mm: *di_mm,
+                        outer_diameter_mm: *do_mm,
+                        height_mm: *height_mm,
+                        bolt_count: *bolt_count,
+                        facing: facing.clone(),
+                        pn_mpa: *pn_mpa,
+                        flipped: !*flipped,
+                    };
+                    extra_cmds.push(EngineCommand::AppendMainComponent {
+                        assembly_index: active_ap_idx,
+                        name: format!("{name}-配对"),
+                        material: material.clone(),
+                        kind: paired_kind,
+                        visual: PartVisual::rgb(112, 82, 214),
+                    });
+                }
                 if act == DialogAction::ConfirmClose {
                     close_clicked = true;
                 }

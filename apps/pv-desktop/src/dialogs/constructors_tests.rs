@@ -652,3 +652,106 @@ fn cone_zero_straight_flange_survives_reopen_without_drift() {
         assert_eq!(*h2_mm, 25.0);
     }
 }
+
+/// E5 回归：设备法兰二次编辑须从侧表还原标准型式与配对垫片参数，
+/// 不得退化为按几何反推；侧表缺失时仍按几何反推兜底。
+#[test]
+fn equipment_flange_reopen_restores_stored_type_gasket_and_bolt() {
+    // 几何反推结果与侧表持久化型式（乙型平焊 B）不同：
+    // 反建还原必须以侧表为准，证明不再走几何反推
+    let flange = MainComponent {
+        id: 9201,
+        name: "设备法兰".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::EquipmentFlange {
+            inner_diameter_mm: 1000.0,
+            outer_diameter_mm: 1130.0,
+            height_mm: 100.0,
+            bolt_count: 36,
+            facing: "RF".to_string(),
+            pn_mpa: 1.6,
+            flipped: false,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    };
+    let mut doc = doc_with_main(&flange);
+    doc.set_main_extra_meta(
+        flange.id,
+        &pv_model::MainPartExtraMeta {
+            flange_type_label: "NB/T 47022 乙型平焊 (B)".to_string(),
+            flange_standard: "NB/T 47022-2012".to_string(),
+            flange_bcd_mm: 1080.0,
+            flange_bolt_spec: "M27".to_string(),
+            flange_bolt_dia_mm: Some(27.0),
+            flange_gasket_thickness_mm: Some(3.2),
+            flange_paired_with_gasket: Some(true),
+            ..Default::default()
+        },
+    );
+
+    let mut dlg = ActiveDialog::from_main_component(&flange);
+    dlg.hydrate_from_doc(&doc);
+    assert!(
+        matches!(
+            dlg,
+            ActiveDialog::EquipmentFlange {
+                edit_id: Some(_),
+                ..
+            }
+        ),
+        "设备法兰主构件应反建为设备法兰编辑弹窗: {dlg:?}"
+    );
+    if let ActiveDialog::EquipmentFlange {
+        flange_type,
+        bolt_dia_mm,
+        gasket_thickness_mm,
+        paired_with_gasket,
+        ..
+    } = &dlg
+    {
+        assert_eq!(
+            *flange_type,
+            VesselFlangeType::TypeBFlatWeld,
+            "侧表持久化的乙型平焊不得被几何反推改写"
+        );
+        assert_eq!(*bolt_dia_mm, 27.0, "螺柱径应取侧表持久值而非标准表回退");
+        assert_eq!(
+            *gasket_thickness_mm, 3.2,
+            "垫片厚应取侧表持久值而非默认 4.5"
+        );
+        assert!(*paired_with_gasket, "配对垫片标记应从侧表还原");
+    }
+
+    // 侧表缺失：保持既有兜底行为（几何反推 + 标准表螺栓径）
+    let doc_no_meta = doc_with_main(&flange);
+    let mut dlg_fallback = ActiveDialog::from_main_component(&flange);
+    dlg_fallback.hydrate_from_doc(&doc_no_meta);
+    assert!(
+        matches!(
+            dlg_fallback,
+            ActiveDialog::EquipmentFlange {
+                edit_id: Some(_),
+                ..
+            }
+        ),
+        "设备法兰主构件应反建为设备法兰编辑弹窗: {dlg_fallback:?}"
+    );
+    if let ActiveDialog::EquipmentFlange {
+        flange_type,
+        bolt_dia_mm,
+        paired_with_gasket,
+        ..
+    } = &dlg_fallback
+    {
+        let inferred = infer_vessel_flange_type(1.6, 1000.0, 1130.0, 100.0);
+        assert_eq!(
+            *flange_type, inferred,
+            "侧表缺失时按几何反推兜底（与生产同款推断函数一致）"
+        );
+        assert!(*bolt_dia_mm > 0.0);
+        assert!(!*paired_with_gasket, "侧表缺失时配对垫片标记默认未勾选");
+    }
+}
