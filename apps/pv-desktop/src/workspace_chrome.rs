@@ -122,12 +122,17 @@ pub fn show_status_bar_panel(
                     {
                         actions.push(UiAction::ComputeQuote);
                     }
-                    ui.label(
-                        egui::RichText::new(quote_label)
-                            .size(11.5)
-                            .strong()
-                            .color(theme::ACCENT_DARK),
-                    );
+                    let quote_tip = quote_label.clone();
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(quote_label)
+                                .size(11.5)
+                                .strong()
+                                .color(theme::ACCENT_DARK),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(quote_tip);
                     ui.separator();
                     let wt_txt = if status_w < 1220.0 {
                         format!("净重：{:.0} kg", s.dry_weight_kg)
@@ -267,7 +272,7 @@ fn show_document_tab_bar(
         })
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.set_min_height(20.0);
+            ui.set_min_height(24.0);
             ui.horizontal(|ui| {
                 if !ui_state.show_tree_panel
                     && ui
@@ -336,16 +341,33 @@ fn show_document_tab_bar(
                                                 } else {
                                                     tab.doc.title.clone()
                                                 };
-                                            let lbl = ui.selectable_label(
-                                                false,
-                                                egui::RichText::new(title).size(11.8).color(
-                                                    if active {
-                                                        theme::ACCENT_DARK
-                                                    } else {
-                                                        theme::TEXT_SECONDARY
-                                                    },
-                                                ),
-                                            );
+                                            let color = if active {
+                                                theme::ACCENT_DARK
+                                            } else {
+                                                theme::TEXT_SECONDARY
+                                            };
+                                            let full_title = title.clone();
+                                            let text_w = ui
+                                                .painter()
+                                                .layout_no_wrap(
+                                                    title.clone(),
+                                                    egui::FontId::proportional(11.8),
+                                                    color,
+                                                )
+                                                .size()
+                                                .x;
+                                            let lbl = ui
+                                                .add_sized(
+                                                    [text_w.min(180.0), 18.0],
+                                                    egui::Label::new(
+                                                        egui::RichText::new(title)
+                                                            .size(11.8)
+                                                            .color(color),
+                                                    )
+                                                    .truncate()
+                                                    .sense(egui::Sense::click()),
+                                                )
+                                                .on_hover_text(full_title);
                                             if lbl.clicked() {
                                                 actions.push(UiAction::SwitchTab(i));
                                             }
@@ -685,6 +707,12 @@ fn show_empty_doc_onboarding(
         });
 }
 
+/// 三栏布局与拖拽手柄共用的宽度约束，避免「拖到 520、渲染却按 400」的松手回弹。
+const TREE_W_MIN: f32 = 180.0;
+const TREE_W_MAX: f32 = 380.0;
+const INSP_W_MIN: f32 = 240.0;
+const INSP_W_MAX: f32 = 520.0;
+
 /// 在左右分界拖拽手柄处采集调宽动作，并计算三栏矩形布局
 pub fn compute_three_column_layout(
     ui: &mut egui::Ui,
@@ -694,14 +722,16 @@ pub fn compute_three_column_layout(
 ) -> (egui::Rect, egui::Rect, egui::Rect) {
     let avail = ui.available_rect_before_wrap();
     let max_side = (avail.width() * 0.36).max(260.0);
+    let tree_max = TREE_W_MAX.min(max_side);
+    let insp_max = INSP_W_MAX.min(max_side);
     let tree_w = if ui_state.show_tree_panel {
-        ui_state.tree_panel_width.clamp(180.0, max_side.min(380.0))
+        ui_state.tree_panel_width.clamp(TREE_W_MIN, tree_max)
     } else {
         0.0
     };
     let insp_base = ui_state.inspector_panel_width;
     let insp_w = if ui_state.show_inspector_panel {
-        insp_base.clamp(240.0, max_side.min(520.0))
+        insp_base.clamp(INSP_W_MIN, insp_max)
     } else {
         0.0
     };
@@ -733,7 +763,7 @@ pub fn compute_three_column_layout(
         }
         if sep_resp.dragged() {
             actions.push(UiAction::ResizeTreePanel(
-                (ui_state.tree_panel_width + sep_resp.drag_delta().x).clamp(180.0, 380.0),
+                (ui_state.tree_panel_width + sep_resp.drag_delta().x).clamp(TREE_W_MIN, tree_max),
             ));
         }
     }
@@ -752,7 +782,7 @@ pub fn compute_three_column_layout(
         }
         if sep_resp.dragged() {
             actions.push(UiAction::ResizeInspectorPanel(
-                (insp_base - sep_resp.drag_delta().x).clamp(240.0, 520.0),
+                (insp_base - sep_resp.drag_delta().x).clamp(INSP_W_MIN, insp_max),
             ));
         }
     }

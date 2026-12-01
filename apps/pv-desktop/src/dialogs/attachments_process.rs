@@ -67,7 +67,7 @@ pub(super) fn try_show_process_attachment_dialog(
                     }
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(425.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "支腿选型与几何参数", |ui| {
                                 Grid::new("leg_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                     ui.label("支腿型式:");
@@ -301,7 +301,7 @@ pub(super) fn try_show_process_attachment_dialog(
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(425.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "吊耳选型与起重载荷", |ui| {
                                 Grid::new("lift_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                     ui.label("吊耳型式:");
@@ -664,7 +664,7 @@ pub(super) fn try_show_process_attachment_dialog(
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(415.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "视镜选型与定位", |ui| {
                                 Grid::new("sg_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                     ui.label("视镜型式:");
@@ -1045,7 +1045,7 @@ pub(super) fn try_show_process_attachment_dialog(
                     let outreach_mm = *insulation_thickness_mm + 45.0;
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(370.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "铭牌支架与接地配置", |ui| {
                                 Grid::new("np_form")
                                     .num_columns(2)
@@ -1221,7 +1221,7 @@ pub(super) fn try_show_process_attachment_dialog(
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(415.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "液位计选型与规格", |ui| {
                                 Grid::new("lg_form_spec").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                     ui.label("液位计型式:");
@@ -1428,7 +1428,7 @@ pub(super) fn try_show_process_attachment_dialog(
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(415.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "手孔规格与定位", |ui| {
                                 Grid::new("hh_form")
                                     .num_columns(2)

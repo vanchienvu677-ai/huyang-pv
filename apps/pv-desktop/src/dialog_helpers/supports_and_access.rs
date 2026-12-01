@@ -2,8 +2,8 @@
 
 use super::{
     DialogAction, ParentMountContext, StandardDrivenHeaderState, dialog_footer_buttons_ui,
-    exact_gb150_material, gh_group_box, gh_kv_chip, material_picker_ui, render_parent_el_banner,
-    render_standard_driven_header,
+    exact_gb150_material, gh_form_left_column_width, gh_group_box, gh_kv_chip, material_picker_ui,
+    render_parent_el_banner, render_standard_driven_header,
 };
 use egui::{Color32, Grid, RichText, Vec2};
 use pv_engine::{EngineCommand, default_ladder_width_for_standard, guardrail_height_for_standard};
@@ -282,7 +282,7 @@ pub fn show_stiffening_ring_dialog(
 
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.set_width(395.0);
+                    ui.set_width(gh_form_left_column_width(ui.available_width()));
                     gh_group_box(ui, "型钢规格与安装位置", |ui| {
                         Grid::new("sring_form")
                             .num_columns(2)

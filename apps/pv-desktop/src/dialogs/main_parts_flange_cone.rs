@@ -89,7 +89,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
 
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(370.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             if cone_tab == 0 {
                                 gh_group_box(ui, "锥壳类型与几何尺寸", |ui| {
                                     ui.horizontal_wrapped(|ui| {

@@ -55,7 +55,7 @@ pub(super) fn try_show_special_attachment_dialog(
                         * CARBON_STEEL_DENSITY_KG_M3;
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(370.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "支承圈布设参数", |ui| {
                                 Grid::new("isr_form")
                                     .num_columns(2)
@@ -217,7 +217,7 @@ pub(super) fn try_show_special_attachment_dialog(
                         * CARBON_STEEL_DENSITY_KG_M3;
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(395.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "防冲/导流内件参数", |ui| {
                                 Grid::new("baffle_form")
                                     .num_columns(2)
@@ -392,7 +392,7 @@ pub(super) fn try_show_special_attachment_dialog(
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(415.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "支承式支座选型与定位", |ui| {
                                 Grid::new("brk_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                     ui.label("标准型号选型:");
@@ -577,7 +577,7 @@ pub(super) fn try_show_special_attachment_dialog(
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(415.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "泄放装置选型与定位", |ui| {
                                 Grid::new("psv_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                     ui.label("装置型式:");
@@ -781,7 +781,7 @@ pub(super) fn try_show_special_attachment_dialog(
                         std::f64::consts::PI * (parent_di / 1000.0) * (*jacket_length_mm / 1000.0);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(405.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "夹套/盘管结构参数", |ui| {
                                 Grid::new("jk_form")
                                     .num_columns(2)
@@ -968,7 +968,7 @@ pub(super) fn try_show_special_attachment_dialog(
                     let d_ratio = *impeller_diameter_mm / parent_di.max(1.0);
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(390.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "搅拌轴、桨叶与驱动配置", |ui| {
                                 Grid::new("agit_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                     ui.label("名称:");
@@ -1109,7 +1109,7 @@ pub(super) fn try_show_special_attachment_dialog(
                     );
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(405.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "呼吸阀与阻火器选型", |ui| {
                                 Grid::new("bv_form")
                                     .num_columns(2)
@@ -1489,7 +1489,7 @@ pub(super) fn try_show_special_attachment_dialog(
                     );
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(405.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "排净/放空接管规格与定位", |ui| {
                                 Grid::new("dv_form")
                                     .num_columns(2)

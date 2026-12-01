@@ -275,7 +275,7 @@ pub(super) fn try_show_nozzle_dialog(
                     ui.horizontal(|ui| {
                         // 左侧主配置区（按页签切换）
                         ui.vertical(|ui| {
-                            ui.set_width(495.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             match noz_ui.tab {
                                 0 => {
                                     gh_group_box(ui, "基本位号、用途与接管规格", |ui| {

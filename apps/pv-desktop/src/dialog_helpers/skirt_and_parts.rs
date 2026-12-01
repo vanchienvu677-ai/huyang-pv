@@ -2,7 +2,7 @@
 
 use super::{
     DialogAction, StandardDrivenHeaderState, exact_gb150_material, gh_bottom_summary_bar,
-    gh_group_box, gh_tab_bar, gh_validation_banner, material_picker_ui,
+    gh_form_left_column_width, gh_group_box, gh_tab_bar, gh_validation_banner, material_picker_ui,
     render_standard_driven_header,
 };
 use egui::{Color32, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
@@ -148,7 +148,7 @@ pub fn show_skirt_dialog(
 
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.set_width(405.0);
+                    ui.set_width(gh_form_left_column_width(ui.available_width()));
                     match ui_st.tab {
                         0 => {
                             gh_group_box(ui, "裙座主体几何与连接", |ui| {
@@ -1040,7 +1040,7 @@ pub fn show_tubesheet_dialog(
 
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.set_width(370.0);
+                    ui.set_width(gh_form_left_column_width(ui.available_width()));
                     gh_group_box(ui, "管板几何与钻孔参数", |ui| {
                         Grid::new("ts_form")
                             .num_columns(2)
@@ -1215,7 +1215,7 @@ pub fn show_flat_cover_dialog(
             let ref_t_bolt = ref_dc * (0.30 * eff_p / eff_st).sqrt();
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.set_width(385.0);
+                    ui.set_width(gh_form_left_column_width(ui.available_width()));
                     gh_group_box(ui, "平盖几何与强度校核", |ui| {
                         Grid::new("fc_form")
                             .num_columns(2)

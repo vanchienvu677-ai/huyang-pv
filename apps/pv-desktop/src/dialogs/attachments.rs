@@ -977,7 +977,7 @@ pub(super) fn try_show_attachment_dialog(
 
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(405.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "螺旋破风板几何参数", |ui| {
                                 Grid::new("strake_form")
                                     .num_columns(2)

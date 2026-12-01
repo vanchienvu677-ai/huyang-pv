@@ -208,21 +208,23 @@ pub(super) fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_new_dialog(ActiveDialog::new_stiffening_ring());
         }
         ribbon_stacked_col(ui, 96.0, |ui| {
-            let btn_sz = egui::vec2(96.0, 17.0);
+            // 3 个按钮 + 2 条 1px 间距必须塞进 ribbon_group 的 48px 按钮行，
+            // 17px 会累计 53px 顶到分组标题，故用 15px。
+            let btn_sz = egui::vec2(96.0, 15.0);
             if ui
-                .add(egui::Button::new(RichText::new("A/C 支腿...").size(11.0)).min_size(btn_sz))
+                .add(egui::Button::new(RichText::new("A/C 支腿...").size(10.5)).min_size(btn_sz))
                 .clicked()
             {
                 app.open_new_dialog(ActiveDialog::new_support_leg());
             }
             if ui
-                .add(egui::Button::new(RichText::new("支承式支座...").size(11.0)).min_size(btn_sz))
+                .add(egui::Button::new(RichText::new("支承式支座...").size(10.5)).min_size(btn_sz))
                 .clicked()
             {
                 app.open_new_dialog(ActiveDialog::new_bracket_support());
             }
             if ui
-                .add(egui::Button::new(RichText::new("保温支承圈...").size(11.0)).min_size(btn_sz))
+                .add(egui::Button::new(RichText::new("保温支承圈...").size(10.5)).min_size(btn_sz))
                 .clicked()
             {
                 app.open_new_dialog(ActiveDialog::new_insulation_support_ring());
