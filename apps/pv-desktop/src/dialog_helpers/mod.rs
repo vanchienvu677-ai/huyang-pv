@@ -766,6 +766,18 @@ pub fn cad_command_palette_window(
 ) -> bool {
     let win_id = egui::Id::NULL.with(("pv_cad_palette_win", id));
     let mut close_clicked = false;
+    let clamped = gh_window_clamp_size(ctx, fixed_size[0], fixed_size[1]);
+    let screen = ctx.content_rect();
+    let palette_pos = egui::pos2(
+        (screen.center().x - clamped[0] * 0.5 + offset[0]).clamp(
+            screen.left() + 8.0,
+            (screen.right() - clamped[0] - 8.0).max(screen.left() + 8.0),
+        ),
+        (screen.top() + offset[1]).clamp(
+            screen.top() + 8.0,
+            (screen.bottom() - clamped[1] - 8.0).max(screen.top() + 8.0),
+        ),
+    );
     let win_frame = Frame::new()
         .fill(theme::SURFACE_TOP)
         .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
@@ -783,8 +795,8 @@ pub fn cad_command_palette_window(
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
-        .anchor(egui::Align2::CENTER_TOP, offset)
-        .fixed_size(fixed_size)
+        .fixed_size(clamped)
+        .current_pos(palette_pos)
         .frame(win_frame)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;

@@ -88,7 +88,7 @@ pub fn show_command_palette(app: &mut PvStudioApp, ctx: &Context) {
             ui.separator();
 
             egui::ScrollArea::vertical()
-                .max_height(280.0)
+                .max_height((ui.available_height() - 10.0).max(120.0))
                 .show(ui, |ui| {
                     if matched.is_empty() {
                         ui.label(
