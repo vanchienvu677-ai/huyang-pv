@@ -6,6 +6,26 @@ use egui::{
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// 语义字号：角标与次要说明（10.5px）
+pub const FONT_CAPTION: f32 = 10.5;
+/// 语义字号：标签、按钮与菜单项（11.0px）
+pub const FONT_LABEL: f32 = 11.0;
+/// 语义字号：正文与状态栏信息（11.5px）
+pub const FONT_BODY: f32 = 11.5;
+/// 语义字号：面板标题（12.0px）
+pub const FONT_TITLE: f32 = 12.0;
+/// 语义字号：等宽数值（11.0px，配合 Monospace 字族使用）
+pub const FONT_NUMBER: f32 = 11.0;
+
+/// 语义状态色：错误与严重告警（#c02222）
+pub const ERROR: Color32 = Color32::from_rgb(192, 34, 34);
+/// 语义状态色：警告与待处理（#ba6610）
+pub const WARN: Color32 = Color32::from_rgb(186, 102, 16);
+/// 语义状态色：合规与通过（#10843a）
+pub const SUCCESS: Color32 = Color32::from_rgb(16, 132, 58);
+/// 语义状态色：合规强调（#107a36）
+pub const SUCCESS_STRONG: Color32 = Color32::from_rgb(16, 122, 54);
+
 /// 顶部菜单栏/状态栏与弹窗底色（#f3f4f6）
 pub const SURFACE_TOP: Color32 = Color32::from_rgb(243, 244, 246);
 /// 快捷工具条浅白底

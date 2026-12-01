@@ -8,7 +8,7 @@ use egui::{RichText, Ui};
 use pv_engine::EngineCommand;
 use pv_model::WorkMode;
 use pv_ui_kit::icons::CadIcon;
-use pv_ui_kit::{ribbon_group, ribbon_large_btn};
+use pv_ui_kit::{ribbon_group, ribbon_large_btn, theme};
 use pv_viewport::DisplayMode;
 
 pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
@@ -31,16 +31,19 @@ pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
                 key: "3e128".to_string(),
             });
         }
-        ui.menu_button(RichText::new("内置示例 ▾").size(11.0), |ui| {
-            for (key, lbl) in super::DEMO_EQUIPMENT_PRESETS {
-                if ui.button(lbl).clicked() {
-                    app.engine.dispatch(EngineCommand::OpenPreset {
-                        key: key.to_string(),
-                    });
-                    ui.close();
+        ui.menu_button(
+            RichText::new("内置示例 ▾").size(theme::FONT_LABEL),
+            |ui| {
+                for (key, lbl) in super::DEMO_EQUIPMENT_PRESETS {
+                    if ui.button(lbl).clicked() {
+                        app.engine.dispatch(EngineCommand::OpenPreset {
+                            key: key.to_string(),
+                        });
+                        ui.close();
+                    }
                 }
-            }
-        });
+            },
+        );
     });
     ribbon_group(ui, "设计与规范", |ui| {
         if ribbon_large_btn(ui, CadIcon::TechTable, "技术特性表", false, None).clicked() {
@@ -93,14 +96,20 @@ pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
         ribbon_stacked_col(ui, 86.0, |ui| {
             let btn_sz = egui::vec2(86.0, 20.0);
             if ui
-                .add(egui::Button::new(RichText::new("液位/保温").size(11.0)).min_size(btn_sz))
+                .add(
+                    egui::Button::new(RichText::new("液位/保温").size(theme::FONT_LABEL))
+                        .min_size(btn_sz),
+                )
                 .on_hover_text("3D 液位充液可视化联动与保温涂装批量估算")
                 .clicked()
             {
                 app.trigger_registered_command(ui.ctx(), "edit.batch_liquid_insulation");
             }
             if ui
-                .add(egui::Button::new(RichText::new("自定义计算").size(11.0)).min_size(btn_sz))
+                .add(
+                    egui::Button::new(RichText::new("自定义计算").size(theme::FONT_LABEL))
+                        .min_size(btn_sz),
+                )
                 .on_hover_text("自定义变量公式求值并一键生成 Word/PDF 计算书")
                 .clicked()
             {
@@ -212,19 +221,28 @@ pub(super) fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
             // 17px 会累计 53px 顶到分组标题，故用 15px。
             let btn_sz = egui::vec2(96.0, 15.0);
             if ui
-                .add(egui::Button::new(RichText::new("A/C 支腿...").size(10.5)).min_size(btn_sz))
+                .add(
+                    egui::Button::new(RichText::new("A/C 支腿...").size(theme::FONT_CAPTION))
+                        .min_size(btn_sz),
+                )
                 .clicked()
             {
                 app.open_new_dialog(ActiveDialog::new_support_leg());
             }
             if ui
-                .add(egui::Button::new(RichText::new("支承式支座...").size(10.5)).min_size(btn_sz))
+                .add(
+                    egui::Button::new(RichText::new("支承式支座...").size(theme::FONT_CAPTION))
+                        .min_size(btn_sz),
+                )
                 .clicked()
             {
                 app.open_new_dialog(ActiveDialog::new_bracket_support());
             }
             if ui
-                .add(egui::Button::new(RichText::new("保温支承圈...").size(10.5)).min_size(btn_sz))
+                .add(
+                    egui::Button::new(RichText::new("保温支承圈...").size(theme::FONT_CAPTION))
+                        .min_size(btn_sz),
+                )
                 .clicked()
             {
                 app.open_new_dialog(ActiveDialog::new_insulation_support_ring());
@@ -242,43 +260,49 @@ pub(super) fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
             ui.add_space(3.0);
-            ui.menu_button(RichText::new("手孔与仪表 >").size(11.0), |ui| {
-                if ui.button("快开手孔 (HG/T 21528)...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_handhole(di));
-                    ui.close();
-                }
-                if ui.button("磁翻板 / 玻璃板液位计...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_level_gauge(di));
-                    ui.close();
-                }
-                if ui.button("铭牌座与静电接地极...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_nameplate_and_ground());
-                    ui.close();
-                }
-            });
-            ui.menu_button(RichText::new("内件与夹套 >").size(11.0), |ui| {
-                if ui.button("入口防冲板 / 破涡器...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_internal_baffle());
-                    ui.close();
-                }
-                if ui.button("顶置搅拌器总成...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_agitator(di));
-                    ui.close();
-                }
-                if ui.button("整体夹套 / 外半管盘管...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_external_jacket());
-                    ui.close();
-                }
-                if ui.button("塔器防风螺旋破风板 (NB/T 47041)...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_helical_strake());
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("自定义非标部件 / 外购件...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_custom_part(di));
-                    ui.close();
-                }
-            });
+            ui.menu_button(
+                RichText::new("手孔与仪表 >").size(theme::FONT_LABEL),
+                |ui| {
+                    if ui.button("快开手孔 (HG/T 21528)...").clicked() {
+                        app.open_new_dialog(ActiveDialog::new_handhole(di));
+                        ui.close();
+                    }
+                    if ui.button("磁翻板 / 玻璃板液位计...").clicked() {
+                        app.open_new_dialog(ActiveDialog::new_level_gauge(di));
+                        ui.close();
+                    }
+                    if ui.button("铭牌座与静电接地极...").clicked() {
+                        app.open_new_dialog(ActiveDialog::new_nameplate_and_ground());
+                        ui.close();
+                    }
+                },
+            );
+            ui.menu_button(
+                RichText::new("内件与夹套 >").size(theme::FONT_LABEL),
+                |ui| {
+                    if ui.button("入口防冲板 / 破涡器...").clicked() {
+                        app.open_new_dialog(ActiveDialog::new_internal_baffle());
+                        ui.close();
+                    }
+                    if ui.button("顶置搅拌器总成...").clicked() {
+                        app.open_new_dialog(ActiveDialog::new_agitator(di));
+                        ui.close();
+                    }
+                    if ui.button("整体夹套 / 外半管盘管...").clicked() {
+                        app.open_new_dialog(ActiveDialog::new_external_jacket());
+                        ui.close();
+                    }
+                    if ui.button("塔器防风螺旋破风板 (NB/T 47041)...").clicked() {
+                        app.open_new_dialog(ActiveDialog::new_helical_strake());
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("自定义非标部件 / 外购件...").clicked() {
+                        app.open_new_dialog(ActiveDialog::new_custom_part(di));
+                        ui.close();
+                    }
+                },
+            );
         });
     });
     ribbon_group(ui, "吊装与安全防腐", |ui| {
@@ -289,23 +313,26 @@ pub(super) fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
             ui.add_space(3.0);
-            ui.menu_button(RichText::new("安全泄放/排净 >").size(11.0), |ui| {
-                if ui.button("安全阀 / 爆破片...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_safety_relief(di));
-                    ui.close();
-                }
-                if ui.button("呼吸阀 + 阻火器...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_breather_arrestor(di));
-                    ui.close();
-                }
-                if ui.button("排净口 / 放空口 / 虹吸弯管...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_drain_vent(di));
-                    ui.close();
-                }
-            });
+            ui.menu_button(
+                RichText::new("安全泄放/排净 >").size(theme::FONT_LABEL),
+                |ui| {
+                    if ui.button("安全阀 / 爆破片...").clicked() {
+                        app.open_new_dialog(ActiveDialog::new_safety_relief(di));
+                        ui.close();
+                    }
+                    if ui.button("呼吸阀 + 阻火器...").clicked() {
+                        app.open_new_dialog(ActiveDialog::new_breather_arrestor(di));
+                        ui.close();
+                    }
+                    if ui.button("排净口 / 放空口 / 虹吸弯管...").clicked() {
+                        app.open_new_dialog(ActiveDialog::new_drain_vent(di));
+                        ui.close();
+                    }
+                },
+            );
             if ui
                 .add(
-                    egui::Button::new(RichText::new("牺牲阳极块...").size(11.0))
+                    egui::Button::new(RichText::new("牺牲阳极块...").size(theme::FONT_LABEL))
                         .min_size(egui::vec2(108.0, 22.0)),
                 )
                 .clicked()

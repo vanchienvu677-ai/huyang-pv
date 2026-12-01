@@ -85,8 +85,8 @@ pub fn show_status_bar_panel(
                             .add(
                                 egui::Button::new(
                                     egui::RichText::new("✓ DRC 合规")
-                                        .size(11.0)
-                                        .color(egui::Color32::from_rgb(16, 132, 58)),
+                                        .size(theme::FONT_LABEL)
+                                        .color(theme::SUCCESS),
                                 )
                                 .frame(false),
                             )
@@ -99,12 +99,12 @@ pub fn show_status_bar_panel(
                         let drc_col = if drc_err > 0 {
                             egui::Color32::from_rgb(206, 42, 42)
                         } else {
-                            egui::Color32::from_rgb(186, 102, 16)
+                            theme::WARN
                         };
                         if ui
                             .small_button(
                                 egui::RichText::new(format!("⚠ DRC：{drc_cnt} 项告警"))
-                                    .size(11.0)
+                                    .size(theme::FONT_LABEL)
                                     .strong()
                                     .color(drc_col),
                             )
@@ -116,7 +116,7 @@ pub fn show_status_bar_panel(
                     }
                     ui.separator();
                     if ui
-                        .small_button(egui::RichText::new("核算报价").size(11.0))
+                        .small_button(egui::RichText::new("核算报价").size(theme::FONT_LABEL))
                         .on_hover_text("运行 pv-fab-quote 14列报价与焊材定额核算")
                         .clicked()
                     {
@@ -126,7 +126,7 @@ pub fn show_status_bar_panel(
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(quote_label)
-                                .size(11.5)
+                                .size(theme::FONT_BODY)
                                 .strong()
                                 .color(theme::ACCENT_DARK),
                         )
@@ -144,7 +144,7 @@ pub fn show_status_bar_panel(
                     };
                     ui.label(
                         egui::RichText::new(wt_txt)
-                            .size(11.5)
+                            .size(theme::FONT_BODY)
                             .color(theme::TEXT_SECONDARY),
                     );
                     if status_w >= 1340.0 {
@@ -154,7 +154,7 @@ pub fn show_status_bar_panel(
                                 "面数：{} | 实例管：{} | {}",
                                 s.triangle_count, s.instance_count, s.tsg21_category
                             ))
-                            .size(11.0)
+                            .size(theme::FONT_LABEL)
                             .color(theme::TEXT_MUTED),
                         );
                     }
@@ -167,7 +167,9 @@ pub fn show_status_bar_panel(
                         |ui| {
                             if let Some(dir) = &export_dir_to_open
                                 && ui
-                                    .small_button(egui::RichText::new("打开导出目录").size(11.0))
+                                    .small_button(
+                                        egui::RichText::new("打开导出目录").size(theme::FONT_LABEL),
+                                    )
                                     .on_hover_text(format!(
                                         "在系统文件管理器中打开 {}",
                                         dir.display()
@@ -179,7 +181,7 @@ pub fn show_status_bar_panel(
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(&engine.status_message)
-                                        .size(11.5)
+                                        .size(theme::FONT_BODY)
                                         .color(status_color),
                                 )
                                 .truncate(),
@@ -376,7 +378,7 @@ fn show_document_tab_bar(
                                                     .add(
                                                         egui::Button::new(
                                                             egui::RichText::new("×")
-                                                                .size(12.0)
+                                                                .size(theme::FONT_TITLE)
                                                                 .color(theme::TEXT_MUTED),
                                                         )
                                                         .frame(false),
@@ -403,7 +405,7 @@ fn show_document_tab_bar(
                                 }
                             }
                             if ui
-                                .button(egui::RichText::new("＋").size(12.0))
+                                .button(egui::RichText::new("＋").size(theme::FONT_TITLE))
                                 .on_hover_text("新建空白设备文档 (Ctrl+N)")
                                 .clicked()
                             {
@@ -606,7 +608,7 @@ fn show_ai_activity_badge(
                         };
                         ui.label(
                             egui::RichText::new(title)
-                                .size(10.5)
+                                .size(theme::FONT_CAPTION)
                                 .strong()
                                 .color(theme::ACCENT_DARK),
                         );
@@ -684,7 +686,7 @@ fn show_empty_doc_onboarding(
                         egui::RichText::new(
                             "可通过整机向导快速建机、添加首节筒体，或直接拖入 .pvdoc / .ghpv / .sc 模型文件。",
                         )
-                        .size(11.5)
+                        .size(theme::FONT_BODY)
                         .color(theme::TEXT_SECONDARY),
                     );
                     ui.add_space(10.0);

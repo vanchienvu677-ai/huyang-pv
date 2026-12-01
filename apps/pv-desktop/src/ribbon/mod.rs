@@ -216,9 +216,9 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         .selectable_label(
                             ui_mode == crate::review_mode::UiWorkMode::Workshop,
                             RichText::new("车间看板")
-                                .size(11.0)
+                                .size(theme::FONT_LABEL)
                                 .color(if ui_mode == crate::review_mode::UiWorkMode::Workshop {
-                                    Color32::from_rgb(16, 132, 58)
+                                    theme::SUCCESS
                                 } else {
                                     theme::TEXT_SECONDARY
                                 }),
@@ -232,7 +232,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         .selectable_label(
                             ui_mode == crate::review_mode::UiWorkMode::Review,
                             RichText::new("审图")
-                                .size(11.0)
+                                .size(theme::FONT_LABEL)
                                 .color(if ui_mode == crate::review_mode::UiWorkMode::Review {
                                     Color32::from_rgb(180, 106, 0)
                                 } else {
@@ -248,7 +248,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         .selectable_label(
                             ui_mode == crate::review_mode::UiWorkMode::Design,
                             RichText::new("建模设计")
-                                .size(11.0)
+                                .size(theme::FONT_LABEL)
                                 .color(if ui_mode == crate::review_mode::UiWorkMode::Design {
                                     theme::ACCENT_DARK
                                 } else {
@@ -305,12 +305,12 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                     let active = app.ui.active_ribbon == tab;
                     let tab_text = if active {
                         RichText::new(tab.label())
-                            .size(11.5)
+                            .size(theme::FONT_BODY)
                             .family(theme::semibold_family())
                             .color(theme::ACCENT_DARK)
                     } else {
                         RichText::new(tab.label())
-                            .size(11.5)
+                            .size(theme::FONT_BODY)
                             .color(theme::TEXT_PRIMARY)
                     };
                     let resp = ui.add(
@@ -360,7 +360,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         .add(
                             egui::Button::new(
                                 RichText::new(toggle_txt)
-                                    .size(11.0)
+                                    .size(theme::FONT_LABEL)
                                     .color(theme::TEXT_MUTED),
                             )
                             .frame(false),

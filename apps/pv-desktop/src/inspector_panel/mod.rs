@@ -518,7 +518,7 @@ fn show_docked_tools_panel(
                     .add(
                         egui::Button::new(
                             RichText::new(arrow)
-                                .size(11.0)
+                                .size(theme::FONT_LABEL)
                                 .strong()
                                 .color(theme::TEXT_PRIMARY),
                         )
@@ -538,7 +538,7 @@ fn show_docked_tools_panel(
                 if ui
                     .selectable_label(
                         is_open && dock_tab == 0,
-                        RichText::new(ops_lbl).size(10.5).strong(),
+                        RichText::new(ops_lbl).size(theme::FONT_CAPTION).strong(),
                     )
                     .on_hover_text("实时控制三维爆炸视图与换热器管束抽芯")
                     .clicked()
@@ -559,7 +559,7 @@ fn show_docked_tools_panel(
                 if ui
                     .selectable_label(
                         is_open && dock_tab == 1,
-                        RichText::new(clip_lbl).size(10.5).strong(),
+                        RichText::new(clip_lbl).size(theme::FONT_CAPTION).strong(),
                     )
                     .on_hover_text("X/Y/Z 独立三向正反向剖切平面")
                     .clicked()
@@ -575,7 +575,7 @@ fn show_docked_tools_panel(
                 if ui
                     .selectable_label(
                         is_open && dock_tab == 2,
-                        RichText::new("视角").size(10.5).strong(),
+                        RichText::new("视角").size(theme::FONT_CAPTION).strong(),
                     )
                     .on_hover_text("精确调节水平角、俯仰角与缩放比例")
                     .clicked()
@@ -680,13 +680,15 @@ fn show_docked_tools_panel(
                                 .color(theme::TEXT_SECONDARY),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(format!("{pull_pct}%")).size(10.5).color(
-                                if pull_pct > 0 {
-                                    theme::ACCENT_BLUE
-                                } else {
-                                    theme::TEXT_MUTED
-                                },
-                            ));
+                            ui.label(
+                                RichText::new(format!("{pull_pct}%"))
+                                    .size(theme::FONT_CAPTION)
+                                    .color(if pull_pct > 0 {
+                                        theme::ACCENT_BLUE
+                                    } else {
+                                        theme::TEXT_MUTED
+                                    }),
+                            );
                         });
                     });
                     let mut pull_pct_f =
@@ -779,15 +781,15 @@ fn show_docked_tools_panel(
                     ui.horizontal_wrapped(|ui| {
                         ui.checkbox(
                             &mut tab.viewport.show_clip_planes,
-                            RichText::new("参考面").size(10.5),
+                            RichText::new("参考面").size(theme::FONT_CAPTION),
                         );
                         ui.checkbox(
                             &mut tab.viewport.show_section_cap,
-                            RichText::new("实心封口").size(10.5),
+                            RichText::new("实心封口").size(theme::FONT_CAPTION),
                         );
                         ui.checkbox(
                             &mut tab.viewport.show_section_hatch,
-                            RichText::new("错角剖面线").size(10.5),
+                            RichText::new("错角剖面线").size(theme::FONT_CAPTION),
                         );
                     });
                 } else {
@@ -884,7 +886,7 @@ fn show_docked_tools_panel(
                         ui.spacing_mut().item_spacing.x = 4.0;
                         ui.label(
                             RichText::new("导航器")
-                                .size(10.5)
+                                .size(theme::FONT_CAPTION)
                                 .color(theme::TEXT_SECONDARY),
                         );
                         egui::ComboBox::from_id_salt("pv_viewcube_style_combo")
@@ -904,7 +906,7 @@ fn show_docked_tools_panel(
                     ui.horizontal(|ui| {
                         ui.checkbox(
                             &mut tab.viewport.camera.orthographic,
-                            RichText::new("正交投影").size(10.5),
+                            RichText::new("正交投影").size(theme::FONT_CAPTION),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button("等轴测").clicked() {
@@ -971,7 +973,7 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(&ap_hdr)
-                                                .size(11.5)
+                                                .size(theme::FONT_BODY)
                                                 .family(theme::semibold_family())
                                                 .color(theme::ACCENT_DARK),
                                         )
@@ -994,7 +996,7 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(&tag_hdr)
-                                        .size(11.5)
+                                        .size(theme::FONT_BODY)
                                         .family(theme::semibold_family())
                                         .color(theme::TEXT_PRIMARY),
                                 )
@@ -1056,7 +1058,7 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(&name)
-                                    .size(11.5)
+                                    .size(theme::FONT_BODY)
                                     .family(theme::semibold_family())
                                     .color(theme::ACCENT_DARK),
                             )
@@ -1090,7 +1092,7 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                         .add(
                             egui::Button::new(
                                 RichText::new(toggle_lbl)
-                                    .size(10.5)
+                                    .size(theme::FONT_CAPTION)
                                     .color(theme::TEXT_SECONDARY),
                             )
                             .frame(false),
