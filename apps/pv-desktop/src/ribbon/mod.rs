@@ -159,13 +159,13 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                     ui,
                     CadIcon::CommandSearch,
                     "快捷命令面板 (按 S 搜索所有命令)",
-                    app.show_palette,
+                    app.dialogs.show_palette,
                 )
                 .clicked()
                 {
-                    app.show_palette = !app.show_palette;
-                    if app.show_palette {
-                        app.palette_query.clear();
+                    app.dialogs.show_palette = !app.dialogs.show_palette;
+                    if app.dialogs.show_palette {
+                        app.dialogs.palette_query.clear();
                     }
                 }
 
@@ -193,21 +193,21 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         ui,
                         CadIcon::PanelRight,
                         "显示/收起右侧属性栏",
-                        app.show_inspector_panel,
+                        app.ui.show_inspector_panel,
                     )
                     .clicked()
                     {
-                        app.show_inspector_panel = !app.show_inspector_panel;
+                        app.ui.show_inspector_panel = !app.ui.show_inspector_panel;
                     }
                     if toolbar_icon_btn(
                         ui,
                         CadIcon::PanelLeft,
                         "显示/收起左侧元件树",
-                        app.show_tree_panel,
+                        app.ui.show_tree_panel,
                     )
                     .clicked()
                     {
-                        app.show_tree_panel = !app.show_tree_panel;
+                        app.ui.show_tree_panel = !app.ui.show_tree_panel;
                     }
                     ui.separator();
 
@@ -302,7 +302,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for tab in RibbonTab::ALL {
-                    let active = app.active_ribbon == tab;
+                    let active = app.ui.active_ribbon == tab;
                     let tab_text = if active {
                         RichText::new(tab.label())
                             .size(11.5)
@@ -333,25 +333,25 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                                 se: 0,
                             }),
                     );
-                    if active && !app.ribbon_collapsed {
+                    if active && !app.ui.ribbon_collapsed {
                         active_tab_rect = Some(resp.rect);
                     }
                     if resp.double_clicked() {
-                        app.active_ribbon = tab;
-                        app.ribbon_collapsed = !app.ribbon_collapsed;
+                        app.ui.active_ribbon = tab;
+                        app.ui.ribbon_collapsed = !app.ui.ribbon_collapsed;
                     } else if resp.clicked() {
-                        if app.active_ribbon != tab {
-                            app.active_ribbon = tab;
-                            app.ribbon_collapsed = false;
-                        } else if app.ribbon_collapsed {
-                            app.ribbon_collapsed = false;
+                        if app.ui.active_ribbon != tab {
+                            app.ui.active_ribbon = tab;
+                            app.ui.ribbon_collapsed = false;
+                        } else if app.ui.ribbon_collapsed {
+                            app.ui.ribbon_collapsed = false;
                         }
                     }
                 }
                 // 右侧：Ribbon 折叠开关
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let toggle_txt = if app.ribbon_collapsed {
+                    let toggle_txt = if app.ui.ribbon_collapsed {
                         "▼ 展开"
                     } else {
                         "▲ 折叠"
@@ -368,7 +368,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         .on_hover_text("折叠或展开 Ribbon 大图标区（也可双击任意页签）")
                         .clicked()
                     {
-                        app.ribbon_collapsed = !app.ribbon_collapsed;
+                        app.ui.ribbon_collapsed = !app.ui.ribbon_collapsed;
                     }
                 });
             });
@@ -385,7 +385,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
         );
     }
 
-    if app.ribbon_collapsed {
+    if app.ui.ribbon_collapsed {
         return;
     }
 
@@ -402,7 +402,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 .show(ui, |ui| {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        match app.active_ribbon {
+                        match app.ui.active_ribbon {
                             RibbonTab::Start => render_tab_start(app, ui),
                             RibbonTab::MainParts => render_tab_main_parts(app, ui),
                             RibbonTab::Attachments => render_tab_attachments(app, ui),

@@ -1,0 +1,397 @@
+//! 桌面端五子状态解构与单帧动作队列（架构解耦 Phase 2-1）
+//!
+//! 将原单体 `PvStudioApp` 状态拆分至 5 个正交子域，配合顶层自由函数面板与
+//! `Vec<UiAction>` 单帧动作队列，避免跨模块直接持有全局 `&mut PvStudioApp`：
+//! 1. [`WorkspaceUiState`]：Ribbon、树/属性栏布局、草稿与提示 Toast
+//! 2. [`DialogManager`]：三段式参数弹窗、业务弹窗、命令面板与二次确认弹窗
+//! 3. [`IoCoordinator`]：自动备份、后台管线、原生文件选择器与导出偏好
+//! 4. [`AgentBridgeState`]：AI 建模会话、控制桥与协同活动徽标
+//! 5. [`ReviewOverlayState`]：审图只读批注模式与 AI 试改预览态
+
+use crate::ai_modeling_panel::AiModelingState;
+use crate::background_tasks::BackgroundTaskPipeline;
+use crate::control_bridge::{AgentActivityState, ControlBridge};
+use crate::dialogs::ActiveDialog;
+use crate::inspector_panel::InspectorTab;
+use crate::plugins::{PendingPluginJob, PluginRegistry};
+use crate::project_dialogs::{AsyncNativePicker, ExportPreferences, ProjectDialog};
+use crate::review_mode::AiTrialPreviewState;
+use crate::ribbon::RibbonTab;
+use eframe::egui;
+use pv_engine::ExportCommand;
+use pv_ui_kit::theme;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+/// 待确认的关闭保护动作（存在未保存 dirty 修改时拦截提示）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingCloseAction {
+    CloseTab(usize),
+    ExitApp,
+}
+
+/// 待确认的破坏性删除动作（删除含附属件的主构件或非空装配点时二次确认）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingDeleteAction {
+    Node {
+        node_id: pv_model::NodeId,
+        name: String,
+        child_count: usize,
+    },
+    AssemblyPoint {
+        index: usize,
+        name: String,
+        part_count: usize,
+    },
+}
+
+/// 待确认的文件导出动作（导出任何文件前均弹窗确认目标路径与覆盖提示）
+#[derive(Debug, Clone)]
+pub enum PendingExportAction {
+    /// 引擎导出命令（STEP / DXF / DWG / 部件图集 / 制造图 / 网格 / FEA / PDMS / 离线 3D 看图包 / 交付包 / SW6 等）
+    EngineCommand {
+        label: String,
+        target_path: String,
+        extra_path: Option<String>,
+        command: Box<ExportCommand>,
+    },
+    /// 直接文本文件导出（CSV / Markdown / JSON / Word .doc 等）
+    TextFile {
+        label: String,
+        target_path: String,
+        content: String,
+    },
+}
+
+/// 子状态 1：工作区界面布局、选中校准、编辑草稿与状态提示
+pub struct WorkspaceUiState {
+    pub active_ribbon: RibbonTab,
+    pub ribbon_collapsed: bool,
+    pub tree_search: String,
+    pub tree_search_open: bool,
+    pub inspector_tab: InspectorTab,
+    pub show_tree_panel: bool,
+    pub show_inspector_panel: bool,
+    pub tree_expand_override: Option<bool>,
+    pub tree_panel_width: f32,
+    pub inspector_panel_width: f32,
+    pub viewport_context_menu: Option<(Option<pv_model::NodeId>, egui::Pos2)>,
+    pub drc_bar_cache: Option<(u64, u64, usize, Arc<Vec<pv_engine::ValidationIssue>>)>,
+    pub inspector_meta_draft: Option<(u64, pv_model::ProjectMeta)>,
+    pub inspector_assembly_draft: Option<(u64, usize, String, [f64; 3], pv_model::Orientation)>,
+    pub inspector_tube_wt_draft: Option<(u64, pv_model::NodeId, f64)>,
+    pub selected_sub_part: Option<(pv_model::NodeId, String, String)>,
+    pub selected_assembly_idx: Option<usize>,
+    pub active_field_hint: Option<(String, String)>,
+    pub prop_subtab: u8,
+    pub status_toast: Option<(String, bool, Instant)>,
+    pub last_status_seen: String,
+    pub last_ui_sync_state: (u64, u64, Option<pv_model::NodeId>),
+}
+
+impl WorkspaceUiState {
+    /// 构造默认工作区界面状态
+    #[must_use]
+    pub fn new(init_tab_uid: u64, init_rev: u64) -> Self {
+        Self {
+            active_ribbon: RibbonTab::MainParts,
+            ribbon_collapsed: false,
+            tree_search: String::new(),
+            tree_search_open: false,
+            inspector_tab: InspectorTab::Properties,
+            show_tree_panel: true,
+            show_inspector_panel: true,
+            tree_expand_override: None,
+            tree_panel_width: 224.0,
+            inspector_panel_width: 276.0,
+            viewport_context_menu: None,
+            drc_bar_cache: None,
+            inspector_meta_draft: None,
+            inspector_assembly_draft: None,
+            inspector_tube_wt_draft: None,
+            selected_sub_part: None,
+            selected_assembly_idx: None,
+            active_field_hint: None,
+            prop_subtab: 0,
+            status_toast: None,
+            last_status_seen: String::new(),
+            last_ui_sync_state: (init_tab_uid, init_rev, None),
+        }
+    }
+
+    /// 切换或关闭页签后清理悬空选中与临时草稿
+    pub fn clear_selection_and_drafts(&mut self) {
+        self.viewport_context_menu = None;
+        self.inspector_meta_draft = None;
+        self.inspector_assembly_draft = None;
+        self.inspector_tube_wt_draft = None;
+        self.selected_sub_part = None;
+        self.selected_assembly_idx = None;
+        self.active_field_hint = None;
+    }
+
+    /// 分类状态栏消息并返回颜色与是否触发 Toast
+    #[must_use]
+    pub fn classify_status_message(msg: &str) -> (egui::Color32, Option<bool>) {
+        if msg.contains("失败")
+            || msg.contains("错误")
+            || msg.contains("拒绝")
+            || msg.contains("越界")
+            || msg.contains("超时")
+            || msg.contains("无法")
+            || msg.contains("不存在")
+        {
+            (egui::Color32::from_rgb(192, 34, 34), Some(true))
+        } else if msg.contains("告警")
+            || msg.contains('⚠')
+            || msg.contains("忽略")
+            || msg.contains("暂不支持")
+            || msg.contains("请先")
+            || msg.contains("尚未")
+        {
+            (egui::Color32::from_rgb(172, 96, 12), Some(false))
+        } else if msg.contains("已导出")
+            || msg.contains("已保存")
+            || msg.contains("已备份")
+            || msg.contains("完成")
+            || msg.contains('✓')
+        {
+            (egui::Color32::from_rgb(18, 126, 56), None)
+        } else {
+            (theme::TEXT_PRIMARY, None)
+        }
+    }
+
+    /// 检测新状态消息并触发 Toast（必要时返回新增导出目录记录请求）
+    pub fn sync_status_toast(
+        &mut self,
+        status_message: &str,
+        export_output_dir: &str,
+        last_export_dir: &mut Option<PathBuf>,
+    ) {
+        if status_message != self.last_status_seen {
+            self.last_status_seen = status_message.to_string();
+            let (_, toast_kind) = Self::classify_status_message(status_message);
+            if let Some(is_error) = toast_kind {
+                self.status_toast = Some((status_message.to_string(), is_error, Instant::now()));
+            }
+            if status_message.contains("已导出") && last_export_dir.is_none() {
+                *last_export_dir = Some(PathBuf::from(export_output_dir.trim()));
+            }
+        }
+    }
+
+    /// 按当前激活文档校准跨面板选中态与输入草稿
+    pub fn reconcile_selection(&mut self, current_tab: Option<&pv_engine::DocumentTab>) {
+        let Some(tab) = current_tab else {
+            self.selected_sub_part = None;
+            self.selected_assembly_idx = None;
+            self.active_field_hint = None;
+            self.inspector_assembly_draft = None;
+            self.inspector_meta_draft = None;
+            self.inspector_tube_wt_draft = None;
+            return;
+        };
+        let cur_tab_uid = tab.tab_uid;
+        let rev = tab.scene.revision;
+        let sel_node = tab.selected_node;
+        let ap_len = tab.doc.assemblies.len();
+        let (prev_tab_uid, prev_rev, prev_sel) = self.last_ui_sync_state;
+
+        if cur_tab_uid != prev_tab_uid {
+            self.selected_sub_part = None;
+            self.selected_assembly_idx = None;
+            self.active_field_hint = None;
+            self.inspector_assembly_draft = None;
+            self.inspector_meta_draft = None;
+            self.inspector_tube_wt_draft = None;
+        } else {
+            if rev != prev_rev {
+                self.inspector_assembly_draft = None;
+                self.inspector_meta_draft = None;
+                self.inspector_tube_wt_draft = None;
+            }
+            if sel_node != prev_sel {
+                if sel_node.is_some() {
+                    self.selected_assembly_idx = None;
+                }
+                self.active_field_hint = None;
+            }
+        }
+
+        if let Some(ap_idx) = self.selected_assembly_idx
+            && ap_idx >= ap_len
+        {
+            self.selected_assembly_idx = None;
+            self.inspector_assembly_draft = None;
+            self.active_field_hint = None;
+        }
+
+        if let Some((parent_id, _, _)) = &self.selected_sub_part {
+            let parent_exists = tab.doc.find_main(*parent_id).is_some()
+                || tab.doc.find_attachment(*parent_id).is_some();
+            if !parent_exists || sel_node != Some(*parent_id) {
+                self.selected_sub_part = None;
+            }
+        }
+
+        self.last_ui_sync_state = (cur_tab_uid, rev, sel_node);
+    }
+}
+
+/// 子状态 2：弹窗栈与待确认操作状态机
+#[derive(Default)]
+pub struct DialogManager {
+    pub active_dialog: Option<ActiveDialog>,
+    pub project_dialog: Option<ProjectDialog>,
+    pub show_palette: bool,
+    pub palette_query: String,
+    pub show_about_dialog: bool,
+    pub pending_close_action: Option<PendingCloseAction>,
+    pub pending_after_save_close: Option<PendingCloseAction>,
+    pub pending_delete_action: Option<PendingDeleteAction>,
+    pub pending_export_action: Option<PendingExportAction>,
+    pub allow_force_exit: bool,
+}
+
+impl DialogManager {
+    /// 切换标签页时清空挂起的普通编辑/项目弹窗
+    pub fn clear_document_dialogs(&mut self) {
+        self.active_dialog = None;
+        self.project_dialog = None;
+    }
+}
+
+/// 子状态 3：磁盘 I/O、原生选择器、插件与后台重计算/备份管线
+pub struct IoCoordinator {
+    pub plugins: PluginRegistry,
+    pub pending_plugin: Option<PendingPluginJob>,
+    pub auto_backup_enabled: bool,
+    pub last_auto_backup: Instant,
+    pub last_export_dir: Option<PathBuf>,
+    pub recent_files: Vec<String>,
+    pub native_picker: AsyncNativePicker,
+    pub export_prefs: ExportPreferences,
+    pub bg_pipeline: BackgroundTaskPipeline,
+}
+
+impl IoCoordinator {
+    /// 生产环境构造：扫描本地插件并加载最近打开文件与导出偏好
+    #[must_use]
+    pub fn new(
+        plugins: PluginRegistry,
+        recent_files: Vec<String>,
+        export_prefs: ExportPreferences,
+        auto_backup_enabled: bool,
+    ) -> Self {
+        Self {
+            plugins,
+            pending_plugin: None,
+            auto_backup_enabled,
+            last_auto_backup: Instant::now(),
+            last_export_dir: None,
+            recent_files,
+            native_picker: AsyncNativePicker::default(),
+            export_prefs,
+            bg_pipeline: BackgroundTaskPipeline::default(),
+        }
+    }
+}
+
+/// 子状态 4：AI 建模会话、外部控制桥接与实时协同状态
+pub struct AgentBridgeState {
+    pub ai_modeling: AiModelingState,
+    pub control_bridge: Option<ControlBridge>,
+    pub agent_activity: AgentActivityState,
+    pub workspace_root: PathBuf,
+}
+
+/// 子状态 5：审图只读批注与 AI 试改预览态
+pub struct ReviewOverlayState {
+    pub review_mode_active: bool,
+    pub ai_trial_preview: Option<AiTrialPreviewState>,
+    pub note_draft: String,
+    pub checkpoint_draft: String,
+}
+
+impl Default for ReviewOverlayState {
+    fn default() -> Self {
+        Self {
+            review_mode_active: false,
+            ai_trial_preview: None,
+            note_draft: String::new(),
+            checkpoint_draft: "报价方案V1".to_string(),
+        }
+    }
+}
+
+/// 单帧 UI 动作队列条目（由自由函数面板产生，帧内统一结算）
+#[derive(Debug, Clone)]
+pub enum UiAction {
+    SwitchTab(usize),
+    RequestCloseTab(usize),
+    NewEmptyDocument,
+    OpenEditSelected,
+    ClearSelection,
+    SelectNode(pv_model::NodeId),
+    SetContextMenu(Option<(Option<pv_model::NodeId>, egui::Pos2)>),
+    OpenTriClipDialog,
+    FitView,
+    ApplyStandardView(pv_viewport::StandardView),
+    ShowAllParts,
+    ComputeQuote,
+    OpenDrcInspector,
+    OpenDirectory(PathBuf),
+    SetStatusMessage(String),
+    UndoAgentActivity,
+    HideAgentBadge,
+    TriggerRegisteredCommand(String),
+    TriggerNativeOpenProject,
+    ShowTreePanel(bool),
+    ShowInspectorPanel(bool),
+    ResizeTreePanel(f32),
+    ResizeInspectorPanel(f32),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_engine::PvEngine;
+
+    #[test]
+    fn reconcile_selection_clears_drafts_on_tab_switch() {
+        let mut engine = PvEngine::new();
+        let tab_uid = engine.current().map(|t| t.tab_uid).unwrap_or(0);
+        let rev = engine.current().map(|t| t.scene.revision).unwrap_or(0);
+        let mut ui = WorkspaceUiState::new(tab_uid, rev);
+        ui.reconcile_selection(engine.current());
+        ui.active_field_hint = Some(("字段".to_string(), "说明".to_string()));
+        ui.reconcile_selection(engine.current());
+        assert!(ui.active_field_hint.is_some());
+
+        engine.dispatch(pv_engine::EngineCommand::NewEmptyDocument);
+        ui.reconcile_selection(engine.current());
+        assert!(ui.active_field_hint.is_none());
+    }
+
+    #[test]
+    fn status_message_classification_identifies_errors_warnings_and_success() {
+        assert_eq!(
+            WorkspaceUiState::classify_status_message("导出失败：权限不足").1,
+            Some(true)
+        );
+        assert_eq!(
+            WorkspaceUiState::classify_status_message("⚠ 存在越界参数").1,
+            Some(true)
+        );
+        assert_eq!(
+            WorkspaceUiState::classify_status_message("⚠ 请先选中节点").1,
+            Some(false)
+        );
+        assert_eq!(
+            WorkspaceUiState::classify_status_message("已保存当前模型").1,
+            None
+        );
+    }
+}

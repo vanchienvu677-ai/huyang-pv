@@ -40,7 +40,7 @@ impl PvStudioApp {
     /// 当前桌面端会话工作模式
     #[must_use]
     pub fn ui_work_mode(&self) -> UiWorkMode {
-        if self.review_mode_active {
+        if self.review.review_mode_active {
             UiWorkMode::Review
         } else {
             match self
@@ -59,16 +59,16 @@ impl PvStudioApp {
     pub fn set_ui_work_mode(&mut self, mode: UiWorkMode) {
         match mode {
             UiWorkMode::Design => {
-                self.review_mode_active = false;
+                self.review.review_mode_active = false;
                 self.engine.dispatch(EngineCommand::SetWorkMode {
                     mode: WorkMode::Design,
                 });
-                self.inspector_tab = InspectorTab::Properties;
+                self.ui.inspector_tab = InspectorTab::Properties;
             }
             UiWorkMode::Review => {
-                self.review_mode_active = true;
-                self.show_inspector_panel = true;
-                self.inspector_tab = InspectorTab::NotesCheckpoints;
+                self.review.review_mode_active = true;
+                self.ui.show_inspector_panel = true;
+                self.ui.inspector_tab = InspectorTab::NotesCheckpoints;
                 if let Some(tab) = self.engine.current_mut() {
                     tab.viewport.show_review_notes = true;
                 }
@@ -77,19 +77,19 @@ impl PvStudioApp {
                         .to_string();
             }
             UiWorkMode::Workshop => {
-                self.review_mode_active = false;
+                self.review.review_mode_active = false;
                 self.engine.dispatch(EngineCommand::SetWorkMode {
                     mode: WorkMode::Workshop,
                 });
-                self.show_inspector_panel = true;
-                self.inspector_tab = InspectorTab::WorkshopMfg;
+                self.ui.show_inspector_panel = true;
+                self.ui.inspector_tab = InspectorTab::WorkshopMfg;
             }
         }
     }
 
     /// 几何修改只读闸口：审图模式下禁止手工建模/编辑/删除，仅在退出审图或进入 AI 试改后放行
     pub fn can_mutate_geometry(&mut self, action_label: &str) -> bool {
-        if self.review_mode_active && self.ai_trial_preview.is_none() {
+        if self.review.review_mode_active && self.review.ai_trial_preview.is_none() {
             self.engine.status_message = format!(
                 "当前处于审图批注只读模式，已拦截「{action_label}」；如需修改请切换至三维建模设计，或在批注旁点击「AI 试改」"
             );
@@ -105,7 +105,7 @@ impl PvStudioApp {
         target_node: Option<NodeId>,
         prompt: String,
     ) {
-        if self.ai_trial_preview.is_none() {
+        if self.review.ai_trial_preview.is_none() {
             let baseline_idx = self
                 .engine
                 .current()
@@ -118,7 +118,7 @@ impl PvStudioApp {
             self.engine
                 .dispatch(EngineCommand::SaveCheckpoint { label: cp_label });
             let summary = prompt.chars().take(36).collect::<String>();
-            self.ai_trial_preview = Some(AiTrialPreviewState {
+            self.review.ai_trial_preview = Some(AiTrialPreviewState {
                 baseline_checkpoint_index: baseline_idx,
                 note_id,
                 target_node,
@@ -131,9 +131,9 @@ impl PvStudioApp {
             }
             self.engine.fit_selected_node();
         }
-        self.show_inspector_panel = true;
-        self.inspector_tab = InspectorTab::AiModeling;
-        self.ai_modeling.input_draft = prompt;
+        self.ui.show_inspector_panel = true;
+        self.ui.inspector_tab = InspectorTab::AiModeling;
+        self.agent.ai_modeling.input_draft = prompt;
         self.engine.status_message =
             "已保存改前基线并进入「AI 试改预览态」：请在右侧 AI 面板确认指令执行，满意后点击顶部「采纳并写入模型」"
                 .to_string();
@@ -141,7 +141,7 @@ impl PvStudioApp {
 
     /// 采纳 AI 试改结果：写入当前模型、自动销项关联批注并退出预览态
     pub fn accept_ai_trial_preview(&mut self) {
-        let Some(trial) = self.ai_trial_preview.take() else {
+        let Some(trial) = self.review.ai_trial_preview.take() else {
             return;
         };
         if let Some(nid) = trial.note_id {
@@ -160,7 +160,7 @@ impl PvStudioApp {
 
     /// 一键还原 AI 试改前基线快照并退出预览态
     pub fn revert_ai_trial_preview(&mut self) {
-        let Some(trial) = self.ai_trial_preview.take() else {
+        let Some(trial) = self.review.ai_trial_preview.take() else {
             return;
         };
         self.engine.dispatch(EngineCommand::RestoreCheckpoint {
@@ -176,7 +176,12 @@ impl PvStudioApp {
 
     /// 在顶部功能区下方渲染「AI 试改预览态」常驻提示条（含采纳与一键还原按钮）
     pub fn show_ai_trial_preview_banner(&mut self, ui: &mut egui::Ui) {
-        let Some(trial_summary) = self.ai_trial_preview.as_ref().map(|t| t.summary.clone()) else {
+        let Some(trial_summary) = self
+            .review
+            .ai_trial_preview
+            .as_ref()
+            .map(|t| t.summary.clone())
+        else {
             return;
         };
         let mut do_accept = false;

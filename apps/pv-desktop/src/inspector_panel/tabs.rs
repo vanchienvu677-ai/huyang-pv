@@ -398,12 +398,12 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     );
     ui.horizontal(|ui| {
         ui.add(
-            egui::TextEdit::singleline(&mut app.checkpoint_draft)
+            egui::TextEdit::singleline(&mut app.review.checkpoint_draft)
                 .desired_width(ui.available_width() - 78.0),
         );
-        if ui.button("保存快照").clicked() && !app.checkpoint_draft.trim().is_empty() {
+        if ui.button("保存快照").clicked() && !app.review.checkpoint_draft.trim().is_empty() {
             cmds.push(EngineCommand::SaveCheckpoint {
-                label: app.checkpoint_draft.trim().to_string(),
+                label: app.review.checkpoint_draft.trim().to_string(),
             });
         }
     });
@@ -444,18 +444,18 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     }
     ui.horizontal(|ui| {
         ui.add(
-            egui::TextEdit::singleline(&mut app.note_draft)
+            egui::TextEdit::singleline(&mut app.review.note_draft)
                 .hint_text("输入校核意见或工艺要求...")
                 .desired_width(ui.available_width() - 56.0),
         );
-        if ui.button("添加").clicked() && !app.note_draft.trim().is_empty() {
+        if ui.button("添加").clicked() && !app.review.note_draft.trim().is_empty() {
             let target = app.engine.current().and_then(|t| t.selected_node);
             cmds.push(EngineCommand::AddReviewNote {
                 target_node: target,
                 author: "设计师".to_string(),
-                content: app.note_draft.trim().to_string(),
+                content: app.review.note_draft.trim().to_string(),
             });
-            app.note_draft.clear();
+            app.review.note_draft.clear();
         }
     });
     ui.add_space(4.0);

@@ -215,7 +215,7 @@ pub(super) fn try_show_export_and_file_io(
                     )
                 });
 
-            let picker_busy = app.native_picker.is_busy();
+            let picker_busy = app.io.native_picker.is_busy();
             let tab_id = egui::Id::NULL.with("pv_export_center_tab");
             let mut active_tab = ctx.data_mut(|d| d.get_temp::<u8>(tab_id).unwrap_or(0));
             let mut app_actions: Vec<PendingAppExport> = Vec::new();
@@ -1096,7 +1096,7 @@ pub(super) fn try_show_export_and_file_io(
                         dxf_opts: dxf_opts.clone(),
                         step_opts: step_opts.clone(),
                     };
-                    app.export_prefs = new_prefs.clone();
+                    app.io.export_prefs = new_prefs.clone();
                     match save_export_preferences(&new_prefs) {
                         Ok(()) => {
                             *toast_msg = Some(format!(
@@ -1117,7 +1117,7 @@ pub(super) fn try_show_export_and_file_io(
             folder_ref_meshes,
             ref_mesh_scale,
         } => {
-            let picker_busy = app.native_picker.is_busy();
+            let picker_busy = app.io.native_picker.is_busy();
             let footer_close = cad_modal_dialog(
                 ctx,
                 "pv_dlg_file_io_2",
@@ -1160,24 +1160,24 @@ pub(super) fn try_show_export_and_file_io(
                                 *scanned_files = scan_local_pvdoc_files();
                             }
                         });
-                        if !app.recent_files.is_empty() {
+                        if !app.io.recent_files.is_empty() {
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!(
                                         "最近打开（{} 条）：",
-                                        app.recent_files.len()
+                                        app.io.recent_files.len()
                                     ))
                                     .size(11.0)
                                     .strong()
                                     .color(theme::ACCENT_DARK),
                                 );
                                 if ui.small_button("清空").clicked() {
-                                    app.recent_files.clear();
+                                    app.io.recent_files.clear();
                                     let _ = std::fs::remove_file("config/recent_files.json");
                                 }
                             });
-                            let recents = app.recent_files.clone();
+                            let recents = app.io.recent_files.clone();
                             for rpath in recents.iter().take(5) {
                                 ui.horizontal(|ui| {
                                     ui.label(
@@ -1257,7 +1257,8 @@ pub(super) fn try_show_export_and_file_io(
                                     .add_enabled(!picker_busy, egui::Button::new(pick_folder_lbl))
                                     .clicked()
                                 {
-                                    app.native_picker
+                                    app.io
+                                        .native_picker
                                         .start(NativePickTarget::Folder, ctx.clone());
                                 }
                                 if ui.button("递归扫描").clicked() {
@@ -2067,7 +2068,7 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         if !models.is_empty() || !ref_meshes.is_empty() {
             let model_cnt = models.len();
             let mesh_cnt = ref_meshes.len();
-            app.project_dialog = Some(ProjectDialog::ProjectFileIo {
+            app.dialogs.project_dialog = Some(ProjectDialog::ProjectFileIo {
                 scanned_files: scan_local_pvdoc_files(),
                 folder_path: trimmed.to_string(),
                 folder_scanned_files: models,
@@ -2085,8 +2086,8 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
                 .into_iter()
                 .map(|c| c.to_string_lossy().into_owned())
                 .collect();
-            app.show_inspector_panel = true;
-            app.inspector_tab = crate::inspector_panel::InspectorTab::AiModeling;
+            app.ui.show_inspector_panel = true;
+            app.ui.inspector_tab = crate::inspector_panel::InspectorTab::AiModeling;
             crate::ai_file_ingest::ingest_batch_files_into_ai_chat(app, &paths);
             return true;
         }
@@ -2107,15 +2108,15 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
             },
         };
         if outcome.ok {
-            record_recent_file(&mut app.recent_files, trimmed);
+            record_recent_file(&mut app.io.recent_files, trimmed);
         }
         return outcome.ok;
     }
     if crate::ai_file_ingest::is_ai_condition_file(p) {
-        app.show_inspector_panel = true;
-        app.inspector_tab = crate::inspector_panel::InspectorTab::AiModeling;
+        app.ui.show_inspector_panel = true;
+        app.ui.inspector_tab = crate::inspector_panel::InspectorTab::AiModeling;
         crate::ai_file_ingest::ingest_file_into_ai_chat(app, trimmed);
-        record_recent_file(&mut app.recent_files, trimmed);
+        record_recent_file(&mut app.io.recent_files, trimmed);
         return true;
     }
     let outcome = match app.engine.try_dispatch_export(ExportCommand::LoadDocument {
@@ -2130,7 +2131,7 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         },
     };
     if outcome.ok {
-        record_recent_file(&mut app.recent_files, trimmed);
+        record_recent_file(&mut app.io.recent_files, trimmed);
     }
     outcome.ok
 }

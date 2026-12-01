@@ -19,7 +19,7 @@ pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
 
     ribbon_group(ui, "新建与示例", |ui| {
         if ribbon_large_btn(ui, CadIcon::Wizard, "向导建模", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::EquipmentWizard(
+            app.dialogs.active_dialog = Some(ActiveDialog::EquipmentWizard(
                 pv_engine::EquipmentWizardSpec::default(),
             ));
         }
@@ -64,7 +64,7 @@ pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
             ui,
             CadIcon::CommandSearch,
             "AI 工艺建模",
-            app.show_inspector_panel && app.inspector_tab == InspectorTab::AiModeling,
+            app.ui.show_inspector_panel && app.ui.inspector_tab == InspectorTab::AiModeling,
             None,
         )
         .on_hover_text("打开右侧停靠「AI 工艺建模」面板（自然语言增改构件 + 条件表批量导入）")
@@ -76,13 +76,13 @@ pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
             ui,
             CadIcon::Lining,
             "特种内衬",
-            app.show_inspector_panel && app.inspector_tab == InspectorTab::LiningQuote,
+            app.ui.show_inspector_panel && app.ui.inspector_tab == InspectorTab::LiningQuote,
             None,
         )
         .clicked()
         {
-            app.show_inspector_panel = true;
-            app.inspector_tab = InspectorTab::LiningQuote;
+            app.ui.show_inspector_panel = true;
+            app.ui.inspector_tab = InspectorTab::LiningQuote;
         }
         if ribbon_large_btn(ui, CadIcon::BatchNozzle, "批量换材", false, None)
             .on_hover_text("按构件类别（主壳体/接管/法兰/支座）一键批量修改材料")
@@ -157,8 +157,8 @@ pub(super) fn render_tab_main_parts(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_new_dialog(ActiveDialog::new_skirt(di));
         }
         if ribbon_large_btn(ui, CadIcon::Lining, "特种防腐内衬", false, None).clicked() {
-            app.show_inspector_panel = true;
-            app.inspector_tab = InspectorTab::LiningQuote;
+            app.ui.show_inspector_panel = true;
+            app.ui.inspector_tab = InspectorTab::LiningQuote;
             app.engine.status_message =
                 "请在右侧「内衬与报价」页签选择 PTFE/PFA/PO/衬胶/玻璃鳞片".to_string();
         }
@@ -348,7 +348,7 @@ pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
                     })
                     .and_then(ActiveDialog::from_attachment)
             });
-            app.active_dialog = Some(
+            app.dialogs.active_dialog = Some(
                 existing
                     .unwrap_or_else(|| ActiveDialog::new_tube_layout(app.suggested_diameter_mm())),
             );
@@ -770,7 +770,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
             app.trigger_registered_command(ui.ctx(), "export.nozzle_data_csv");
         }
         if ribbon_large_btn(ui, CadIcon::ClashCheck, "干涉净距", false, None).clicked() {
-            app.active_dialog = Some(ActiveDialog::ClashReport);
+            app.dialogs.active_dialog = Some(ActiveDialog::ClashReport);
         }
     });
 }

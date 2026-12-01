@@ -10,7 +10,7 @@ impl PvStudioApp {
     /// 渲染 3D 视口短右键上下文菜单（对齐高惠手册 3.7 & 4.2 节）
     #[allow(deprecated)]
     pub(crate) fn show_viewport_context_menu(&mut self, ctx: &egui::Context) {
-        let Some((hit_id, pos)) = self.viewport_context_menu else {
+        let Some((hit_id, pos)) = self.ui.viewport_context_menu else {
             return;
         };
         let mut close_menu = false;
@@ -74,7 +74,8 @@ impl PvStudioApp {
                                 .color(theme::ACCENT_DARK),
                         );
                         ui.separator();
-                        if self.review_mode_active && ui.button("添加审图批注...").clicked() {
+                        if self.review.review_mode_active && ui.button("添加审图批注...").clicked()
+                        {
                             open_review_note = true;
                             close_menu = true;
                         }
@@ -160,11 +161,11 @@ impl PvStudioApp {
                 });
             });
 
-        let allow_esc = self.pending_export_action.is_none()
-            && self.pending_delete_action.is_none()
-            && self.pending_close_action.is_none()
-            && !self.show_about_dialog
-            && !self.show_palette;
+        let allow_esc = self.dialogs.pending_export_action.is_none()
+            && self.dialogs.pending_delete_action.is_none()
+            && self.dialogs.pending_close_action.is_none()
+            && !self.dialogs.show_about_dialog
+            && !self.dialogs.show_palette;
         if ctx.input(|i| {
             (allow_esc && i.key_pressed(egui::Key::Escape))
                 || (i.pointer.primary_clicked()
@@ -176,11 +177,11 @@ impl PvStudioApp {
         }
 
         if close_menu {
-            self.viewport_context_menu = None;
+            self.ui.viewport_context_menu = None;
         }
         if open_review_note {
-            self.show_inspector_panel = true;
-            self.inspector_tab = crate::inspector_panel::InspectorTab::NotesCheckpoints;
+            self.ui.show_inspector_panel = true;
+            self.ui.inspector_tab = crate::inspector_panel::InspectorTab::NotesCheckpoints;
             self.engine.status_message =
                 "请在右侧「审图批注与快照」输入针对该构件的审图意见".to_string();
         }
@@ -219,7 +220,7 @@ impl PvStudioApp {
 
     /// 渲染未保存修改关闭标签/退出软件的二次确认保护弹窗
     pub(crate) fn show_pending_close_modal(&mut self, ctx: &egui::Context) {
-        let Some(action) = self.pending_close_action else {
+        let Some(action) = self.dialogs.pending_close_action else {
             return;
         };
         #[derive(Clone, Copy)]
@@ -327,11 +328,12 @@ impl PvStudioApp {
                         self.engine.active_tab = idx.min(self.engine.tabs.len().saturating_sub(1));
                         if self.quick_save_current_document(ctx) {
                             self.engine.close_tab(idx);
-                            self.active_dialog = None;
-                            self.project_dialog = None;
-                            self.viewport_context_menu = None;
+                            self.dialogs.active_dialog = None;
+                            self.dialogs.project_dialog = None;
+                            self.ui.viewport_context_menu = None;
                         } else {
-                            self.pending_after_save_close = Some(PendingCloseAction::CloseTab(idx));
+                            self.dialogs.pending_after_save_close =
+                                Some(PendingCloseAction::CloseTab(idx));
                         }
                     }
                     PendingCloseAction::ExitApp => {
@@ -344,12 +346,12 @@ impl PvStudioApp {
                 match action {
                     PendingCloseAction::CloseTab(idx) => {
                         self.engine.close_tab(idx);
-                        self.active_dialog = None;
-                        self.project_dialog = None;
-                        self.viewport_context_menu = None;
+                        self.dialogs.active_dialog = None;
+                        self.dialogs.project_dialog = None;
+                        self.ui.viewport_context_menu = None;
                     }
                     PendingCloseAction::ExitApp => {
-                        self.allow_force_exit = true;
+                        self.dialogs.allow_force_exit = true;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 }
@@ -358,20 +360,20 @@ impl PvStudioApp {
             CloseModalBtn::Cancel => clear_action = true,
             CloseModalBtn::None => {}
         }
-        let esc_close = self.pending_export_action.is_none()
-            && self.pending_delete_action.is_none()
+        let esc_close = self.dialogs.pending_export_action.is_none()
+            && self.dialogs.pending_delete_action.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if !keep_dialog || clear_action || esc_close {
-            self.pending_close_action = None;
+            self.dialogs.pending_close_action = None;
         }
     }
 
     /// 渲染「关于 PVStudio / 软件说明」弹窗
     pub(crate) fn show_about_window(&mut self, ctx: &egui::Context) {
-        if !self.show_about_dialog {
+        if !self.dialogs.show_about_dialog {
             return;
         }
-        let mut open = self.show_about_dialog;
+        let mut open = self.dialogs.show_about_dialog;
         let version = env!("CARGO_PKG_VERSION");
         let close_btn = crate::dialog_helpers::cad_modal_dialog(
             ctx,
@@ -475,19 +477,19 @@ impl PvStudioApp {
                 closed
             },
         );
-        let esc_close = self.pending_export_action.is_none()
-            && self.pending_delete_action.is_none()
-            && self.pending_close_action.is_none()
+        let esc_close = self.dialogs.pending_export_action.is_none()
+            && self.dialogs.pending_delete_action.is_none()
+            && self.dialogs.pending_close_action.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if close_btn == Some(true) || esc_close {
             open = false;
         }
-        self.show_about_dialog = open;
+        self.dialogs.show_about_dialog = open;
     }
 
     /// 渲染破坏性删除二次确认弹窗（含附属件的主构件 / 非空装配点）
     pub(crate) fn show_pending_delete_modal(&mut self, ctx: &egui::Context) {
-        let Some(action) = self.pending_delete_action.clone() else {
+        let Some(action) = self.dialogs.pending_delete_action.clone() else {
             return;
         };
         #[derive(Clone, Copy)]
@@ -563,10 +565,10 @@ impl PvStudioApp {
             DeleteBtn::None => {}
         }
 
-        let esc_close = self.pending_export_action.is_none()
+        let esc_close = self.dialogs.pending_export_action.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if !keep_dialog || clear_action || esc_close {
-            self.pending_delete_action = None;
+            self.dialogs.pending_delete_action = None;
         }
         if let Some(cmd) = confirm_cmd {
             self.engine.dispatch(cmd);
@@ -578,7 +580,7 @@ impl PvStudioApp {
 
     /// 渲染全局文件导出二次确认弹窗（展示导出项、可编辑目标路径与覆盖提醒）
     pub(crate) fn show_pending_export_modal(&mut self, ctx: &egui::Context) {
-        let Some(mut action) = self.pending_export_action.take() else {
+        let Some(mut action) = self.dialogs.pending_export_action.take() else {
             return;
         };
         #[derive(Clone, Copy)]
@@ -689,7 +691,7 @@ impl PvStudioApp {
                 if !keep_dialog || esc_close {
                     self.engine.status_message = format!("已取消导出：{label}");
                 } else {
-                    self.pending_export_action = Some(action);
+                    self.dialogs.pending_export_action = Some(action);
                 }
             }
         }
@@ -713,12 +715,12 @@ impl PvStudioApp {
                 let p = std::path::Path::new(&clean_target);
                 if is_dir_cmd {
                     let _ = std::fs::create_dir_all(p);
-                    self.last_export_dir = Some(p.to_path_buf());
+                    self.io.last_export_dir = Some(p.to_path_buf());
                 } else if let Some(parent) = p.parent()
                     && !parent.as_os_str().is_empty()
                 {
                     let _ = std::fs::create_dir_all(parent);
-                    self.last_export_dir = Some(parent.to_path_buf());
+                    self.io.last_export_dir = Some(parent.to_path_buf());
                 }
                 if let Some(ref ep) = clean_extra
                     && let Some(parent) = std::path::Path::new(ep).parent()
@@ -738,7 +740,7 @@ impl PvStudioApp {
                 if let Some(parent) = std::path::Path::new(&clean_target).parent()
                     && !parent.as_os_str().is_empty()
                 {
-                    self.last_export_dir = Some(parent.to_path_buf());
+                    self.io.last_export_dir = Some(parent.to_path_buf());
                 }
                 self.engine.status_message =
                     crate::project_dialogs::write_utf8_csv(&clean_target, &content);
@@ -748,11 +750,11 @@ impl PvStudioApp {
 
     /// 渲染右下角非阻塞分级提示 Toast（错误/告警持续 5 秒，避免在窄状态栏被截断忽略）
     pub(crate) fn show_status_toast(&mut self, ctx: &egui::Context) {
-        let Some((msg, is_error, created_at)) = self.status_toast.clone() else {
+        let Some((msg, is_error, created_at)) = self.ui.status_toast.clone() else {
             return;
         };
         if created_at.elapsed().as_secs_f32() >= 5.0 {
-            self.status_toast = None;
+            self.ui.status_toast = None;
             return;
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -803,7 +805,7 @@ impl PvStudioApp {
                     });
             });
         if dismiss {
-            self.status_toast = None;
+            self.ui.status_toast = None;
         }
     }
 }
