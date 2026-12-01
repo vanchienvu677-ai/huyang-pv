@@ -8,6 +8,38 @@ use pv_model::{
     SphericalHeadKind, TankRoofKind,
 };
 
+fn collect_shape_slot_targets(
+    node: &GhpvNode,
+    target_id: NodeId,
+    targets: &mut HashMap<i64, HashSet<NodeId>>,
+) {
+    if let Some(slot) = node.shape_slot.filter(|slot| *slot >= 0) {
+        targets.entry(slot).or_default().insert(target_id);
+    }
+    if let Some(children) = &node.children {
+        for child in children {
+            collect_shape_slot_targets(child, target_id, targets);
+        }
+    }
+}
+
+fn collect_unmapped_shape_slots(
+    node: &GhpvNode,
+    target_id: NodeId,
+    targets: &mut HashMap<i64, HashSet<NodeId>>,
+) {
+    if let Some(slot) = node.shape_slot.filter(|slot| *slot >= 0) {
+        targets
+            .entry(slot)
+            .or_insert_with(|| HashSet::from([target_id]));
+    }
+    if let Some(children) = &node.children {
+        for child in children {
+            collect_unmapped_shape_slots(child, target_id, targets);
+        }
+    }
+}
+
 /// 将构件链节点（kind=1）下的主要部件（kind=2）与附属部件（kind=3）整合为 `MainComponent`
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn convert_component_node<F: FnMut() -> NodeId>(
@@ -48,6 +80,27 @@ pub(super) fn convert_component_node_full<F: FnMut() -> NodeId>(
     alloc_id: &mut F,
     extracted_stds: &mut Vec<(NodeId, String)>,
     extracted_meta_extras: &mut Vec<(String, String)>,
+) -> Option<MainComponent> {
+    let mut ignored_shape_slots = HashMap::new();
+    convert_component_node_full_with_shape_slots(
+        chain_node,
+        idx,
+        total,
+        alloc_id,
+        extracted_stds,
+        extracted_meta_extras,
+        &mut ignored_shape_slots,
+    )
+}
+
+pub(super) fn convert_component_node_full_with_shape_slots<F: FnMut() -> NodeId>(
+    chain_node: &GhpvNode,
+    idx: usize,
+    total: usize,
+    alloc_id: &mut F,
+    extracted_stds: &mut Vec<(NodeId, String)>,
+    extracted_meta_extras: &mut Vec<(String, String)>,
+    shape_slot_targets: &mut HashMap<i64, HashSet<NodeId>>,
 ) -> Option<MainComponent> {
     let chain_name = chain_node.name.clone().unwrap_or_default();
     let children = chain_node.children.as_deref().unwrap_or_default();
@@ -1094,6 +1147,7 @@ pub(super) fn convert_component_node_full<F: FnMut() -> NodeId>(
                 alloc_id,
                 extracted_meta_extras,
             ) {
+                collect_shape_slot_targets(sub, att.id, shape_slot_targets);
                 let a_props = sub.additional_data.as_ref().unwrap_or(&empty_att_props);
                 if let Some(a_std) = extract_str_any(
                     a_props,
@@ -1111,6 +1165,10 @@ pub(super) fn convert_component_node_full<F: FnMut() -> NodeId>(
     }
 
     let main_id = alloc_id();
+    collect_shape_slot_targets(main_sub_node, main_id, shape_slot_targets);
+    for child in children {
+        collect_unmapped_shape_slots(child, main_id, shape_slot_targets);
+    }
     // 传递暂存协调标记（如无质心锥壳/无显式方向法兰/1060液包母径），在 import.rs 全链校准后自动清除
     if part_type == 1060
         && let Some(md) = extract_f64_any(

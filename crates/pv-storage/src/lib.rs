@@ -21,10 +21,11 @@ pub mod xlsx_text;
 pub use docx_text::{extract_docx_plain_text, extract_docx_text_from_bytes};
 pub use error::StorageError;
 pub use ghpv::{
-    GhpvImportReport, GhpvImportStats, GhpvImportWarning, GhpvImportWarningKind, export_ghpv_bytes,
-    export_ghpv_bytes_with_preview, is_ghpv_file, load_ghpv, load_ghpv_with_preview,
-    load_ghpv_with_report, parse_ghpv_archive, parse_ghpv_bytes, parse_ghpv_bytes_with_report,
-    save_ghpv, save_ghpv_with_preview,
+    GhpvImportGeometry, GhpvImportReport, GhpvImportStats, GhpvImportWarning,
+    GhpvImportWarningKind, export_ghpv_bytes, export_ghpv_bytes_with_preview, is_ghpv_file,
+    load_ghpv, load_ghpv_with_geometry_and_report, load_ghpv_with_preview, load_ghpv_with_report,
+    parse_ghpv_archive, parse_ghpv_bytes, parse_ghpv_bytes_with_report, save_ghpv,
+    save_ghpv_with_preview,
 };
 pub use pvdoc::{
     MAX_SUPPORTED_SCHEMA_VERSION, load_document, load_pvdoc, save_document, save_pvdoc,
