@@ -1,6 +1,84 @@
 use super::*;
 use pv_model::{LiningSpec, presets};
 
+fn attach_test_ladder(doc: &mut PvDocument, start: f64, end: f64, cage: bool) -> u64 {
+    let id = doc.next_node_id;
+    let Some(main) = doc
+        .assemblies
+        .first_mut()
+        .and_then(|assembly| assembly.main_chain.first_mut())
+    else {
+        return 0;
+    };
+    main.attachments.push(pv_model::Attachment {
+        id,
+        name: "测试直梯".to_string(),
+        material: "Q235B".to_string(),
+        density_kg_m3: 7850.0,
+        kind: AttachmentKind::Ladder {
+            start_elevation_mm: start,
+            end_elevation_mm: end,
+            angle_deg: 0.0,
+            width_mm: 450.0,
+            is_spiral: false,
+            has_safety_cage: cage,
+            has_fall_arrester: false,
+            intermediate_platform_elevations_mm: Vec::new(),
+            standard_code: String::new(),
+        },
+        visual: pv_model::PartVisual::default(),
+        mfg: pv_model::MfgStatus::default(),
+    });
+    id
+}
+
+#[test]
+fn straight_ladder_protection_follows_selected_standard_edition() {
+    let mut legacy_doc = presets::preset_v1101_vertical_ptfe_tank();
+    let legacy_id = attach_test_ladder(&mut legacy_doc, 0.0, 8_000.0, false);
+    assert!(legacy_doc.set_component_standard(legacy_id, "GB 4053.1-2009"));
+    assert!(
+        DocumentValidator::validate(&legacy_doc)
+            .iter()
+            .any(|issue| issue.title.contains("2009") && issue.severity == IssueSeverity::Error)
+    );
+
+    let mut modern_doc = presets::preset_v1101_vertical_ptfe_tank();
+    let modern_id = attach_test_ladder(&mut modern_doc, 0.0, 12_000.0, true);
+    assert!(modern_doc.set_component_standard(modern_id, "GB 4053.1-2025"));
+    let issues = DocumentValidator::validate(&modern_doc);
+    assert!(issues.iter().any(|issue| issue.title.contains("坠落保护")));
+    assert!(issues.iter().any(|issue| issue.title.contains("梯间平台")));
+
+    let mut protected_doc = presets::preset_v1101_vertical_ptfe_tank();
+    let protected_id = attach_test_ladder(&mut protected_doc, 0.0, 9_000.0, true);
+    assert!(protected_doc.set_component_standard(protected_id, "GB 4053.1-2025"));
+    assert!(
+        !DocumentValidator::validate(&protected_doc)
+            .iter()
+            .any(|issue| issue.title.contains("坠落保护"))
+    );
+
+    let mut segmented_doc = presets::preset_v1101_vertical_ptfe_tank();
+    let segmented_id = attach_test_ladder(&mut segmented_doc, 0.0, 24_000.0, false);
+    assert!(segmented_doc.set_component_standard(segmented_id, "GB 4053.1-2025"));
+    if let Some(attachment) = segmented_doc.find_attachment_mut(segmented_id)
+        && let AttachmentKind::Ladder {
+            has_fall_arrester,
+            intermediate_platform_elevations_mm,
+            ..
+        } = &mut attachment.kind
+    {
+        *has_fall_arrester = true;
+        *intermediate_platform_elevations_mm = vec![12_000.0];
+    }
+    assert!(
+        !DocumentValidator::validate(&segmented_doc)
+            .iter()
+            .any(|issue| issue.title.contains("坠落保护") || issue.title.contains("梯间平台"))
+    );
+}
+
 #[test]
 fn glass_flake_vent_hole_and_overheat_are_blocked() {
     let mut doc = presets::preset_v1101_vertical_ptfe_tank();

@@ -554,6 +554,9 @@ impl ActiveDialog {
                 width_mm,
                 is_spiral,
                 has_safety_cage,
+                has_fall_arrester,
+                intermediate_platform_elevations_mm,
+                standard_code,
             } => Some(Self::Ladder {
                 edit_id: Some(att.id),
                 name: att.name.clone(),
@@ -564,6 +567,9 @@ impl ActiveDialog {
                 width_mm: *width_mm,
                 is_spiral: *is_spiral,
                 has_safety_cage: *has_safety_cage,
+                has_fall_arrester: *has_fall_arrester,
+                intermediate_platform_elevations_mm: intermediate_platform_elevations_mm.clone(),
+                standard_code: standard_code.clone(),
             }),
             AttachmentKind::TubeBundle { .. } => {
                 TubeLayoutDialogState::from_attachment(att).map(|s| Self::TubeLayout(Box::new(s)))

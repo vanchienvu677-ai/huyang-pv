@@ -607,6 +607,7 @@ fn reconcile_ghpv_assembly_geometry(doc: &mut PvDocument, ap_raw_locs: &[Vec<Opt
                         start_elevation_mm,
                         end_elevation_mm,
                         is_spiral,
+                        intermediate_platform_elevations_mm,
                         ..
                     } => {
                         let neg_base = w_tangent < -1.0
@@ -619,6 +620,9 @@ fn reconcile_ghpv_assembly_geometry(doc: &mut PvDocument, ap_raw_locs: &[Vec<Opt
                         if has_abs_mark && !*is_spiral && (neg_base || pos_base) {
                             *start_elevation_mm -= w_tangent;
                             *end_elevation_mm -= w_tangent;
+                            for elevation in intermediate_platform_elevations_mm {
+                                *elevation -= w_tangent;
+                            }
                         } else if *is_spiral
                             && (1.0..=120.0).contains(&w0)
                             && *end_elevation_mm > w0 + 200.0

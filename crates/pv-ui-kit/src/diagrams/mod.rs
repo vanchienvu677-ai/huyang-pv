@@ -219,8 +219,8 @@ mod tests {
                 &[0.0, 90.0, 180.0, 270.0],
             );
             draw_helical_strake_diagram(&painter, rect, 3, 8000.0, 4500.0, 160.0);
-            draw_ladder_diagram(&painter, rect, false, 0.0, 6500.0, 450.0, true);
-            draw_ladder_diagram(&painter, rect, true, 0.0, 6500.0, 750.0, false);
+            draw_ladder_diagram(&painter, rect, false, 0.0, 6500.0, 450.0, true, false, 1);
+            draw_ladder_diagram(&painter, rect, true, 0.0, 6500.0, 750.0, false, false, 0);
             draw_nameplate_ground_diagram(&painter, rect, 80.0, true, 1200.0);
             draw_level_gauge_diagram(&painter, rect, true, 25.0, 1200.0, 320.0, 1.6);
             draw_insulation_ring_diagram(&painter, rect, 4, 2800.0, 80.0, 8.0);

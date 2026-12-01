@@ -341,6 +341,9 @@ fn from_attachment_covers_all_26_variants() {
                 width_mm: 500.0,
                 is_spiral: false,
                 has_safety_cage: true,
+                has_fall_arrester: false,
+                intermediate_platform_elevations_mm: Vec::new(),
+                standard_code: String::new(),
             },
         ),
         (

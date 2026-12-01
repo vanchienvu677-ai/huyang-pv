@@ -8,13 +8,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 fn default_ladder_standard() -> String {
-    "HG/T 21543-2018".to_string()
+    "HG/T 21543-2009".to_string()
 }
 
 /// 按所选执行标准返回默认直梯净宽（mm）
 ///
 /// - 中石化 SEI `D-CV510901C-2024`（`LD5n`）：`500.0 mm`
-/// - `HG/T 21543-2018` / `GB 4053.1-2009` 常规直梯：`450.0 mm`
+/// - `HG/T 21543-2009` / `GB 4053.1-2009` 常规直梯：`450.0 mm`
 #[must_use]
 pub fn default_ladder_width_for_standard(standard_code: &str) -> f64 {
     if standard_code.to_ascii_uppercase().contains("D-CV510901C") || standard_code.contains("SEI") {
@@ -54,7 +54,7 @@ pub struct TowerPlatformBatchConfig {
     pub start_angle_deg: f64,
     /// 护栏高度（mm，GB 4053.3 常用 1050 / 1200 mm）
     pub guardrail_height_mm: f64,
-    /// 执行标准号（如 `"HG/T 21543-2018"` 或 `"D-CV510901C-2024"`，自动驱动默认梯宽）
+    /// 执行标准号（如 `"HG/T 21543-2009"` 或 `"D-CV510901C-2024"`，自动驱动默认梯宽）
     #[serde(default = "default_ladder_standard")]
     pub standard_code: String,
     /// 非标覆写梯宽（mm；`None` 时按 `standard_code` 自动取标准值）
@@ -204,7 +204,7 @@ mod tests {
 
         let hg_cfg = TowerPlatformBatchConfig {
             levels: 2,
-            standard_code: "HG/T 21543-2018".to_string(),
+            standard_code: "HG/T 21543-2009".to_string(),
             ..Default::default()
         };
         let hg_plan = LadderPlatformPlanner::batch_generate_tower_platforms(&hg_cfg);

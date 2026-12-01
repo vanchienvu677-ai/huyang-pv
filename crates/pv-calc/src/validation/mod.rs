@@ -792,6 +792,180 @@ impl DocumentValidator {
             });
         }
 
+        // Fixed metal ladder safety requirements are controlled by the ladder's
+        // selected edition. Empty fall-protection data on legacy files remains
+        // visible as an incomplete design decision rather than being inferred.
+        for ap in &doc.assemblies {
+            for mc in &ap.main_chain {
+                for att in &mc.attachments {
+                    let AttachmentKind::Ladder {
+                        start_elevation_mm,
+                        end_elevation_mm,
+                        width_mm,
+                        is_spiral,
+                        has_safety_cage,
+                        has_fall_arrester,
+                        intermediate_platform_elevations_mm,
+                        ..
+                    } = &att.kind
+                    else {
+                        continue;
+                    };
+                    if *is_spiral {
+                        continue;
+                    }
+                    let standard = doc.effective_standard(att.id);
+                    let span = (end_elevation_mm - start_elevation_mm).abs();
+                    let modern = standard.contains("4053.1-2025");
+                    let legacy = standard.contains("4053.1-2009");
+
+                    let minimum_width = if legacy && span < 5_000.0 {
+                        300.0
+                    } else {
+                        400.0
+                    };
+                    if (modern || legacy) && !(minimum_width..=600.0).contains(width_mm) {
+                        issues.push(ValidationIssue {
+                            node_id: Some(att.id),
+                            severity: IssueSeverity::Error,
+                            component_tag: att.name.clone(),
+                            title: "钢直梯净宽超出标准范围".to_string(),
+                            message: format!(
+                                "梯宽 {width_mm:.0} mm，应为 {minimum_width:.0} mm 至 600 mm。"
+                            ),
+                        });
+                    }
+
+                    if modern {
+                        let protected = *has_safety_cage || *has_fall_arrester;
+                        let mut flight_levels = vec![*start_elevation_mm];
+                        flight_levels.extend(
+                            intermediate_platform_elevations_mm.iter().copied().filter(
+                                |elevation| {
+                                    elevation.is_finite()
+                                        && *elevation > *start_elevation_mm
+                                        && *elevation < *end_elevation_mm
+                                },
+                            ),
+                        );
+                        flight_levels.push(*end_elevation_mm);
+                        flight_levels.sort_by(f64::total_cmp);
+                        flight_levels.dedup();
+                        let longest_flight = flight_levels
+                            .windows(2)
+                            .map(|pair| pair[1] - pair[0])
+                            .fold(0.0_f64, f64::max);
+                        let invalid_protection = (longest_flight > 3_000.0 && !protected)
+                            || (longest_flight > 10_000.0 && !*has_fall_arrester)
+                            || (longest_flight > 24_000.0 && *has_fall_arrester);
+                        if invalid_protection {
+                            issues.push(ValidationIssue {
+                                node_id: Some(att.id),
+                                severity: IssueSeverity::Error,
+                                component_tag: att.name.clone(),
+                                title: "直梯坠落保护或梯段长度不满足 GB 4053.1-2025".to_string(),
+                                message: format!(
+                                    "最长梯段高 {longest_flight:.0} mm。超过 3 m 应设置护笼或防坠器，超过 10 m 必须使用防坠器，且单个防坠器梯段不得超过 24 m。"
+                                ),
+                            });
+                        }
+                        let platform_elevations = intermediate_platform_elevations_mm;
+                        let has_platform_between = platform_elevations.iter().any(|elevation| {
+                            elevation.is_finite()
+                                && *elevation > *start_elevation_mm
+                                && *elevation < *end_elevation_mm
+                        });
+                        if span > 10_000.0 && !has_platform_between {
+                            issues.push(ValidationIssue {
+                                node_id: Some(att.id),
+                                severity: IssueSeverity::Error,
+                                component_tag: att.name.clone(),
+                                title: "直梯超过 10 m 未设置梯间平台".to_string(),
+                                message: "GB 4053.1-2025 要求攀登高度超过 10 m 时采用多梯段并设置梯间平台，请补充平台标高及梯段模型。".to_string(),
+                            });
+                        }
+                        if platform_elevations.iter().any(|elevation| {
+                            !elevation.is_finite()
+                                || *elevation <= *start_elevation_mm
+                                || *elevation >= *end_elevation_mm
+                        }) {
+                            issues.push(ValidationIssue {
+                                node_id: Some(att.id),
+                                severity: IssueSeverity::Error,
+                                component_tag: att.name.clone(),
+                                title: "梯间平台标高超出梯段范围".to_string(),
+                                message: "每个梯间平台标高必须严格位于直梯起始标高与终止标高之间。"
+                                    .to_string(),
+                            });
+                        }
+                        let mut elevations = Vec::with_capacity(platform_elevations.len() + 2);
+                        elevations.push(*start_elevation_mm);
+                        elevations.extend(platform_elevations.iter().copied());
+                        elevations.push(*end_elevation_mm);
+                        elevations.sort_by(f64::total_cmp);
+                        if *has_fall_arrester
+                            && elevations
+                                .windows(2)
+                                .any(|pair| pair[1] - pair[0] > 24_000.0)
+                        {
+                            issues.push(ValidationIssue {
+                                node_id: Some(att.id),
+                                severity: IssueSeverity::Error,
+                                component_tag: att.name.clone(),
+                                title: "防坠器保护梯段超过 24 m".to_string(),
+                                message: "GB 4053.1-2025 规定单个防坠器保护梯段高度不大于 24 m。"
+                                    .to_string(),
+                            });
+                        }
+                    } else if legacy {
+                        if span > 3_000.0 && !*has_safety_cage {
+                            issues.push(ValidationIssue {
+                                node_id: Some(att.id),
+                                severity: IssueSeverity::Warning,
+                                component_tag: att.name.clone(),
+                                title: "直梯护笼建议".to_string(),
+                                message: format!("GB 4053.1-2009 建议梯段高度超过 3 m 时设置护笼，当前梯段为 {span:.0} mm。"),
+                            });
+                        }
+                        let mut levels = vec![*start_elevation_mm];
+                        levels.extend(intermediate_platform_elevations_mm.iter().copied().filter(
+                            |level| {
+                                level.is_finite()
+                                    && *level > *start_elevation_mm
+                                    && *level < *end_elevation_mm
+                            },
+                        ));
+                        levels.push(*end_elevation_mm);
+                        levels.sort_by(f64::total_cmp);
+                        let longest_flight = levels
+                            .windows(2)
+                            .map(|pair| pair[1] - pair[0])
+                            .fold(0.0_f64, f64::max);
+                        if longest_flight > 15_000.0 {
+                            issues.push(ValidationIssue {
+                                node_id: Some(att.id),
+                                severity: IssueSeverity::Error,
+                                component_tag: att.name.clone(),
+                                title: "单段直梯超过 GB 4053.1-2009 高度上限".to_string(),
+                                message: format!("单段梯高 {span:.0} mm，不得超过 15 m。"),
+                            });
+                        }
+                        if longest_flight > 7_000.0 && !*has_safety_cage {
+                            issues.push(ValidationIssue {
+                                node_id: Some(att.id),
+                                severity: IssueSeverity::Error,
+                                component_tag: att.name.clone(),
+                                title: "直梯未按 GB 4053.1-2009 设置安全护笼".to_string(),
+                                message: format!(
+                                    "最长梯段高 {longest_flight:.0} mm，超过 7 m 时应设置安全护笼。"
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         issues
     }
 }

@@ -140,7 +140,7 @@ pub enum AttachmentKind {
         #[serde(default)]
         is_horizontal_vessel: bool,
     },
-    /// 直梯 / 储罐螺旋盘梯（GB 4053.1 / HG/T 21543）
+    /// 直梯 / 储罐螺旋盘梯（GB 4053）
     Ladder {
         /// 起始标高（mm）
         start_elevation_mm: f64,
@@ -153,9 +153,18 @@ pub enum AttachmentKind {
         /// 是否为储罐外沿螺旋盘梯
         #[serde(default)]
         is_spiral: bool,
-        /// 是否带安全护笼（直梯高 > 3000mm 强制）
+        /// 是否带安全护笼
         #[serde(default)]
         has_safety_cage: bool,
+        /// 是否设置与个体防护装备配合使用的防坠器。
+        #[serde(default)]
+        has_fall_arrester: bool,
+        /// 直梯梯间平台标高，采用与起止标高相同的设备基准，单位 mm。
+        #[serde(default)]
+        intermediate_platform_elevations_mm: Vec<f64>,
+        /// 选定的直梯或盘梯安全标准。
+        #[serde(default)]
+        standard_code: String,
     },
     /// 球罐/容器外壁预焊件组（保温钉、平台支耳、吊耳等成组沿纬圈布置）
     PreWeldClip {
@@ -1255,7 +1264,7 @@ impl AttachmentKind {
                 width_mm,
                 ..
             } => format!(
-                "HG/T 21543-2018 EL+{elevation_mm:.0} 宽{width_mm:.0} {sweep_angle_deg:.0}°"
+                "HG/T 21543-2009 EL+{elevation_mm:.0} 宽{width_mm:.0} {sweep_angle_deg:.0}°"
             ),
             Self::Ladder {
                 start_elevation_mm,
@@ -1538,4 +1547,17 @@ impl AttachmentKind {
         };
         if updated { Some(cloned) } else { None }
     }
+}
+
+/// Return the unique, ascending landing levels inside a straight ladder's span.
+#[must_use]
+pub fn ladder_landing_levels(start: f64, end: f64, levels: &[f64]) -> Vec<f64> {
+    let mut valid = levels
+        .iter()
+        .copied()
+        .filter(|level| level.is_finite() && *level > start && *level < end)
+        .collect::<Vec<_>>();
+    valid.sort_by(f64::total_cmp);
+    valid.dedup();
+    valid
 }

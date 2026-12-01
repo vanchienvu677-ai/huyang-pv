@@ -1026,6 +1026,14 @@ impl ActiveDialog {
             width_mm: if is_spiral { 750.0 } else { 450.0 },
             is_spiral,
             has_safety_cage: !is_spiral,
+            has_fall_arrester: false,
+            intermediate_platform_elevations_mm: Vec::new(),
+            standard_code: if is_spiral {
+                "GB 4053.2-2009"
+            } else {
+                "GB 4053.1-2009"
+            }
+            .to_string(),
         }
     }
 

@@ -2161,8 +2161,8 @@ pub const ALL_STANDARD_CITATIONS: &[StandardCitation] = &[
         full_title: "容器支座 第4部分：支承式支座",
     },
     StandardCitation {
-        code_with_year: "HG/T 21543-2018",
-        full_title: "化工设备梯子、平台设计规范",
+        code_with_year: "HG/T 21543-2009",
+        full_title: "圆形塔平台通用图",
     },
     StandardCitation {
         code_with_year: "HG/T 21574-2018",
@@ -2200,6 +2200,10 @@ pub const ALL_STANDARD_CITATIONS: &[StandardCitation] = &[
     StandardCitation {
         code_with_year: "GB 4053.1-2009",
         full_title: "固定式钢梯及平台安全要求 第1部分：钢直梯",
+    },
+    StandardCitation {
+        code_with_year: "GB 4053.1-2025",
+        full_title: "固定式金属梯及平台安全要求 第1部分：直梯",
     },
     StandardCitation {
         code_with_year: "GB/T 12243-2021",
@@ -2659,8 +2663,9 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
     {
         &[
             "D-CV510901C-2024",
-            "HG/T 21543-2018",
+            "HG/T 21543-2009",
             "GB 4053.1-2009",
+            "GB 4053.1-2025",
             "GB 4053.2-2009",
             "GB 4053.3-2009",
             "YB/T 4001.1-2019",

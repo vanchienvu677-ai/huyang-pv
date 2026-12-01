@@ -1552,6 +1552,9 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
                     ("g_startHeight", "0"),
                     ("h_endHeight", "3000"),
                     ("ed_angle", "90"),
+                    ("pv_ladder_standard", "GB 4053.1-2025"),
+                    ("pv_ladder_fall_arrester", "1"),
+                    ("pv_ladder_platforms", "1200,2400"),
                 ],
                 &[("ld_W", "500"), ("ld_isHavePCH", "0")],
                 vec![],
@@ -1665,11 +1668,15 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
             if (width_mm - 1500.0).abs() < 1e-6 && (guardrail_height_mm - 1190.0).abs() < 1e-6
     ));
     assert!(matches!(
-        atts[3].kind,
+        &atts[3].kind,
         AttachmentKind::Ladder {
             has_safety_cage: false,
+            has_fall_arrester: true,
+            intermediate_platform_elevations_mm,
+            standard_code,
             ..
-        }
+        } if *intermediate_platform_elevations_mm == vec![675.0, 1875.0]
+            && standard_code == "GB 4053.1-2025"
     ));
     assert!(matches!(
         atts[4].kind,
@@ -1716,11 +1723,15 @@ fn ghpv_phase2_root_preset_saddles_lugs_heads_and_platform_real_keys() -> Result
             if (guardrail_height_mm - 1190.0).abs() < 1e-6
     ));
     assert!(matches!(
-        back_atts[3].kind,
+        &back_atts[3].kind,
         AttachmentKind::Ladder {
             has_safety_cage: false,
+            has_fall_arrester: true,
+            intermediate_platform_elevations_mm,
+            standard_code,
             ..
-        }
+        } if *intermediate_platform_elevations_mm == vec![675.0, 1875.0]
+            && standard_code == "GB 4053.1-2025"
     ));
 
     // 端盖/平盖 (1130) 与罐顶 (1190) 轴向接管导入导出对称保持外伸不误加/扣母壳半径

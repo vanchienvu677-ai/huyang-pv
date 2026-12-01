@@ -912,7 +912,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 total_weight_kg: att_props.weight_kg,
                 // 标准只规定构造，未给单重表；实际值来自三维几何，按守则 11 不得冒充官标原表
                 weight_source: WeightSource::Estimated {
-                    basis: "HG/T 21543-2018 仅规定构造，未给单重；按三维几何估算".to_string(),
+                    basis: "HG/T 21543-2009 仅规定构造，未给单重；按三维几何估算".to_string(),
                 },
                 outer_area_m2: att_props.outer_area_m2,
                 inner_area_m2: 0.0,
@@ -934,7 +934,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
         } => {
             let span = (end_elevation_mm - start_elevation_mm).abs();
             let std_text = if *is_spiral {
-                "GB 4053.2-2009 《固定式钢梯及平台安全要求 第2部分：钢斜梯》 / HG/T 21543-2018 盘梯"
+                "GB 4053.2-2009 《固定式钢梯及平台安全要求 第2部分：钢斜梯》"
             } else {
                 "GB 4053.1-2009 《固定式钢梯及平台安全要求 第1部分：钢直梯》"
             };

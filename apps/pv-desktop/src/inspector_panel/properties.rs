@@ -1666,6 +1666,10 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     width_mm,
                                     is_spiral,
                                     has_safety_cage,
+                                    has_fall_arrester,
+                                    intermediate_platform_elevations_mm,
+                                    standard_code,
+                                    ..
                                 } => {
                                     glossary_prop_row(
                                         ui,
@@ -1692,6 +1696,32 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         &format!(
                                             "EL{start_elevation_mm:.0} ~ {end_elevation_mm:.0} mm"
                                         ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "防坠器 / 梯间平台",
+                                        &format!(
+                                            "{} / {} 处",
+                                            if *has_fall_arrester {
+                                                "已配置"
+                                            } else {
+                                                "未配置"
+                                            },
+                                            intermediate_platform_elevations_mm.len()
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "执行标准",
+                                        if standard_code.is_empty() {
+                                            "默认标准"
+                                        } else {
+                                            standard_code
+                                        },
                                         ak,
                                         hovered_hint,
                                     );

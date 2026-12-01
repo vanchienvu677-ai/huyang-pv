@@ -453,6 +453,9 @@ pub(super) fn try_show_attachment_dialog(
             width_mm,
             is_spiral,
             has_safety_cage,
+            has_fall_arrester,
+            intermediate_platform_elevations_mm,
+            standard_code,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let (act, cmd) = show_ladder_dialog(
@@ -469,6 +472,9 @@ pub(super) fn try_show_attachment_dialog(
                 width_mm,
                 is_spiral,
                 has_safety_cage,
+                has_fall_arrester,
+                intermediate_platform_elevations_mm,
+                standard_code,
             );
             submit_cmd = cmd;
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {

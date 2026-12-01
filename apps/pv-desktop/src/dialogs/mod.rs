@@ -538,6 +538,9 @@ pub enum ActiveDialog {
         width_mm: f64,
         is_spiral: bool,
         has_safety_cage: bool,
+        has_fall_arrester: bool,
+        intermediate_platform_elevations_mm: Vec<f64>,
+        standard_code: String,
     },
     /// 3D 干涉与 50mm 安全净距检查报告
     ClashReport,

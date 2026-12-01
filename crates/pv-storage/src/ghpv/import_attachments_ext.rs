@@ -301,6 +301,21 @@ pub(super) fn convert_extended_attachment_kind_full(
                     .map_or(end_elevation_mm - start_elevation_mm > 2200.0, |v| {
                         v == "1" || v.eq_ignore_ascii_case("true")
                     });
+            let has_fall_arrester =
+                extract_str_any(props, contrast, &["pv_ladder_fall_arrester"], &["防坠器"])
+                    .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+            let intermediate_platform_elevations_mm =
+                extract_str_any(props, contrast, &["pv_ladder_platforms"], &["梯间平台标高"])
+                    .map(|value| {
+                        value
+                            .split(',')
+                            .filter_map(|part| part.trim().parse::<f64>().ok())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+            let standard_code =
+                extract_str_any(props, contrast, &["pv_ladder_standard"], &["梯子安全标准"])
+                    .unwrap_or_default();
             ExtendedAttachmentOutcome {
                 kind: AttachmentKind::Ladder {
                     start_elevation_mm,
@@ -309,6 +324,9 @@ pub(super) fn convert_extended_attachment_kind_full(
                     width_mm,
                     is_spiral: name.contains("盘梯"),
                     has_safety_cage,
+                    has_fall_arrester,
+                    intermediate_platform_elevations_mm,
+                    standard_code,
                 },
                 platform_spec: None,
                 ladder_spec,
@@ -743,6 +761,9 @@ pub(super) fn convert_extended_attachment_kind_full(
                     width_mm,
                     is_spiral: true,
                     has_safety_cage: false,
+                    has_fall_arrester: false,
+                    intermediate_platform_elevations_mm: Vec::new(),
+                    standard_code: String::new(),
                 },
                 platform_spec: None,
                 ladder_spec,

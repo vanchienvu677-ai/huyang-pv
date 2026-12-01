@@ -1390,9 +1390,44 @@ pub(super) fn build_ghpv_attachment_node(
             width_mm,
             is_spiral,
             has_safety_cage,
+            has_fall_arrester,
+            intermediate_platform_elevations_mm,
+            standard_code,
         } => {
             let ls = doc.get_ladder_spec(att.id);
             let is_horiz = !is_spiral && (ls.is_horizontal_vessel || orig_pt == Some(3270));
+            contrast.insert("pv_ladder_standard".to_string(), standard_code.clone());
+            contrast.insert(
+                "pv_ladder_fall_arrester".to_string(),
+                if *has_fall_arrester { "1" } else { "0" }.to_string(),
+            );
+            contrast.insert(
+                "pv_ladder_platforms".to_string(),
+                intermediate_platform_elevations_mm
+                    .iter()
+                    .map(|elevation| (parent_world_w + elevation).to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            props.insert(
+                "pv_ladder_standard".to_string(),
+                ghpv_prop("梯子安全标准", standard_code.clone()),
+            );
+            props.insert(
+                "pv_ladder_fall_arrester".to_string(),
+                ghpv_prop("防坠器", if *has_fall_arrester { "1" } else { "0" }),
+            );
+            props.insert(
+                "pv_ladder_platforms".to_string(),
+                ghpv_prop(
+                    "梯间平台标高",
+                    intermediate_platform_elevations_mm
+                        .iter()
+                        .map(|elevation| (parent_world_w + elevation).to_string())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+            );
             if *is_spiral {
                 contrast.insert("stairEntranceAngle".to_string(), format!("{angle_deg}"));
                 let span_deg = (end_elevation_mm - start_elevation_mm).abs() / 12.0;
