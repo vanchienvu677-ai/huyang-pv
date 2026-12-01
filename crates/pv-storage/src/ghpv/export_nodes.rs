@@ -1172,6 +1172,7 @@ pub(super) fn build_ghpv_attachment_node(
             axial_offset_mm,
             start_angle_deg,
             projection_mm,
+            ..
         } => {
             let pt = match orig_pt {
                 Some(p @ (3000 | 3060 | 3090 | 3110 | 3340 | 3350)) => p,

@@ -377,6 +377,11 @@ fn from_attachment_covers_all_26_variants() {
                 axial_offset_mm: 1000.0,
                 start_angle_deg: 0.0,
                 projection_mm: 220.0,
+                sling_angle_deg: 30.0,
+                device_dn_mm: 2000.0,
+                head_thk_mm: 16.0,
+                pin_shaft_dia_mm: 72.0,
+                head_kind_idx: 1,
             },
         ),
         (

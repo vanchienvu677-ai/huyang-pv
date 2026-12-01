@@ -106,6 +106,11 @@ pub(super) fn convert_extended_attachment_kind_full(
                 axial_offset_mm,
                 start_angle_deg,
                 projection_mm,
+                sling_angle_deg: 0.0,
+                device_dn_mm: 0.0,
+                head_thk_mm: 16.0,
+                pin_shaft_dia_mm: 0.0,
+                head_kind_idx: 0,
             })
         }
         // 3070: 外压加强圈 (StiffeningRing)

@@ -1870,6 +1870,11 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     axial_offset_mm,
                                     start_angle_deg,
                                     projection_mm,
+                                    sling_angle_deg,
+                                    device_dn_mm,
+                                    head_thk_mm,
+                                    pin_shaft_dia_mm,
+                                    ..
                                 } => {
                                     glossary_prop_row(
                                         ui,
@@ -1892,6 +1897,26 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         ak,
                                         hovered_hint,
                                     );
+                                    if *sling_angle_deg > 0.0 {
+                                        glossary_prop_row(
+                                            ui,
+                                            "吊索夹角 / 设备DN",
+                                            &format!("{sling_angle_deg:.0}° / DN{device_dn_mm:.0}"),
+                                            ak,
+                                            hovered_hint,
+                                        );
+                                    }
+                                    if *pin_shaft_dia_mm > 0.0 {
+                                        glossary_prop_row(
+                                            ui,
+                                            "销轴Φ / 封头δ",
+                                            &format!(
+                                                "Φ{pin_shaft_dia_mm:.0} / {head_thk_mm:.0} mm"
+                                            ),
+                                            ak,
+                                            hovered_hint,
+                                        );
+                                    }
                                 }
                                 AttachmentKind::SightGlass {
                                     glass_kind,
