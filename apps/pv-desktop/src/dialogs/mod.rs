@@ -675,8 +675,36 @@ pub fn rollback_mesh_precision(app: &mut PvStudioApp) {
 
 pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bool) {
     let Some(mut dlg) = app.dialogs.active_dialog.take() else {
+        app.dialogs.active_dialog_dirty = false;
+        app.dialogs.active_dialog_was_open = false;
+        app.dialogs.confirm_discard_dialog = false;
         return;
     };
+    // 只把「文本输入/删除」计为脏，避免点页签、拖标题也触发丢弃确认；
+    // 打开弹窗的那一次点击所在帧不计，防止刚打开就提示。
+    if app.dialogs.active_dialog_was_open {
+        let typed = ctx.input(|i| {
+            i.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Text(_)
+                        | egui::Event::Paste(_)
+                        | egui::Event::Key {
+                            pressed: true,
+                            key: egui::Key::Backspace | egui::Key::Delete,
+                            ..
+                        }
+                )
+            })
+        });
+        if typed {
+            app.dialogs.active_dialog_dirty = true;
+        }
+    } else {
+        app.dialogs.active_dialog_dirty = false;
+        app.dialogs.confirm_discard_dialog = false;
+    }
+    app.dialogs.active_dialog_was_open = true;
     let shell_mat = primary_shell_material(app);
     let (design_p, design_t, corr_a, weld_phi) = app
         .engine
@@ -738,8 +766,49 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: boo
     for cmd in state.extra_cmds {
         app.engine.dispatch(cmd);
     }
+    // Esc / × / 取消 遇到已编辑内容时先确认，避免整表单输入被静默丢弃。
+    if state.close_clicked && app.dialogs.active_dialog_dirty && !app.dialogs.confirm_discard_dialog
+    {
+        state.close_clicked = false;
+        app.dialogs.confirm_discard_dialog = true;
+    }
+    if app.dialogs.confirm_discard_dialog {
+        let mut confirm_open = true;
+        let act = crate::dialog_helpers::cad_modal_dialog(
+            ctx,
+            "pv_overlay_discard_active_dialog",
+            "放弃未保存的修改？",
+            [440.0, 176.0],
+            &mut confirm_open,
+            |ui| {
+                ui.label(
+                    RichText::new("当前弹窗有未保存的修改，关闭后将丢失。是否继续？").size(11.8),
+                );
+            },
+            |ui| dialog_footer_buttons_ui(ui, false, false, "放弃修改"),
+        );
+        if !confirm_open {
+            // 点确认框右上角 × 等同于取消放弃，回到编辑弹窗。
+            app.dialogs.confirm_discard_dialog = false;
+        } else {
+            match act {
+                Some(DialogAction::ConfirmClose) => {
+                    state.close_clicked = true;
+                    app.dialogs.confirm_discard_dialog = false;
+                }
+                Some(DialogAction::Cancel) => {
+                    app.dialogs.confirm_discard_dialog = false;
+                }
+                _ => {}
+            }
+        }
+    }
     if state.keep_open && !state.close_clicked {
         app.dialogs.active_dialog = Some(dlg);
+    } else {
+        app.dialogs.active_dialog_dirty = false;
+        app.dialogs.active_dialog_was_open = false;
+        app.dialogs.confirm_discard_dialog = false;
     }
 }
 
