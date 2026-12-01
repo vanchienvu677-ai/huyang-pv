@@ -109,6 +109,10 @@ pub(super) fn try_show_nozzle_dialog(
             let mut noz_ui: NozzleDialogUiState = ctx
                 .data_mut(|d| d.get_temp::<NozzleDialogUiState>(noz_ui_id))
                 .unwrap_or_default();
+            // 票1 E6①：双击「配对法兰盖」等构造子件打开本弹窗时，首帧跳到种子页签（2=配对法兰盖）
+            if let Some(seed_tab) = app.dialogs.active_dialog_initial_tab.take() {
+                noz_ui.tab = seed_tab.min(3);
+            }
             let title = if *is_manhole {
                 "法兰人孔与开孔 (HG/T 21515~21526 / 21596)"
             } else {

@@ -81,12 +81,17 @@ pub fn show_skirt_dialog(
     anchor_bolt_circle_mm: &mut f64,
     chair_spec: &mut pv_model::SkirtChairSpec,
     extra_cmds: &mut Vec<EngineCommand>,
+    initial_tab_seed: Option<usize>,
 ) -> (DialogAction, Option<EngineCommand>) {
     #[allow(deprecated)]
     let ui_id = egui::Id::new("pv_skirt_5tab_gh_ui");
     let mut ui_st: SkirtDialogUiState = ctx
         .data_mut(|d| d.get_temp::<SkirtDialogUiState>(ui_id))
         .unwrap_or_default();
+    // 票1 E6①：双击「螺栓座」构造子件打开本弹窗时，首帧跳到种子页签（1=螺栓座）
+    if let Some(seed_tab) = initial_tab_seed {
+        ui_st.tab = seed_tab.min(4);
+    }
     let std_id = egui::Id::NULL.with(("pv_skirt_std_hdr", edit_id.unwrap_or(0)));
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))

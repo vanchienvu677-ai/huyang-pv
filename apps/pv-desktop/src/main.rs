@@ -305,6 +305,14 @@ impl PvStudioApp {
 
     /// 打开或编辑选中构件（主构件或接管/人孔/鞍座附属件）的三段式弹窗
     pub fn open_edit_dialog_for_selected(&mut self) {
+        self.open_edit_dialog_for_selected_with_sub_hint(None);
+    }
+
+    /// 打开或编辑选中构件的三段式弹窗（票1 E6①：携带构造子件名时播种对应初始页签）
+    ///
+    /// - 双击裙座「螺栓座」构造子件 → 裙座 5 页签弹窗直接落到「螺栓座(NB/T 47041)」页签
+    /// - 双击接管「配对法兰盖」构造子件 → 接管 4 页签弹窗直接落到「配对法兰盖」页签
+    pub fn open_edit_dialog_for_selected_with_sub_hint(&mut self, sub_hint: Option<&str>) {
         if !self.can_mutate_geometry("编辑构件参数") {
             return;
         }
@@ -315,11 +323,24 @@ impl PvStudioApp {
             self.engine.status_message = "请先选中需要编辑参数的构件".to_string();
             return;
         };
+        // 默认清空页签种子，命中下方已知映射时再播种
+        self.dialogs.active_dialog_initial_tab = None;
         if let Some(mc) = tab.doc.find_main(sel) {
+            let sub = sub_hint.unwrap_or("");
+            if matches!(mc.kind, pv_model::MainComponentKind::Skirt { .. })
+                && sub.contains("螺栓座")
+            {
+                self.dialogs.active_dialog_initial_tab = Some(1);
+            }
             let mut dlg = ActiveDialog::from_main_component(mc);
             dlg.hydrate_from_doc(&tab.doc);
             self.dialogs.active_dialog = Some(dlg);
         } else if let Some(att) = tab.doc.find_attachment(sel) {
+            let sub = sub_hint.unwrap_or("");
+            if matches!(att.kind, pv_model::AttachmentKind::Nozzle { .. }) && sub.contains("法兰盖")
+            {
+                self.dialogs.active_dialog_initial_tab = Some(2);
+            }
             if let Some(mut dlg) = ActiveDialog::from_attachment(att) {
                 dlg.hydrate_from_doc(&tab.doc);
                 self.dialogs.active_dialog = Some(dlg);
