@@ -7,7 +7,10 @@ use pv_storage::load_ghpv;
 use std::path::{Path, PathBuf};
 
 fn ref_dir_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../高惠资料/2.1模型参考")
+    std::env::var_os("GHPV_REFERENCE_DIR").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../高惠资料/2.1模型参考"),
+        PathBuf::from,
+    )
 }
 
 fn eval_doc(doc: &PvDocument) -> EvaluatedScene {
@@ -65,6 +68,7 @@ fn load_and_eval(dir: &Path, fname: &str) -> Result<(PvDocument, EvaluatedScene)
 }
 
 #[test]
+#[ignore = "全量参考库扫描仅在手动/夜间慢速工作流运行"]
 fn verify_all_reference_ghpv_models_parse_and_evaluate() -> Result<(), String> {
     let dir = ref_dir_path();
     if !dir.is_dir() {
@@ -525,6 +529,7 @@ fn verify_coils_and_special_internals_accurate_geometry() -> Result<(), String> 
 }
 
 #[test]
+#[ignore = "全量参考库扫描仅在手动/夜间慢速工作流运行"]
 fn verify_all_reference_ghpv_models_native_export_preview_and_geometry_roundtrip()
 -> Result<(), String> {
     let dir = ref_dir_path();

@@ -1,0 +1,58 @@
+name: GHPV full geometry
+
+on:
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+    inputs:
+      reference_archive_url:
+        description: Public URL of the 2.1模型参考.zip archive. Scheduled runs use the GHPV_REFERENCE_ARCHIVE_URL repository variable.
+        required: false
+        type: string
+
+jobs:
+  full-geometry:
+    if: github.event_name == 'workflow_dispatch' || vars.GHPV_REFERENCE_ARCHIVE_URL != ''
+    runs-on: ubuntu-latest
+    env:
+      GHPV_REFERENCE_ARCHIVE_URL: ${{ inputs.reference_archive_url || vars.GHPV_REFERENCE_ARCHIVE_URL }}
+      GHPV_REFERENCE_DIR: ${{ runner.temp }}/ghpv-reference
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install egui/wgpu system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libasound2-dev \
+            libudev-dev \
+            libvulkan-dev \
+            pkg-config
+
+      - name: Download reference models
+        run: |
+          if [ -z "$GHPV_REFERENCE_ARCHIVE_URL" ]; then
+            echo "Set the workflow_dispatch reference_archive_url input or GHPV_REFERENCE_ARCHIVE_URL repository variable." >&2
+            exit 1
+          fi
+          mkdir -p "$GHPV_REFERENCE_DIR"
+          curl --fail --location --retry 3 "$GHPV_REFERENCE_ARCHIVE_URL" --output "$RUNNER_TEMP/ghpv-reference.zip"
+          unzip -q "$RUNNER_TEMP/ghpv-reference.zip" -d "$GHPV_REFERENCE_DIR"
+          if ! find "$GHPV_REFERENCE_DIR" -type f -iname '*.ghpv' -print -quit | grep -q .; then
+            echo "The archive contains no .ghpv files." >&2
+            exit 1
+          fi
+
+      - name: Run full reference-library geometry suite
+        run: cargo test -p pv-engine --test ghpv_full_geometry_verify -- --ignored --test-threads=1
