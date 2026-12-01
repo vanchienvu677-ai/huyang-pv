@@ -81,6 +81,7 @@ bytemuck = { version = "1.25", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 zip = { version = "2.6", default-features = false, features = ["deflate"] }
 acadrust = { version = "0.6.8", default-features = false }
+cadrum = { version = "=0.9.2", default-features = false }
 
 # L5 原生 GUI 与 GPU 渲染栈（仅允许 L5 引入）
 egui = "0.37"
@@ -105,3 +106,6 @@ opt-level = 2
 
 [profile.dev.package.solidcore-tess]
 opt-level = 2
+
+[patch.crates-io]
+cadrum = { path = "vendor/cadrum" }

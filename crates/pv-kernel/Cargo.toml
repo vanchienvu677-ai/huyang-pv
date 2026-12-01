@@ -27,6 +27,7 @@ pv-geom = { workspace = true }
 pv-standards = { workspace = true }
 pv-model = { workspace = true }
 glam = { workspace = true }
+cadrum = { workspace = true, default-features = false }
 serde = { workspace = true }
 solidcore = { workspace = true, optional = true }
 solidcore-ops = { workspace = true, optional = true }

@@ -22,12 +22,27 @@ pub use export::{
     export_ghpv_bytes, export_ghpv_bytes_with_preview, save_ghpv, save_ghpv_with_preview,
 };
 
+/// 原始 GHPV V4 B-Rep 与已转换 PVStudio 节点的 shapeSlot 对应关系。
+#[derive(Debug, Clone)]
+pub struct GhpvImportGeometry {
+    pub brep_payload: Vec<u8>,
+    pub shape_count: u32,
+    pub slot_nodes: HashMap<u32, NodeId>,
+}
+
+type GhpvArchiveLoad = (
+    PvDocument,
+    Option<Vec<u8>>,
+    GhpvImportReport,
+    Option<GhpvImportGeometry>,
+);
+
 use crate::error::StorageError;
 use audit::audit_ghpv_root;
-use import::convert_ghpv_to_pvdoc;
-use pv_model::{AssemblyFrame, Orientation, PvDocument, TubeLayoutPattern};
+use import::convert_ghpv_to_pvdoc_with_shape_slots;
+use pv_model::{AssemblyFrame, NodeId, Orientation, PvDocument, TubeLayoutPattern};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::Path;
@@ -529,22 +544,38 @@ pub fn load_ghpv(path: impl AsRef<Path>) -> Result<PvDocument, StorageError> {
 pub fn load_ghpv_with_report(
     path: impl AsRef<Path>,
 ) -> Result<(PvDocument, GhpvImportReport), StorageError> {
-    let (doc, _, report) = load_ghpv_full(path)?;
+    let (doc, _, report, _) = load_ghpv_full(path, false)?;
     Ok((doc, report))
+}
+
+/// 加载 `.ghpv` 文档、Open CASCADE V4 槽位几何和导入审计报告。
+pub fn load_ghpv_with_geometry_and_report(
+    path: impl AsRef<Path>,
+) -> Result<(PvDocument, Option<GhpvImportGeometry>, GhpvImportReport), StorageError> {
+    let (doc, _, mut report, geometry) = load_ghpv_full(path, true)?;
+    if geometry.is_some() {
+        report.stats.brep_shape_count_dropped = 0;
+        report.stats.brep_bytes_dropped = 0;
+        report
+            .warnings
+            .retain(|warning| warning.kind != GhpvImportWarningKind::GeometryDropped);
+    }
+    Ok((doc, geometry, report))
 }
 
 /// 从磁盘路径加载 `.ghpv` 归档包，同时返回内嵌视口缩略图（若存在）
 pub fn load_ghpv_with_preview(
     path: impl AsRef<Path>,
 ) -> Result<(PvDocument, Option<Vec<u8>>), StorageError> {
-    let (doc, preview, _) = load_ghpv_full(path)?;
+    let (doc, preview, _, _) = load_ghpv_full(path, false)?;
     Ok((doc, preview))
 }
 
 /// 打开磁盘文件并以文件名 stem 作为默认标题，解析为（文档, 预览, 导入报告）
 fn load_ghpv_full(
     path: impl AsRef<Path>,
-) -> Result<(PvDocument, Option<Vec<u8>>, GhpvImportReport), StorageError> {
+    read_geometry: bool,
+) -> Result<GhpvArchiveLoad, StorageError> {
     let target = path.as_ref();
     if !target.exists() {
         return Err(StorageError::NotFound(target.display().to_string()));
@@ -559,7 +590,7 @@ fn load_ghpv_full(
         .unwrap_or("Imported_Document")
         .to_string();
 
-    parse_ghpv_archive_full(reader, &default_title)
+    parse_ghpv_archive_full(reader, &default_title, read_geometry)
 }
 
 /// 从内存字节切片中解析 `.ghpv` 归档包（签名保持不变）
@@ -567,7 +598,7 @@ pub fn parse_ghpv_bytes(
     data: &[u8],
     default_title: &str,
 ) -> Result<(PvDocument, Option<Vec<u8>>), StorageError> {
-    let (doc, preview, _) = parse_ghpv_bytes_full(data, default_title)?;
+    let (doc, preview, _, _) = parse_ghpv_bytes_full(data, default_title, false)?;
     Ok((doc, preview))
 }
 
@@ -576,16 +607,17 @@ pub fn parse_ghpv_bytes_with_report(
     data: &[u8],
     default_title: &str,
 ) -> Result<(PvDocument, GhpvImportReport), StorageError> {
-    let (doc, _, report) = parse_ghpv_bytes_full(data, default_title)?;
+    let (doc, _, report, _) = parse_ghpv_bytes_full(data, default_title, false)?;
     Ok((doc, report))
 }
 
 fn parse_ghpv_bytes_full(
     data: &[u8],
     default_title: &str,
-) -> Result<(PvDocument, Option<Vec<u8>>, GhpvImportReport), StorageError> {
+    read_geometry: bool,
+) -> Result<GhpvArchiveLoad, StorageError> {
     let cursor = Cursor::new(data);
-    parse_ghpv_archive_full(cursor, default_title)
+    parse_ghpv_archive_full(cursor, default_title, read_geometry)
 }
 
 /// 核心解析流程：解开 ZIP 归档包并转换为 `PvDocument`（签名保持不变；丢弃导入报告）
@@ -593,7 +625,7 @@ pub fn parse_ghpv_archive<R: Read + Seek>(
     reader: R,
     default_title: &str,
 ) -> Result<(PvDocument, Option<Vec<u8>>), StorageError> {
-    let (doc, preview, _) = parse_ghpv_archive_full(reader, default_title)?;
+    let (doc, preview, _, _) = parse_ghpv_archive_full(reader, default_title, false)?;
     Ok((doc, preview))
 }
 
@@ -601,7 +633,8 @@ pub fn parse_ghpv_archive<R: Read + Seek>(
 fn parse_ghpv_archive_full<R: Read + Seek>(
     mut reader: R,
     default_title: &str,
-) -> Result<(PvDocument, Option<Vec<u8>>, GhpvImportReport), StorageError> {
+    read_geometry: bool,
+) -> Result<GhpvArchiveLoad, StorageError> {
     // 提前识别旧版二进制 BINFILE 格式，给出明确提示
     let mut magic = [0u8; 7];
     if reader.read_exact(&mut magic).is_ok() {
@@ -656,21 +689,116 @@ fn parse_ghpv_archive_full<R: Read + Seek>(
         None
     };
 
-    // 2b. 仅记录不读取的 B-Rep 条目体量（解压后字节数），供导入审计统计有损规模
-    let brep_bytes_dropped = zip
+    // 2b. 有界读取 Open CASCADE V4 B-Rep 条目，供 L2 内核按 shapeSlot 解码。
+    let brep_entry_size = zip
         .by_name("geometry/document.brepbin")
-        .map(|f| f.size())
+        .map(|file| file.size())
         .unwrap_or(0);
+    let brep_bytes = if read_geometry && brep_entry_size > 0 {
+        budget
+            .read_entry_bytes(
+                &mut zip,
+                "geometry/document.brepbin",
+                Some(256 * 1024 * 1024),
+            )
+            .ok()
+    } else {
+        None
+    };
 
     // 3. 反序列化 document.json
     let ghpv_root: GhpvDocumentRoot = serde_json::from_str(&json_str).map_err(|e| {
         StorageError::Deserialize(format!("反序列化 .ghpv document.json 失败: {e}"))
     })?;
 
-    // 4. 转换前对原始树做只读审计（R1：零静默替换），再转换
-    let report = audit_ghpv_root(&ghpv_root, default_title, brep_bytes_dropped);
-    let doc = convert_ghpv_to_pvdoc(ghpv_root, default_title)?;
-    Ok((doc, preview_bytes, report))
+    let expected_shape_count = ghpv_root
+        .geometry
+        .as_ref()
+        .and_then(|geometry| geometry.shape_count)
+        .and_then(|count| u32::try_from(count).ok());
+    let supports_v4 = ghpv_root
+        .geometry
+        .as_ref()
+        .and_then(|geometry| geometry.encoding.as_deref())
+        == Some("occt-bin-v4-slotted-compound-v1");
+    let mut slot_targets = HashMap::new();
+    let doc = convert_ghpv_to_pvdoc_with_shape_slots(
+        ghpv_root.clone(),
+        default_title,
+        &mut slot_targets,
+    )?;
+    let geometry = match (supports_v4, expected_shape_count, brep_bytes) {
+        (true, Some(shape_count), Some(bytes)) => {
+            match parse_ghpv_brep_v4_envelope(&bytes, shape_count).and_then(|payload| {
+                collect_shape_slot_nodes(shape_count, &slot_targets)
+                    .map(|slot_nodes| (payload, slot_nodes))
+            }) {
+                Ok((brep_payload, slot_nodes)) => Some(GhpvImportGeometry {
+                    brep_payload,
+                    shape_count,
+                    slot_nodes,
+                }),
+                Err(_) => None,
+            }
+        }
+        _ => None,
+    };
+
+    // 转换前对原始树做只读审计（R1：零静默替换）。具体 OCCT 解码由引擎完成。
+    let mut report = audit_ghpv_root(&ghpv_root, default_title, brep_entry_size);
+    if geometry.is_none()
+        && brep_entry_size > 0
+        && let Some(warning) = report
+            .warnings
+            .iter_mut()
+            .find(|warning| warning.kind == GhpvImportWarningKind::GeometryDropped)
+    {
+        warning.detail = "B-Rep 几何编码、槽位映射或归档条目无效，未导入三维几何".to_string();
+    }
+    Ok((doc, preview_bytes, report, geometry))
+}
+
+fn parse_ghpv_brep_v4_envelope(bytes: &[u8], expected_shape_count: u32) -> Result<Vec<u8>, String> {
+    const HEADER_LEN: usize = 32;
+    if bytes.len() < HEADER_LEN || bytes.get(..8) != Some(b"GHPVGB01") {
+        return Err("GHPV B-Rep 封套标识无效".to_string());
+    }
+    let version = u16::from_le_bytes([bytes[8], bytes[9]]);
+    let header_len = u16::from_le_bytes([bytes[10], bytes[11]]) as usize;
+    let shape_count = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
+    let payload_len = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]) as usize;
+    if version != 1 || header_len != HEADER_LEN || shape_count != expected_shape_count {
+        return Err("GHPV B-Rep 封套版本或槽位数与 document.json 不匹配".to_string());
+    }
+    if payload_len != bytes.len() - HEADER_LEN {
+        return Err("GHPV B-Rep 封套数据长度不匹配".to_string());
+    }
+    Ok(bytes[HEADER_LEN..].to_vec())
+}
+
+fn collect_shape_slot_nodes(
+    shape_count: u32,
+    slot_targets: &HashMap<i64, HashSet<NodeId>>,
+) -> Result<HashMap<u32, NodeId>, String> {
+    let mut slot_nodes = HashMap::with_capacity(shape_count as usize);
+    for slot in 0..shape_count {
+        let targets = slot_targets
+            .get(&i64::from(slot))
+            .ok_or_else(|| format!("GHPV shapeSlot {slot} 没有对应的 PVStudio 节点"))?;
+        if targets.len() != 1 {
+            return Err(format!("GHPV shapeSlot {slot} 对应多个 PVStudio 节点"));
+        }
+        let node_id = targets
+            .iter()
+            .next()
+            .copied()
+            .ok_or_else(|| format!("GHPV shapeSlot {slot} 没有可用节点"))?;
+        slot_nodes.insert(slot, node_id);
+    }
+    if slot_targets.len() != shape_count as usize {
+        return Err("GHPV shapeSlot 存在超出声明范围的槽位".to_string());
+    }
+    Ok(slot_nodes)
 }
 
 // ============================================================================

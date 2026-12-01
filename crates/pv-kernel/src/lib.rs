@@ -12,6 +12,7 @@ mod attachments;
 #[cfg(feature = "solidcore-brep")]
 pub mod brep;
 mod cache;
+mod ghpv_brep;
 pub mod heat_exchanger;
 mod integrity;
 mod main_parts;
@@ -23,6 +24,7 @@ mod skirt_chair;
 pub mod step_import;
 
 pub use cache::{CacheEvalStats, GeometryCache};
+pub use ghpv_brep::{GhpvBrepSlot, decode_ghpv_brep_v4};
 pub use raycast::{RayHit, pick_ray, pick_ray_multi_clip, pick_ray_with_clip_equations};
 
 use attachments::build_attachment;

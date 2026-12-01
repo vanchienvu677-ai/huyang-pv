@@ -4,13 +4,14 @@
 pub(super) use super::import_attachments::convert_attachment_node;
 #[cfg(test)]
 pub(super) use super::import_components::convert_component_node;
-use super::import_components::convert_component_node_full;
+use super::import_components::convert_component_node_full_with_shape_slots;
 use super::*;
 use pv_model::{AssemblyPoint, LiningSpec, MainComponentKind, NodeId, ProjectMeta, WorkMode};
 /// 将反序列化后的 GHPV 节点树转译为标准 `PvDocument`
-pub(super) fn convert_ghpv_to_pvdoc(
+pub(super) fn convert_ghpv_to_pvdoc_with_shape_slots(
     root_json: GhpvDocumentRoot,
     default_title: &str,
+    shape_slot_targets: &mut HashMap<i64, HashSet<NodeId>>,
 ) -> Result<PvDocument, StorageError> {
     let root_node = root_json
         .root
@@ -201,13 +202,14 @@ pub(super) fn convert_ghpv_to_pvdoc(
                 // comp_chain_node (partType=1000, kind=1) 下挂主构件 (kind=2) 与附属件 (kind=3)
                 let mut extracted_stds: Vec<(NodeId, String)> = Vec::new();
                 let mut extracted_meta_extras: Vec<(String, String)> = Vec::new();
-                if let Some(main_comp) = convert_component_node_full(
+                if let Some(main_comp) = convert_component_node_full_with_shape_slots(
                     comp_chain_node,
                     idx,
                     total_subs,
                     &mut alloc_id,
                     &mut extracted_stds,
                     &mut extracted_meta_extras,
+                    shape_slot_targets,
                 ) {
                     // 保留高惠模型主构件与附属件自带的执行标准字段 → __std.{node_id}（构造期一一对应，避免 zip 错位）
                     for (nid, std_val) in extracted_stds {

@@ -178,6 +178,118 @@ impl DocumentTab {
         }
     }
 
+    /// Attach imported GHPV shape slots to their document nodes as read-only mesh geometry.
+    pub fn attach_ghpv_geometry(
+        &mut self,
+        geometry: pv_storage::GhpvImportGeometry,
+    ) -> Result<usize, String> {
+        let slots = pv_kernel::decode_ghpv_brep_v4(&geometry.brep_payload)?;
+        if slots.len() != geometry.shape_count as usize {
+            return Err(format!(
+                "GHPV 槽位数量不匹配，声明 {} 个，实际读取 {} 个",
+                geometry.shape_count,
+                slots.len()
+            ));
+        }
+
+        let mut aggregates: HashMap<NodeId, (pv_geom::CadMesh, pv_geom::PhysicalProps)> =
+            HashMap::new();
+        for slot in slots {
+            let node_id = geometry
+                .slot_nodes
+                .get(&slot.slot)
+                .copied()
+                .ok_or_else(|| format!("GHPV shapeSlot {} 未映射到构件节点", slot.slot))?;
+            let (mesh, props) = aggregates.entry(node_id).or_default();
+            let vertex_offset = u32::try_from(mesh.vertices.len())
+                .map_err(|_| "导入几何顶点数量超出 32 位索引范围".to_string())?;
+            mesh.vertices.extend_from_slice(&slot.mesh.vertices);
+            for index in &slot.mesh.indices {
+                mesh.indices.push(
+                    vertex_offset
+                        .checked_add(*index)
+                        .ok_or_else(|| "导入几何索引超出 32 位范围".to_string())?,
+                );
+            }
+            mesh.edge_positions
+                .extend_from_slice(&slot.mesh.edge_positions);
+            let previous_volume = props.solid_volume_m3;
+            let combined_volume = previous_volume + slot.props.solid_volume_m3;
+            if combined_volume > 0.0 {
+                for axis in 0..3 {
+                    props.cg_world_mm[axis] = (props.cg_world_mm[axis] * previous_volume
+                        + slot.props.cg_world_mm[axis] * slot.props.solid_volume_m3)
+                        / combined_volume;
+                }
+            }
+            props.solid_volume_m3 = combined_volume;
+            props.outer_area_m2 += slot.props.outer_area_m2;
+        }
+
+        let mut node_metadata = HashMap::new();
+        for assembly in &self.doc.assemblies {
+            for component in &assembly.main_chain {
+                node_metadata.insert(
+                    component.id,
+                    (
+                        component.name.clone(),
+                        component.material.clone(),
+                        component.density_kg_m3,
+                        true,
+                    ),
+                );
+                for attachment in &component.attachments {
+                    node_metadata.insert(
+                        attachment.id,
+                        (
+                            attachment.name.clone(),
+                            attachment.material.clone(),
+                            attachment.density_kg_m3,
+                            false,
+                        ),
+                    );
+                }
+            }
+        }
+
+        let mut all_mesh_bounds = pv_geom::Aabb::empty();
+        for (mesh, _) in aggregates.values() {
+            all_mesh_bounds.union(&mesh.compute_aabb());
+        }
+        let assembly_center = all_mesh_bounds.center();
+        let mut imported_parts = HashMap::with_capacity(aggregates.len());
+        for (node_id, (mesh, mut props)) in aggregates {
+            let Some((name, material, density, is_shell)) = node_metadata.get(&node_id) else {
+                return Err(format!("GHPV shapeSlot 对应的节点 {node_id} 不在装配树中"));
+            };
+            props.weight_kg = props.solid_volume_m3 * density;
+            let bounds = mesh.compute_aabb();
+            let offset = bounds.center() - assembly_center;
+            let length = offset.length();
+            let explode_dir = if length > 1.0 && length.is_finite() {
+                [offset.x / length, offset.y / length, offset.z / length]
+            } else {
+                [0.0, 0.0, 1.0]
+            };
+            imported_parts.insert(
+                node_id,
+                ImportedBrepPart {
+                    mesh,
+                    props,
+                    type_label: "导入几何".to_string(),
+                    spec: format!("{name} | {material} | {:.1} kg", props.weight_kg),
+                    is_shell: *is_shell,
+                    explode_dir,
+                },
+            );
+        }
+        let count = imported_parts.len();
+        self.imported_brep_parts = imported_parts;
+        self.rebuild_scene();
+        self.viewport.camera.fit_aabb(&self.scene.total_aabb);
+        Ok(count)
+    }
+
     /// 从 SolidCraft `.sc` 解析结果构造可交互三维设备文档标签页
     #[cfg(feature = "solidcore-brep")]
     #[must_use]

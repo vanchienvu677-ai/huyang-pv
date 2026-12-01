@@ -25,7 +25,8 @@ use pv_export::{
 use pv_fab_quote::{CappEngine, PricingProfile, WeldClass, WeldConsumableEngine};
 use pv_model::AttachmentKind;
 use pv_storage::{
-    is_ghpv_file, load_ghpv_with_report, load_pvdoc, save_ghpv_with_preview, save_pvdoc,
+    is_ghpv_file, load_ghpv_with_geometry_and_report, load_pvdoc, save_ghpv_with_preview,
+    save_pvdoc,
 };
 
 /// 临时文件 + rename 原子写，避免 DXF 成功而 CSV 残缺的半交付包
@@ -766,22 +767,29 @@ impl PvEngine {
                 Err(EngineError::ValidationFailed { message: msg })
             }
         } else if is_ghpv_file(&path) {
-            match load_ghpv_with_report(&path) {
-                Ok((doc, report)) => {
+            match load_ghpv_with_geometry_and_report(&path) {
+                Ok((doc, geometry, report)) => {
                     let title = doc.title.clone();
                     let mut tab = DocumentTab::from_document(doc);
                     tab.source_path = Some(path.clone());
+                    let geometry_result =
+                        geometry.map(|geometry| tab.attach_ghpv_geometry(geometry));
+                    let geometry_message = match geometry_result {
+                        Some(Ok(count)) => format!("，已读取 {count} 个导入几何节点"),
+                        Some(Err(error)) => format!("，三维几何读取失败：{error}"),
+                        None => String::new(),
+                    };
                     self.tabs.push(tab);
                     self.active_tab = self.tabs.len().saturating_sub(1);
                     let msg = if report.warnings.is_empty() {
-                        format!("已加载兼容模型「{title}」（来自 {path}）")
+                        format!("已加载兼容模型「{title}」{geometry_message}（来自 {path}）")
                     } else {
                         let first = report
                             .warnings
                             .first()
                             .map_or("存在降级项", |w| w.detail.as_str());
                         format!(
-                            "已加载兼容模型「{title}」（⚠ 含 {} 项导入告警，首项：{first}）",
+                            "已加载兼容模型「{title}」{geometry_message}（⚠ 含 {} 项导入告警，首项：{first}）",
                             report.warnings.len()
                         )
                     };
