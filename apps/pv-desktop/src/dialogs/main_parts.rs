@@ -553,7 +553,7 @@ pub(super) fn try_show_main_part_dialog(
                         ui.horizontal(|ui| {
                             // 左段：基本几何 + 封头成形 + 复合板/堆焊
                             ui.vertical(|ui| {
-                                ui.set_width(355.0);
+                                ui.set_width(gh_form_left_column_width(ui.available_width()));
                                 gh_group_box(ui, "封头基本几何参数", |ui| {
                                     Grid::new("eh_form").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                                         ui.label("封头型式:");
@@ -1014,7 +1014,7 @@ pub(super) fn try_show_main_part_dialog(
                     if cyl_tab == 0 {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
-                                ui.set_width(355.0);
+                                ui.set_width(gh_form_left_column_width(ui.available_width()));
                                 gh_group_box(ui, "筒体参数", |ui| {
                                     Grid::new("cyl_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                         ui.label("筒体类型:");
