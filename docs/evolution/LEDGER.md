@@ -245,3 +245,39 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 5. **shell cwd 自删事故 ×2**：从 worktree 内部删自身目录 → cwd 失效全部 shell 报 ENOENT；恢复法 = Write 工具在该路径重建一个文件让 cwd 复活再切走。规矩：删 worktree 一律从主仓发起。
 6. **Rust 2024 保留字**：`gen` 成为保留字（局部变量命名撞车）；`with_file_name`/`std::fs::read(impl AsRef)` 等值传递陷阱——`fs::read(PathBuf)` 会 move。
 7. **遗留 TODO**：Phase 2-1 桌面解构（本轮余量不足，方案解耦五第 1/4 条，建议拆 2~3 PR）；子树 `Arc` Undo（解耦二注记）；4 类弹窗接线；`ingest/` 迁入与 `AiCommand` 变体承接；控制桥唤醒闭包反转；enterprise 审计迁 pv-calc 与 PvDocContainer 版本化（本轮只落魔数分发既有能力）。
+
+## v2.4.0 升级账（闲时多代理）
+
+> 四张闲时票共享的进度账。任务书：`/Users/apple/Desktop/开发工作区/压力容器/PVStudio-v2.4.0-闲时任务书/`（00-总览 + 票1~票4）。
+> 状态口径：待办 / 进行中 / 已合入 feat/v2.4.0 / 未验证 / 顺延。后票开工先读本节；主轨清空后接手前序票未完成的高优先级项。
+
+### 工作包总表
+
+| 编号 | 内容 | 状态 | 分支 | 提交 | 评审结论 | 测试数 |
+|---|---|---|---|---|---|---|
+| E0 | 全元件往返门禁（13+27 类字段级 diff=∅，穷举防漏） | 进行中 | feat/v240-e0gate | — | — | — |
+| E1 | 编辑不再重置密度（UpdateMain/UpdateAttachment 查询点取实际厚度与设计温度） | 待办 | feat/v240-mainparts | — | — | — |
+| E2 | 垫片径向扩展、吊耳 5 个吊装细部落模型 | 待办 | feat/v240-mainparts(B) / feat/v240-internal-parts(C) | — | — | — |
+| E3 | SetPartVisual 颜色/显隐进撤销栈 | 待办 | feat/v240-wizard-entry | — | — | — |
+| E4 | 装配点三姿态+自定义坐标基、参考底模位姿、主构件偏心覆写编辑入口 | 待办 | feat/v240-wizard-entry | — | — | — |
+| E5 | 设备法兰反建还原扩展字段且提交不再覆写 MainPartExtraMeta | 待办 | feat/v240-mainparts | — | — | — |
+| E6 | 构造子件双击跳页签、就地修改扩面、命令面板注册编辑入口 | 待办 | feat/v240-wizard-entry | — | — | — |
+| E7 | 锥壳折边 0 值往返、CustomPart 反建与更新回归 | 待办 | feat/v240-mainparts(A) / feat/v240-internal-parts(C) | — | — | — |
+| P0 | 参数缺口总账 docs/ELEMENT_PARAMETER_COVERAGE.md | 进行中 | feat/v240-e0gate | — | — | — |
+| P1 | 主构件细部字段（筒体削边/锥壳偏心翻转/法兰细部/垫片标准/管板连接/膨胀节代号/平盖型式） | 待办 | feat/v240-mainparts | — | — | — |
+| P2 | 附属件细部字段（接管 SCH/补强圈覆写、鞍座/支腿/耳座分项、塔内件/视镜/液位计等） | 待办 | feat/v240-nozzle-supports / feat/v240-internal-parts | — | — | — |
+| P3 | 平台/梯子细部参数接入内核与出图 | 待办 | feat/v240-internal-parts | — | — | — |
+| P4 | 向导扩参 + clamp 单一真源 + 超限提示 + B 腔独立 | 待办 | feat/v240-wizard-entry | — | — | — |
+| T0~T6 | 技术特性表全链路（键名访问层/扩字段/划类收口/弹窗/图纸两区/导出/向导） | 待办 | （票2） | — | — | — |
+| S0~S7 | 标准件数据补全（覆盖总账/企标/许用应力/PWHT/核准翻旗/复核/引用/原件清单） | 待办 | （票3） | — | — | — |
+| X1~X5 | 高影响修复（快捷计算假设/导入预检/命令 id/相对路径/审图门禁） | 待办 | （票4） | — | — | — |
+| R | 收口发版（集成/CHANGELOG/守则同步/打包脚本/版本/试用包） | 待办 | （票4） | — | — | — |
+
+### 票1 开工快照（2026-12-02，总控）
+
+- 基线 origin/main = `78cf82d`，主仓工作树干净；集成工位 `../huyang-pv-v2.4.0`（feat/v2.4.0 ← origin/main）由本票创建。
+- 泳道工位：`../huyang-pv-v240-e0gate`（G：E0+P0）、`../huyang-pv-v240-mainparts`（A：E5/E7/E1/P1）、
+  `../huyang-pv-v240-nozzle-supports`（B：E2 吊耳/E1/P2 接管支座）、`../huyang-pv-v240-internal-parts`（C：E2 垫片/CustomPart/P2 内件/P3）、
+  `../huyang-pv-v240-wizard-entry`（D：E3/E4/E6/P4）。
+- 纪律：多代理并行（每包独立评审）；构建位 `mkdir /tmp/pv_build_slot.lock` + pgrep 双判据，`CARGO_TARGET_DIR` 共用主仓 target；
+  禁 push / PR / 合并 main / tag；main@78cf82d 已含示意图缩放与报价弹窗固定页脚，不重做。

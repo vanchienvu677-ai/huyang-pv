@@ -61,3 +61,4 @@
 | CSV 公式注入 + 介质分组 fail-safe | Gemini 桌面 | 1d203c2 | 已合 |
 | 规则文件同源 + pre-push 钩子 + 沙盒纪律 | ZCode | 4c94750 / f196552 / 0984cdb | 已合 |
 | 守则真源切 AGENTS.md（GEMINI.md 降为 Antigravity 入口） | Gemini 桌面 | 1a52d5b | 已合 | ⚠ 该提交未走 PR 直推 main；`core.hooksPath` 不随仓库分发，新环境需跑 `scripts/setup-hooks.sh` |
+| v2.4.0 票1：E 全元件可编辑闭环（E0~E7）+ P 构件参数补全（P0~P4），多代理并行 | 闲时任务-v2.4.0 票1 | feat/v240-* 五工位 + 集成 feat/v2.4.0 | 进行中 | 任务书 /Users/apple/Desktop/开发工作区/压力容器/PVStudio-v2.4.0-闲时任务书/；账本 docs/evolution/LEDGER.md「v2.4.0 升级账」 |
