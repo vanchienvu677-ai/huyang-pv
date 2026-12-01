@@ -190,11 +190,17 @@ pub(super) fn try_show_tool_dialog(
             }
         }
         ActiveDialog::EquipmentWizard(spec) => {
+            // 票1 P4：Di/L/δn 上下限单一真源（引擎 wizard::WIZARD_FIELD_LIMITS 同源引用）
+            let limits = pv_engine::WIZARD_FIELD_LIMITS;
+            let is_hx = matches!(
+                spec.equipment_type,
+                WizardEquipmentType::FixedHeatExchanger | WizardEquipmentType::UTubeHeatExchanger
+            );
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_tools_mod_2",
                 "设备建模向导（立/卧容器 · 塔器 · 换热器）",
-                [490.0, 390.0],
+                [540.0, 620.0],
                 &mut keep_open,
                 |ui| {
                     Grid::new("wiz_form")
@@ -223,21 +229,25 @@ pub(super) fn try_show_tool_dialog(
                             ui.label("主壳体内径 Di (mm):");
                             ui.add(
                                 egui::DragValue::new(&mut spec.inner_diameter_mm)
-                                    .range(300.0..=10000.0)
+                                    .range(
+                                        limits.inner_diameter_mm[0]..=limits.inner_diameter_mm[1],
+                                    )
                                     .speed(20.0),
                             );
                             ui.end_row();
                             ui.label("直筒段长度 L (mm):");
                             ui.add(
                                 egui::DragValue::new(&mut spec.shell_length_mm)
-                                    .range(500.0..=30000.0)
+                                    .range(limits.shell_length_mm[0]..=limits.shell_length_mm[1])
                                     .speed(50.0),
                             );
                             ui.end_row();
                             ui.label("壳体名义壁厚 δn (mm):");
                             ui.add(
                                 egui::DragValue::new(&mut spec.shell_thickness_mm)
-                                    .range(4.0..=120.0)
+                                    .range(
+                                        limits.shell_thickness_mm[0]..=limits.shell_thickness_mm[1],
+                                    )
                                     .speed(0.5),
                             );
                             ui.end_row();
@@ -257,10 +267,116 @@ pub(super) fn try_show_tool_dialog(
                                 ui.label("℃");
                             });
                             ui.end_row();
+                            if is_hx {
+                                // 票1 P4：B 腔（管程）独立设计压力/温度，仅换热器型式显示
+                                ui.label("管程设计压力 / 温度:");
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::DragValue::new(&mut spec.design_pressure_b_mpa)
+                                            .range(0.0..=35.0)
+                                            .speed(0.1),
+                                    );
+                                    ui.label("MPa  /");
+                                    ui.add(
+                                        egui::DragValue::new(&mut spec.design_temp_b_c)
+                                            .range(-196.0..=600.0)
+                                            .speed(5.0),
+                                    );
+                                    ui.label("℃");
+                                });
+                                ui.end_row();
+                            }
+                            ui.label("腐蚀裕量 C2 (mm):");
+                            ui.add(
+                                egui::DragValue::new(&mut spec.corr_allow_mm)
+                                    .range(0.0..=12.0)
+                                    .speed(0.5),
+                            );
+                            ui.end_row();
+                            ui.label("焊接接头系数 φ:");
+                            ui.add(
+                                egui::DragValue::new(&mut spec.weld_joint_efficiency)
+                                    .range(0.6..=1.0)
+                                    .speed(0.01)
+                                    .max_decimals(2),
+                            );
+                            ui.end_row();
+                            ui.label("介质名称:");
+                            ui.text_edit_singleline(&mut spec.medium);
+                            ui.end_row();
+                            ui.label("介质密度 (kg/m³):");
+                            ui.add(
+                                egui::DragValue::new(&mut spec.fluid_density_kg_m3)
+                                    .range(0.0..=20_000.0)
+                                    .speed(10.0),
+                            );
+                            ui.end_row();
+                            ui.label("设计寿命 (年):");
+                            ui.add(
+                                egui::DragValue::new(&mut spec.design_life_years)
+                                    .range(1..=50)
+                                    .speed(1.0),
+                            );
+                            ui.end_row();
+                            ui.label("保温层厚度 (mm):");
+                            ui.add(
+                                egui::DragValue::new(&mut spec.insulation_thickness_mm)
+                                    .range(0.0..=500.0)
+                                    .speed(5.0),
+                            );
+                            ui.end_row();
+                            ui.label("特种防腐内衬:");
+                            ui.horizontal(|ui| {
+                                egui::ComboBox::from_id_salt("wizard_lining_kind")
+                                    .width(150.0)
+                                    .selected_text(spec.lining_kind.label())
+                                    .show_ui(ui, |ui| {
+                                        const LINING_KINDS: [pv_model::LiningKind; 9] = [
+                                            pv_model::LiningKind::None,
+                                            pv_model::LiningKind::Ptfe,
+                                            pv_model::LiningKind::Pfa,
+                                            pv_model::LiningKind::Fep,
+                                            pv_model::LiningKind::Po,
+                                            pv_model::LiningKind::PpPe,
+                                            pv_model::LiningKind::Rubber,
+                                            pv_model::LiningKind::ButylRubber,
+                                            pv_model::LiningKind::GlassFlake,
+                                        ];
+                                        for k in LINING_KINDS {
+                                            ui.selectable_value(
+                                                &mut spec.lining_kind,
+                                                k,
+                                                k.label(),
+                                            );
+                                        }
+                                    });
+                                if spec.lining_kind != pv_model::LiningKind::None {
+                                    ui.add(
+                                        egui::DragValue::new(&mut spec.lining_thickness_mm)
+                                            .range(0.5..=50.0)
+                                            .speed(0.5)
+                                            .suffix(" mm"),
+                                    );
+                                }
+                            });
+                            ui.end_row();
                             ui.label("自动配置支座:");
                             ui.checkbox(&mut spec.include_supports, "自动生成鞍座 / 耳座 / 裙座");
                             ui.end_row();
                         });
+                    // 票1 P4：超限显式提示（不再静默 clamp）
+                    let warnings = pv_engine::wizard_clamp_warnings(spec);
+                    if !warnings.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "⚠ 超限参数将按限值收敛：{}",
+                                warnings.join("；")
+                            ))
+                            .size(11.0)
+                            .color(theme::WARN),
+                        );
+                    }
                 },
                 |ui| dialog_footer_buttons_ui(ui, false, false, "一键生成设备模型"),
             )

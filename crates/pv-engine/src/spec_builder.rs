@@ -93,6 +93,8 @@ pub fn plan_spec(spec: &DesignSpec) -> Result<Vec<BuildStep>, BuildFailure> {
                         design_pressure_mpa: spec.conditions.design_pressure_a_mpa.value,
                         design_temp_c: spec.conditions.design_temp_a_c.value,
                         include_supports: spec.supports.is_some(),
+                        // 票1 P4：新增扩展字段走默认值（后续逐步接线 spec_builder 高级条件）
+                        ..EquipmentWizardSpec::default()
                     },
                 },
             )));

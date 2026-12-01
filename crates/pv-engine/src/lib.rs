@@ -33,7 +33,8 @@ pub use export_commands::{
 };
 pub use registry::RegisteredCommand;
 pub use wizard::{
-    BatchNozzleSpec, EquipmentWizardSpec, WizardEquipmentType, parse_nozzle_csv_text,
+    BatchNozzleSpec, EquipmentWizardSpec, WIZARD_FIELD_LIMITS, WizardEquipmentType,
+    effective_wizard_dimensions, parse_nozzle_csv_text, wizard_clamp_warnings,
 };
 
 pub use pv_calc::{
@@ -1290,12 +1291,17 @@ impl PvEngine {
                 let title = doc.title.clone();
                 self.tabs.push(DocumentTab::from_document(doc));
                 self.active_tab = self.tabs.len().saturating_sub(1);
-                let msg = format!(
-                    "向导式建模完成：已生成「{title}」（{}，DN{:.0}×L{:.0}）",
+                // 票1 P4：完成提示按实际生成值（收敛后的 Di/L/δn），超限参数显式提示不再静默
+                let (di, len, _thk) = effective_wizard_dimensions(&spec);
+                let mut msg = format!(
+                    "向导式建模完成：已生成「{title}」（{}，DN{di:.0}×L{len:.0}）",
                     spec.equipment_type.label(),
-                    spec.inner_diameter_mm,
-                    spec.shell_length_mm
                 );
+                let warnings = wizard_clamp_warnings(&spec);
+                if !warnings.is_empty() {
+                    msg.push_str("；超限参数已按限值收敛：");
+                    msg.push_str(&warnings.join("；"));
+                }
                 self.status_message = msg.clone();
                 Ok(self.ok_outcome(msg))
             }
