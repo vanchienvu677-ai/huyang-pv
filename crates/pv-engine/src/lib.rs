@@ -635,6 +635,9 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
+                // 票1 E3：改色/显隐同样入撤销栈；滑杆高频派发由撤销合并（Coalescing）
+                // 窗口收敛，窗口期内连续 push_undo 并入既有撤销步（拖动一次 Ctrl+Z 还原）
+                tab.push_undo();
                 if tab.doc.set_visual(node_id, visual) {
                     tab.sync_visuals_in_place();
                     Ok(self.ok_outcome(format!("已更新构件 {node_id} 显隐/配色")))

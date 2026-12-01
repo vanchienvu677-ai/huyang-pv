@@ -834,3 +834,77 @@ fn undo_coalescing_merges_repeated_micro_edits() -> Result<(), String> {
     );
     Ok(())
 }
+/// 票1 E3：改色/显隐命令 `SetPartVisual` 必须入撤销栈——改色→撤销→颜色还原。
+#[test]
+fn set_part_visual_pushes_undo_and_restores_color() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let id = engine.current().ok_or("expected tab")?.doc.assemblies[0].main_chain[0].id;
+    let orig = engine
+        .current()
+        .ok_or("expected tab")?
+        .doc
+        .find_main(id)
+        .ok_or("expected main component")?
+        .visual;
+
+    let _ = engine.try_dispatch(EngineCommand::SetPartVisual {
+        node_id: id,
+        visual: PartVisual {
+            r: 255,
+            g: 40,
+            b: 40,
+            alpha: 255,
+            visible: true,
+        },
+    });
+    let after = engine
+        .current()
+        .ok_or("expected tab")?
+        .doc
+        .find_main(id)
+        .ok_or("expected main component")?
+        .visual;
+    assert_ne!(after, orig, "改色后外观应已变化");
+
+    let _ = engine.try_dispatch(EngineCommand::Undo);
+    let restored = engine
+        .current()
+        .ok_or("expected tab")?
+        .doc
+        .find_main(id)
+        .ok_or("expected main component")?
+        .visual;
+    assert_eq!(restored, orig, "撤销后颜色应还原至改色前");
+    Ok(())
+}
+
+/// 票1 E3：改色滑杆高频连续派发在撤销合并（Coalescing）窗口内只入栈 1 步撤销，
+/// 窗口过期后开启新撤销步——确认合并机制不受新增 push_undo 影响。
+#[test]
+fn set_part_visual_coalesces_slider_drags() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let id = engine.current().ok_or("expected tab")?.doc.assemblies[0].main_chain[0].id;
+    let undo_before = engine.current().map(|t| t.undo_stack.len()).unwrap_or(0);
+
+    engine.begin_undo_coalescing("visual_color_slider", 5_000);
+    for r in [10u8, 60, 120, 200] {
+        let _ = engine.try_dispatch(EngineCommand::SetPartVisual {
+            node_id: id,
+            visual: PartVisual {
+                r,
+                g: 0,
+                b: 0,
+                alpha: 255,
+                visible: true,
+            },
+        });
+    }
+    engine.end_undo_coalescing();
+    assert_eq!(
+        engine.current().map(|t| t.undo_stack.len()),
+        Some(undo_before + 1),
+        "合并窗口内的连续改色应只入栈 1 步撤销"
+    );
+    Ok(())
+}
+
