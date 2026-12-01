@@ -1131,6 +1131,7 @@ fn build_attachment_sub_part_rows(
             width_mm,
             is_spiral,
             has_safety_cage,
+            ..
         } => {
             let climb_h = (end_elevation_mm - start_elevation_mm).abs().max(300.0);
             let rung_count = (climb_h / 300.0).ceil() as u32;

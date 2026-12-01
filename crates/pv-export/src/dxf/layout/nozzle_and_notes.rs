@@ -665,7 +665,7 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
                         }
                     }
                     AttachmentKind::Platform { .. } => {
-                        push_unique("HG/T 21543-2018 《化工设备梯子、平台设计规范》");
+                        push_unique("HG/T 21543-2009 《圆形塔平台通用图》");
                         push_unique(
                             "GB 4053.3-2009 《固定式钢梯及平台安全要求 第3部分：工业防护栏杆及钢平台》",
                         );
@@ -676,7 +676,6 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
                             push_unique(
                                 "GB 4053.2-2009 《固定式钢梯及平台安全要求 第2部分：钢斜梯》",
                             );
-                            push_unique("HG/T 21543-2018 《化工设备梯子、平台设计规范》");
                         } else {
                             push_unique(
                                 "GB 4053.1-2009 《固定式钢梯及平台安全要求 第1部分：钢直梯》",

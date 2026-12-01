@@ -474,7 +474,7 @@ impl Default for PlatformDetailSpec {
 }
 
 impl PlatformDetailSpec {
-    /// 按 HG/T 21543-2009/2018 推荐相邻托架角度、槽钢开口方向与最大弦距（mm）
+    /// 按 HG/T 21543-2009 推荐相邻托架角度、槽钢开口方向与最大弦距（mm）
     #[must_use]
     pub fn recommend_brackets(
         &self,

@@ -564,10 +564,17 @@ impl PvDocument {
             AttachmentKind::TubeBundle { .. } => "GB/T 151-2014".to_string(),
             AttachmentKind::SphereColumns { .. } => "GB/T 12337-2014".to_string(),
             AttachmentKind::StiffeningRing { .. } => "GB/T 150.3-2024".to_string(),
-            AttachmentKind::Platform { .. } => "HG/T 21543-2018".to_string(),
-            AttachmentKind::Ladder { is_spiral, .. } => {
+            AttachmentKind::Platform { .. } => "HG/T 21543-2009".to_string(),
+            AttachmentKind::Ladder {
+                is_spiral,
+                standard_code,
+                ..
+            } => {
+                if !standard_code.trim().is_empty() {
+                    return standard_code.clone();
+                }
                 if *is_spiral {
-                    "HG/T 21543-2018".to_string()
+                    "GB 4053.2-2009".to_string()
                 } else {
                     "GB 4053.1-2009".to_string()
                 }
@@ -659,6 +666,9 @@ impl PvDocument {
                                 || trimmed.contains("47023"))
                         {
                             flange_spec.standard = trimmed.to_string();
+                        }
+                        if let AttachmentKind::Ladder { standard_code, .. } = &mut att.kind {
+                            *standard_code = trimmed.to_string();
                         }
                         break;
                     }

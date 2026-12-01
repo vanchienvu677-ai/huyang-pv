@@ -1,5 +1,6 @@
 //! 寄生附属件几何生成入口与核心结构件（接管/人孔委托至 `nozzle`，鞍座、耳座、加强圈、管束、球罐支柱、平台、梯子、预焊件）
 
+mod ladder;
 mod manhole_mech;
 mod nozzle;
 mod process;
@@ -1067,61 +1068,23 @@ pub(crate) fn build_attachment(
             width_mm,
             is_spiral,
             has_safety_cage,
+            has_fall_arrester,
+            intermediate_platform_elevations_mm,
+            ..
         } => {
             let lad_spec = doc.get_ladder_spec(att.id);
             let z0 = *start_elevation_mm as f32;
-            let z1 = (*end_elevation_mm as f32).max(z0 + 500.0);
-            let height = z1 - z0;
+            let height = (*end_elevation_mm as f32 - z0).max(1.0);
             let r_shell = parent_radius_mm as f32;
             let r_base = if lad_spec.start_shell_radius_mm > 50.0 {
                 lad_spec.start_shell_radius_mm as f32 + 150.0
             } else {
                 r_shell + 150.0
             };
-            let w = (*width_mm as f32).clamp(350.0, 1000.0);
+            let w = (*width_mm as f32).clamp(300.0, 1000.0);
             let start_ang = (*angle_deg as f32).to_radians();
             let mut local_mesh = CadMesh::default();
-            if lad_spec.is_horizontal_vessel {
-                // 卧式独立直梯（3270）：在卧式容器局部系下沿 +X 轴竖直爬升至平台，不再沿壳轴躺平
-                let z_pos = lad_spec.horiz_z_mm as f32;
-                let y_pos = lad_spec.horiz_y_mm as f32;
-                let dir_y = if lad_spec.horiz_dir < 0 {
-                    -1.0_f32
-                } else {
-                    1.0_f32
-                };
-                let x_mid = 0.5 * (z0 + z1);
-                for side in [-0.5_f32, 0.5] {
-                    let rail = make_box(height, 28.0, 48.0);
-                    local_mesh.append_transformed(
-                        &rail,
-                        Mat4::from_translation(Vec3::new(x_mid, y_pos, z_pos + side * w)),
-                    );
-                }
-                let rungs = ((height / 300.0).floor() as usize).clamp(2, 80);
-                for i in 0..=rungs {
-                    let rx = z0 + (i as f32) * (height / rungs as f32);
-                    let rung = make_box(24.0, 24.0, w);
-                    local_mesh.append_transformed(
-                        &rung,
-                        Mat4::from_translation(Vec3::new(rx, y_pos, z_pos)),
-                    );
-                }
-                if *has_safety_cage && height > 2200.0 {
-                    let rot_to_x = Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
-                    let hoops = (((height - 2100.0) / 1200.0).ceil() as usize).clamp(1, 20);
-                    for i in 0..=hoops {
-                        let rx = z0 + 2100.0 + (i as f32) * ((height - 2100.0) / hoops as f32);
-                        let hoop =
-                            make_hollow_frustum(340.0, 360.0, 340.0, 360.0, -18.0, 18.0, 16, false);
-                        local_mesh.append_transformed(
-                            &hoop,
-                            Mat4::from_translation(Vec3::new(rx, y_pos + dir_y * 320.0, z_pos))
-                                * rot_to_x,
-                        );
-                    }
-                }
-            } else if *is_spiral {
+            if *is_spiral {
                 let steps = ((height / 200.0).ceil() as usize).clamp(4, 120);
                 let r_mid = (r_base + w * 0.5).max(500.0);
                 // 默认正旋转（由 +X 转 +Y 为逆时针上升）；若显式指明顺时针且指定终点角，改为负向旋转
@@ -1203,51 +1166,39 @@ pub(crate) fn build_attachment(
                     }
                 }
             } else {
-                // 立式直梯 / 跨变径斜壳贴壁斜直梯（C-1201 L4/L8/L11 等跨锥壳梯段从 ld_startod 平滑斜跨至 ld_endod）
-                let r_end = if lad_spec.end_shell_radius_mm > 50.0 {
-                    lad_spec.end_shell_radius_mm as f32 + 150.0
+                // 两种安装方向共用一套直梯几何。X 朝攀登侧，Y 横跨梯宽，Z 沿攀登方向。
+                let (frame, base, end) = if lad_spec.is_horizontal_vessel {
+                    let dir = if lad_spec.horiz_dir < 0 { -1.0 } else { 1.0 };
+                    (
+                        Mat4::from_cols(
+                            (Vec3::Y * dir).extend(0.0),
+                            Vec3::Z.extend(0.0),
+                            Vec3::X.extend(0.0),
+                            Vec3::new(0.0, lad_spec.horiz_y_mm as f32, lad_spec.horiz_z_mm as f32)
+                                .extend(1.0),
+                        ),
+                        0.0,
+                        0.0,
+                    )
                 } else {
-                    r_base
+                    let end = if lad_spec.end_shell_radius_mm > 50.0 {
+                        lad_spec.end_shell_radius_mm as f32 + 150.0
+                    } else {
+                        r_base
+                    };
+                    (Mat4::from_rotation_z(start_ang), r_base, end)
                 };
-                let dr = r_end - r_base;
-                let rail_len = dr.hypot(height);
-                let tilt_rad = dr.atan2(height);
-                let r_mid = 0.5 * (r_base + r_end);
-                let rot = Mat4::from_rotation_z(start_ang);
-                for side in [-0.5_f32, 0.5] {
-                    let rail = make_box(48.0, 28.0, rail_len);
-                    local_mesh.append_transformed(
-                        &rail,
-                        rot * Mat4::from_translation(Vec3::new(r_mid, side * w, z0 + height * 0.5))
-                            * Mat4::from_rotation_y(tilt_rad),
-                    );
-                }
-                let rungs = ((height / 300.0).floor() as usize).clamp(2, 80);
-                for i in 0..=rungs {
-                    let frac = i as f32 / rungs as f32;
-                    let z = z0 + frac * height;
-                    let r_cur = r_base + frac * dr;
-                    let rung = make_box(24.0, w, 24.0);
-                    local_mesh.append_transformed(
-                        &rung,
-                        rot * Mat4::from_translation(Vec3::new(r_cur, 0.0, z)),
-                    );
-                }
-                if *has_safety_cage && height > 2200.0 {
-                    let hoops = (((height - 2100.0) / 1200.0).ceil() as usize).clamp(1, 20);
-                    for i in 0..=hoops {
-                        let h_frac = (2100.0 + (i as f32) * ((height - 2100.0) / hoops as f32))
-                            / height.max(1.0);
-                        let z = z0 + h_frac * height;
-                        let r_cur = r_base + h_frac * dr;
-                        let hoop =
-                            make_hollow_frustum(340.0, 360.0, 340.0, 360.0, -18.0, 18.0, 16, false);
-                        local_mesh.append_transformed(
-                            &hoop,
-                            rot * Mat4::from_translation(Vec3::new(r_cur + 320.0, 0.0, z)),
-                        );
-                    }
-                }
+                local_mesh.append_transformed(
+                    &ladder::straight_ladder_mesh(
+                        (*start_elevation_mm, *end_elevation_mm),
+                        (base, end),
+                        w,
+                        *has_safety_cage,
+                        *has_fall_arrester,
+                        intermediate_platform_elevations_mm,
+                    ),
+                    frame,
+                );
             }
             let mut world_mesh = CadMesh::default();
             world_mesh.append_transformed(&local_mesh, parent_to_world);

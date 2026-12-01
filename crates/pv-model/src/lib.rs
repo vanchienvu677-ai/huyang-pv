@@ -16,8 +16,8 @@ use attachments::default_true;
 pub use attachments::{
     AttachmentKind, CustomPartShape, InternalBaffleKind, JacketKind, LegType, LiftingLugKind,
     SafetyReliefKind, SightGlassKind, TowerInternalKind, TubeBundleKind, TubeLayoutPattern,
-    effective_tube_wall_thickness_mm, format_azimuth_expression, parse_azimuth_expression,
-    tray_number,
+    effective_tube_wall_thickness_mm, format_azimuth_expression, ladder_landing_levels,
+    parse_azimuth_expression, tray_number,
 };
 pub use document::{
     AssemblyFrame, AssemblyPoint, Attachment, ComponentComputedSnapshot, MainComponent,

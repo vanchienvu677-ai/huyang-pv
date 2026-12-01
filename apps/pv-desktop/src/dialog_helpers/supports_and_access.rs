@@ -586,7 +586,7 @@ pub fn show_platform_dialog(
     let std_id = egui::Id::NULL.with(("pv_plat_std_hdr", edit_id.unwrap_or(0)));
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
-        .unwrap_or_else(|| StandardDrivenHeaderState::new("HG/T 21543-2018"));
+        .unwrap_or_else(|| StandardDrivenHeaderState::new("HG/T 21543-2009"));
     let is_edit = edit_id.is_some();
     let btn = if is_edit { "保存修改" } else { "确定" };
     let action = crate::dialog_helpers::cad_modal_dialog(
@@ -864,11 +864,20 @@ pub fn show_ladder_dialog(
     width_mm: &mut f64,
     is_spiral: &mut bool,
     has_safety_cage: &mut bool,
+    has_fall_arrester: &mut bool,
+    intermediate_platform_elevations_mm: &mut Vec<f64>,
+    standard_code: &mut String,
 ) -> (DialogAction, Option<EngineCommand>) {
     let std_id = egui::Id::NULL.with(("pv_ladder_std_hdr", edit_id.unwrap_or(0)));
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
-        .unwrap_or_else(|| StandardDrivenHeaderState::new("GB 4053.1-2009"));
+        .unwrap_or_else(|| {
+            StandardDrivenHeaderState::new(if standard_code.is_empty() {
+                "GB 4053.1-2009"
+            } else {
+                standard_code
+            })
+        });
     let is_edit = edit_id.is_some();
     let btn = if is_edit {
         "保存修改"
@@ -879,15 +888,20 @@ pub fn show_ladder_dialog(
         ctx,
         "pv_dlg_supp_acc_4",
         "钢直梯 / 螺旋盘梯 · GB 4053.1 / HG/T 21543 / D-CV510901C",
-        [620.0, 415.0],
+        [680.0, 560.0],
         keep_open,
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *start_elevation_mm);
             ui.add_space(4.0);
             let hdr_out = render_standard_driven_header(ui, "ladder_std_hdr_cb", "直梯", &mut std_hdr, true);
+            *standard_code = std_hdr.standard_code.clone();
             ui.add_space(3.0);
             let span_mm = (*end_elevation_mm - *start_elevation_mm).max(0.0);
-            let needs_cage_by_code = !*is_spiral && span_mm > 3000.0;
+            let modern_straight = std_hdr.standard_code.contains("GB 4053.1-2025");
+            let legacy_straight = std_hdr.standard_code.contains("GB 4053.1-2009");
+            let needs_cage_by_code = !*is_spiral
+                && ((modern_straight && span_mm > 3000.0)
+                    || (legacy_straight && span_mm > 7000.0));
             let bracket_count = ((span_mm / 1500.0).ceil() as u32 + 1).max(2);
             // SEI D-CV510901C-2024 平台直爬梯 LD5n：梯梁 / 踏步 / 栏杆 / 护笼标准参数
             let sei = StandardsCatalog::get_sei_platform_standards();
@@ -949,6 +963,8 @@ pub fn show_ladder_dialog(
                             if ui.radio_value(is_spiral, true, "外沿螺旋盘梯").clicked() {
                                 *width_mm = 750.0;
                                 *has_safety_cage = false;
+                                *has_fall_arrester = false;
+                                intermediate_platform_elevations_mm.clear();
                             }
                         });
                         ui.end_row();
@@ -980,9 +996,6 @@ pub fn show_ladder_dialog(
                             .on_disabled_hover_text("已按所选标准锁定梯宽；取消顶部「按标准锁定尺寸」可进行非标覆写");
                         });
                         ui.end_row();
-                        ui.label("安全护笼:");
-                        ui.checkbox(has_safety_cage, "配置安全护笼（直梯高 > 3m 强制）");
-                        ui.end_row();
                     });
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 175.0), egui::Sense::hover());
                 diagrams::draw_ladder_diagram(
@@ -993,16 +1006,82 @@ pub fn show_ladder_dialog(
                     *end_elevation_mm,
                     *width_mm,
                     *has_safety_cage,
+                    *has_fall_arrester,
+                    intermediate_platform_elevations_mm.len(),
                 );
             });
-            if needs_cage_by_code && !*has_safety_cage {
+            intermediate_platform_elevations_mm.retain(|elevation| {
+                elevation.is_finite()
+                    && *elevation > *start_elevation_mm
+                    && *elevation < *end_elevation_mm
+            });
+            intermediate_platform_elevations_mm.sort_by(f64::total_cmp);
+            intermediate_platform_elevations_mm.dedup();
+            if !*is_spiral {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("⚠ GB 4053.1 强条：直梯高度 > 3000mm 必须设置安全护笼！")
-                            .size(11.0)
-                            .color(Color32::from_rgb(206, 42, 42)),
-                    );
-                    if ui.small_button("一键启用护笼").clicked() {
+                    ui.checkbox(has_safety_cage, "安全护笼");
+                    ui.checkbox(has_fall_arrester, "防坠器及导轨");
+                    if modern_straight && span_mm > 10_000.0 {
+                        ui.colored_label(
+                            Color32::from_rgb(206, 42, 42),
+                            "超过 10 m 必须有防坠器和梯间平台",
+                        );
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("梯间平台标高(mm):");
+                    if ui.small_button("添加中间平台").clicked() {
+                        intermediate_platform_elevations_mm.push(
+                            (*start_elevation_mm + *end_elevation_mm) * 0.5,
+                        );
+                    }
+                    if ui.small_button("清空").clicked() {
+                        intermediate_platform_elevations_mm.clear();
+                    }
+                });
+                let mut remove_platform = None;
+                for (index, elevation) in intermediate_platform_elevations_mm.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("平台 {}", index + 1));
+                        ui.add(
+                            egui::DragValue::new(elevation)
+                                .range((*start_elevation_mm + 1.0)..=(*end_elevation_mm - 1.0))
+                                .speed(50.0),
+                        );
+                        if ui.small_button("移除").clicked() {
+                            remove_platform = Some(index);
+                        }
+                    });
+                }
+                if let Some(index) = remove_platform {
+                    intermediate_platform_elevations_mm.remove(index);
+                }
+            }
+            let needs_fall_arrester = modern_straight && span_mm > 10_000.0 && !*has_fall_arrester;
+            let needs_landing = modern_straight
+                && span_mm > 10_000.0
+                && intermediate_platform_elevations_mm.is_empty();
+            if needs_cage_by_code && !*has_safety_cage || needs_fall_arrester || needs_landing {
+                ui.horizontal(|ui| {
+                    let protection_message = if modern_straight && span_mm > 10_000.0 {
+                        if !*has_fall_arrester {
+                            "⚠ GB 4053.1-2025：梯段超过 10 m 必须使用防坠器。"
+                        } else if intermediate_platform_elevations_mm.is_empty() {
+                            "⚠ GB 4053.1-2025：梯段超过 10 m 必须设置梯间平台。"
+                        } else {
+                            "防坠器与梯间平台已配置，请检查平台标高和分段高度。"
+                        }
+                    } else if modern_straight {
+                        if !*has_safety_cage && !*has_fall_arrester {
+                            "⚠ GB 4053.1-2025：梯段超过 3 m 应设置护笼或防坠器。"
+                        } else {
+                            "坠落保护已配置。"
+                        }
+                    } else {
+                        "⚠ GB 4053.1-2009：单段梯高超过 7 m 应设置安全护笼。"
+                    };
+                    ui.label(RichText::new(protection_message).size(11.0).color(Color32::from_rgb(206, 42, 42)));
+                    if span_mm <= 10_000.0 && ui.small_button("一键启用护笼").clicked() {
                         *has_safety_cage = true;
                     }
                 });
@@ -1037,6 +1116,9 @@ pub fn show_ladder_dialog(
             width_mm: *width_mm,
             is_spiral: *is_spiral,
             has_safety_cage: *has_safety_cage,
+            has_fall_arrester: *has_fall_arrester,
+            intermediate_platform_elevations_mm: intermediate_platform_elevations_mm.clone(),
+            standard_code: standard_code.clone(),
         };
         if let Some(id) = edit_id {
             Some(EngineCommand::UpdateAttachment {

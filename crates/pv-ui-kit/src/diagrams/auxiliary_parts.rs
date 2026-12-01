@@ -246,6 +246,7 @@ pub fn draw_helical_strake_diagram(
 }
 
 /// 4. 直梯 / 螺旋盘梯工程示意图 (GB 4053.1 / HG/T 21543：护笼立面 vs 螺旋绕壁盘梯)
+#[allow(clippy::too_many_arguments)]
 pub fn draw_ladder_diagram(
     painter: &Painter,
     rect: Rect,
@@ -254,6 +255,8 @@ pub fn draw_ladder_diagram(
     end_el_mm: f64,
     width_mm: f64,
     has_cage: bool,
+    has_fall_arrester: bool,
+    intermediate_platform_count: usize,
 ) {
     let pal = draw_cad_canvas(painter, rect);
     let prim = Stroke::new(1.7, pal.primary_line);
@@ -316,6 +319,23 @@ pub fn draw_ladder_diagram(
             let ry = top_y + 10.0 + r as f32 * ((bot_y - top_y - 20.0) / 7.0);
             painter.line_segment([pos2(cx - lw, ry), pos2(cx + lw, ry)], sec);
         }
+        if has_fall_arrester {
+            painter.line_segment(
+                [pos2(cx, top_y), pos2(cx, bot_y)],
+                Stroke::new(2.0, pal.highlight_line),
+            );
+        }
+        if intermediate_platform_count > 0 {
+            let count = intermediate_platform_count.min(5);
+            for k in 0..count {
+                let t = (k + 1) as f32 / (count + 1) as f32;
+                let y = bot_y - t * (bot_y - top_y);
+                painter.line_segment(
+                    [pos2(cx - 28.0, y), pos2(cx + 28.0, y)],
+                    Stroke::new(2.0, pal.highlight_line),
+                );
+            }
+        }
         if has_cage {
             for k in 0..4 {
                 let cy = top_y + 12.0 + k as f32 * ((bot_y - top_y - 46.0) / 3.0);
@@ -355,10 +375,12 @@ pub fn draw_ladder_diagram(
             Align2::LEFT_CENTER,
             format!(
                 "直梯 · {}",
-                if has_cage {
+                if has_fall_arrester {
+                    "带防坠导轨"
+                } else if has_cage {
                     "带Φ700护笼"
                 } else {
-                    "无护笼"
+                    "无防护"
                 }
             ),
             FontId::proportional(9.8),

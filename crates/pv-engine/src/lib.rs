@@ -1130,7 +1130,12 @@ impl PvEngine {
                 att.name = name.clone();
                 att.material = material;
                 att.density_kg_m3 = mat_density;
-                att.kind = kind;
+                att.kind = kind.clone();
+                if let AttachmentKind::Ladder { standard_code, .. } = &kind
+                    && !standard_code.trim().is_empty()
+                {
+                    tab.doc.set_component_standard(node_id, standard_code);
+                }
                 tab.doc.dirty = true;
                 tab.rebuild_scene();
                 let msg = format!("已更新附属件「{name}」参数与三维定位");
