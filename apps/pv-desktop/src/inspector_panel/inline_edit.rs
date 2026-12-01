@@ -1,8 +1,8 @@
 //! 右侧属性栏构件核心几何原地直接编辑与单构件覆盖设计条件 (`ComponentDesignCondition`) 面板
 
 use super::properties::{
-    PROP_CUSTOM_ROW_H, cad_prop_grid, glossary_custom_row, glossary_prop_row, key_col_width,
-    track_field_hover,
+    PROP_CUSTOM_ROW_H, PropGridUi, cad_prop_grid, glossary_custom_row, glossary_prop_row,
+    key_col_width, track_field_hover,
 };
 use crate::PvStudioApp;
 use egui::{Frame, Margin, RichText, Ui};
@@ -71,7 +71,7 @@ impl DragRange {
 }
 
 fn drag_f64_row(
-    ui: &mut Ui,
+    ui: &mut PropGridUi<'_>,
     key: &str,
     val: &mut f64,
     spec: DragRange,
@@ -103,7 +103,7 @@ fn drag_f64_row(
 }
 
 fn bool_toggle_row(
-    ui: &mut Ui,
+    ui: &mut PropGridUi<'_>,
     key: &str,
     flag: &mut bool,
     labels: (&str, &str),
@@ -347,7 +347,7 @@ pub(super) fn render_inline_node_editors(
 }
 
 fn render_main_inline_fields(
-    ui: &mut Ui,
+    ui: &mut PropGridUi<'_>,
     kind: &mut MainComponentKind,
     ctx: &mut FieldEditCtx<'_>,
 ) {
@@ -698,7 +698,11 @@ fn render_main_inline_fields(
     }
 }
 
-fn render_att_inline_fields(ui: &mut Ui, kind: &mut AttachmentKind, ctx: &mut FieldEditCtx<'_>) {
+fn render_att_inline_fields(
+    ui: &mut PropGridUi<'_>,
+    kind: &mut AttachmentKind,
+    ctx: &mut FieldEditCtx<'_>,
+) {
     match kind {
         AttachmentKind::Nozzle {
             dn_mm,

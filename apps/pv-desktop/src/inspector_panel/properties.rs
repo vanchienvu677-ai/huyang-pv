@@ -2,8 +2,8 @@
 
 use super::field_glossary::{describe_selected_sub_part, lookup_field_meaning};
 use crate::PvStudioApp;
-use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
-use pv_engine::{EngineCommand, IssueSeverity};
+use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
+use pv_engine::{EngineCommand, IssueSeverity, ValidationIssue};
 use pv_model::{
     AssemblyPoint, AttachmentKind, MainComponentKind, MainPartExtraMeta, NodeId, Orientation,
     PvDocument,
@@ -90,15 +90,82 @@ pub(super) fn key_col_drag_strip(ui: &mut Ui, ctx: &egui::Context) {
 const PROP_ROW_H: f32 = 21.0;
 pub(super) const PROP_CUSTOM_ROW_H: f32 = 23.0;
 
+/// DRC 问题行固定行高：与 `ScrollArea::show_rows` 虚拟化配合，只布局可视行
+const DRC_ROW_H: f32 = 82.0;
+/// DRC 列表默认只展开前 20 条，避免一次布局数百张问题卡片
+const DRC_INITIAL_VISIBLE: usize = 20;
+/// DRC 虚拟化列表最大可视高度（px）
+const DRC_LIST_MAX_H: f32 = 360.0;
+
+/// 单个属性表的行级上下文：左列宽度比例每表只读一次，行号用局部计数器维护，
+/// 避免原来每行两次 `ctx.data_mut` 的全局状态查找（属性表是 UI 热路径）。
+struct PropGridRows {
+    row_idx: std::cell::Cell<usize>,
+    key_col_ratio: f32,
+}
+
+impl PropGridRows {
+    fn new(ctx: &egui::Context) -> Self {
+        let key_col_ratio = ctx
+            .data_mut(|d| d.get_persisted::<f32>(key_col_ratio_id()))
+            .unwrap_or(KEY_COL_DEFAULT_RATIO);
+        Self {
+            row_idx: std::cell::Cell::new(0),
+            key_col_ratio,
+        }
+    }
+
+    fn next_row_index(&self) -> usize {
+        let idx = self.row_idx.get();
+        self.row_idx.set(idx + 1);
+        idx
+    }
+
+    fn key_col_width(&self, base_w: f32) -> f32 {
+        clamped_key_col(self.key_col_ratio, base_w)
+    }
+}
+
+/// 属性表行级 UI 包装：`Deref` 到 egui `Ui`，同时携带本表的行号与列宽上下文，
+/// 使既有行渲染代码无需逐行访问 `Context`。
+pub(super) struct PropGridUi<'a> {
+    ui: &'a mut Ui,
+    rows: &'a PropGridRows,
+}
+
+impl std::ops::Deref for PropGridUi<'_> {
+    type Target = Ui;
+
+    fn deref(&self) -> &Ui {
+        self.ui
+    }
+}
+
+impl std::ops::DerefMut for PropGridUi<'_> {
+    fn deref_mut(&mut self) -> &mut Ui {
+        self.ui
+    }
+}
+
+impl PropGridUi<'_> {
+    fn next_row_index(&self) -> usize {
+        self.rows.next_row_index()
+    }
+
+    fn key_col_width(&self, base_w: f32) -> f32 {
+        self.rows.key_col_width(base_w)
+    }
+}
+
 /// 渲染紧凑边到边 1px 网格线 CAD 属性表容器
 pub(super) fn cad_prop_grid(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
-    add_rows: impl FnOnce(&mut Ui),
+    add_rows: impl FnOnce(&mut PropGridUi<'_>),
 ) {
     ui.push_id(id_salt, |ui| {
-        let row_cnt_id = ui.scope_id().with("pv_pg_row_idx");
-        ui.ctx().data_mut(|d| d.insert_temp(row_cnt_id, 0usize));
+        let rows = PropGridRows::new(ui.ctx());
+        let mut ui = PropGridUi { ui, rows: &rows };
         let prev_y = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
         let w = ui.available_width().max(160.0);
@@ -110,22 +177,13 @@ pub(super) fn cad_prop_grid(
             ],
             Stroke::new(1.0, theme::BORDER_SUBTLE),
         );
-        add_rows(ui);
+        add_rows(&mut ui);
         ui.spacing_mut().item_spacing.y = prev_y;
     });
 }
 
-fn next_pg_row_index(ui: &Ui) -> usize {
-    let row_cnt_id = ui.scope_id().with("pv_pg_row_idx");
-    ui.ctx().data_mut(|d| {
-        let idx = d.get_temp::<usize>(row_cnt_id).unwrap_or(0);
-        d.insert_temp(row_cnt_id, idx + 1);
-        idx
-    })
-}
-
 fn paint_pg_row_chrome(
-    ui: &mut Ui,
+    ui: &mut PropGridUi<'_>,
     row_rect: egui::Rect,
     row_idx: usize,
     key: &str,
@@ -142,7 +200,7 @@ fn paint_pg_row_chrome(
     };
     ui.painter().rect_filled(row_rect, 0.0, bg);
 
-    let key_w = key_col_width(row_rect.width(), ui.ctx());
+    let key_w = ui.key_col_width(row_rect.width());
     let split_x = row_rect.left() + key_w;
     ui.painter().line_segment(
         [row_rect.left_bottom(), row_rect.right_bottom()],
@@ -175,13 +233,13 @@ fn paint_pg_row_chrome(
 
 /// 渲染一行带国标/行标释义联动的双列 `属性 | 数值` 表格单元格
 pub(super) fn glossary_prop_row(
-    ui: &mut Ui,
+    ui: &mut PropGridUi<'_>,
     key: &str,
     value: &str,
     active_key: Option<&str>,
     hovered_hint: &mut Option<(String, String)>,
 ) {
-    let row_idx = next_pg_row_index(ui);
+    let row_idx = ui.next_row_index();
     let meaning = lookup_field_meaning(key);
     let is_active = active_key == Some(key);
     let display_val = if value.is_empty() { "—" } else { value };
@@ -244,14 +302,14 @@ pub(super) fn glossary_prop_row(
 
 /// 渲染带释义联动与右侧嵌入式交互控件的紧凑属性行
 pub(super) fn glossary_custom_row(
-    ui: &mut Ui,
+    ui: &mut PropGridUi<'_>,
     key: &str,
     row_h: f32,
     active_key: Option<&str>,
     hovered_hint: &mut Option<(String, String)>,
     add_value: impl FnOnce(&mut Ui, &mut Option<(String, String)>),
 ) {
-    let row_idx = next_pg_row_index(ui);
+    let row_idx = ui.next_row_index();
     let meaning = lookup_field_meaning(key);
     let is_active = active_key == Some(key);
 
@@ -3035,191 +3093,45 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                         .color(hdr_col),
                     )
                     .id_salt("inspector_drc_gates_hdr")
-                    .default_open(true)
+                    .default_open(false)
                     .show(ui, |ui| {
-                        for issue in issues.iter() {
-                            let (bg, border, col) = match issue.severity {
-                                IssueSeverity::Error => (
-                                    Color32::from_rgb(255, 242, 242),
-                                    Color32::from_rgb(220, 120, 120),
-                                    Color32::from_rgb(192, 36, 36),
-                                ),
-                                IssueSeverity::Warning => (
-                                    Color32::from_rgb(255, 249, 236),
-                                    Color32::from_rgb(226, 174, 86),
-                                    Color32::from_rgb(168, 92, 12),
-                                ),
-                                IssueSeverity::Info => (
-                                    theme::SURFACE_TOP,
-                                    theme::BORDER_LIGHT,
-                                    theme::TEXT_SECONDARY,
-                                ),
-                            };
-                            let matched_id =
-                                find_issue_node_id(&tab.doc, &issue.component_tag, issue.node_id);
-                            let drc3_fix = if issue.title.contains("[DRC-3]")
-                                && let Some(nid) = matched_id
-                                && let Some(att) = tab.doc.find_attachment(nid)
-                                && let AttachmentKind::Nozzle {
-                                    dn_mm,
-                                    projection_mm,
-                                    wall_thickness_mm,
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    has_repad,
-                                    pn_mpa,
-                                    is_manhole,
-                                    flange_spec,
-                                } = &att.kind
-                            {
-                                let rec = parse_recommended_projection_mm(&issue.message)
-                                    .unwrap_or_else(|| {
-                                        let parent_r_out = find_parent_outer_radius(&tab.doc, nid)
-                                            .unwrap_or(500.0);
-                                        parent_r_out
-                                            + pv_engine::recommend_nozzle_projection_mm(
-                                                *dn_mm, *pn_mpa, 0.0,
-                                            )
-                                    });
-                                Some((
-                                    nid,
-                                    att.name.clone(),
-                                    att.material.clone(),
-                                    AttachmentKind::Nozzle {
-                                        dn_mm: *dn_mm,
-                                        projection_mm: rec.max(*projection_mm),
-                                        wall_thickness_mm: *wall_thickness_mm,
-                                        axial_offset_mm: *axial_offset_mm,
-                                        angle_deg: *angle_deg,
-                                        has_repad: *has_repad,
-                                        pn_mpa: *pn_mpa,
-                                        is_manhole: *is_manhole,
-                                        flange_spec: flange_spec.clone(),
-                                    },
-                                ))
-                            } else {
-                                None
-                            };
-                            let drc_coil_fix = if issue.title.contains("[DRC-COIL]")
-                                && let Some(nid) = matched_id
-                                && let Some(suggested_axial) =
-                                    parse_suggested_coil_axial_mm(&issue.message)
-                                && let Some(att) = tab.doc.find_attachment(nid)
-                                && let AttachmentKind::Nozzle {
-                                    dn_mm,
-                                    projection_mm,
-                                    wall_thickness_mm,
-                                    angle_deg,
-                                    has_repad,
-                                    pn_mpa,
-                                    is_manhole,
-                                    flange_spec,
-                                    ..
-                                } = &att.kind
-                            {
-                                Some((
-                                    nid,
-                                    att.name.clone(),
-                                    att.material.clone(),
-                                    AttachmentKind::Nozzle {
-                                        dn_mm: *dn_mm,
-                                        projection_mm: *projection_mm,
-                                        wall_thickness_mm: *wall_thickness_mm,
-                                        axial_offset_mm: suggested_axial,
-                                        angle_deg: *angle_deg,
-                                        has_repad: *has_repad,
-                                        pn_mpa: *pn_mpa,
-                                        is_manhole: *is_manhole,
-                                        flange_spec: flange_spec.clone(),
-                                    },
-                                ))
-                            } else {
-                                None
-                            };
-
-                            Frame::new()
-                                .fill(bg)
-                                .stroke(Stroke::new(0.8, border))
-                                .corner_radius(CornerRadius::same(4))
-                                .inner_margin(Margin::same(6))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "[{}] {}",
-                                                issue.component_tag, issue.title
-                                            ))
-                                            .size(11.0)
-                                            .strong()
-                                            .color(col),
-                                        );
-                                    });
-                                    ui.label(
-                                        RichText::new(&issue.message)
-                                            .size(10.5)
-                                            .color(theme::TEXT_SECONDARY),
+                        let show_all_id = ui.scope_id().with("pv_drc_show_all");
+                        let show_all = ui
+                            .ctx()
+                            .data_mut(|d| d.get_temp::<bool>(show_all_id))
+                            .unwrap_or(false);
+                        let visible_cnt = if show_all {
+                            issues.len()
+                        } else {
+                            issues.len().min(DRC_INITIAL_VISIBLE)
+                        };
+                        ScrollArea::vertical()
+                            .id_salt("inspector_drc_issues_scroll")
+                            .max_height(DRC_LIST_MAX_H)
+                            .auto_shrink([false, true])
+                            .show_rows(ui, DRC_ROW_H, visible_cnt, |ui, range| {
+                                for idx in range {
+                                    render_drc_issue_row(
+                                        ui,
+                                        &issues[idx],
+                                        &tab.doc,
+                                        &mut focus_drc_node,
+                                        &mut fix_drc_cmd,
+                                        &mut open_edit,
                                     );
-                                    if matched_id.is_some()
-                                        || drc3_fix.is_some()
-                                        || drc_coil_fix.is_some()
-                                    {
-                                        ui.horizontal(|ui| {
-                                            if let Some(nid) = matched_id
-                                                && ui
-                                                    .small_button("定位")
-                                                    .on_hover_text("在元件树和 3D 视口中选中该构件")
-                                                    .clicked()
-                                            {
-                                                focus_drc_node = Some(nid);
-                                            }
-                                            if let Some(nid) = matched_id
-                                                && ui
-                                                    .small_button("编辑")
-                                                    .on_hover_text(
-                                                        "选中该构件并直接打开其参数弹窗修改",
-                                                    )
-                                                    .clicked()
-                                            {
-                                                focus_drc_node = Some(nid);
-                                                open_edit = true;
-                                            }
-                                            if let Some((nid, name, material, kind)) = drc3_fix
-                                                && ui
-                                                    .small_button("一键修复外伸")
-                                                    .on_hover_text("按建议值更新管口外伸高度")
-                                                    .clicked()
-                                            {
-                                                focus_drc_node = Some(nid);
-                                                fix_drc_cmd =
-                                                    Some(EngineCommand::UpdateAttachment {
-                                                        node_id: nid,
-                                                        name,
-                                                        material,
-                                                        kind,
-                                                    });
-                                            }
-                                            if let Some((nid, name, material, kind)) = drc_coil_fix
-                                                && ui
-                                                    .small_button("一键避让盘管")
-                                                    .on_hover_text(
-                                                        "将管口轴向偏移移至相邻盘管正中避让位",
-                                                    )
-                                                    .clicked()
-                                            {
-                                                focus_drc_node = Some(nid);
-                                                fix_drc_cmd =
-                                                    Some(EngineCommand::UpdateAttachment {
-                                                        node_id: nid,
-                                                        name,
-                                                        material,
-                                                        kind,
-                                                    });
-                                            }
-                                        });
-                                    }
+                                }
+                            });
+                        if issues.len() > DRC_INITIAL_VISIBLE {
+                            let label = if show_all {
+                                format!("仅显示前 {DRC_INITIAL_VISIBLE} 条")
+                            } else {
+                                format!("显示全部 {} 条", issues.len())
+                            };
+                            if ui.small_button(label).clicked() {
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(show_all_id, !show_all);
                                 });
-                            ui.add_space(3.0);
+                            }
                         }
                     });
                 }
@@ -3246,6 +3158,197 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         app.open_edit_dialog_for_selected();
     } else if open_tech_spec {
         app.open_tech_spec_dialog();
+    }
+}
+
+/// 绘制单条定高 DRC 问题行：标题/摘要各一行（悬浮看全文）+ 一键定位/修复按钮。
+///
+/// 固定高度以配合 [`ScrollArea::show_rows`] 行虚拟化，长列表只布局可视行；
+/// 定位、编辑与一键修复的交互语义与旧卡片布局保持一致。
+fn render_drc_issue_row(
+    ui: &mut Ui,
+    issue: &ValidationIssue,
+    doc: &PvDocument,
+    focus_drc_node: &mut Option<NodeId>,
+    fix_drc_cmd: &mut Option<EngineCommand>,
+    open_edit: &mut bool,
+) {
+    let (bg, border, col) = match issue.severity {
+        IssueSeverity::Error => (
+            Color32::from_rgb(255, 242, 242),
+            Color32::from_rgb(220, 120, 120),
+            Color32::from_rgb(192, 36, 36),
+        ),
+        IssueSeverity::Warning => (
+            Color32::from_rgb(255, 249, 236),
+            Color32::from_rgb(226, 174, 86),
+            Color32::from_rgb(168, 92, 12),
+        ),
+        IssueSeverity::Info => (
+            theme::SURFACE_TOP,
+            theme::BORDER_LIGHT,
+            theme::TEXT_SECONDARY,
+        ),
+    };
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), DRC_ROW_H),
+        egui::Sense::hover(),
+    );
+    let card_rect = rect.shrink2(egui::vec2(0.0, 2.0));
+    ui.painter().rect(
+        card_rect,
+        CornerRadius::same(4),
+        bg,
+        Stroke::new(0.8, border),
+        egui::StrokeKind::Inside,
+    );
+
+    let mut row_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(card_rect.shrink2(egui::vec2(6.0, 4.0)))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    row_ui.set_clip_rect(card_rect.shrink(1.0));
+    row_ui.spacing_mut().item_spacing.y = 2.0;
+
+    let matched_id = find_issue_node_id(doc, &issue.component_tag, issue.node_id);
+    let drc3_fix = if issue.title.contains("[DRC-3]")
+        && let Some(nid) = matched_id
+        && let Some(att) = doc.find_attachment(nid)
+        && let AttachmentKind::Nozzle {
+            dn_mm,
+            projection_mm,
+            wall_thickness_mm,
+            axial_offset_mm,
+            angle_deg,
+            has_repad,
+            pn_mpa,
+            is_manhole,
+            flange_spec,
+        } = &att.kind
+    {
+        let rec = parse_recommended_projection_mm(&issue.message).unwrap_or_else(|| {
+            let parent_r_out = find_parent_outer_radius(doc, nid).unwrap_or(500.0);
+            parent_r_out + pv_engine::recommend_nozzle_projection_mm(*dn_mm, *pn_mpa, 0.0)
+        });
+        Some((
+            nid,
+            att.name.clone(),
+            att.material.clone(),
+            AttachmentKind::Nozzle {
+                dn_mm: *dn_mm,
+                projection_mm: rec.max(*projection_mm),
+                wall_thickness_mm: *wall_thickness_mm,
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+                has_repad: *has_repad,
+                pn_mpa: *pn_mpa,
+                is_manhole: *is_manhole,
+                flange_spec: flange_spec.clone(),
+            },
+        ))
+    } else {
+        None
+    };
+    let drc_coil_fix = if issue.title.contains("[DRC-COIL]")
+        && let Some(nid) = matched_id
+        && let Some(suggested_axial) = parse_suggested_coil_axial_mm(&issue.message)
+        && let Some(att) = doc.find_attachment(nid)
+        && let AttachmentKind::Nozzle {
+            dn_mm,
+            projection_mm,
+            wall_thickness_mm,
+            angle_deg,
+            has_repad,
+            pn_mpa,
+            is_manhole,
+            flange_spec,
+            ..
+        } = &att.kind
+    {
+        Some((
+            nid,
+            att.name.clone(),
+            att.material.clone(),
+            AttachmentKind::Nozzle {
+                dn_mm: *dn_mm,
+                projection_mm: *projection_mm,
+                wall_thickness_mm: *wall_thickness_mm,
+                axial_offset_mm: suggested_axial,
+                angle_deg: *angle_deg,
+                has_repad: *has_repad,
+                pn_mpa: *pn_mpa,
+                is_manhole: *is_manhole,
+                flange_spec: flange_spec.clone(),
+            },
+        ))
+    } else {
+        None
+    };
+
+    let title = format!("[{}] {}", issue.component_tag, issue.title);
+    row_ui
+        .add(egui::Label::new(RichText::new(&title).size(11.0).strong().color(col)).truncate())
+        .on_hover_text(&title);
+    row_ui
+        .add(
+            egui::Label::new(
+                RichText::new(&issue.message)
+                    .size(10.3)
+                    .color(theme::TEXT_SECONDARY),
+            )
+            .truncate(),
+        )
+        .on_hover_text(&issue.message);
+
+    if matched_id.is_some() || drc3_fix.is_some() || drc_coil_fix.is_some() {
+        row_ui.horizontal(|ui| {
+            if let Some(nid) = matched_id
+                && ui
+                    .small_button("定位")
+                    .on_hover_text("在元件树和 3D 视口中选中该构件")
+                    .clicked()
+            {
+                *focus_drc_node = Some(nid);
+            }
+            if let Some(nid) = matched_id
+                && ui
+                    .small_button("编辑")
+                    .on_hover_text("选中该构件并直接打开其参数弹窗修改")
+                    .clicked()
+            {
+                *focus_drc_node = Some(nid);
+                *open_edit = true;
+            }
+            if let Some((nid, name, material, kind)) = drc3_fix
+                && ui
+                    .small_button("一键修复外伸")
+                    .on_hover_text("按建议值更新管口外伸高度")
+                    .clicked()
+            {
+                *focus_drc_node = Some(nid);
+                *fix_drc_cmd = Some(EngineCommand::UpdateAttachment {
+                    node_id: nid,
+                    name,
+                    material,
+                    kind,
+                });
+            }
+            if let Some((nid, name, material, kind)) = drc_coil_fix
+                && ui
+                    .small_button("一键避让盘管")
+                    .on_hover_text("将管口轴向偏移移至相邻盘管正中避让位")
+                    .clicked()
+            {
+                *focus_drc_node = Some(nid);
+                *fix_drc_cmd = Some(EngineCommand::UpdateAttachment {
+                    node_id: nid,
+                    name,
+                    material,
+                    kind,
+                });
+            }
+        });
     }
 }
 
@@ -3316,7 +3419,7 @@ fn parse_recommended_projection_mm(msg: &str) -> Option<f64> {
 }
 
 fn render_main_extra_meta_rows(
-    ui: &mut Ui,
+    ui: &mut PropGridUi<'_>,
     extra: &MainPartExtraMeta,
     active_hint_key: Option<&str>,
     hovered_hint: &mut Option<(String, String)>,
@@ -3548,6 +3651,26 @@ mod tests {
         assert!(
             (second - expected_dragged).abs() < 0.001,
             "写入 persisted 后再读应为 {expected_dragged}，实际 {second}"
+        );
+    }
+
+    #[test]
+    fn prop_grid_rows_uses_local_counter_and_cached_key_ratio() {
+        let ctx = egui::Context::default();
+        ctx.data_mut(|d| {
+            d.insert_persisted(egui::Id::NULL.with("pv_prop_key_col_ratio"), 0.5_f32);
+        });
+        let rows = PropGridRows::new(&ctx);
+        // 行号由表内局部计数器递增，不再依赖 ctx.data
+        assert_eq!(rows.next_row_index(), 0);
+        assert_eq!(rows.next_row_index(), 1);
+        assert_eq!(rows.next_row_index(), 2);
+        // 列宽比例在建表时只读取一次，行级计算为纯函数
+        let expected = clamped_key_col(0.5, 1020.0);
+        assert!(
+            (rows.key_col_width(1020.0) - expected).abs() < 0.001,
+            "表内缓存列宽应为 {expected}，实际 {}",
+            rows.key_col_width(1020.0)
         );
     }
 }
