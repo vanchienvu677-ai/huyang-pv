@@ -58,6 +58,10 @@ pub struct Drawing2DPreviewCache {
 pub struct Drawing2DPreviewState {
     pub opts: DxfExportOptions,
     pub fab_opts: FabricationDxfOptions,
+    /// 环纵焊缝展开图滑杆草稿：拖动/输入期间只更新草稿，drag_stopped/lost_focus 后才提交重建
+    pub fab_opts_draft: FabricationDxfOptions,
+    /// 参数已变更但图纸尚未重建（跨帧显示加载态，避免拖动滑杆时每帧同步重建）
+    pub rebuild_deferred: bool,
     pub mode: PreviewMode,
     /// 独立部件图模式下当前选中的部件图索引
     pub selected_part_idx: usize,
@@ -93,6 +97,8 @@ impl Drawing2DPreviewState {
         Self {
             opts: DxfExportOptions::default(),
             fab_opts: FabricationDxfOptions::default(),
+            fab_opts_draft: FabricationDxfOptions::default(),
+            rebuild_deferred: false,
             mode,
             selected_part_idx: 0,
             parts_tab_uid: None,
@@ -120,6 +126,8 @@ pub fn show_drawing_2d_preview_window(
     let Drawing2DPreviewState {
         opts,
         fab_opts,
+        fab_opts_draft,
+        rebuild_deferred,
         mode,
         selected_part_idx,
         parts_tab_uid,
@@ -154,17 +162,26 @@ pub fn show_drawing_2d_preview_window(
                 match *mode {
                     PreviewMode::FabUnfold => {
                         ui.label("钢板幅宽(mm):");
-                        ui.add(
-                            egui::DragValue::new(&mut fab_opts.plate_width_mm)
+                        let width_resp = ui.add(
+                            egui::DragValue::new(&mut fab_opts_draft.plate_width_mm)
                                 .range(1000.0..=4000.0)
                                 .speed(50.0),
                         );
                         ui.label("最小错缝(mm):");
-                        ui.add(
-                            egui::DragValue::new(&mut fab_opts.min_long_seam_stagger_mm)
+                        let stagger_resp = ui.add(
+                            egui::DragValue::new(&mut fab_opts_draft.min_long_seam_stagger_mm)
                                 .range(100.0..=1200.0)
                                 .speed(20.0),
                         );
+                        // 拖动/输入过程中只更新草稿；提交后才改缓存键并触发重建，
+                        // 避免滑杆每一帧都同步重建整张展开排板图。
+                        let commit_fab = width_resp.drag_stopped()
+                            || width_resp.lost_focus()
+                            || stagger_resp.drag_stopped()
+                            || stagger_resp.lost_focus();
+                        if commit_fab && *fab_opts_draft != *fab_opts {
+                            *fab_opts = fab_opts_draft.clone();
+                        }
                     }
                     PreviewMode::Engineering => {
                         ui.label("图幅:");
@@ -326,6 +343,7 @@ pub fn show_drawing_2d_preview_window(
             });
 
             // 仅当文档 revision、激活标签或预览参数变化时重建 2D 图纸与焊缝报告
+            let mut rebuilding_now = false;
             if let Some(tab) = app.engine.current() {
                 if *parts_tab_uid != Some(tab.tab_uid) {
                     *parts_tab_uid = Some(tab.tab_uid);
@@ -343,48 +361,61 @@ pub fn show_drawing_2d_preview_window(
                 };
                 let need_rebuild = cache.as_ref().is_none_or(|c| c.key != desired_key);
                 if need_rebuild {
-                    let mut part_sheets = Vec::new();
-                    let sheet = match *mode {
-                        PreviewMode::FabUnfold => tab
-                            .build_fabrication_dxf_preview_sheet(fab_opts)
-                            .map(Arc::new),
-                        PreviewMode::VisibleProjection => {
-                            tab.build_visible_projection_preview_sheet().map(Arc::new)
-                        }
-                        PreviewMode::Engineering => tab.build_dxf_preview_sheet(opts).map(Arc::new),
-                        PreviewMode::PartDrawings => {
-                            part_sheets = tab.build_part_drawing_preview_entries();
-                            let active_nos: std::collections::BTreeSet<&str> = part_sheets
-                                .iter()
-                                .map(|(pno, _, _, _)| pno.as_str())
-                                .collect();
-                            checked_parts.retain(|p| active_nos.contains(p.as_str()));
-                            known_parts.retain(|p| active_nos.contains(p.as_str()));
-                            for (pno, _, _, _) in &part_sheets {
-                                if known_parts.insert(pno.clone()) {
-                                    checked_parts.insert(pno.clone());
-                                }
+                    if *rebuild_deferred {
+                        let mut part_sheets = Vec::new();
+                        let sheet = match *mode {
+                            PreviewMode::FabUnfold => tab
+                                .build_fabrication_dxf_preview_sheet(fab_opts)
+                                .map(Arc::new),
+                            PreviewMode::VisibleProjection => {
+                                tab.build_visible_projection_preview_sheet().map(Arc::new)
                             }
-                            part_sheets
-                                .first()
-                                .map(|(_, _, _, s)| Arc::clone(s))
-                                .ok_or_else(|| "当前设备未识别到可拆分的独立部件图".to_string())
-                        }
-                    };
-                    let seam_report = if *mode == PreviewMode::FabUnfold {
-                        Some(tab.analyze_shell_weld_seams(fab_opts))
+                            PreviewMode::Engineering => {
+                                tab.build_dxf_preview_sheet(opts).map(Arc::new)
+                            }
+                            PreviewMode::PartDrawings => {
+                                part_sheets = tab.build_part_drawing_preview_entries();
+                                let active_nos: std::collections::BTreeSet<&str> = part_sheets
+                                    .iter()
+                                    .map(|(pno, _, _, _)| pno.as_str())
+                                    .collect();
+                                checked_parts.retain(|p| active_nos.contains(p.as_str()));
+                                known_parts.retain(|p| active_nos.contains(p.as_str()));
+                                for (pno, _, _, _) in &part_sheets {
+                                    if known_parts.insert(pno.clone()) {
+                                        checked_parts.insert(pno.clone());
+                                    }
+                                }
+                                part_sheets
+                                    .first()
+                                    .map(|(_, _, _, s)| Arc::clone(s))
+                                    .ok_or_else(|| "当前设备未识别到可拆分的独立部件图".to_string())
+                            }
+                        };
+                        let seam_report = if *mode == PreviewMode::FabUnfold {
+                            Some(tab.analyze_shell_weld_seams(fab_opts))
+                        } else {
+                            None
+                        };
+                        *cache = Some(Box::new(Drawing2DPreviewCache {
+                            key: desired_key,
+                            sheet,
+                            part_sheets,
+                            seam_report,
+                        }));
+                        *rebuild_deferred = false;
                     } else {
-                        None
-                    };
-                    *cache = Some(Box::new(Drawing2DPreviewCache {
-                        key: desired_key,
-                        sheet,
-                        part_sheets,
-                        seam_report,
-                    }));
+                        // 参数刚变化：先显示加载态，下一帧再同步重建（跨帧加载）
+                        *rebuild_deferred = true;
+                        rebuilding_now = true;
+                        ctx.request_repaint();
+                    }
+                } else {
+                    *rebuild_deferred = false;
                 }
             } else {
                 *cache = None;
+                *rebuild_deferred = false;
             }
 
             // 独立部件图模式下的分类勾选与逐张部件详图勾选切换栏
@@ -572,39 +603,51 @@ pub fn show_drawing_2d_preview_window(
                         c.sheet.as_ref().map_err(String::as_str)
                     }
                 });
-            match active_sheet {
-                Some(Ok(sheet)) => {
-                    ui.label(
-                        RichText::new(format!(
-                            "图幅 {:.0}×{:.0} mm | 比例 1:{:.0} | 矢量图元 {} 个 | 滚轮缩放 · 拖曳平移 · 双击复位",
-                            sheet.paper_width_mm,
-                            sheet.paper_height_mm,
-                            sheet.scale,
-                            sheet.entities.len()
-                        ))
-                        .size(11.0)
-                        .color(theme::TEXT_SECONDARY),
-                    );
-                    canvas_2d::draw_drawing_sheet_canvas(
-                        ui,
-                        sheet,
-                        zoom,
-                        pan,
-                        &DrawingCanvasOptions {
-                            dark_bg: *dark_cad_bg,
-                            monochrome_print: *monochrome_print,
-                            layer_mask: *layer_mask,
-                        },
-                    );
-                }
-                Some(Err(err)) => {
-                    ui.label(
-                        RichText::new(format!("无法生成 2D 预览：{err}"))
-                            .color(Color32::from_rgb(206, 42, 42)),
-                    );
-                }
-                None => {
-                    ui.label("当前无打开的设备文档");
+            if rebuilding_now {
+                ui.allocate_ui(egui::vec2(ui.available_width(), 160.0), |ui| {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            RichText::new("图纸重建中…")
+                                .size(12.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                    });
+                });
+            } else {
+                match active_sheet {
+                    Some(Ok(sheet)) => {
+                        ui.label(
+                            RichText::new(format!(
+                                "图幅 {:.0}×{:.0} mm | 比例 1:{:.0} | 矢量图元 {} 个 | 滚轮缩放 · 拖曳平移 · 双击复位",
+                                sheet.paper_width_mm,
+                                sheet.paper_height_mm,
+                                sheet.scale,
+                                sheet.entities.len()
+                            ))
+                            .size(11.0)
+                            .color(theme::TEXT_SECONDARY),
+                        );
+                        canvas_2d::draw_drawing_sheet_canvas(
+                            ui,
+                            sheet,
+                            zoom,
+                            pan,
+                            &DrawingCanvasOptions {
+                                dark_bg: *dark_cad_bg,
+                                monochrome_print: *monochrome_print,
+                                layer_mask: *layer_mask,
+                            },
+                        );
+                    }
+                    Some(Err(err)) => {
+                        ui.label(
+                            RichText::new(format!("无法生成 2D 预览：{err}"))
+                                .color(Color32::from_rgb(206, 42, 42)),
+                        );
+                    }
+                    None => {
+                        ui.label("当前无打开的设备文档");
+                    }
                 }
             }
         },
