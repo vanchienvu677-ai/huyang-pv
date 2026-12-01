@@ -667,20 +667,71 @@ pub(super) fn try_show_main_part_dialog(
                             // 右段：矢量工程尺寸图 + 实时规范查询结果卡（上下平衡）
                             ui.vertical(|ui| {
                                 ui.set_width(310.0);
-                                ui.label(
-                                    RichText::new(format!("图示 (2:1 标准椭圆封头 {head_type})"))
-                                        .size(11.0)
-                                        .color(theme::TEXT_SECONDARY),
-                                );
-                                let (rect, _) = ui.allocate_exact_size(Vec2::new(310.0, 215.0), egui::Sense::hover());
-                                diagrams::draw_elliptical_head_diagram_clad(
-                                    ui.painter(),
-                                    rect,
-                                    *di_mm,
-                                    *thickness_mm,
-                                    *straight_flange_mm,
-                                    if clad.is_active() { clad.clad_thickness_mm } else { 0.0 },
-                                );
+                                let sheet_cache_id =
+                                    egui::Id::NULL.with(("pv_dlg_sheet_head", edit_id.unwrap_or(0)));
+                                let mut show_std_sheet = false;
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("图示 (2:1 标准椭圆封头 {head_type})"))
+                                            .size(11.0)
+                                            .color(theme::TEXT_SECONDARY),
+                                    );
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        show_std_sheet =
+                                            dialog_sheet_toggle_ui(ui, ctx, sheet_cache_id);
+                                    });
+                                });
+                                if show_std_sheet {
+                                    let tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
+                                    let params_hash = sheet_params_hash(|h| {
+                                        use std::hash::Hash;
+                                        di_mm.to_bits().hash(h);
+                                        straight_flange_mm.to_bits().hash(h);
+                                        thickness_mm.to_bits().hash(h);
+                                        min_formed.to_bits().hash(h);
+                                        material.hash(h);
+                                        standard.hash(h);
+                                    });
+                                    let std_label = if standard.trim().is_empty() {
+                                        "GB/T 25198-2023"
+                                    } else {
+                                        standard.as_str()
+                                    };
+                                    render_dialog_sheet_preview(
+                                        ui,
+                                        ctx,
+                                        &DialogSheetPreviewSpec {
+                                            cache_id: sheet_cache_id,
+                                            tab_uid,
+                                            params_hash,
+                                            view_kind: pv_ui_kit::canvas_2d::view_kind::ELLIPTICAL_HEAD_BLANK,
+                                            desired_size: Vec2::new(310.0, 215.0),
+                                            enlarged_title: "椭圆封头下料国标图纸 (GB/T 25198-2023)",
+                                        },
+                                        || {
+                                            pv_export::build_elliptical_head_blank_sheet(
+                                                &pv_export::EllipticalHeadBlankSheetParams {
+                                                    di_mm: *di_mm,
+                                                    straight_flange_mm: *straight_flange_mm,
+                                                    nominal_thk_mm: *thickness_mm,
+                                                    min_formed_thk_mm: min_formed,
+                                                    material,
+                                                    standard: std_label,
+                                                },
+                                            )
+                                        },
+                                    );
+                                } else {
+                                    let (rect, _) = ui.allocate_exact_size(Vec2::new(310.0, 215.0), egui::Sense::hover());
+                                    diagrams::draw_elliptical_head_diagram_clad(
+                                        ui.painter(),
+                                        rect,
+                                        *di_mm,
+                                        *thickness_mm,
+                                        *straight_flange_mm,
+                                        if clad.is_active() { clad.clad_thickness_mm } else { 0.0 },
+                                    );
+                                }
                                 ui.add_space(4.0);
                                 ui.label(
                                     RichText::new(format!(
@@ -839,12 +890,18 @@ pub(super) fn try_show_main_part_dialog(
                 }
             }
             ctx.data_mut(|d| {
-                if !state.keep_open || state.close_clicked {
+                if !keep_open || close_clicked {
                     d.remove_temp::<usize>(eh_tab_id);
                 } else {
                     d.insert_temp(eh_tab_id, eh_tab);
                 }
             });
+            if !keep_open || close_clicked {
+                clear_dialog_sheet_preview(
+                    ctx,
+                    egui::Id::NULL.with(("pv_dlg_sheet_head", edit_id.unwrap_or(0))),
+                );
+            }
         }
         ActiveDialog::Cylinder {
             edit_id,

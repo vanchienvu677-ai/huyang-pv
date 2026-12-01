@@ -501,21 +501,94 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         let vf_bolt_lbl = std_vf_preview
                             .map(|vf| vf.bolt_spec_label().to_string())
                             .unwrap_or_else(|| format!("M{:.0}", *bolt_dia_mm));
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 225.0), egui::Sense::hover());
-                        diagrams::draw_vessel_flange_detail_diagram(
-                            ui.painter(),
-                            rect,
-                            vf_kind_code,
-                            facing,
-                            *di_mm,
-                            *do_mm,
-                            vf_bcd_preview,
-                            ring_t_preview,
-                            *height_mm,
-                            *bolt_count,
-                            &vf_bolt_lbl,
-                            stud_preview.standard_length_mm,
-                        );
+                        let sheet_cache_id =
+                            egui::Id::NULL.with(("pv_dlg_sheet_vessel_flange", edit_id.unwrap_or(0)));
+                        ui.vertical(|ui| {
+                            ui.set_width(225.0);
+                            let mut show_std_sheet = false;
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("图示").size(10.8).color(theme::TEXT_SECONDARY));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    show_std_sheet =
+                                        dialog_sheet_toggle_ui(ui, ctx, sheet_cache_id);
+                                });
+                            });
+                            if show_std_sheet {
+                                let tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
+                                let sheet_kind_code = match *flange_type {
+                                    VesselFlangeType::TypeAFlatWeld => "A",
+                                    VesselFlangeType::TypeBFlatWeld => "B",
+                                    VesselFlangeType::LongWeldNeck => "C",
+                                };
+                                let std_code = std_vf_preview
+                                    .map(|vf| vf.standard)
+                                    .unwrap_or(match *flange_type {
+                                        VesselFlangeType::TypeAFlatWeld => "NB/T 47021-2012",
+                                        VesselFlangeType::TypeBFlatWeld => "NB/T 47022-2012",
+                                        VesselFlangeType::LongWeldNeck => "NB/T 47023-2012",
+                                    });
+                                let params_hash = sheet_params_hash(|h| {
+                                    use std::hash::Hash;
+                                    sheet_kind_code.hash(h);
+                                    facing.hash(h);
+                                    di_mm.to_bits().hash(h);
+                                    do_mm.to_bits().hash(h);
+                                    vf_bcd_preview.to_bits().hash(h);
+                                    ring_t_preview.to_bits().hash(h);
+                                    height_mm.to_bits().hash(h);
+                                    bolt_count.hash(h);
+                                    vf_bolt_lbl.hash(h);
+                                    stud_preview.standard_length_mm.to_bits().hash(h);
+                                    std_code.hash(h);
+                                });
+                                render_dialog_sheet_preview(
+                                    ui,
+                                    ctx,
+                                    &DialogSheetPreviewSpec {
+                                        cache_id: sheet_cache_id,
+                                        tab_uid,
+                                        params_hash,
+                                        view_kind: pv_ui_kit::canvas_2d::view_kind::VESSEL_FLANGE,
+                                        desired_size: Vec2::new(225.0, 205.0),
+                                        enlarged_title: "设备法兰国标图纸 (NB/T 47021~47023)",
+                                    },
+                                    || {
+                                        pv_export::build_vessel_flange_sheet(
+                                            &pv_export::VesselFlangeSheetParams {
+                                                kind_code: sheet_kind_code,
+                                                facing,
+                                                di_mm: *di_mm,
+                                                do_mm: *do_mm,
+                                                bolt_circle_k_mm: vf_bcd_preview,
+                                                thickness_c_mm: ring_t_preview,
+                                                total_height_h_mm: *height_mm,
+                                                bolt_count: *bolt_count,
+                                                bolt_spec: &vf_bolt_lbl,
+                                                stud_len_mm: stud_preview.standard_length_mm,
+                                                standard: std_code,
+                                            },
+                                        )
+                                    },
+                                );
+                            } else {
+                                let (rect, _) =
+                                    ui.allocate_exact_size(Vec2::new(225.0, 205.0), egui::Sense::hover());
+                                diagrams::draw_vessel_flange_detail_diagram(
+                                    ui.painter(),
+                                    rect,
+                                    vf_kind_code,
+                                    facing,
+                                    *di_mm,
+                                    *do_mm,
+                                    vf_bcd_preview,
+                                    ring_t_preview,
+                                    *height_mm,
+                                    *bolt_count,
+                                    &vf_bolt_lbl,
+                                    stud_preview.standard_length_mm,
+                                );
+                            }
+                        });
                     });
 
                     let pn_bar = (*pn_mpa * 10.0).round() as u32;
@@ -765,6 +838,12 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 if act == DialogAction::ConfirmClose {
                     close_clicked = true;
                 }
+            }
+            if !keep_open || close_clicked {
+                clear_dialog_sheet_preview(
+                    ctx,
+                    egui::Id::NULL.with(("pv_dlg_sheet_vessel_flange", edit_id.unwrap_or(0))),
+                );
             }
         }
         _ => {

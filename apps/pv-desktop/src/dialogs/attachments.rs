@@ -134,15 +134,94 @@ pub(super) fn try_show_attachment_dialog(
                         // 左列：三视图标注图 + 垫板三条件实时校核卡
                         ui.vertical(|ui| {
                             ui.set_width(250.0);
-                            let (rect, _) = diagrams::adaptive_diagram_rect(ui, 245.0, 200.0);
-                            diagrams::draw_saddle_diagram(
-                                ui.painter(),
-                                rect,
-                                parent_di,
-                                *center_height_mm,
-                                *wrap_angle_deg,
-                                *width_mm,
-                            );
+                            let sheet_cache_id =
+                                egui::Id::NULL.with(("pv_dlg_sheet_saddle", edit_id.unwrap_or(0)));
+                            let mut show_std_sheet = false;
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("鞍座图示").size(10.8).color(theme::TEXT_SECONDARY));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    show_std_sheet =
+                                        dialog_sheet_toggle_ui(ui, ctx, sheet_cache_id);
+                                });
+                            });
+                            if show_std_sheet {
+                                let tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
+                                let vessel_od_mm = parent_di + 2.0 * shell_thk;
+                                let saddle_height_mm = (*center_height_mm - parent_di * 0.5).max(100.0);
+                                let base_plate_width_b2_mm = std_sad
+                                    .map(|s| s.base_plate_width_b2)
+                                    .unwrap_or((parent_di * 0.85).max(*width_mm + 120.0));
+                                let web_thickness_mm = std_sad.map(|s| s.web_thickness_s1).unwrap_or(12.0);
+                                let base_plate_thickness_mm =
+                                    std_sad.map(|s| s.base_thickness_s2).unwrap_or(16.0);
+                                let bolt_spec_str = std_sad.map(|s| s.bolt_spec).unwrap_or("M24");
+                                let bolt_hole_count: u32 = if bolt_spec_str.starts_with("4-") {
+                                    4
+                                } else {
+                                    2
+                                };
+                                let bolt_hole_dia_mm = std_sad.map(|s| s.bolt_hole_dia).unwrap_or(28.0);
+                                let rib_count: u32 = if series_code == "A" { 2 } else { 4 };
+                                let std_code = std_sad
+                                    .map(|s| s.standard)
+                                    .unwrap_or("NB/T 47065.1-2018");
+                                let params_hash = sheet_params_hash(|h| {
+                                    use std::hash::Hash;
+                                    vessel_od_mm.to_bits().hash(h);
+                                    series_code.hash(h);
+                                    wrap_angle_deg.to_bits().hash(h);
+                                    saddle_height_mm.to_bits().hash(h);
+                                    width_mm.to_bits().hash(h);
+                                    base_plate_width_b2_mm.to_bits().hash(h);
+                                    web_thickness_mm.to_bits().hash(h);
+                                    base_plate_thickness_mm.to_bits().hash(h);
+                                    rib_count.hash(h);
+                                    bolt_spec_str.hash(h);
+                                    bolt_hole_count.hash(h);
+                                    bolt_hole_dia_mm.to_bits().hash(h);
+                                    std_code.hash(h);
+                                });
+                                render_dialog_sheet_preview(
+                                    ui,
+                                    ctx,
+                                    &DialogSheetPreviewSpec {
+                                        cache_id: sheet_cache_id,
+                                        tab_uid,
+                                        params_hash,
+                                        view_kind: pv_ui_kit::canvas_2d::view_kind::SADDLE,
+                                        desired_size: Vec2::new(245.0, 195.0),
+                                        enlarged_title: "卧式鞍座国标图纸 (NB/T 47065.1-2018)",
+                                    },
+                                    || {
+                                        pv_export::build_saddle_sheet(&pv_export::SaddleSheetParams {
+                                            vessel_od_mm,
+                                            saddle_type: &series_code,
+                                            wrap_angle_deg: *wrap_angle_deg,
+                                            saddle_height_mm,
+                                            base_plate_len_b1_mm: *width_mm,
+                                            base_plate_width_b2_mm,
+                                            web_thickness_mm,
+                                            base_plate_thickness_mm,
+                                            rib_count,
+                                            bolt_spec: bolt_spec_str,
+                                            bolt_hole_count,
+                                            bolt_hole_dia_mm,
+                                            has_wear_plate: true,
+                                            standard: std_code,
+                                        })
+                                    },
+                                );
+                            } else {
+                                let (rect, _) = diagrams::adaptive_diagram_rect(ui, 245.0, 200.0);
+                                diagrams::draw_saddle_diagram(
+                                    ui.painter(),
+                                    rect,
+                                    parent_di,
+                                    *center_height_mm,
+                                    *wrap_angle_deg,
+                                    *width_mm,
+                                );
+                            }
                             ui.add_space(4.0);
                             gh_group_box(ui, "垫板起作用三条件实时校核", |ui| {
                                 let pad_t_actual = std_sad.map(|s| s.repad_thickness).unwrap_or(min_pad_thk);
@@ -345,6 +424,10 @@ pub(super) fn try_show_attachment_dialog(
             }
             if !keep_open || close_clicked {
                 ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+                clear_dialog_sheet_preview(
+                    ctx,
+                    egui::Id::NULL.with(("pv_dlg_sheet_saddle", edit_id.unwrap_or(0))),
+                );
             } else {
                 ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
             }
