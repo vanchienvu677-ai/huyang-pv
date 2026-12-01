@@ -1050,3 +1050,211 @@ fn update_assembly_point_preserves_custom_frame_and_tilted() -> Result<(), Strin
     Ok(())
 }
 
+/// 票1 E3：改色/显隐命令 `SetPartVisual` 必须入撤销栈——改色→撤销→颜色还原。
+#[test]
+fn set_part_visual_pushes_undo_and_restores_color() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let id = engine.current().ok_or("expected tab")?.doc.assemblies[0].main_chain[0].id;
+    let orig = engine
+        .current()
+        .ok_or("expected tab")?
+        .doc
+        .find_main(id)
+        .ok_or("expected main component")?
+        .visual;
+
+    let _ = engine.try_dispatch(EngineCommand::SetPartVisual {
+        node_id: id,
+        visual: PartVisual {
+            r: 255,
+            g: 40,
+            b: 40,
+            alpha: 255,
+            visible: true,
+        },
+    });
+    let after = engine
+        .current()
+        .ok_or("expected tab")?
+        .doc
+        .find_main(id)
+        .ok_or("expected main component")?
+        .visual;
+    assert_ne!(after, orig, "改色后外观应已变化");
+
+    let _ = engine.try_dispatch(EngineCommand::Undo);
+    let restored = engine
+        .current()
+        .ok_or("expected tab")?
+        .doc
+        .find_main(id)
+        .ok_or("expected main component")?
+        .visual;
+    assert_eq!(restored, orig, "撤销后颜色应还原至改色前");
+    Ok(())
+}
+
+/// 票1 E3：改色滑杆高频连续派发在撤销合并（Coalescing）窗口内只入栈 1 步撤销，
+/// 窗口过期后开启新撤销步——确认合并机制不受新增 push_undo 影响。
+#[test]
+fn set_part_visual_coalesces_slider_drags() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let id = engine.current().ok_or("expected tab")?.doc.assemblies[0].main_chain[0].id;
+    let undo_before = engine.current().map(|t| t.undo_stack.len()).unwrap_or(0);
+
+    engine.begin_undo_coalescing("visual_color_slider", 5_000);
+    for r in [10u8, 60, 120, 200] {
+        let _ = engine.try_dispatch(EngineCommand::SetPartVisual {
+            node_id: id,
+            visual: PartVisual {
+                r,
+                g: 0,
+                b: 0,
+                alpha: 255,
+                visible: true,
+            },
+        });
+    }
+    engine.end_undo_coalescing();
+    assert_eq!(
+        engine.current().map(|t| t.undo_stack.len()),
+        Some(undo_before + 1),
+        "合并窗口内的连续改色应只入栈 1 步撤销"
+    );
+    Ok(())
+}
+
+/// 票1 E4①：装配点姿态更新——姿态未变时保留 custom_frame（倒立/旋转卧式等非标基不被覆盖），
+/// 姿态变化时重建标准基；斜姿（Tilted）按方位偏角与仰角换算坐标基。
+#[test]
+fn update_assembly_point_preserves_custom_frame_and_tilted() -> Result<(), String> {
+    use pv_model::AssemblyFrame;
+    let mut engine = PvEngine::new();
+    {
+        let tab = engine.current_mut().ok_or("expected tab")?;
+        let ap = tab.doc.assemblies.get_mut(0).ok_or("expected assembly")?;
+        ap.orientation = Orientation::Vertical;
+        ap.custom_frame = Some(AssemblyFrame {
+            axis_dir: [0.0, 0.0, -1.0],
+            zero_angle_dir: [1.0, 0.0, 0.0],
+        });
+    }
+
+    // 同姿态重提交（改名/挪原点）不得清空自定义坐标基
+    let _ = engine.try_dispatch(EngineCommand::UpdateAssemblyPoint {
+        assembly_index: 0,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Vertical,
+    });
+    let tab = engine.current().ok_or("expected tab")?;
+    assert!(
+        tab.doc.assemblies[0].custom_frame.is_some(),
+        "姿态未变时应保留 custom_frame"
+    );
+    assert!(
+        (tab.doc.assemblies[0].world_axes().2[2] - (-1.0)).abs() < 1e-9,
+        "倒立自定义基的轴向应保持 -Z"
+    );
+
+    // 改姿态 → 清空自定义基并重建标准基
+    let _ = engine.try_dispatch(EngineCommand::UpdateAssemblyPoint {
+        assembly_index: 0,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Horizontal,
+    });
+    let tab = engine.current().ok_or("expected tab")?;
+    assert!(
+        tab.doc.assemblies[0].custom_frame.is_none(),
+        "改姿态应清空 custom_frame 重建标准基"
+    );
+    assert_eq!(tab.doc.assemblies[0].orientation, Orientation::Horizontal);
+
+    // 斜姿：仰角 45°（yaw=0）→ 轴向 z=(0, sin45°, cos45°)
+    let _ = engine.try_dispatch(EngineCommand::UpdateAssemblyPoint {
+        assembly_index: 0,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Tilted {
+            yaw_deg: 0.0,
+            pitch_deg: 45.0,
+        },
+    });
+    let tab = engine.current().ok_or("expected tab")?;
+    let z = tab.doc.assemblies[0].world_axes().2;
+    let rad = 45.0_f64.to_radians();
+    // Tilted 语义：绕世界 Z 转 yaw 后自 +Z 向局部 +X 仰起 pitch，yaw=0 时轴向为 (sin45°, 0, cos45°)
+    assert!(
+        (z[0] - rad.sin()).abs() < 1e-9 && (z[2] - rad.cos()).abs() < 1e-9,
+        "斜姿轴向应随仰角换算，实际 {z:?}"
+    );
+    Ok(())
+}
+
+/// 票1 E4②：参考底模位姿调整——更新图层偏移与缩放并重建场景（引擎侧显示图层，不进撤销栈）。
+#[test]
+fn update_reference_mesh_pose_updates_layer_and_scene() -> Result<(), String> {
+    use crate::document_tab::ReferenceMeshLayer;
+    let mut engine = PvEngine::new();
+    let tab = engine.current_mut().ok_or("expected tab")?;
+    tab.reference_meshes.push(ReferenceMeshLayer {
+        name: "厂房钢结构.stl".to_string(),
+        source_path: "/tmp/厂房钢结构.stl".to_string(),
+        raw_mesh: pv_geom::CadMesh {
+            vertices: vec![pv_geom::MeshVertex {
+                position: [0.0, 0.0, 0.0],
+                normal: [0.0, 1.0, 0.0],
+            }],
+            indices: Vec::new(),
+            edge_positions: Vec::new(),
+        },
+        scale: 1.0,
+        offset_mm: [0.0, 0.0, 0.0],
+        visible: true,
+        alpha: 135,
+    });
+    let scene_rev_before = tab.scene.revision;
+
+    let outcome = engine.try_dispatch(EngineCommand::UpdateReferenceMeshPose {
+        index: 0,
+        offset_mm: [1_000.0, -250.0, 60.0],
+        scale: 1_000.0,
+    })?;
+    assert!(outcome.ok, "位姿调整应成功：{}", outcome.message);
+    let tab = engine.current().ok_or("expected tab")?;
+    let layer = &tab.reference_meshes[0];
+    assert_eq!(layer.offset_mm, [1_000.0, -250.0, 60.0], "偏移应写入图层");
+    assert!(
+        (layer.scale - 1_000.0).abs() < 1e-6,
+        "缩放应写入图层（m→mm）"
+    );
+    assert!(
+        tab.scene.revision > scene_rev_before,
+        "位姿调整应触发场景重建"
+    );
+
+    // 非法缩放回退为 1×；越界索引返回错误
+    let _ = engine.try_dispatch(EngineCommand::UpdateReferenceMeshPose {
+        index: 0,
+        offset_mm: [0.0, 0.0, 0.0],
+        scale: 0.0,
+    });
+    let tab = engine.current().ok_or("expected tab")?;
+    assert!(
+        (tab.reference_meshes[0].scale - 1.0).abs() < 1e-6,
+        "非法缩放应回退 1×"
+    );
+    assert!(
+        engine
+            .try_dispatch(EngineCommand::UpdateReferenceMeshPose {
+                index: 9,
+                offset_mm: [0.0, 0.0, 0.0],
+                scale: 1.0,
+            })
+            .is_err(),
+        "越界图层索引应报错"
+    );
+    Ok(())
+}
+

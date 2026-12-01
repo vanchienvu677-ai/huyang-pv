@@ -1488,6 +1488,38 @@ impl PvEngine {
                     Ok(self.ok_outcome(msg))
                 }
             }
+            EngineCommand::UpdateReferenceMeshPose {
+                index,
+                offset_mm,
+                scale,
+            } => {
+                let Some(tab) = self.current_mut() else {
+                    return Err(EngineError::NoActiveDocument);
+                };
+                // 票1 E4②：参考底模是引擎侧 tab.reference_meshes 图层（非 PvDocument 节点），
+                // 不进撤销栈；位姿调整仅影响比对显示层，不影响设备重量/BOM/强度计算
+                let (name, applied_scale) = {
+                    let Some(layer) = tab.reference_meshes.get_mut(index) else {
+                        return Err(EngineError::NotFound {
+                            message: format!("未找到索引 {index} 对应的参考底模图层"),
+                        });
+                    };
+                    layer.offset_mm = offset_mm;
+                    layer.scale = if scale.is_finite() && scale > 0.0 {
+                        scale
+                    } else {
+                        1.0
+                    };
+                    (layer.name.clone(), layer.scale)
+                };
+                tab.rebuild_scene();
+                let msg = format!(
+                    "已调整参考底模「{name}」位姿：偏移 ({:.0}, {:.0}, {:.0}) mm，缩放 {:.2}×",
+                    offset_mm[0], offset_mm[1], offset_mm[2], applied_scale
+                );
+                self.status_message = msg.clone();
+                Ok(self.ok_outcome(msg))
+            }
             EngineCommand::ClearReferenceMeshes => {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);

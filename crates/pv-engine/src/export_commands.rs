@@ -338,6 +338,7 @@ pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
         | EngineCommand::ApplyMaterialToNode { .. }
         | EngineCommand::ApplyMaterialToAllShells { .. }
         | EngineCommand::ToggleReferenceMeshesVisible
+        | EngineCommand::UpdateReferenceMeshPose { .. }
         | EngineCommand::ClearReferenceMeshes
         | EngineCommand::Undo
         | EngineCommand::Redo => Vec::new(),

@@ -397,6 +397,15 @@ pub enum EngineCommand {
     },
     /// 切换当前文档所有只读参考底模的显示/隐藏
     ToggleReferenceMeshesVisible,
+    /// 调整指定只读参考底模的世界位姿（XYZ 偏移 mm 与统一缩放 1×=mm / 1000×=m→mm）
+    UpdateReferenceMeshPose {
+        /// 参考底模图层索引（`DocumentTab::reference_meshes` 下标）
+        index: usize,
+        /// 世界坐标偏移（mm）
+        offset_mm: [f32; 3],
+        /// 统一缩放倍率（1.0 = mm，1000.0 = m→mm）
+        scale: f32,
+    },
     /// 清空当前文档加载的全部只读参考底模
     ClearReferenceMeshes,
     /// 撤销

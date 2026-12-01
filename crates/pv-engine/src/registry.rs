@@ -734,6 +734,14 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             palette_visible: false,
         },
         RegisteredCommand {
+            id: "reference.update_pose",
+            title: "调整参考底模位姿",
+            category: "视图",
+            shortcut: "",
+            description: "调整参考底模 XYZ 偏移与单位缩放（1×=mm / 1000×=m→mm）",
+            palette_visible: false,
+        },
+        RegisteredCommand {
             id: "reference.toggle_visible",
             title: "切换参考底模可见性",
             category: "视图",

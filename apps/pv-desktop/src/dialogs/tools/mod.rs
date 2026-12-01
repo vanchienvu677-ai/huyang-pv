@@ -275,6 +275,123 @@ pub(super) fn try_show_tool_dialog(
                 close_clicked = true;
             }
         }
+        ActiveDialog::ReferenceMeshPose {
+            index,
+            name,
+            offset_mm,
+            scale,
+        } => {
+            #[derive(Clone, Copy, PartialEq, Eq)]
+            enum RefPoseAct {
+                None,
+                Cancel,
+                Save,
+            }
+            // 仅收集图层名，避免每帧克隆整个网格
+            let layer_names: Vec<String> = app
+                .engine
+                .current()
+                .map(|t| t.reference_meshes.iter().map(|l| l.name.clone()).collect())
+                .unwrap_or_default();
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_tools_ref_pose",
+                "调整参考底模位姿（只读比对图层）",
+                [465.0, 300.0],
+                &mut keep_open,
+                |ui| {
+                    Grid::new("ref_pose_form")
+                        .num_columns(2)
+                        .spacing([10.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("参考底模:");
+                            let before_idx = *index;
+                            egui::ComboBox::from_id_salt("ref_pose_layer_cb")
+                                .width(230.0)
+                                .selected_text(name.as_str())
+                                .show_ui(ui, |ui| {
+                                    for (idx, layer_name) in layer_names.iter().enumerate() {
+                                        ui.selectable_value(index, idx, layer_name.clone());
+                                    }
+                                });
+                            // 票1 E4②：切换图层时从引擎回读该层位姿（仅索引变化帧，避免覆盖正在编辑的值）
+                            if *index != before_idx
+                                && let Some(layer) = app
+                                    .engine
+                                    .current()
+                                    .and_then(|t| t.reference_meshes.get(*index))
+                            {
+                                *name = layer.name.clone();
+                                *offset_mm = layer.offset_mm;
+                                *scale = layer.scale;
+                            }
+                            ui.end_row();
+                            ui.label("偏移 X / Y / Z (mm):");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut offset_mm[0]).speed(20.0));
+                                ui.add(egui::DragValue::new(&mut offset_mm[1]).speed(20.0));
+                                ui.add(egui::DragValue::new(&mut offset_mm[2]).speed(20.0));
+                            });
+                            ui.end_row();
+                            ui.label("单位缩放:");
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(scale)
+                                        .speed(1.0)
+                                        .range(0.001..=1_000_000.0)
+                                        .suffix("×"),
+                                );
+                                ui.label(
+                                    RichText::new("1×=毫米 / 1000×=米→毫米")
+                                        .size(10.5)
+                                        .color(theme::TEXT_MUTED),
+                                );
+                            });
+                            ui.end_row();
+                        });
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(
+                            "提示：参考底模仅用于模型比对，不计入设备重量、BOM 与强度计算",
+                        )
+                        .size(11.0)
+                        .color(theme::TEXT_MUTED),
+                    );
+                },
+                |ui| {
+                    let mut res = RefPoseAct::None;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            res = RefPoseAct::Cancel;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("确定").color(Color32::WHITE))
+                                    .fill(theme::ACCENT_BLUE),
+                            )
+                            .clicked()
+                        {
+                            res = RefPoseAct::Save;
+                        }
+                    });
+                    res
+                },
+            )
+            .unwrap_or(RefPoseAct::None);
+            match act {
+                RefPoseAct::None | RefPoseAct::Cancel => {
+                    close_clicked = true;
+                }
+                RefPoseAct::Save => {
+                    submit_cmd = Some(EngineCommand::UpdateReferenceMeshPose {
+                        index: *index,
+                        offset_mm: *offset_mm,
+                        scale: *scale,
+                    });
+                    close_clicked = true;
+                }
+            }
+        }
         ActiveDialog::BatchNozzles {
             rows,
             csv_paste,
