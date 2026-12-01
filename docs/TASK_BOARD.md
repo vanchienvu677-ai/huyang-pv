@@ -47,7 +47,7 @@
 | 直梯安全标准、防坠器与梯间平台全闭环（`GB 4053.1-2025` / `HG/T 21543-2009` 口径对齐 + 界面/几何/校核/GHPV 往返） | Antigravity | PR #93（`feat/ladder-standard`） | 已合 | 2026-12-01 CI 三绿合并；梯段拆分、防坠导轨、平台错位与分段安全校核落地 |
 | 补建 `HG/T 21543-2009` 独立平台标准表与原册待核定留痕 | Antigravity | PR #95（`feat/hgt21543-platform-std`） | 已合 | 2026-12-01 CI 三绿合并；解除仅含 SEI 单一条目局限，未持原册尺寸入 `todoFields` 显式标 TODO |
 | UI 优化批次 A：文案与术语统一（品牌泄露 / 错别字 / 界面 TODO / 按钮词表 / 检查点→方案快照 / 中英文间距与单位 / ⌘ 快捷键） | CodeBuddy 主会话 | `feat/ui-copy`（工位 `huyang-pv-ui-copy`） | 待审 | 审计约 90 项按四批推进；本批仅文案层，零业务逻辑改动；四件套绿；后续 B 弹窗/Esc、C 布局、D 主题与性能 |
-| UI 优化批次 B：弹窗骨架与 Esc 单层仲裁（脏数据拦截 / 标题栏拖动 / 错误横幅上移 / 审图只读门禁下沉 / 首字段聚焦 / 双滚动条与报价 Footer） | CodeBuddy 主会话 | `feat/ui-dialog`（工位 `huyang-pv-ui-dialog`，基于 `feat/ui-copy`） | 施工中 | B-1 已落：参数弹窗 Esc 优先于项目弹窗、右键菜单 consume、导出弹窗纳入快捷键拦截、自绘标题栏可拖动、删除构件/装配点补只读门禁；待续：脏数据确认、错误横幅上移、首字段聚焦、双滚动与报价 Footer |
+| UI 优化批次 B：弹窗骨架与 Esc 单层仲裁（脏数据拦截 / 标题栏拖动 / 错误横幅上移 / 审图只读门禁下沉 / 首字段聚焦 / 双滚动条与报价 Footer） | CodeBuddy 主会话 | `feat/ui-dialog`（工位 `huyang-pv-ui-dialog`，基于 `feat/ui-copy`） | 待审 | B-1：参数弹窗 Esc 优先、右键菜单 consume、导出弹窗拦截、标题栏拖动、删除只读门禁；B-2：接管/人孔弹窗补名称/DN/壁厚校验（红色横幅置顶、确定置灰）与首字段聚焦；未做：三段式脏数据确认、报价 Footer、双滚动条 |
 
 > **在途分支盘点（2026-11-30，按本地引用）**：`feat/audit-legacy-closeout` 已经 PR #75（`79a96da`）合入主干（人孔/手孔查表静默降级收口 + audit-v2 UI 批次逐项评估 + 风震保守修复核查），远端分支随合并清理，工位可清理；`feat/audit-v2-full`（23 个提交，含审计第二轮 UI/安全批次与账本）已备份推送远端，其 8 项可移植内容由本表 `feat/audit-v2-port` 行承接；PR #64 `feat/cli-part-drawings` 已关闭未合入（内容与 PR #65 相近）。
 

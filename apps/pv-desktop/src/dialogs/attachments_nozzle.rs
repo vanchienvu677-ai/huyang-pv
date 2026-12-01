@@ -34,6 +34,8 @@ struct NozzleDialogUiState {
     /// 预览模式：0=随页签智能切换, 1=接管装配图, 2=管法兰剖面, 3=人孔双视图
     preview_mode: u8,
     manhole_h1_mm: f64,
+    /// 首次打开时把焦点落到名称输入框
+    focus_name: bool,
 }
 
 impl Default for NozzleDialogUiState {
@@ -42,6 +44,7 @@ impl Default for NozzleDialogUiState {
             tab: 0,
             preview_mode: 0,
             manhole_h1_mm: 250.0,
+            focus_name: true,
         }
     }
 }
@@ -195,6 +198,7 @@ pub(super) fn try_show_nozzle_dialog(
 
             let is_edit = edit_id.is_some();
             let btn_lbl = "确定";
+            let can_confirm_cell = std::cell::Cell::new(true);
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_nozzle",
@@ -202,6 +206,17 @@ pub(super) fn try_show_nozzle_dialog(
                 [790.0, 585.0],
                 &mut keep_open,
                 |ui| {
+                    let mut errors = Vec::new();
+                    if name.trim().is_empty() {
+                        errors.push("元件名称不能为空".to_string());
+                    }
+                    if *dn_mm <= 0.0 {
+                        errors.push("DN 必须大于 0".to_string());
+                    }
+                    if *wall_thickness_mm <= 0.0 {
+                        errors.push("壁厚必须大于 0".to_string());
+                    }
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
                     // 顶部母壳上下文 + 无法兰一键切换 + 沿用上次数据
                     ui.horizontal_wrapped(|ui| {
                         render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -267,7 +282,12 @@ pub(super) fn try_show_nozzle_dialog(
                                         Grid::new("noz_tab0_base").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                             ui.label("位号 / 用途:");
                                             ui.horizontal(|ui| {
-                                                ui.add(egui::TextEdit::singleline(name).desired_width(115.0));
+                                                let name_resp =
+                                                    ui.add(egui::TextEdit::singleline(name).desired_width(115.0));
+                                                if noz_ui.focus_name {
+                                                    name_resp.request_focus();
+                                                    noz_ui.focus_name = false;
+                                                }
                                                 egui::ComboBox::from_id_salt("noz_purpose_cb")
                                                     .selected_text(if service_purpose.is_empty() {
                                                         "管口用途..."
@@ -1478,7 +1498,7 @@ pub(super) fn try_show_nozzle_dialog(
                         });
                     });
                 },
-                |ui| dialog_footer_buttons_ui(ui, is_edit, true, btn_lbl),
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, true, btn_lbl, can_confirm_cell.get()),
             )
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
