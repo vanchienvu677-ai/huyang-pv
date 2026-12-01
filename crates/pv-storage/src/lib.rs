@@ -157,7 +157,10 @@ mod tests {
         let file_path = root.join("V-1101.ghpv");
         let written = save_document(&file_path, &doc)?;
         assert!(written > 100);
-        assert!((written as i64 - bytes.len() as i64).abs() < 50);
+        let file_size = std::fs::metadata(&file_path)
+            .map_err(|error| StorageError::Io(format!("读取 .ghpv 文件元数据失败: {error}")))?
+            .len();
+        assert_eq!(written as u64, file_size);
         let loaded = load_document(&file_path)?;
         assert_eq!(
             loaded.assemblies[0].main_chain.len(),
