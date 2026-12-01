@@ -58,7 +58,9 @@ pub(super) fn try_show_tool_dialog(
             assembly_index,
             name,
             origin_mm,
-            is_vertical,
+            orientation_mode,
+            yaw_deg,
+            pitch_deg,
             dup_offset_mm,
         } => {
             #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,10 +83,37 @@ pub(super) fn try_show_tool_dialog(
                         ui.end_row();
                         ui.label("基准姿态:");
                         ui.horizontal(|ui| {
-                            ui.radio_value(is_vertical, true, "立式 (+Z)");
-                            ui.radio_value(is_vertical, false, "卧式 (+X)");
+                            ui.radio_value(orientation_mode, ApOrientationMode::Vertical, "立式 (+Z)");
+                            ui.radio_value(orientation_mode, ApOrientationMode::Horizontal, "卧式 (+X)");
+                            ui.radio_value(orientation_mode, ApOrientationMode::Tilted, "斜式 (倾角)");
                         });
                         ui.end_row();
+                        if *orientation_mode == ApOrientationMode::Tilted {
+                            ui.label("方位偏角 / 仰角 (°):");
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(yaw_deg)
+                                        .range(-360.0..=360.0)
+                                        .speed(1.0)
+                                        .suffix("°"),
+                                );
+                                ui.label("/");
+                                ui.add(
+                                    egui::DragValue::new(pitch_deg)
+                                        .range(-90.0..=90.0)
+                                        .speed(1.0)
+                                        .suffix("°"),
+                                );
+                            });
+                            ui.end_row();
+                            ui.label("");
+                            ui.label(
+                                RichText::new("斜式姿态按 yaw 旋转后再绕局部 Y 轴仰起 pitch")
+                                    .size(10.5)
+                                    .color(theme::TEXT_MUTED),
+                            );
+                            ui.end_row();
+                        }
                         ui.label("原点坐标 X / Y / Z (mm):");
                         ui.horizontal(|ui| {
                             ui.add(egui::DragValue::new(&mut origin_mm[0]).speed(20.0));
@@ -142,15 +171,19 @@ pub(super) fn try_show_tool_dialog(
                     close_clicked = true;
                 }
                 ApFooterAct::Save => {
+                    let orientation = match *orientation_mode {
+                        ApOrientationMode::Vertical => Orientation::Vertical,
+                        ApOrientationMode::Horizontal => Orientation::Horizontal,
+                        ApOrientationMode::Tilted => Orientation::Tilted {
+                            yaw_deg: *yaw_deg,
+                            pitch_deg: *pitch_deg,
+                        },
+                    };
                     submit_cmd = Some(EngineCommand::UpdateAssemblyPoint {
                         assembly_index: *assembly_index,
                         name: name.clone(),
                         origin_mm: *origin_mm,
-                        orientation: if *is_vertical {
-                            Orientation::Vertical
-                        } else {
-                            Orientation::Horizontal
-                        },
+                        orientation,
                     });
                     close_clicked = true;
                 }

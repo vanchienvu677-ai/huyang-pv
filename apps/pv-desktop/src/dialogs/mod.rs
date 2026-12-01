@@ -50,6 +50,40 @@ mod tools;
 pub mod vcad_tables;
 
 pub use command_palette::show_command_palette;
+
+/// 装配点基准姿态模式（立 / 卧 / 斜三态）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApOrientationMode {
+    /// 立式（沿 +Z 竖直向上生长）
+    Vertical,
+    /// 卧式（沿 +X 水平向右生长）
+    Horizontal,
+    /// 任意倾角（倾斜冷凝器 / 沉降罐，带方位偏角与仰角）
+    Tilted,
+}
+
+impl ApOrientationMode {
+    /// 从模型姿态解析弹窗模式与斜姿角度
+    #[must_use]
+    pub fn from_orientation(o: Orientation) -> (Self, f64, f64) {
+        match o {
+            Orientation::Vertical => (Self::Vertical, 0.0, 90.0),
+            Orientation::Horizontal => (Self::Horizontal, 0.0, 0.0),
+            Orientation::Tilted { yaw_deg, pitch_deg } => (Self::Tilted, yaw_deg, pitch_deg),
+        }
+    }
+
+    /// 中文标签
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vertical => "立式 (+Z)",
+            Self::Horizontal => "卧式 (+X)",
+            Self::Tilted => "斜式 (倾角)",
+        }
+    }
+}
+
 /// 当前激活弹窗类型
 #[derive(Debug, Clone)]
 pub enum ActiveDialog {
@@ -428,8 +462,24 @@ pub enum ActiveDialog {
         assembly_index: usize,
         name: String,
         origin_mm: [f64; 3],
-        is_vertical: bool,
+        /// 基准姿态模式（立 / 卧 / 斜三态，斜姿带方位偏角与仰角参数）
+        orientation_mode: ApOrientationMode,
+        /// 斜姿方位偏角（度）
+        yaw_deg: f64,
+        /// 斜姿仰角（度）
+        pitch_deg: f64,
         dup_offset_mm: [f64; 3],
+    },
+    /// 只读参考底模位姿调整弹窗（XYZ 偏移与单位缩放 1×=mm / 1000×=m→mm）
+    ReferenceMeshPose {
+        /// 当前编辑的参考底模图层索引
+        index: usize,
+        /// 图层显示名称（索引切换时从引擎回读）
+        name: String,
+        /// 世界坐标偏移（mm）
+        offset_mm: [f32; 3],
+        /// 统一缩放倍率（1.0 = mm，1000.0 = m→mm）
+        scale: f32,
     },
     /// 1:1 复刻高惠说明书 4.6 节：向导式设备建模弹窗
     EquipmentWizard(EquipmentWizardSpec),
