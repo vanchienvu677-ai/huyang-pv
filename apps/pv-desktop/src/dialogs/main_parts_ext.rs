@@ -145,10 +145,11 @@ pub(super) fn try_show_main_part_ext_dialog(
                             }
                         }
 
-                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 200.0);
+                        let canvas =
+                            diagrams::diagram_zoom_canvas(ui, "spherical_head_zoom", 230.0, 200.0);
                         diagrams::draw_spherical_dished_head_diagram(
-                            ui.painter(),
-                            rect,
+                            canvas.painter(),
+                            canvas.rect(),
                             head_kind.code(),
                             *di_mm,
                             *thickness_mm,
@@ -357,10 +358,15 @@ pub(super) fn try_show_main_part_ext_dialog(
                             });
                             ui.end_row();
                         });
-                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 168.0);
+                        let canvas = diagrams::diagram_zoom_canvas(
+                            ui,
+                            "expansion_joint_zoom",
+                            230.0,
+                            168.0,
+                        );
                         diagrams::draw_expansion_joint_diagram(
-                            ui.painter(),
-                            rect,
+                            canvas.painter(),
+                            canvas.rect(),
                             *di_mm,
                             *length_mm,
                             *wave_count,
@@ -609,10 +615,11 @@ pub(super) fn try_show_main_part_ext_dialog(
                                     });
                             });
                         });
-                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 200.0);
+                        let canvas =
+                            diagrams::diagram_zoom_canvas(ui, "sphere_shell_zoom", 230.0, 200.0);
                         diagrams::draw_sphere_shell_diagram(
-                            ui.painter(),
-                            rect,
+                            canvas.painter(),
+                            canvas.rect(),
                             *inner_diameter_mm,
                             *thickness_mm,
                             *petal_bands,
@@ -774,10 +781,11 @@ pub(super) fn try_show_main_part_ext_dialog(
                                 },
                             );
                         });
-                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 170.0);
+                        let canvas =
+                            diagrams::diagram_zoom_canvas(ui, "tank_bottom_zoom", 230.0, 170.0);
                         diagrams::draw_tank_bottom_diagram(
-                            ui.painter(),
-                            rect,
+                            canvas.painter(),
+                            canvas.rect(),
                             *diameter_mm,
                             *plate_thickness_mm,
                             *annular_ring_thickness_mm,
@@ -951,10 +959,11 @@ pub(super) fn try_show_main_part_ext_dialog(
                                     });
                             });
                         });
-                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 230.0, 175.0);
+                        let canvas =
+                            diagrams::diagram_zoom_canvas(ui, "tank_roof_zoom", 230.0, 175.0);
                         diagrams::draw_tank_roof_diagram(
-                            ui.painter(),
-                            rect,
+                            canvas.painter(),
+                            canvas.rect(),
                             *diameter_mm,
                             *thickness_mm,
                             *roof_kind == TankRoofKind::Cone,
