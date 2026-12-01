@@ -705,7 +705,62 @@ fn render_main_inline_fields(
                 ctx,
             );
         }
-        _ => {}
+        MainComponentKind::TankBottom {
+            diameter_mm,
+            plate_thickness_mm,
+            annular_ring_thickness_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "储罐内径(mm)",
+                diameter_mm,
+                DragRange::new(1_000.0, 120_000.0, 50.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "中幅板厚(mm)",
+                plate_thickness_mm,
+                DragRange::new(4.0, 40.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "边缘板厚(mm)",
+                annular_ring_thickness_mm,
+                DragRange::new(4.0, 60.0, 0.5, 1),
+                ctx,
+            );
+        }
+        MainComponentKind::TankRoof {
+            diameter_mm,
+            thickness_mm,
+            rise_height_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "顶盖直径(mm)",
+                diameter_mm,
+                DragRange::new(1_000.0, 120_000.0, 50.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "顶板厚 δ(mm)",
+                thickness_mm,
+                DragRange::new(4.0, 40.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "拱顶升高(mm)",
+                rise_height_mm,
+                DragRange::new(0.0, 10_000.0, 20.0, 0),
+                ctx,
+            );
+        }
     }
 }
 
@@ -850,6 +905,734 @@ fn render_att_inline_fields(
                 "厚度 δ(mm)",
                 thickness_mm,
                 DragRange::new(4.0, 80.0, 0.5, 1),
+                ctx,
+            );
+        }
+        AttachmentKind::SupportLug {
+            axial_offset_mm,
+            start_angle_deg,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "安装高度(mm)",
+                axial_offset_mm,
+                DragRange::new(0.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "起始方位角(°)",
+                start_angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+        }
+        AttachmentKind::TubeBundle {
+            tube_od_mm,
+            pitch_mm,
+            length_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "换热管外径(mm)",
+                tube_od_mm,
+                DragRange::new(10.0, 100.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "管心距 P(mm)",
+                pitch_mm,
+                DragRange::new(14.0, 150.0, 0.5, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "直管段长度(mm)",
+                length_mm,
+                DragRange::new(200.0, 30_000.0, 50.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::SphereColumns {
+            column_od_mm,
+            drop_height_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "支柱外径(mm)",
+                column_od_mm,
+                DragRange::new(100.0, 1_000.0, 5.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "支柱底端距球心高(mm)",
+                drop_height_mm,
+                DragRange::new(-5_000.0, 10_000.0, 20.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::Platform {
+            elevation_mm,
+            start_angle_deg,
+            sweep_angle_deg,
+            width_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "平台标高(mm)",
+                elevation_mm,
+                DragRange::new(0.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "起始方位角(°)",
+                start_angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "平台包角(°)",
+                sweep_angle_deg,
+                DragRange::new(30.0, 360.0, 5.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "走道净宽(mm)",
+                width_mm,
+                DragRange::new(500.0, 2_000.0, 10.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::Ladder {
+            start_elevation_mm,
+            end_elevation_mm,
+            angle_deg,
+            width_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "起始标高(mm)",
+                start_elevation_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "终止标高(mm)",
+                end_elevation_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "安装方位角(°)",
+                angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "梯宽(mm)",
+                width_mm,
+                DragRange::new(300.0, 1_200.0, 10.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::SupportLeg {
+            leg_height_mm,
+            section_size_mm,
+            axial_offset_mm,
+            start_angle_deg,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "支腿总高(mm)",
+                leg_height_mm,
+                DragRange::new(100.0, 10_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "型材规格(mm)",
+                section_size_mm,
+                DragRange::new(50.0, 500.0, 2.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "轴向位置(mm)",
+                axial_offset_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "起始方位角(°)",
+                start_angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+        }
+        AttachmentKind::LiftingLug {
+            axial_offset_mm,
+            start_angle_deg,
+            projection_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "安装位置(mm)",
+                axial_offset_mm,
+                DragRange::new(0.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "起始方位角(°)",
+                start_angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "外伸长度(mm)",
+                projection_mm,
+                DragRange::new(50.0, 2_000.0, 10.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::SightGlass {
+            dn_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "公称通径 DN",
+                dn_mm,
+                DragRange::new(50.0, 300.0, 5.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "外伸高度(mm)",
+                projection_mm,
+                DragRange::new(200.0, 10_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "轴向偏移(mm)",
+                axial_offset_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "方位角 θ(°)",
+                angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+        }
+        AttachmentKind::TowerInternal {
+            axial_start_mm,
+            tray_spacing_mm,
+            layer_thickness_mm,
+            diameter_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "起始标高(mm)",
+                axial_start_mm,
+                DragRange::new(0.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "板间距(mm)",
+                tray_spacing_mm,
+                DragRange::new(200.0, 3_000.0, 10.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "层厚/床层高(mm)",
+                layer_thickness_mm,
+                DragRange::new(20.0, 5_000.0, 10.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "塔内件外径(mm)",
+                diameter_mm,
+                DragRange::new(100.0, 12_000.0, 20.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::NameplateAndGround {
+            axial_offset_mm,
+            angle_deg,
+            insulation_thickness_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "安装位置(mm)",
+                axial_offset_mm,
+                DragRange::new(0.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "方位角(°)",
+                angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "保温层厚(mm)",
+                insulation_thickness_mm,
+                DragRange::new(0.0, 500.0, 5.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::LevelGauge {
+            dn_mm,
+            center_distance_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "引出管 DN",
+                dn_mm,
+                DragRange::new(15.0, 100.0, 1.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "管口中心距 L(mm)",
+                center_distance_mm,
+                DragRange::new(300.0, 6_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "外伸距离(mm)",
+                projection_mm,
+                DragRange::new(100.0, 10_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "下管口标高(mm)",
+                axial_offset_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "方位角(°)",
+                angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+        }
+        AttachmentKind::Handhole {
+            dn_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "公称通径 DN",
+                dn_mm,
+                DragRange::new(100.0, 600.0, 10.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "外伸高度(mm)",
+                projection_mm,
+                DragRange::new(200.0, 10_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "轴向偏移(mm)",
+                axial_offset_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "方位角 θ(°)",
+                angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+        }
+        AttachmentKind::InsulationSupportRing {
+            axial_start_mm,
+            ring_spacing_mm,
+            ring_width_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "首圈位置(mm)",
+                axial_start_mm,
+                DragRange::new(0.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "圈间距(mm)",
+                ring_spacing_mm,
+                DragRange::new(500.0, 6_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "外伸宽度(mm)",
+                ring_width_mm,
+                DragRange::new(30.0, 300.0, 2.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::HelicalStrake {
+            axial_start_mm,
+            height_mm,
+            pitch_mm,
+            width_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "起始位置(mm)",
+                axial_start_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "覆罩总高(mm)",
+                height_mm,
+                DragRange::new(500.0, 80_000.0, 50.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "螺距(mm)",
+                pitch_mm,
+                DragRange::new(500.0, 10_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "外伸宽度(mm)",
+                width_mm,
+                DragRange::new(50.0, 500.0, 5.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::InternalBaffleOrPipe {
+            axial_offset_mm,
+            angle_deg,
+            size_mm,
+            thickness_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "安装位置(mm)",
+                axial_offset_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "对应方位角(°)",
+                angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "特征尺寸(mm)",
+                size_mm,
+                DragRange::new(50.0, 12_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "板厚/壁厚(mm)",
+                thickness_mm,
+                DragRange::new(2.0, 80.0, 0.5, 1),
+                ctx,
+            );
+        }
+        AttachmentKind::BracketSupport {
+            support_height_mm,
+            base_width_mm,
+            axial_offset_mm,
+            start_angle_deg,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "支座高度(mm)",
+                support_height_mm,
+                DragRange::new(100.0, 10_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "底板宽度(mm)",
+                base_width_mm,
+                DragRange::new(100.0, 1_000.0, 5.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "轴向位置(mm)",
+                axial_offset_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "起始方位角(°)",
+                start_angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+        }
+        AttachmentKind::SafetyReliefDevice {
+            dn_mm,
+            set_pressure_mpa,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "进口 DN",
+                dn_mm,
+                DragRange::new(15.0, 300.0, 5.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "整定压力(MPa)",
+                set_pressure_mpa,
+                DragRange::new(0.0, 35.0, 0.05, 2),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "外伸高度(mm)",
+                projection_mm,
+                DragRange::new(100.0, 10_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "轴向偏移(mm)",
+                axial_offset_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "方位角(°)",
+                angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+        }
+        AttachmentKind::ExternalJacketOrCoil {
+            axial_start_mm,
+            jacket_length_mm,
+            gap_or_pipe_dn_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "起始位置(mm)",
+                axial_start_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "覆盖总长(mm)",
+                jacket_length_mm,
+                DragRange::new(100.0, 50_000.0, 50.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "间隙/半管DN(mm)",
+                gap_or_pipe_dn_mm,
+                DragRange::new(20.0, 500.0, 2.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::AgitatorAssembly {
+            shaft_diameter_mm,
+            shaft_length_mm,
+            impeller_diameter_mm,
+            axial_mount_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "搅拌轴径(mm)",
+                shaft_diameter_mm,
+                DragRange::new(30.0, 300.0, 2.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "插入深度(mm)",
+                shaft_length_mm,
+                DragRange::new(200.0, 30_000.0, 50.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "桨叶外径(mm)",
+                impeller_diameter_mm,
+                DragRange::new(100.0, 6_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "安装位置(mm)",
+                axial_mount_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::BreatherAndArrestor {
+            dn_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "公称通径 DN",
+                dn_mm,
+                DragRange::new(50.0, 400.0, 10.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "外伸高度(mm)",
+                projection_mm,
+                DragRange::new(100.0, 10_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "轴向偏移(mm)",
+                axial_offset_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "方位角 θ(°)",
+                angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
+                ctx,
+            );
+        }
+        AttachmentKind::CathodicAnode {
+            anode_length_mm,
+            axial_start_mm,
+            axial_spacing_mm,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "阳极块长(mm)",
+                anode_length_mm,
+                DragRange::new(100.0, 3_000.0, 10.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "起始位置(mm)",
+                axial_start_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "布设间距(mm)",
+                axial_spacing_mm,
+                DragRange::new(100.0, 20_000.0, 20.0, 0),
+                ctx,
+            );
+        }
+        AttachmentKind::DrainAndVentSet {
+            dn_mm,
+            projection_mm,
+            axial_offset_mm,
+            angle_deg,
+            ..
+        } => {
+            drag_f64_row(
+                ui,
+                "公称通径 DN",
+                dn_mm,
+                DragRange::new(15.0, 300.0, 5.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "外伸高度(mm)",
+                projection_mm,
+                DragRange::new(100.0, 10_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "轴向偏移(mm)",
+                axial_offset_mm,
+                DragRange::new(-10_000.0, 100_000.0, 20.0, 0),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "方位角 θ(°)",
+                angle_deg,
+                DragRange::new(0.0, 360.0, 2.0, 1),
                 ctx,
             );
         }
