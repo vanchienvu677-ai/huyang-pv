@@ -3,9 +3,10 @@
 use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_engine::EngineCommand;
-use pv_model::{MainComponent, MainComponentKind, MfgStage, NodeId, Orientation, WorkMode};
+use pv_model::{MainComponentKind, MfgStage, NodeId, Orientation, PvDocument, WorkMode};
 use pv_ui_kit::icons::{CadIcon, paint_icon};
 use pv_ui_kit::theme;
+use std::collections::{HashMap, HashSet};
 
 mod sub_parts;
 use sub_parts::{attachment_sub_parts, main_component_sub_parts};
@@ -597,6 +598,28 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut paste_visual_node: Option<NodeId> = None;
 
     let query = app.ui.tree_search.trim().to_lowercase();
+    // 进入树渲染前一次性构建检索索引与场景子件索引：
+    // 检索为空时不构建小写文本索引（直接跳过全部匹配），避免空搜索也付出格式化代价。
+    let (scene_sub_keys, fastener_node_ids, tree_index) = match app.engine.current() {
+        Some(tab) => {
+            let scene_sub_keys = collect_scene_sub_keys(
+                tab.scene
+                    .parts
+                    .iter()
+                    .map(|part| (part.node_id, part.sub_part_key.as_deref())),
+            );
+            let fastener_node_ids: HashSet<NodeId> = tab
+                .scene
+                .instanced_fasteners
+                .iter()
+                .map(|batch| batch.node_id)
+                .collect();
+            let tree_index =
+                (!query.is_empty()).then(|| TreeSearchIndex::build(&tab.doc, &fastener_node_ids));
+            (scene_sub_keys, fastener_node_ids, tree_index)
+        }
+        None => (HashMap::new(), HashSet::new(), None),
+    };
     let copied_available = app.engine.copied_visual.is_some();
     let expand_override = app.ui.tree_expand_override.take();
     let active_sub_part = app.ui.selected_sub_part.clone();
@@ -698,10 +721,12 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                         }
 
                         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
-                            let mc_has_fasteners =
-                                tab.scene.instanced_fasteners.iter().any(|b| b.node_id == mc.id);
+                            let mc_has_fasteners = fastener_node_ids.contains(&mc.id);
                             let mc_sub_parts = main_component_sub_parts(mc, mc_has_fasteners);
-                            if !main_component_matches_query(mc, &mc_sub_parts, &query) {
+                            if tree_index
+                                .as_ref()
+                                .is_some_and(|index| !index.main_matches(mc.id, &query))
+                            {
                                 continue;
                             }
 
@@ -864,14 +889,9 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                             // 直接平铺主构件下挂附属件（去掉中间虚拟「附属件(N)」夹）
                             for att in &mc.attachments {
                                 let sub_parts = attachment_sub_parts(att);
-                                let att_matches = query.is_empty()
-                                    || att.name.to_lowercase().contains(&query)
-                                    || att.material.to_lowercase().contains(&query)
-                                    || att.kind.spec_description().to_lowercase().contains(&query)
-                                    || sub_parts.iter().any(|(k, v)| {
-                                        k.to_lowercase().contains(&query)
-                                            || v.to_lowercase().contains(&query)
-                                    });
+                                let att_matches = tree_index
+                                    .as_ref()
+                                    .is_none_or(|index| index.attachment_matches(att.id, &query));
                                 if !att_matches {
                                     continue;
                                 }
@@ -880,11 +900,9 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                     && active_sub_part.as_ref().is_none_or(|(p, _, _)| *p != att.id);
                                 let att_has_subs = !sub_parts.is_empty();
                                 let att_fold_key = ui.make_persistent_id(("att_sub", att.id));
-                                let sub_hit = !query.is_empty()
-                                    && sub_parts.iter().any(|(k, v)| {
-                                        k.to_lowercase().contains(&query)
-                                            || v.to_lowercase().contains(&query)
-                                    });
+                                let sub_hit = tree_index
+                                    .as_ref()
+                                    .is_some_and(|index| index.attachment_sub_matches(att.id, &query));
                                 let att_sub_selected = active_sub_part
                                     .as_ref()
                                     .is_some_and(|(pid, _, _)| *pid == att.id);
@@ -990,17 +1008,18 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                     let all_keys: Vec<String> = sub_parts
                                         .iter()
                                         .filter(|(k, _)| {
-                                            tab.scene.parts.iter().any(|p| {
-                                                p.node_id == att.id
-                                                    && p.sub_part_key.as_deref() == Some(*k)
-                                            })
+                                            scene_sub_keys
+                                                .get(&att.id)
+                                                .is_some_and(|keys| keys.contains(*k))
                                         })
                                         .map(|(k, _)| (*k).to_string())
                                         .collect();
                                     for (sub_idx, (sub_name, sub_spec)) in
                                         sub_parts.iter().enumerate()
                                     {
-                                        let has_3d_subpart = all_keys.iter().any(|k| k == sub_name);
+                                        let has_3d_subpart = scene_sub_keys
+                                            .get(&att.id)
+                                            .is_some_and(|keys| keys.contains(*sub_name));
                                         let sub_vis = att.visual.visible
                                             && (!has_3d_subpart
                                                 || tab.doc.is_subpart_visible(att.id, sub_name));
@@ -1101,24 +1120,24 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                 let all_keys: Vec<String> = mc_sub_parts
                                     .iter()
                                     .filter(|(k, _)| {
-                                        tab.scene.parts.iter().any(|p| {
-                                            p.node_id == mc.id
-                                                && p.sub_part_key.as_deref() == Some(*k)
-                                        })
+                                        scene_sub_keys
+                                            .get(&mc.id)
+                                            .is_some_and(|keys| keys.contains(*k))
                                     })
                                     .map(|(k, _)| (*k).to_string())
                                     .collect();
                                 for (sub_idx, (sub_name, sub_spec)) in
                                     mc_sub_parts.iter().enumerate()
                                 {
-                                    let sub_matches = query.is_empty()
-                                        || sub_name.to_lowercase().contains(&query)
-                                        || sub_spec.to_lowercase().contains(&query)
-                                        || mc.name.to_lowercase().contains(&query);
+                                    let sub_matches = tree_index.as_ref().is_none_or(|index| {
+                                        index.main_sub_matches(mc.id, sub_idx, &query)
+                                    });
                                     if !sub_matches {
                                         continue;
                                     }
-                                    let has_3d_subpart = all_keys.iter().any(|k| k == sub_name);
+                                    let has_3d_subpart = scene_sub_keys
+                                        .get(&mc.id)
+                                        .is_some_and(|keys| keys.contains(*sub_name));
                                     let sub_vis = mc.visual.visible
                                         && (!has_3d_subpart
                                             || tab.doc.is_subpart_visible(mc.id, sub_name));
@@ -1314,36 +1333,129 @@ fn small_svg_btn(ui: &mut Ui, icon: CadIcon, tooltip: &str) -> egui::Response {
     resp.on_hover_text(tooltip)
 }
 
-/// 判断主构件节点在左侧元件树搜索过滤中是否应保留（含主构件子件与附属件 4 级细粒度子零件）
-fn main_component_matches_query(
-    mc: &MainComponent,
-    mc_sub_parts: &[(&'static str, String)],
-    query_lower: &str,
-) -> bool {
-    if query_lower.is_empty() {
-        return true;
+/// 单个节点（主构件/附属件）的预计算小写检索文本
+struct NodeSearchText {
+    /// 节点名称小写（主构件子件行过滤沿用「名称命中即全显示」语义）
+    name_lower: String,
+    /// 名称/材料/规格拼接后的小写文本
+    own_lower: String,
+    /// 全部子零件「名称+规格」拼接后的小写文本
+    subs_lower: String,
+    /// 逐个子零件「名称+规格」小写文本（与子零件清单顺序一致）
+    sub_texts_lower: Vec<String>,
+}
+
+impl NodeSearchText {
+    fn new(name: &str, material: &str, spec: &str, sub_parts: &[(&'static str, String)]) -> Self {
+        let mut own_lower = String::new();
+        for field in [name, material, spec] {
+            own_lower.push_str(&field.to_lowercase());
+            own_lower.push('\n');
+        }
+        let mut subs_lower = String::new();
+        let mut sub_texts_lower = Vec::with_capacity(sub_parts.len());
+        for (sub_name, sub_spec) in sub_parts {
+            let mut text = String::new();
+            text.push_str(&sub_name.to_lowercase());
+            text.push('\n');
+            text.push_str(&sub_spec.to_lowercase());
+            subs_lower.push_str(&text);
+            subs_lower.push('\n');
+            sub_texts_lower.push(text);
+        }
+        Self {
+            name_lower: name.to_lowercase(),
+            own_lower,
+            subs_lower,
+            sub_texts_lower,
+        }
     }
-    mc.name.to_lowercase().contains(query_lower)
-        || mc.material.to_lowercase().contains(query_lower)
-        || mc
-            .kind
-            .spec_description()
-            .to_lowercase()
-            .contains(query_lower)
-        || mc_sub_parts.iter().any(|(k, v)| {
-            k.to_lowercase().contains(query_lower) || v.to_lowercase().contains(query_lower)
+}
+
+/// 左侧结构树检索索引：进入树渲染前一次性构建，避免逐行 `to_lowercase` /
+/// `spec_description` 与 O(行×零件) 场景子件扫描。
+struct TreeSearchIndex {
+    nodes: HashMap<NodeId, NodeSearchText>,
+    /// 主构件整行命中文本 = 自身 + 构造子件 + 全部附属件（含附属件子件）
+    main_rows: HashMap<NodeId, String>,
+}
+
+impl TreeSearchIndex {
+    fn build(doc: &PvDocument, fastener_node_ids: &HashSet<NodeId>) -> Self {
+        let mut nodes = HashMap::new();
+        let mut main_rows = HashMap::new();
+        for ap in &doc.assemblies {
+            for mc in &ap.main_chain {
+                let mc_subs = main_component_sub_parts(mc, fastener_node_ids.contains(&mc.id));
+                let mc_text = NodeSearchText::new(
+                    &mc.name,
+                    &mc.material,
+                    &mc.kind.spec_description(),
+                    &mc_subs,
+                );
+                let mut row = String::new();
+                row.push_str(&mc_text.own_lower);
+                row.push_str(&mc_text.subs_lower);
+                for att in &mc.attachments {
+                    let att_subs = attachment_sub_parts(att);
+                    let att_text = NodeSearchText::new(
+                        &att.name,
+                        &att.material,
+                        &att.kind.spec_description(),
+                        &att_subs,
+                    );
+                    row.push_str(&att_text.own_lower);
+                    row.push_str(&att_text.subs_lower);
+                    nodes.insert(att.id, att_text);
+                }
+                nodes.insert(mc.id, mc_text);
+                main_rows.insert(mc.id, row);
+            }
+        }
+        Self { nodes, main_rows }
+    }
+
+    fn main_matches(&self, mc_id: NodeId, query_lower: &str) -> bool {
+        self.main_rows
+            .get(&mc_id)
+            .is_some_and(|row| row.contains(query_lower))
+    }
+
+    fn attachment_matches(&self, att_id: NodeId, query_lower: &str) -> bool {
+        self.nodes.get(&att_id).is_some_and(|node| {
+            node.own_lower.contains(query_lower) || node.subs_lower.contains(query_lower)
         })
-        || mc.attachments.iter().any(|a| {
-            a.name.to_lowercase().contains(query_lower)
-                || a.material.to_lowercase().contains(query_lower)
-                || a.kind
-                    .spec_description()
-                    .to_lowercase()
-                    .contains(query_lower)
-                || attachment_sub_parts(a).iter().any(|(k, v)| {
-                    k.to_lowercase().contains(query_lower) || v.to_lowercase().contains(query_lower)
-                })
+    }
+
+    fn attachment_sub_matches(&self, att_id: NodeId, query_lower: &str) -> bool {
+        self.nodes
+            .get(&att_id)
+            .is_some_and(|node| node.subs_lower.contains(query_lower))
+    }
+
+    fn main_sub_matches(&self, mc_id: NodeId, sub_idx: usize, query_lower: &str) -> bool {
+        self.nodes.get(&mc_id).is_some_and(|node| {
+            node.name_lower.contains(query_lower)
+                || node
+                    .sub_texts_lower
+                    .get(sub_idx)
+                    .is_some_and(|text| text.contains(query_lower))
         })
+    }
+}
+
+/// 构建 `NodeId → 三维场景实际存在的子零件 key 集合` 索引，
+/// 替代子件行逐行扫描 `scene.parts` 的 O(行×零件) 判定。
+fn collect_scene_sub_keys<'a>(
+    parts: impl IntoIterator<Item = (NodeId, Option<&'a str>)>,
+) -> HashMap<NodeId, HashSet<String>> {
+    let mut out: HashMap<NodeId, HashSet<String>> = HashMap::new();
+    for (node_id, key) in parts {
+        if let Some(key) = key {
+            out.entry(node_id).or_default().insert(key.to_string());
+        }
+    }
+    out
 }
 
 /// 计算多装配点防重叠自动排布坐标：以首装配点为基准，沿 Y 轴按各装配点包络直径与安全通道间距并排对齐标高
@@ -1384,7 +1496,7 @@ mod tests {
     use pv_model::AttachmentKind;
 
     #[test]
-    fn tree_search_matches_attachment_sub_parts() -> Result<(), &'static str> {
+    fn tree_search_index_matches_attachment_sub_parts() -> Result<(), &'static str> {
         let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
         let shell_with_att = doc
             .assemblies
@@ -1396,21 +1508,73 @@ mod tests {
                     .any(|a| matches!(a.kind, AttachmentKind::Saddle { .. }))
             })
             .ok_or("preset 3E-128 should have a main component with saddles")?;
-        let mc_subs = main_component_sub_parts(shell_with_att, false);
+        let target_id = shell_with_att.id;
+        let saddle_id = shell_with_att
+            .attachments
+            .iter()
+            .find(|a| matches!(a.kind, AttachmentKind::Saddle { .. }))
+            .map(|a| a.id)
+            .ok_or("saddle attachment should exist")?;
+        let index = TreeSearchIndex::build(&doc, &HashSet::new());
 
         assert!(
-            main_component_matches_query(shell_with_att, &mc_subs, "垫板"),
+            index.main_matches(target_id, "垫板"),
             "搜索鞍座子零件「垫板」应命中父主构件"
         );
         assert!(
-            main_component_matches_query(shell_with_att, &mc_subs, "腹板"),
+            index.main_matches(target_id, "腹板"),
             "搜索鞍座子零件「腹板」应命中父主构件"
         );
         assert!(
-            !main_component_matches_query(shell_with_att, &mc_subs, "__不存在的关键字__"),
+            index.attachment_sub_matches(saddle_id, "垫板"),
+            "附属件自身应记录子零件命中（用于搜索时自动展开）"
+        );
+        assert!(
+            !index.main_matches(target_id, "__不存在的关键字__"),
             "不相关关键字不应误命中"
         );
+        assert!(
+            !index.attachment_matches(saddle_id, "__不存在的关键字__"),
+            "不相关关键字不应误命中附属件"
+        );
         Ok(())
+    }
+
+    #[test]
+    fn tree_search_index_matches_case_insensitive_text() {
+        // 索引内所有可检索文本均已小写化，查询侧只需一次 to_lowercase。
+        let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let index = TreeSearchIndex::build(&doc, &HashSet::new());
+        let Some(mc) = doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .next()
+        else {
+            return;
+        };
+        assert!(
+            index.main_matches(mc.id, &mc.name.to_lowercase()),
+            "主构件名称（小写）应命中自身"
+        );
+        assert!(
+            index.main_matches(mc.id, &mc.material.to_lowercase()),
+            "主构件材料（小写）应命中自身"
+        );
+    }
+
+    #[test]
+    fn scene_sub_key_index_groups_parts_by_node() {
+        let index = collect_scene_sub_keys([
+            (7_u64, Some("垫片")),
+            (7_u64, Some("管法兰")),
+            (8_u64, None),
+            (9_u64, Some("垫板")),
+        ]);
+        assert_eq!(index.get(&7).map(HashSet::len), Some(2));
+        assert!(index.get(&7).is_some_and(|keys| keys.contains("垫片")));
+        assert!(!index.contains_key(&8), "无子件 key 的构件不入索引");
+        assert!(index.get(&9).is_some_and(|keys| keys.contains("垫板")));
     }
 
     #[test]
