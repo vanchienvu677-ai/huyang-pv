@@ -514,6 +514,25 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 ui.close();
             }
             if ui
+                .add_enabled(ref_cnt > 0, egui::Button::new("调整参考底模位姿..."))
+                .on_hover_text("调整参考底模 XYZ 偏移与单位缩放（1×=毫米 / 1000×=米→毫米）")
+                .clicked()
+            {
+                if let Some(layer) = app
+                    .engine
+                    .current()
+                    .and_then(|t| t.reference_meshes.first())
+                {
+                    app.dialogs.active_dialog = Some(ActiveDialog::ReferenceMeshPose {
+                        index: 0,
+                        name: layer.name.clone(),
+                        offset_mm: layer.offset_mm,
+                        scale: layer.scale,
+                    });
+                }
+                ui.close();
+            }
+            if ui
                 .add_enabled(ref_cnt > 0, egui::Button::new("清空全部参考底模"))
                 .clicked()
             {

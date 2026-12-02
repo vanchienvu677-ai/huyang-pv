@@ -259,6 +259,9 @@ pub struct DialogManager {
     pub active_dialog_was_open: bool,
     /// 是否正在显示「放弃未保存修改」确认框
     pub confirm_discard_dialog: bool,
+    /// 待消费的「初始页签」种子（票1 E6①：双击构造子件打开父构件弹窗时跳到对应页签，
+    /// 首帧渲染后由对应页签弹窗一次性取走）
+    pub active_dialog_initial_tab: Option<usize>,
 }
 
 impl DialogManager {

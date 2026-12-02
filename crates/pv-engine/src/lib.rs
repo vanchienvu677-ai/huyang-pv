@@ -33,7 +33,8 @@ pub use export_commands::{
 };
 pub use registry::RegisteredCommand;
 pub use wizard::{
-    BatchNozzleSpec, EquipmentWizardSpec, WizardEquipmentType, parse_nozzle_csv_text,
+    BatchNozzleSpec, EquipmentWizardSpec, WIZARD_FIELD_LIMITS, WizardEquipmentType,
+    effective_wizard_dimensions, parse_nozzle_csv_text, wizard_clamp_warnings,
 };
 
 pub use pv_calc::{
@@ -635,14 +636,19 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
-                if tab.doc.set_visual(node_id, visual) {
-                    tab.sync_visuals_in_place();
-                    Ok(self.ok_outcome(format!("已更新构件 {node_id} 显隐/配色")))
-                } else {
-                    Err(EngineError::NotFound {
+                if tab.doc.find_main(node_id).is_none()
+                    && tab.doc.find_attachment(node_id).is_none()
+                {
+                    return Err(EngineError::NotFound {
                         message: format!("未找到可更新外观的节点 {node_id}"),
-                    })
+                    });
                 }
+                // 票1 E3：改色/显隐同样入撤销栈；滑杆高频派发由撤销合并（Coalescing）
+                // 窗口收敛，窗口期内连续 push_undo 并入既有撤销步（拖动一次 Ctrl+Z 还原）
+                tab.push_undo();
+                let _ = tab.doc.set_visual(node_id, visual);
+                tab.sync_visuals_in_place();
+                Ok(self.ok_outcome(format!("已更新构件 {node_id} 显隐/配色")))
             }
             EngineCommand::SetMfgStage { node_id, stage } => {
                 let Some(tab) = self.current_mut() else {
@@ -1287,12 +1293,17 @@ impl PvEngine {
                 let title = doc.title.clone();
                 self.tabs.push(DocumentTab::from_document(doc));
                 self.active_tab = self.tabs.len().saturating_sub(1);
-                let msg = format!(
-                    "向导式建模完成：已生成「{title}」（{}，DN{:.0}×L{:.0}）",
+                // 票1 P4：完成提示按实际生成值（收敛后的 Di/L/δn），超限参数显式提示不再静默
+                let (di, len, _thk) = effective_wizard_dimensions(&spec);
+                let mut msg = format!(
+                    "向导式建模完成：已生成「{title}」（{}，DN{di:.0}×L{len:.0}）",
                     spec.equipment_type.label(),
-                    spec.inner_diameter_mm,
-                    spec.shell_length_mm
                 );
+                let warnings = wizard_clamp_warnings(&spec);
+                if !warnings.is_empty() {
+                    msg.push_str("；超限参数已按限值收敛：");
+                    msg.push_str(&warnings.join("；"));
+                }
                 self.status_message = msg.clone();
                 Ok(self.ok_outcome(msg))
             }
@@ -1379,6 +1390,42 @@ impl PvEngine {
                 tab.push_undo();
                 tab.doc.set_main_extra_meta(nid, &meta);
                 let msg = "已保存主构件工艺扩展参数".to_string();
+                self.status_message = msg.clone();
+                Ok(self.ok_outcome(msg))
+            }
+            EngineCommand::SetMainPlacementOverride { node_id, placement } => {
+                let Some(tab) = self.current_mut() else {
+                    return Err(EngineError::NoActiveDocument);
+                };
+                let target_id = if node_id == 0 {
+                    tab.selected_node
+                } else {
+                    Some(node_id)
+                };
+                let Some(nid) = target_id else {
+                    return Err(EngineError::ValidationFailed {
+                        message: "请先选中一个主构件再设置三维偏心定位覆写".to_string(),
+                    });
+                };
+                if tab.doc.find_main(nid).is_none() {
+                    return Err(EngineError::NotFound {
+                        message: format!("节点 {nid} 不是主构件，无法设置三维偏心定位覆写"),
+                    });
+                }
+                tab.push_undo();
+                tab.doc.set_main_placement(nid, &placement);
+                // 偏心/跳变参与内核装配链定位，须整机重建场景
+                tab.rebuild_scene();
+                let msg = if placement.is_empty() {
+                    "已清除主构件三维偏心定位覆写".to_string()
+                } else {
+                    format!(
+                        "已设置主构件三维偏心覆写：径向 ({:.1}, {:.1}) mm，轴向间隙 {:.1} mm",
+                        placement.radial_offset_mm[0],
+                        placement.radial_offset_mm[1],
+                        placement.axial_gap_mm
+                    )
+                };
                 self.status_message = msg.clone();
                 Ok(self.ok_outcome(msg))
             }
@@ -1484,6 +1531,38 @@ impl PvEngine {
                     self.status_message = msg.clone();
                     Ok(self.ok_outcome(msg))
                 }
+            }
+            EngineCommand::UpdateReferenceMeshPose {
+                index,
+                offset_mm,
+                scale,
+            } => {
+                let Some(tab) = self.current_mut() else {
+                    return Err(EngineError::NoActiveDocument);
+                };
+                // 票1 E4②：参考底模是引擎侧 tab.reference_meshes 图层（非 PvDocument 节点），
+                // 不进撤销栈；位姿调整仅影响比对显示层，不影响设备重量/BOM/强度计算
+                let (name, applied_scale) = {
+                    let Some(layer) = tab.reference_meshes.get_mut(index) else {
+                        return Err(EngineError::NotFound {
+                            message: format!("未找到索引 {index} 对应的参考底模图层"),
+                        });
+                    };
+                    layer.offset_mm = offset_mm;
+                    layer.scale = if scale.is_finite() && scale > 0.0 {
+                        scale
+                    } else {
+                        1.0
+                    };
+                    (layer.name.clone(), layer.scale)
+                };
+                tab.rebuild_scene();
+                let msg = format!(
+                    "已调整参考底模「{name}」位姿：偏移 ({:.0}, {:.0}, {:.0}) mm，缩放 {:.2}×",
+                    offset_mm[0], offset_mm[1], offset_mm[2], applied_scale
+                );
+                self.status_message = msg.clone();
+                Ok(self.ok_outcome(msg))
             }
             EngineCommand::ClearReferenceMeshes => {
                 let Some(tab) = self.current_mut() else {

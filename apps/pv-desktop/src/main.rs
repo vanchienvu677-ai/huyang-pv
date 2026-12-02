@@ -305,6 +305,14 @@ impl PvStudioApp {
 
     /// 打开或编辑选中构件（主构件或接管/人孔/鞍座附属件）的三段式弹窗
     pub fn open_edit_dialog_for_selected(&mut self) {
+        self.open_edit_dialog_for_selected_with_sub_hint(None);
+    }
+
+    /// 打开或编辑选中构件的三段式弹窗（票1 E6①：携带构造子件名时播种对应初始页签）
+    ///
+    /// - 双击裙座「螺栓座」构造子件 → 裙座 5 页签弹窗直接落到「螺栓座(NB/T 47041)」页签
+    /// - 双击接管「配对法兰盖」构造子件 → 接管 4 页签弹窗直接落到「配对法兰盖」页签
+    pub fn open_edit_dialog_for_selected_with_sub_hint(&mut self, sub_hint: Option<&str>) {
         if !self.can_mutate_geometry("编辑构件参数") {
             return;
         }
@@ -315,11 +323,45 @@ impl PvStudioApp {
             self.engine.status_message = "请先选中需要编辑参数的构件".to_string();
             return;
         };
+        // 默认清空页签种子，命中下方已知映射时再播种
+        self.dialogs.active_dialog_initial_tab = None;
         if let Some(mc) = tab.doc.find_main(sel) {
+            if matches!(mc.kind, pv_model::MainComponentKind::Skirt { .. })
+                && let Some(sub) = sub_hint.filter(|s| !s.is_empty())
+            {
+                let seed = if sub.contains("螺栓座") {
+                    1
+                } else if sub.contains("检查孔") {
+                    2
+                } else if sub.contains("引出管") {
+                    3
+                } else if sub.contains("排气") {
+                    4
+                } else {
+                    0
+                };
+                self.dialogs.active_dialog_initial_tab = Some(seed);
+            }
             let mut dlg = ActiveDialog::from_main_component(mc);
             dlg.hydrate_from_doc(&tab.doc);
             self.dialogs.active_dialog = Some(dlg);
         } else if let Some(att) = tab.doc.find_attachment(sel) {
+            if let pv_model::AttachmentKind::Nozzle { is_manhole, .. } = &att.kind
+                && let Some(sub) = sub_hint.filter(|s| !s.is_empty())
+            {
+                let seed = if sub.contains("弯头") {
+                    1
+                } else if sub.contains("法兰盖") || sub.contains("垫片") || sub.contains("螺柱")
+                {
+                    2
+                } else if sub.contains("启闭机构") || (*is_manhole && sub.contains("人孔筒节"))
+                {
+                    3
+                } else {
+                    0
+                };
+                self.dialogs.active_dialog_initial_tab = Some(seed);
+            }
             if let Some(mut dlg) = ActiveDialog::from_attachment(att) {
                 dlg.hydrate_from_doc(&tab.doc);
                 self.dialogs.active_dialog = Some(dlg);

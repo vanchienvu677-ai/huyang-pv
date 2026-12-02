@@ -77,6 +77,7 @@ impl PvStudioApp {
             }
             "edit.undo" => self.engine.dispatch(EngineCommand::Undo),
             "edit.redo" => self.engine.dispatch(EngineCommand::Redo),
+            "edit.edit_selected" => self.open_edit_dialog_for_selected(),
             "inspect.clash" => {
                 if let Some(tab) = self.engine.current_mut() {
                     tab.viewport.highlight_clashes = !tab.viewport.highlight_clashes;

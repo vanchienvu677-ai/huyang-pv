@@ -527,7 +527,7 @@ fn collect_viewport_actions(
         actions.push(UiAction::SetContextMenu(None));
         if picked >= pv_kernel::REFERENCE_NODE_ID_BASE {
             actions.push(UiAction::SetStatusMessage(
-                "已点选只读参考底模（不计入设备重量与 BOM，可在 视图 菜单中显隐或清空）"
+                "已点选只读参考底模（不计入设备重量与 BOM，可在 视图 菜单中显隐、清空或调整位姿）"
                     .to_string(),
             ));
         } else {

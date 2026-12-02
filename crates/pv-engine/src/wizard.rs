@@ -71,6 +71,52 @@ pub struct EquipmentWizardSpec {
     pub design_temp_c: f64,
     /// 是否自动附带支座（鞍座/耳座/裙座）
     pub include_supports: bool,
+    /// 壳程/主腔腐蚀裕量 C2（mm，票1 P4）
+    #[serde(default = "default_wizard_corr_allow")]
+    pub corr_allow_mm: f64,
+    /// 焊接接头系数 φ（票1 P4）
+    #[serde(default = "default_wizard_weld_phi")]
+    pub weld_joint_efficiency: f64,
+    /// 介质名称（票1 P4）
+    #[serde(default = "default_wizard_medium")]
+    pub medium: String,
+    /// 介质密度（kg/m³，票1 P4）
+    #[serde(default = "default_wizard_fluid_density")]
+    pub fluid_density_kg_m3: f64,
+    /// 设计寿命（年，票1 P4）
+    #[serde(default = "default_wizard_design_life")]
+    pub design_life_years: u32,
+    /// 保温层厚度（mm，0 = 无保温，票1 P4）
+    #[serde(default)]
+    pub insulation_thickness_mm: f64,
+    /// 特种防腐内衬型式（票1 P4：LiningSpec 简化为型式+厚度，其余细部按默认）
+    #[serde(default)]
+    pub lining_kind: pv_model::LiningKind,
+    /// 特种防腐内衬厚度（mm，型式为「无内衬」时忽略）
+    #[serde(default)]
+    pub lining_thickness_mm: f64,
+    /// 管程/B 腔独立设计压力（MPa，仅换热器型式生效，票1 P4 修复 B 腔误抄 A 腔）
+    #[serde(default)]
+    pub design_pressure_b_mpa: f64,
+    /// 管程/B 腔独立设计温度（℃，仅换热器型式生效，票1 P4 修复 B 腔误抄 A 腔）
+    #[serde(default)]
+    pub design_temp_b_c: f64,
+}
+
+fn default_wizard_corr_allow() -> f64 {
+    2.0
+}
+fn default_wizard_weld_phi() -> f64 {
+    0.85
+}
+fn default_wizard_medium() -> String {
+    "水/工艺介质".to_string()
+}
+fn default_wizard_fluid_density() -> f64 {
+    1000.0
+}
+fn default_wizard_design_life() -> u32 {
+    20
 }
 
 impl Default for EquipmentWizardSpec {
@@ -86,8 +132,90 @@ impl Default for EquipmentWizardSpec {
             design_pressure_mpa: 1.0,
             design_temp_c: 120.0,
             include_supports: true,
+            corr_allow_mm: default_wizard_corr_allow(),
+            weld_joint_efficiency: default_wizard_weld_phi(),
+            medium: default_wizard_medium(),
+            fluid_density_kg_m3: default_wizard_fluid_density(),
+            design_life_years: default_wizard_design_life(),
+            insulation_thickness_mm: 0.0,
+            lining_kind: pv_model::LiningKind::None,
+            lining_thickness_mm: 0.0,
+            design_pressure_b_mpa: 0.0,
+            design_temp_b_c: 0.0,
         }
     }
+}
+
+/// 向导建模关键字段的上下限单一真源（票1 P4：引擎 clamp 与桌面弹窗输入范围同源）
+///
+/// 元素含义：`[下限, 上限]`；桌面弹窗的 DragValue `.range()` 直接引用本表，
+/// 引擎侧 `build_wizard_document` 的 clamp 也引用本表——两处上下限永不漂移。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WizardFieldLimits {
+    /// 主壳体内径 Di（mm）
+    pub inner_diameter_mm: [f64; 2],
+    /// 直筒段长度 L（mm）
+    pub shell_length_mm: [f64; 2],
+    /// 壳体名义壁厚 δn（mm）
+    pub shell_thickness_mm: [f64; 2],
+}
+
+/// 向导建模字段上下限（GB/T 150 常规设备适用范围）
+pub const WIZARD_FIELD_LIMITS: WizardFieldLimits = WizardFieldLimits {
+    inner_diameter_mm: [300.0, 12_000.0],
+    shell_length_mm: [500.0, 40_000.0],
+    shell_thickness_mm: [4.0, 150.0],
+};
+
+/// 计算向导参数收敛后的实际生成尺寸（票1 P4：完成提示按实际生成值而非原始输入）
+#[must_use]
+pub fn effective_wizard_dimensions(spec: &EquipmentWizardSpec) -> (f64, f64, f64) {
+    (
+        spec.inner_diameter_mm.clamp(
+            WIZARD_FIELD_LIMITS.inner_diameter_mm[0],
+            WIZARD_FIELD_LIMITS.inner_diameter_mm[1],
+        ),
+        spec.shell_length_mm.clamp(
+            WIZARD_FIELD_LIMITS.shell_length_mm[0],
+            WIZARD_FIELD_LIMITS.shell_length_mm[1],
+        ),
+        spec.shell_thickness_mm.clamp(
+            WIZARD_FIELD_LIMITS.shell_thickness_mm[0],
+            WIZARD_FIELD_LIMITS.shell_thickness_mm[1],
+        ),
+    )
+}
+
+/// 票1 P4：超限参数显式收敛提示（不再静默 clamp）——返回空切片表示全部在限内
+#[must_use]
+pub fn wizard_clamp_warnings(spec: &EquipmentWizardSpec) -> Vec<String> {
+    let mut out = Vec::new();
+    let (di, len, thk) = effective_wizard_dimensions(spec);
+    if (di - spec.inner_diameter_mm).abs() > 1e-9 {
+        out.push(format!(
+            "主壳体内径 Di {:.0}→{di:.0} mm（限 {:.0}~{:.0}）",
+            spec.inner_diameter_mm,
+            WIZARD_FIELD_LIMITS.inner_diameter_mm[0],
+            WIZARD_FIELD_LIMITS.inner_diameter_mm[1]
+        ));
+    }
+    if (len - spec.shell_length_mm).abs() > 1e-9 {
+        out.push(format!(
+            "直筒段长度 {:.0}→{len:.0} mm（限 {:.0}~{:.0}）",
+            spec.shell_length_mm,
+            WIZARD_FIELD_LIMITS.shell_length_mm[0],
+            WIZARD_FIELD_LIMITS.shell_length_mm[1]
+        ));
+    }
+    if (thk - spec.shell_thickness_mm).abs() > 1e-9 {
+        out.push(format!(
+            "壳体壁厚 δn {:.1}→{thk:.1} mm（限 {:.0}~{:.0}）",
+            spec.shell_thickness_mm,
+            WIZARD_FIELD_LIMITS.shell_thickness_mm[0],
+            WIZARD_FIELD_LIMITS.shell_thickness_mm[1]
+        ));
+    }
+    out
 }
 
 /// 批量管口导入单行规格（对齐高惠说明书 4.6 节表格一次生成多个管口）
@@ -234,9 +362,19 @@ pub fn parse_nozzle_csv_text(
 
 /// 根据向导参数构建完整参数化设备文档（支持立/卧容器、塔器、固定管板/U形管换热器）
 pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
-    let di = spec.inner_diameter_mm.clamp(300.0, 12000.0);
-    let len = spec.shell_length_mm.clamp(500.0, 40000.0);
-    let thk = spec.shell_thickness_mm.clamp(4.0, 150.0);
+    // 票1 P4：clamp 上下限单一真源（WIZARD_FIELD_LIMITS），桌面弹窗同源引用
+    let di = spec.inner_diameter_mm.clamp(
+        WIZARD_FIELD_LIMITS.inner_diameter_mm[0],
+        WIZARD_FIELD_LIMITS.inner_diameter_mm[1],
+    );
+    let len = spec.shell_length_mm.clamp(
+        WIZARD_FIELD_LIMITS.shell_length_mm[0],
+        WIZARD_FIELD_LIMITS.shell_length_mm[1],
+    );
+    let thk = spec.shell_thickness_mm.clamp(
+        WIZARD_FIELD_LIMITS.shell_thickness_mm[0],
+        WIZARD_FIELD_LIMITS.shell_thickness_mm[1],
+    );
     let wizard_density =
         lookup_gb150_material(&spec.material, thk, spec.design_temp_c).density_kg_m3;
     let support_density = lookup_gb150_material("Q235B", 12.0, 20.0).density_kg_m3;
@@ -272,12 +410,40 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                 "GB/T 150.1~150.4-2024 《压力容器》".to_string()
             },
             design_pressure_a_mpa: spec.design_pressure_mpa,
-            design_pressure_b_mpa: if is_hx { spec.design_pressure_mpa } else { 0.0 },
+            // 票1 P4 修复：B 腔（管程/夹套）独立输入，仅换热器型式生效，不再误抄 A 腔
+            design_pressure_b_mpa: if is_hx {
+                spec.design_pressure_b_mpa
+            } else {
+                0.0
+            },
             design_temp_a_c: spec.design_temp_c,
-            design_temp_b_c: if is_hx { spec.design_temp_c } else { 0.0 },
+            design_temp_b_c: if is_hx { spec.design_temp_b_c } else { 0.0 },
+            // 票1 P4：腐蚀裕量 / 焊接接头系数 / 介质 / 设计寿命写入技术特性表单一真源
+            // （B 腔腐蚀裕量不在本票范围，保持默认 0，由项目参数弹窗按需覆写）
+            corr_allow_a_mm: spec.corr_allow_mm,
+            weld_joint_efficiency: spec.weld_joint_efficiency,
+            medium: spec.medium.clone(),
+            fluid_density_kg_m3: spec.fluid_density_kg_m3,
+            design_life_years: spec.design_life_years,
+            extra_params: {
+                let mut map = ProjectMeta::default_engineering_extra_params();
+                map.insert(
+                    "保温层厚度(mm)".to_string(),
+                    format!("{:.1}", spec.insulation_thickness_mm),
+                );
+                map
+            },
             ..ProjectMeta::default()
         },
-        lining: LiningSpec::default(),
+        lining: LiningSpec {
+            kind: spec.lining_kind,
+            thickness_mm: if spec.lining_kind == pv_model::LiningKind::None {
+                0.0
+            } else {
+                spec.lining_thickness_mm
+            },
+            ..LiningSpec::default()
+        },
         assemblies: Vec::new(),
         notes: Vec::new(),
         checkpoints: Vec::new(),
