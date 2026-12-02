@@ -7,12 +7,42 @@ use super::{
 };
 use egui::{Color32, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
 use pv_engine::EngineCommand;
-use pv_model::{AttachmentKind, MainComponentKind, NodeId, PartVisual};
-use pv_standards::{
-    CLASS_SPIRAL_GASKET_STANDARDS, GASKET_STANDARDS, HUYANG_PTFE_GASKET_SPECS,
-    KAMMPROFILE_GASKET_STANDARDS, RING_JOINT_GASKET_STANDARDS, StandardsCatalog,
-    VESSEL_GASKET_STANDARDS, VesselGasketKind, find_gasket_standard, find_huyang_ptfe_gasket,
+use pv_model::{
+    AttachmentKind, MainComponentKind, NodeId, PartVisual, ReusableAttachmentMember,
+    ReusableComponentItem, ReusableComponentPayload,
 };
+use pv_standards::{
+    CLASS_SPIRAL_GASKET_STANDARDS, DimDeviation, GASKET_STANDARDS, HUYANG_PTFE_GASKET_SPECS,
+    KAMMPROFILE_GASKET_STANDARDS, RING_JOINT_GASKET_STANDARDS, StandardConformance,
+    StandardsCatalog, VESSEL_GASKET_STANDARDS, VesselGasketActual, VesselGasketKind,
+    check_pipe_gasket_conformance, check_vessel_gasket_conformance, find_gasket_standard,
+    find_gb151_tube_pitch, find_huyang_ptfe_gasket, find_skirt_chair_dim,
+};
+
+/// 通用标准偏差 / 按图非标醒目提示条（当尺寸偏离标准或按图定制时自动提醒并在 BOM 标红）
+pub(super) fn render_conformance_banner(ui: &mut egui::Ui, status: &StandardConformance) {
+    let mut warnings = Vec::new();
+    match status {
+        StandardConformance::ModifiedFromStandard {
+            base_standard,
+            deviations,
+            ..
+        } => {
+            let diff_text = status
+                .format_deviation_summary()
+                .unwrap_or_else(|| format!("共 {} 项尺寸偏离标准", deviations.len()));
+            warnings.push(format!(
+                "与标准不一致（改自 {base_standard}，BOM 将标红注明“非标(改自 {base_standard})”）：{diff_text}"
+            ));
+        }
+        StandardConformance::CustomNonStandard { reason, .. } => {
+            warnings.push(format!("按图非标件（{reason}，BOM 将标注“非标(按图)”）"));
+        }
+        StandardConformance::StandardExact { .. } => return,
+    }
+    let _ = gh_validation_banner(ui, &[], &warnings);
+    ui.add_space(3.0);
+}
 use pv_ui_kit::{diagrams, theme};
 
 /// 高惠裙座 5 页签弹窗的瞬态 UI 状态（仅保留页签索引与一次性成组开孔挂载选项，螺栓座细部已持久化至 pv-model::SkirtChairSpec）
@@ -55,6 +85,249 @@ impl Default for SkirtDialogUiState {
             vent_dn_mm: 100.0,
             vent_top_offset_mm: 180.0,
             vent_count: 4,
+        }
+    }
+}
+
+/// 纯函数：按当前锚栓规格同步 NB/T 47041 / 企业标准的地脚螺栓座与基础环推荐尺寸
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_skirt_standard_chair(
+    anchor_bolt_size: &str,
+    bottom_diameter_mm: f64,
+    base_ring_od_mm: &mut f64,
+    base_ring_thickness_mm: &mut f64,
+    anchor_bolt_circle_mm: &mut f64,
+    chair_spec: &mut pv_model::SkirtChairSpec,
+) -> bool {
+    if let Some(c) = crate::dialogs::lug_standard_tables::find_skirt_bolt_chair(anchor_bolt_size) {
+        *anchor_bolt_circle_mm = (bottom_diameter_mm + 2.0 * c.c_inner_mm).ceil();
+        *base_ring_od_mm = (bottom_diameter_mm + 2.0 * (c.c_inner_mm + c.b_outer_mm)).ceil();
+        *base_ring_thickness_mm = (*base_ring_thickness_mm).max(c.detb_min_base_mm);
+        chair_spec.rib_thickness_mm = c.detg_rib_thk_mm;
+        chair_spec.rib_height_mm = c.a_height_mm;
+        chair_spec.cap_thickness_mm = c.detc_cap_thk_mm;
+        chair_spec.pad_thickness_mm = c.detz_pad_thk_mm;
+        return true;
+    }
+    if let Some(rec) = find_skirt_chair_dim(anchor_bolt_size) {
+        *anchor_bolt_circle_mm = (bottom_diameter_mm + 2.0 * rec.inner_margin_c_mm).ceil();
+        *base_ring_od_mm =
+            (bottom_diameter_mm + 2.0 * (rec.inner_margin_c_mm + rec.outer_margin_b_mm)).ceil();
+        *base_ring_thickness_mm = (*base_ring_thickness_mm).max(rec.base_ring_ref_thk_mm);
+        chair_spec.rib_thickness_mm = rec.rib_thickness_mm;
+        chair_spec.rib_height_mm = rec.height_a_mm;
+        chair_spec.cap_thickness_mm = rec.cap_thickness_mm;
+        chair_spec.pad_thickness_mm = rec.pad_thickness_mm;
+        return true;
+    }
+    false
+}
+
+/// 纯函数：校验裙座螺栓座与 NB/T 47041 标准记录的尺寸偏差
+#[must_use]
+fn eval_skirt_chair_conformance(
+    anchor_bolt_size: &str,
+    chair_spec: &pv_model::SkirtChairSpec,
+) -> StandardConformance {
+    let Some(c) = crate::dialogs::lug_standard_tables::find_skirt_bolt_chair(anchor_bolt_size)
+    else {
+        return StandardConformance::CustomNonStandard {
+            reason: format!("未命中标准锚栓规格 {anchor_bolt_size}"),
+            custom_drawing_no: None,
+        };
+    };
+    let mut devs = Vec::new();
+    for (param, std_val, actual_val) in [
+        ("筋板高度 A", c.a_height_mm, chair_spec.rib_height_mm),
+        (
+            "筋板厚度 δg",
+            c.detg_rib_thk_mm,
+            chair_spec.rib_thickness_mm,
+        ),
+        (
+            "盖板厚度 δc",
+            c.detc_cap_thk_mm,
+            chair_spec.cap_thickness_mm,
+        ),
+        (
+            "垫板厚度 δz",
+            c.detz_pad_thk_mm,
+            chair_spec.pad_thickness_mm,
+        ),
+    ] {
+        if (actual_val - std_val).abs() > 0.1 {
+            devs.push(DimDeviation {
+                field: param.to_string(),
+                actual_mm: actual_val,
+                standard_mm: std_val,
+            });
+        }
+    }
+    if devs.is_empty() {
+        StandardConformance::StandardExact {
+            standard: "NB/T 47041-2014".to_string(),
+        }
+    } else {
+        StandardConformance::ModifiedFromStandard {
+            base_standard: "NB/T 47041-2014".to_string(),
+            deviations: devs,
+            custom_drawing_no: None,
+        }
+    }
+}
+
+/// 纯函数：根据弹窗勾选的检查孔、引出管、排气孔构造随行附属件列表
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_skirt_pending_attachments(
+    add_inspect_hole: bool,
+    inspect_dn_mm: f64,
+    inspect_el_mm: f64,
+    inspect_angle_deg: f64,
+    inspect_count: u32,
+    add_drain_sleeve: bool,
+    drain_dn_mm: f64,
+    drain_el_mm: f64,
+    drain_angle_deg: f64,
+    add_vent_holes: bool,
+    vent_dn_mm: f64,
+    vent_top_offset_mm: f64,
+    vent_count: u32,
+    material: &str,
+    bottom_diameter_mm: f64,
+    thickness_mm: f64,
+    height_mm: f64,
+) -> Vec<ReusableAttachmentMember> {
+    let mut out = Vec::new();
+    let skirt_r_out = bottom_diameter_mm * 0.5 + thickness_mm;
+    if add_inspect_hole {
+        for idx in 0..inspect_count.max(1) {
+            let ang = (inspect_angle_deg + f64::from(idx) * 180.0) % 360.0;
+            out.push(ReusableAttachmentMember {
+                name: format!("裙座检查孔-{}", idx + 1),
+                material: material.to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: inspect_dn_mm,
+                    projection_mm: skirt_r_out + 120.0,
+                    wall_thickness_mm: thickness_mm.max(10.0),
+                    axial_offset_mm: inspect_el_mm.clamp(200.0, (height_mm - 200.0).max(200.0)),
+                    angle_deg: ang,
+                    has_repad: true,
+                    pn_mpa: 0.0,
+                    is_manhole: true,
+                    flange_spec: Default::default(),
+                },
+                visual: PartVisual::rgb(96, 152, 206),
+                platform_spec: None,
+            });
+        }
+    }
+    if add_drain_sleeve {
+        out.push(ReusableAttachmentMember {
+            name: "裙座引出管套管".to_string(),
+            material: material.to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::Nozzle {
+                dn_mm: drain_dn_mm,
+                projection_mm: skirt_r_out + 140.0,
+                wall_thickness_mm: 8.0,
+                axial_offset_mm: drain_el_mm.clamp(150.0, (height_mm - 150.0).max(150.0)),
+                angle_deg: drain_angle_deg,
+                has_repad: false,
+                pn_mpa: 0.0,
+                is_manhole: false,
+                flange_spec: Default::default(),
+            },
+            visual: PartVisual::rgb(78, 178, 186),
+            platform_spec: None,
+        });
+    }
+    if add_vent_holes {
+        let n = vent_count.max(2);
+        let el = (height_mm - vent_top_offset_mm).max(200.0);
+        for idx in 0..n {
+            let ang = (45.0 + f64::from(idx) * (360.0 / f64::from(n))) % 360.0;
+            out.push(ReusableAttachmentMember {
+                name: format!("裙座排气孔-{}", idx + 1),
+                material: material.to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: vent_dn_mm,
+                    projection_mm: skirt_r_out + 60.0,
+                    wall_thickness_mm: 6.0,
+                    axial_offset_mm: el,
+                    angle_deg: ang,
+                    has_repad: false,
+                    pn_mpa: 0.0,
+                    is_manhole: false,
+                    flange_spec: Default::default(),
+                },
+                visual: PartVisual::rgb(138, 172, 198),
+                platform_spec: None,
+            });
+        }
+    }
+    out
+}
+
+/// 纯函数：生成裙座提交命令——新建模式勾选随行附件时通过 `BatchTransaction` 原子落盘
+pub(crate) fn build_skirt_submit_command(
+    assembly_index: usize,
+    edit_id: Option<NodeId>,
+    name: String,
+    material: String,
+    kind: MainComponentKind,
+    pending_attachments: Vec<ReusableAttachmentMember>,
+    extra_cmds: &mut Vec<EngineCommand>,
+) -> EngineCommand {
+    if let Some(skirt_id) = edit_id {
+        for att in pending_attachments {
+            extra_cmds.push(EngineCommand::AttachToMain {
+                parent_main_id: skirt_id,
+                name: att.name,
+                material: att.material,
+                kind: att.kind,
+                visual: att.visual,
+            });
+        }
+        EngineCommand::UpdateMainComponent {
+            node_id: skirt_id,
+            name,
+            material,
+            kind,
+        }
+    } else {
+        let append_cmd = EngineCommand::AppendMainComponent {
+            assembly_index,
+            name,
+            material,
+            kind,
+            visual: PartVisual::rgb(112, 148, 186),
+        };
+        if pending_attachments.is_empty() {
+            append_cmd
+        } else {
+            EngineCommand::BatchTransaction {
+                label: "新建裙座及检查孔/引出管/排气孔".to_string(),
+                commands: vec![
+                    append_cmd,
+                    EngineCommand::InsertReusableComponent {
+                        item: ReusableComponentItem {
+                            code: "HY-SKIRT-ATTS".to_string(),
+                            name: "裙座随行附件组".to_string(),
+                            category: "支座结构".to_string(),
+                            enterprise_drawing_no: String::new(),
+                            tags: vec!["裙座附件".to_string()],
+                            notes: "裙座新建向导随行生成之检查孔、引出管与排气孔".to_string(),
+                            payload: ReusableComponentPayload::Composite {
+                                reference_parent_di_mm: 0.0,
+                                attachments: pending_attachments,
+                            },
+                        },
+                        parent_main_id: None,
+                    },
+                ],
+            }
         }
     }
 }
@@ -104,7 +377,31 @@ pub fn show_skirt_dialog(
         [700.0, 535.0],
         keep_open,
         |ui| {
-            let _ = render_standard_driven_header(ui, "skirt_std_hdr_cb", "裙座", &mut std_hdr, true);
+            let has_skirt_std =
+                crate::dialogs::lug_standard_tables::find_skirt_bolt_chair(anchor_bolt_size)
+                    .is_some()
+                    || find_skirt_chair_dim(anchor_bolt_size).is_some();
+            let hdr_out = render_standard_driven_header(
+                ui,
+                "skirt_std_hdr_cb",
+                "裙座",
+                &mut std_hdr,
+                has_skirt_std,
+            );
+            if hdr_out.standard_applied || std_hdr.lock_to_standard {
+                apply_skirt_standard_chair(
+                    anchor_bolt_size,
+                    *bottom_diameter_mm,
+                    base_ring_od_mm,
+                    base_ring_thickness_mm,
+                    anchor_bolt_circle_mm,
+                    chair_spec,
+                );
+            }
+            if !std_hdr.lock_to_standard {
+                let conf = eval_skirt_chair_conformance(anchor_bolt_size, chair_spec);
+                render_conformance_banner(ui, &conf);
+            }
             ui.add_space(3.0);
             gh_tab_bar(
                 ui,
@@ -307,9 +604,9 @@ pub fn show_skirt_dialog(
                                     .show(ui, |ui| {
                                         ui.label("基础环 OD / 厚 δb:");
                                         ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(base_ring_od_mm).range(0.0..=13000.0).speed(10.0));
+                                            ui.add_enabled(!std_hdr.lock_to_standard, egui::DragValue::new(base_ring_od_mm).range(0.0..=13000.0).speed(10.0));
                                             ui.label("×");
-                                            ui.add(egui::DragValue::new(base_ring_thickness_mm).range(0.0..=80.0).speed(1.0));
+                                            ui.add_enabled(!std_hdr.lock_to_standard, egui::DragValue::new(base_ring_thickness_mm).range(0.0..=80.0).speed(1.0));
                                             ui.label(RichText::new(format!("(内径 D2≈{ring_id:.0})")).size(10.2).color(theme::TEXT_MUTED));
                                         });
                                         ui.end_row();
@@ -326,7 +623,7 @@ pub fn show_skirt_dialog(
                                         ui.end_row();
                                         ui.label("螺栓中心圆 BCD:");
                                         ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(anchor_bolt_circle_mm).range(0.0..=13000.0).speed(10.0));
+                                            ui.add_enabled(!std_hdr.lock_to_standard, egui::DragValue::new(anchor_bolt_circle_mm).range(0.0..=13000.0).speed(10.0));
                                             let d4_show = vcad_chair.map(|c| c.d4_base_hole_mm).unwrap_or(bolt_hole_d);
                                             ui.label(RichText::new(format!("开槽 d4=Φ{d4_show:.0}")).size(10.4).color(theme::TEXT_SECONDARY));
                                         });
@@ -352,17 +649,17 @@ pub fn show_skirt_dialog(
                                     .show(ui, |ui| {
                                         ui.label("筋板厚 δg / 高 A:");
                                         ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(&mut chair_spec.rib_thickness_mm).range(8.0..=36.0).speed(1.0));
+                                            ui.add_enabled(!std_hdr.lock_to_standard, egui::DragValue::new(&mut chair_spec.rib_thickness_mm).range(8.0..=36.0).speed(1.0));
                                             ui.label("×");
-                                            ui.add(egui::DragValue::new(&mut chair_spec.rib_height_mm).range(150.0..=800.0).speed(10.0));
+                                            ui.add_enabled(!std_hdr.lock_to_standard, egui::DragValue::new(&mut chair_spec.rib_height_mm).range(150.0..=800.0).speed(10.0));
                                             ui.label("mm");
                                         });
                                         ui.end_row();
                                         ui.label("盖板 δc / 垫板 δz:");
                                         ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(&mut chair_spec.cap_thickness_mm).range(12.0..=50.0).speed(1.0));
+                                            ui.add_enabled(!std_hdr.lock_to_standard, egui::DragValue::new(&mut chair_spec.cap_thickness_mm).range(12.0..=50.0).speed(1.0));
                                             ui.label("/");
-                                            ui.add(egui::DragValue::new(&mut chair_spec.pad_thickness_mm).range(8.0..=40.0).speed(1.0));
+                                            ui.add_enabled(!std_hdr.lock_to_standard, egui::DragValue::new(&mut chair_spec.pad_thickness_mm).range(8.0..=40.0).speed(1.0));
                                             ui.checkbox(&mut chair_spec.same_cap_width, "盖板同宽");
                                         });
                                         ui.end_row();
@@ -559,81 +856,33 @@ pub fn show_skirt_dialog(
         action,
         DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
     );
-    if submitted && let Some(skirt_id) = edit_id {
-        let skirt_r_out = *bottom_diameter_mm * 0.5 + *thickness_mm;
-        if ui_st.add_inspect_hole {
-            for idx in 0..ui_st.inspect_count.max(1) {
-                let ang = (ui_st.inspect_angle_deg + f64::from(idx) * 180.0) % 360.0;
-                extra_cmds.push(EngineCommand::AttachToMain {
-                    parent_main_id: skirt_id,
-                    name: format!("裙座检查孔-{}", idx + 1),
-                    material: material.clone(),
-                    kind: AttachmentKind::Nozzle {
-                        dn_mm: ui_st.inspect_dn_mm,
-                        projection_mm: skirt_r_out + 120.0,
-                        wall_thickness_mm: (*thickness_mm).max(10.0),
-                        axial_offset_mm: ui_st
-                            .inspect_el_mm
-                            .clamp(200.0, (*height_mm - 200.0).max(200.0)),
-                        angle_deg: ang,
-                        has_repad: true,
-                        pn_mpa: 0.0,
-                        is_manhole: true,
-                        flange_spec: Default::default(),
-                    },
-                    visual: PartVisual::rgb(96, 152, 206),
-                });
-            }
-            ui_st.add_inspect_hole = false;
-        }
-        if ui_st.add_drain_sleeve {
-            extra_cmds.push(EngineCommand::AttachToMain {
-                parent_main_id: skirt_id,
-                name: "裙座引出管套管".to_string(),
-                material: material.clone(),
-                kind: AttachmentKind::Nozzle {
-                    dn_mm: ui_st.drain_dn_mm,
-                    projection_mm: skirt_r_out + 140.0,
-                    wall_thickness_mm: 8.0,
-                    axial_offset_mm: ui_st
-                        .drain_el_mm
-                        .clamp(150.0, (*height_mm - 150.0).max(150.0)),
-                    angle_deg: ui_st.drain_angle_deg,
-                    has_repad: false,
-                    pn_mpa: 0.0,
-                    is_manhole: false,
-                    flange_spec: Default::default(),
-                },
-                visual: PartVisual::rgb(78, 178, 186),
-            });
-            ui_st.add_drain_sleeve = false;
-        }
-        if ui_st.add_vent_holes {
-            let n = ui_st.vent_count.max(2);
-            let el = (*height_mm - ui_st.vent_top_offset_mm).max(200.0);
-            for idx in 0..n {
-                let ang = (45.0 + f64::from(idx) * (360.0 / f64::from(n))) % 360.0;
-                extra_cmds.push(EngineCommand::AttachToMain {
-                    parent_main_id: skirt_id,
-                    name: format!("裙座排气孔-{}", idx + 1),
-                    material: material.clone(),
-                    kind: AttachmentKind::Nozzle {
-                        dn_mm: ui_st.vent_dn_mm,
-                        projection_mm: skirt_r_out + 60.0,
-                        wall_thickness_mm: 6.0,
-                        axial_offset_mm: el,
-                        angle_deg: ang,
-                        has_repad: false,
-                        pn_mpa: 0.0,
-                        is_manhole: false,
-                        flange_spec: Default::default(),
-                    },
-                    visual: PartVisual::rgb(138, 172, 198),
-                });
-            }
-            ui_st.add_vent_holes = false;
-        }
-    }
+    let pending_atts = if submitted {
+        let out = build_skirt_pending_attachments(
+            ui_st.add_inspect_hole,
+            ui_st.inspect_dn_mm,
+            ui_st.inspect_el_mm,
+            ui_st.inspect_angle_deg,
+            ui_st.inspect_count,
+            ui_st.add_drain_sleeve,
+            ui_st.drain_dn_mm,
+            ui_st.drain_el_mm,
+            ui_st.drain_angle_deg,
+            ui_st.add_vent_holes,
+            ui_st.vent_dn_mm,
+            ui_st.vent_top_offset_mm,
+            ui_st.vent_count,
+            material,
+            *bottom_diameter_mm,
+            *thickness_mm,
+            *height_mm,
+        );
+        ui_st.add_inspect_hole = false;
+        ui_st.add_drain_sleeve = false;
+        ui_st.add_vent_holes = false;
+        out
+    } else {
+        Vec::new()
+    };
 
     ctx.data_mut(|d| d.insert_temp(ui_id, ui_st));
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
@@ -656,22 +905,15 @@ pub fn show_skirt_dialog(
             anchor_bolt_circle_mm: *anchor_bolt_circle_mm,
             chair_spec: chair_spec.clone(),
         };
-        if let Some(id) = edit_id {
-            EngineCommand::UpdateMainComponent {
-                node_id: id,
-                name: name.clone(),
-                material: material.clone(),
-                kind,
-            }
-        } else {
-            EngineCommand::AppendMainComponent {
-                assembly_index,
-                name: name.clone(),
-                material: material.clone(),
-                kind,
-                visual: PartVisual::rgb(112, 148, 186),
-            }
-        }
+        build_skirt_submit_command(
+            assembly_index,
+            edit_id,
+            name.clone(),
+            material.clone(),
+            kind,
+            pending_atts,
+            extra_cmds,
+        )
     });
     (action, cmd)
 }
@@ -722,17 +964,51 @@ pub fn show_gasket_dialog(
                 &mut std_hdr,
                 std_vessel_gasket.is_some() || std_gasket.is_some(),
             );
-            if hdr_out.standard_applied {
+            if hdr_out.standard_applied || std_hdr.lock_to_standard {
                 if let Some(vg) = std_vessel_gasket {
                     *inner_diameter_mm = vg.inner_dia_mm;
                     *outer_diameter_mm = vg.outer_dia_mm;
                     *thickness_mm = vg.thickness_mm;
+                    *radial_expand_mm = 0.0;
                 } else if let Some(g) = std_gasket {
                     *inner_diameter_mm = g.inner_dia_mm;
                     *outer_diameter_mm = g.outer_ring_od_mm;
                     *thickness_mm = g.thickness_mm;
+                    *radial_expand_mm = 0.0;
                 }
             }
+            let gasket_conf = if std_vessel_gasket.is_some() {
+                check_vessel_gasket_conformance(
+                    std_vessel_gasket,
+                    VesselGasketActual {
+                        inner_dia_mm: Some(*inner_diameter_mm + *radial_expand_mm),
+                        outer_dia_mm: Some(*outer_diameter_mm + *radial_expand_mm),
+                        thickness_mm: Some(*thickness_mm),
+                    },
+                    None,
+                )
+            } else {
+                let ov = (radial_expand_mm.abs() > 0.1
+                    || std_gasket.is_some_and(|g| {
+                        (*inner_diameter_mm - g.inner_dia_mm).abs() > 0.1
+                            || (*outer_diameter_mm - g.outer_ring_od_mm).abs() > 0.1
+                            || (*thickness_mm - g.thickness_mm).abs() > 0.1
+                    }))
+                .then(|| pv_standards::StandardDimOverride {
+                    inner_diameter_mm: Some(*inner_diameter_mm + *radial_expand_mm),
+                    outer_diameter_mm: Some(*outer_diameter_mm + *radial_expand_mm),
+                    thickness_mm: Some(*thickness_mm),
+                    ..Default::default()
+                });
+                check_pipe_gasket_conformance(
+                    std_gasket,
+                    std_gasket
+                        .map(|g| g.standard)
+                        .unwrap_or(std_hdr.standard_code.as_str()),
+                    ov.as_ref(),
+                )
+            };
+            render_conformance_banner(ui, &gasket_conf);
             let area_m2 = std::f64::consts::FRAC_PI_4
                 * ((*outer_diameter_mm / 1000.0).powi(2) - (*inner_diameter_mm / 1000.0).powi(2))
                     .max(0.0);
@@ -870,25 +1146,36 @@ pub fn show_gasket_dialog(
                         });
                         ui.end_row();
                         ui.label("内径 Di (mm):");
-                        ui.add(egui::DragValue::new(inner_diameter_mm).range(20.0..=8000.0).speed(5.0));
+                        ui.add_enabled(
+                            !std_hdr.lock_to_standard,
+                            egui::DragValue::new(inner_diameter_mm).range(20.0..=8000.0).speed(5.0),
+                        );
                         ui.end_row();
                         ui.label("外径 Do (mm):");
-                        ui.add(egui::DragValue::new(outer_diameter_mm).range(40.0..=8500.0).speed(5.0));
+                        ui.add_enabled(
+                            !std_hdr.lock_to_standard,
+                            egui::DragValue::new(outer_diameter_mm).range(40.0..=8500.0).speed(5.0),
+                        );
                         ui.end_row();
                         ui.label("厚度 δ (mm):");
-                        ui.add(egui::DragValue::new(thickness_mm).range(1.5..=25.0).speed(0.5));
+                        ui.add_enabled(
+                            !std_hdr.lock_to_standard,
+                            egui::DragValue::new(thickness_mm).range(1.5..=25.0).speed(0.5),
+                        );
                         ui.end_row();
                         ui.label("径向扩大 ΔD:");
-                        ui.horizontal(|ui| {
-                            let resp = ui.add(
-                                egui::DragValue::new(radial_expand_mm).range(-200.0..=500.0).speed(2.0),
-                            );
-                            resp.on_hover_text("径向扩大随构件持久化，几何按「内外径 + ΔD」计算；点「应用扩径」则立即折算进内外径并清零 ΔD");
-                            if ui.small_button("应用扩径").on_hover_text("内外径同时增减 ΔD（非标扩径），折算后 ΔD 清零").clicked() {
-                                *inner_diameter_mm = (*inner_diameter_mm + *radial_expand_mm).max(20.0);
-                                *outer_diameter_mm = (*outer_diameter_mm + *radial_expand_mm).max(*inner_diameter_mm + 10.0);
-                                *radial_expand_mm = 0.0;
-                            }
+                        ui.add_enabled_ui(!std_hdr.lock_to_standard, |ui| {
+                            ui.horizontal(|ui| {
+                                let resp = ui.add(
+                                    egui::DragValue::new(radial_expand_mm).range(-200.0..=500.0).speed(2.0),
+                                );
+                                resp.on_hover_text("径向扩大随构件持久化，几何按「内外径 + ΔD」计算；点「应用扩径」则立即折算进内外径并清零 ΔD");
+                                if ui.small_button("应用扩径").on_hover_text("内外径同时增减 ΔD（非标扩径），折算后 ΔD 清零").clicked() {
+                                    *inner_diameter_mm = (*inner_diameter_mm + *radial_expand_mm).max(20.0);
+                                    *outer_diameter_mm = (*outer_diameter_mm + *radial_expand_mm).max(*inner_diameter_mm + 10.0);
+                                    *radial_expand_mm = 0.0;
+                                }
+                            });
                         });
                         ui.end_row();
                     });
@@ -1036,7 +1323,40 @@ pub fn show_tubesheet_dialog(
         [650.0, 445.0],
         keep_open,
         |ui| {
-            let _ = render_standard_driven_header(ui, "ts_std_hdr_cb", "管板", &mut std_hdr, true);
+            let std_tp = find_gb151_tube_pitch(*tube_od_mm);
+            let hdr_out = render_standard_driven_header(
+                ui,
+                "ts_std_hdr_cb",
+                "管板",
+                &mut std_hdr,
+                std_tp.is_some(),
+            );
+            if (hdr_out.standard_applied || std_hdr.lock_to_standard)
+                && let Some(tp) = std_tp
+            {
+                *tube_pitch_mm = tp.min_pitch_mm;
+            }
+            let ts_conf = match std_tp {
+                Some(tp) if (*tube_pitch_mm - tp.min_pitch_mm).abs() > 0.1 => {
+                    StandardConformance::ModifiedFromStandard {
+                        base_standard: "GB/T 151-2014".to_string(),
+                        deviations: vec![DimDeviation {
+                            field: "换热管最小中心距 S".to_string(),
+                            actual_mm: *tube_pitch_mm,
+                            standard_mm: tp.min_pitch_mm,
+                        }],
+                        custom_drawing_no: None,
+                    }
+                }
+                Some(_) => StandardConformance::StandardExact {
+                    standard: "GB/T 151-2014".to_string(),
+                },
+                None => StandardConformance::CustomNonStandard {
+                    reason: format!("换热管外径 {:.1}mm 未命中 GB/T 151 常用管距表", *tube_od_mm),
+                    custom_drawing_no: None,
+                },
+            };
+            render_conformance_banner(ui, &ts_conf);
             ui.add_space(3.0);
             let ts_rho = exact_gb150_material(material, *thickness_mm, 20.0).density_kg_m3;
             let gross_area = std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2);
@@ -1083,7 +1403,8 @@ pub fn show_tubesheet_dialog(
                                             .speed(1.0),
                                     );
                                     ui.label("/");
-                                    ui.add(
+                                    ui.add_enabled(
+                                        !std_hdr.lock_to_standard,
                                         egui::DragValue::new(tube_pitch_mm)
                                             .range(14.0..=90.0)
                                             .speed(1.0),
@@ -1211,8 +1532,6 @@ pub fn show_flat_cover_dialog(
         [655.0, 425.0],
         keep_open,
         |ui| {
-            let _ = render_standard_driven_header(ui, "fc_std_hdr_cb", "封头", &mut std_hdr, true);
-            ui.add_space(3.0);
             let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
             let area_m2 = std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2);
             let mass_kg = area_m2 * (*thickness_mm / 1000.0) * mat_q.density_kg_m3;
@@ -1222,6 +1541,27 @@ pub fn show_flat_cover_dialog(
             let ref_dc = (*outer_diameter_mm * 0.90).max(100.0);
             let ref_t_weld = ref_dc * (0.25 * eff_p / eff_st).sqrt();
             let ref_t_bolt = ref_dc * (0.30 * eff_p / eff_st).sqrt();
+            let rec_std_thk = (ref_t_weld + 2.0).ceil().max(8.0);
+            let hdr_out =
+                render_standard_driven_header(ui, "fc_std_hdr_cb", "封头", &mut std_hdr, true);
+            if hdr_out.standard_applied || std_hdr.lock_to_standard {
+                *thickness_mm = rec_std_thk;
+            }
+            if (*thickness_mm - rec_std_thk).abs() > 0.1 {
+                render_conformance_banner(
+                    ui,
+                    &StandardConformance::ModifiedFromStandard {
+                        base_standard: std_hdr.standard_code.clone(),
+                        deviations: vec![DimDeviation {
+                            field: "焊接平盖名义厚 δn".to_string(),
+                            actual_mm: *thickness_mm,
+                            standard_mm: rec_std_thk,
+                        }],
+                        custom_drawing_no: None,
+                    },
+                );
+            }
+            ui.add_space(3.0);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(gh_form_left_column_width(ui.available_width()));
@@ -1257,30 +1597,32 @@ pub fn show_flat_cover_dialog(
                                 });
                                 ui.end_row();
                                 ui.label("厚度 δn (mm):");
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.add(
-                                        egui::DragValue::new(thickness_mm)
-                                            .range(8.0..=300.0)
-                                            .speed(1.0),
-                                    );
-                                    if ui
-                                        .small_button(format!(
-                                            "焊接K=0.25({:.0})",
-                                            ref_t_weld.ceil()
-                                        ))
-                                        .clicked()
-                                    {
-                                        *thickness_mm = (ref_t_weld + 2.0).ceil();
-                                    }
-                                    if ui
-                                        .small_button(format!(
-                                            "螺栓K=0.30({:.0})",
-                                            ref_t_bolt.ceil()
-                                        ))
-                                        .clicked()
-                                    {
-                                        *thickness_mm = (ref_t_bolt + 2.0).ceil();
-                                    }
+                                ui.add_enabled_ui(!std_hdr.lock_to_standard, |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.add(
+                                            egui::DragValue::new(thickness_mm)
+                                                .range(8.0..=300.0)
+                                                .speed(1.0),
+                                        );
+                                        if ui
+                                            .small_button(format!(
+                                                "焊接K=0.25({:.0})",
+                                                ref_t_weld.ceil()
+                                            ))
+                                            .clicked()
+                                        {
+                                            *thickness_mm = (ref_t_weld + 2.0).ceil();
+                                        }
+                                        if ui
+                                            .small_button(format!(
+                                                "螺栓K=0.30({:.0})",
+                                                ref_t_bolt.ceil()
+                                            ))
+                                            .clicked()
+                                        {
+                                            *thickness_mm = (ref_t_bolt + 2.0).ceil();
+                                        }
+                                    });
                                 });
                                 ui.end_row();
                             });

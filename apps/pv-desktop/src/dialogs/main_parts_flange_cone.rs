@@ -1,7 +1,36 @@
 //! 锥壳变径段与压力容器设备法兰三段式参数对话框（GB/T 150.3 + NB/T 47021~47023）
 
 use super::*;
-use crate::dialog_helpers::render_material_mech_card;
+use crate::dialog_helpers::{
+    StandardDrivenHeaderState, gh_validation_banner, render_material_mech_card,
+    render_standard_driven_header,
+};
+use pv_standards::{StandardConformance, VesselFlangeActual, check_vessel_flange_conformance};
+
+/// 对话框共用非标 / 偏离标准警告条（复用 `gh_validation_banner` 黄色条，允许确认落库并在 BOM 标红）
+pub(super) fn render_dialog_conformance_banner(ui: &mut egui::Ui, status: &StandardConformance) {
+    let mut warnings = Vec::new();
+    match status {
+        StandardConformance::ModifiedFromStandard {
+            base_standard,
+            deviations,
+            ..
+        } => {
+            let diff_text = status
+                .format_deviation_summary()
+                .unwrap_or_else(|| format!("共 {} 项尺寸偏离标准", deviations.len()));
+            warnings.push(format!(
+                "与标准不一致（改自 {base_standard}，BOM 将标红注明“非标(改自 {base_standard})”）：{diff_text}"
+            ));
+        }
+        StandardConformance::CustomNonStandard { reason, .. } => {
+            warnings.push(format!("按图非标件（{reason}，BOM 将标注“非标(按图)”）"));
+        }
+        StandardConformance::StandardExact { .. } => return,
+    }
+    let _ = gh_validation_banner(ui, &[], &warnings);
+    ui.add_space(3.0);
+}
 
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_cone_or_flange_dialog(
@@ -373,6 +402,15 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 })
                 .unwrap_or(0.0);
             let is_edit = edit_id.is_some();
+            let std_id = egui::Id::NULL.with(("pv_vessel_flange_std_hdr", edit_id.unwrap_or(0)));
+            let default_vf_std = match *flange_type {
+                VesselFlangeType::TypeAFlatWeld => "NB/T 47021-2012",
+                VesselFlangeType::TypeBFlatWeld => "NB/T 47022-2012",
+                VesselFlangeType::LongWeldNeck => "NB/T 47023-2012",
+            };
+            let mut std_hdr = ctx
+                .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+                .unwrap_or_else(|| StandardDrivenHeaderState::new(default_vf_std));
             let btn_text = if !is_edit && *paired_with_gasket {
                 "生成配对法兰+垫片组合"
             } else {
@@ -386,8 +424,50 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 &mut keep_open,
                 |ui| {
                     let mut std_key_changed = false;
+                    let pn_bar_top = (*pn_mpa * 10.0).round() as u32;
+                    let dn_u32_top = di_mm.round() as u32;
+                    let std_vf_top = StandardsCatalog::find_vessel_flange(
+                        *flange_type,
+                        pn_bar_top,
+                        dn_u32_top,
+                    );
+                    let hdr_out = render_standard_driven_header(
+                        ui,
+                        "eq_flange_std_hdr_cb",
+                        "法兰",
+                        &mut std_hdr,
+                        std_vf_top.is_some(),
+                    );
+                    if (hdr_out.standard_applied || std_hdr.lock_to_standard)
+                        && let Some(vf) = std_vf_top
+                    {
+                        if hdr_out.standard_applied {
+                            *do_mm = vf.flange_od;
+                            *height_mm = vf.total_height_h;
+                            *bolt_count = vf.bolt_count;
+                            *bolt_dia_mm = vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia);
+                        }
+                    }
+                    let vf_conf = check_vessel_flange_conformance(
+                        std_vf_top,
+                        VesselFlangeActual {
+                            outer_diameter_mm: Some(*do_mm),
+                            bolt_circle_mm: std_vf_top.map(|vf| vf.bolt_circle),
+                            bolt_hole_dia_mm: std_vf_top.map(|vf| vf.bolt_hole_dia),
+                            bolt_count: Some(*bolt_count),
+                            thickness_c_mm: (*ring_thickness_mm > 0.0).then_some(*ring_thickness_mm),
+                            total_height_h_mm: Some(*height_mm),
+                            rf_dia_d_mm: (*facing_d_mm > 0.0).then_some(*facing_d_mm),
+                            rf_height_f1_mm: (*facing_f1_mm > 0.0).then_some(*facing_f1_mm),
+                        },
+                        None,
+                    );
+                    render_dialog_conformance_banner(ui, &vf_conf);
+                    ui.add_space(3.0);
+                    let lock_vf = std_hdr.lock_to_standard && std_vf_top.is_some();
 
                     ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
                         Grid::new("flg_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                             ui.label("名称:");
                             ui.text_edit_singleline(name);
@@ -464,31 +544,19 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             });
                             ui.end_row();
                             ui.label("外径 Do / 总高 H:");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(do_mm).range(260.0..=6600.0).speed(10.0));
-                                ui.label("H:");
-                                ui.add(egui::DragValue::new(height_mm).range(40.0..=500.0));
-                            });
-                            ui.end_row();
-                            ui.label("盘厚 δ / 锥颈 h2:");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(ring_thickness_mm).range(12.0..=300.0).speed(1.0).suffix("mm"));
-                                ui.label("h2:");
-                                ui.add(egui::DragValue::new(neck_height_h2_mm).range(0.0..=300.0).speed(1.0).suffix("mm"));
-                            });
-                            ui.end_row();
-                            ui.label("直边 h1 / 圆弧 R:");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(straight_height_h1_mm).range(0.0..=150.0).speed(1.0).suffix("mm"));
-                                ui.label("R:");
-                                ui.add(egui::DragValue::new(fillet_r_mm).range(0.0..=50.0).speed(0.5).suffix("mm"));
+                            ui.add_enabled_ui(!lock_vf, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::DragValue::new(do_mm).range(260.0..=6600.0).speed(10.0));
+                                    ui.label("H:");
+                                    ui.add(egui::DragValue::new(height_mm).range(40.0..=500.0));
+                                });
                             });
                             ui.end_row();
                             ui.label("螺栓数 / M / 长L:");
                             ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(bolt_count).range(8..=96));
+                                ui.add_enabled(!lock_vf, egui::DragValue::new(bolt_count).range(8..=96));
                                 ui.label("M");
-                                ui.add(egui::DragValue::new(bolt_dia_mm).range(12.0..=64.0).speed(1.0));
+                                ui.add_enabled(!lock_vf, egui::DragValue::new(bolt_dia_mm).range(12.0..=64.0).speed(1.0));
                                 ui.label("L:");
                                 ui.add(egui::DragValue::new(stud_length_mm).range(40.0..=800.0).speed(5.0));
                                 if ui.small_button("算长").on_hover_text("按 NB/T 47027-2012 依据 δ、垫片厚与衬里自动计算标准螺柱长").clicked() {
@@ -524,20 +592,6 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 ui.add(egui::DragValue::new(gasket_thickness_mm).range(1.5..=20.0).speed(0.5));
                             });
                             ui.end_row();
-                            ui.label("密封面 d / f1:");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(facing_d_mm).range(200.0..=6500.0).speed(5.0).suffix("mm"));
-                                ui.label("f1:");
-                                ui.add(egui::DragValue::new(facing_f1_mm).range(0.0..=20.0).speed(0.5).suffix("mm"));
-                            });
-                            ui.end_row();
-                            ui.label("台阶 f2 / 槽深 f3:");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(facing_f2_mm).range(0.0..=20.0).speed(0.5).suffix("mm"));
-                                ui.label("f3:");
-                                ui.add(egui::DragValue::new(facing_f3_mm).range(0.0..=20.0).speed(0.5).suffix("mm"));
-                            });
-                            ui.end_row();
                             if edit_id.is_none() {
                                 ui.label("配对法兰组合:");
                                 ui.checkbox(paired_with_gasket, "一键生成「法兰+垫片+配对法兰」")
@@ -547,6 +601,47 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 ui.end_row();
                             }
                         });
+                        egui::CollapsingHeader::new("标准细部尺寸 h1/h2/R/f1~f3/δ/d（切非标解锁）")
+                            .id_salt("eq_flange_detail_collapse")
+                            .default_open(false)
+                            .show(ui, |ui| {
+                                ui.add_enabled_ui(!lock_vf, |ui| {
+                                    Grid::new("flg_detail_form")
+                                        .num_columns(2)
+                                        .spacing([8.0, 5.0])
+                                        .show(ui, |ui| {
+                                            ui.label("盘厚 δ / 锥颈 h2:");
+                                            ui.horizontal(|ui| {
+                                                ui.add(egui::DragValue::new(ring_thickness_mm).range(12.0..=300.0).speed(1.0).suffix("mm"));
+                                                ui.label("h2:");
+                                                ui.add(egui::DragValue::new(neck_height_h2_mm).range(0.0..=300.0).speed(1.0).suffix("mm"));
+                                            });
+                                            ui.end_row();
+                                            ui.label("直边 h1 / 圆弧 R:");
+                                            ui.horizontal(|ui| {
+                                                ui.add(egui::DragValue::new(straight_height_h1_mm).range(0.0..=150.0).speed(1.0).suffix("mm"));
+                                                ui.label("R:");
+                                                ui.add(egui::DragValue::new(fillet_r_mm).range(0.0..=50.0).speed(0.5).suffix("mm"));
+                                            });
+                                            ui.end_row();
+                                            ui.label("密封面 d / f1:");
+                                            ui.horizontal(|ui| {
+                                                ui.add(egui::DragValue::new(facing_d_mm).range(200.0..=6500.0).speed(5.0).suffix("mm"));
+                                                ui.label("f1:");
+                                                ui.add(egui::DragValue::new(facing_f1_mm).range(0.0..=20.0).speed(0.5).suffix("mm"));
+                                            });
+                                            ui.end_row();
+                                            ui.label("台阶 f2 / 槽深 f3:");
+                                            ui.horizontal(|ui| {
+                                                ui.add(egui::DragValue::new(facing_f2_mm).range(0.0..=20.0).speed(0.5).suffix("mm"));
+                                                ui.label("f3:");
+                                                ui.add(egui::DragValue::new(facing_f3_mm).range(0.0..=20.0).speed(0.5).suffix("mm"));
+                                            });
+                                            ui.end_row();
+                                        });
+                                });
+                            });
+                        });
 
                         let pn_bar_preview = (*pn_mpa * 10.0).round() as u32;
                         let dn_u32_preview = di_mm.round() as u32;
@@ -555,7 +650,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             pn_bar_preview,
                             dn_u32_preview,
                         );
-                        if std_key_changed
+                        if (std_key_changed || hdr_out.standard_applied)
                             && let Some(vf) = std_vf_preview
                         {
                             *do_mm = vf.flange_od;
@@ -1037,10 +1132,13 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 }
             }
             if !keep_open || close_clicked {
+                ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
                 clear_dialog_sheet_preview(
                     ctx,
                     egui::Id::NULL.with(("pv_dlg_sheet_vessel_flange", edit_id.unwrap_or(0))),
                 );
+            } else {
+                ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
             }
         }
         _ => {

@@ -1,5 +1,6 @@
 //! 高惠风格支座与梯台三段式弹窗：立式耳座、外压加强圈、塔器/卧式平台、直梯/盘梯
 
+use super::skirt_and_parts::render_conformance_banner;
 use super::{
     DialogAction, ParentMountContext, StandardDrivenHeaderState, dialog_footer_buttons_ui,
     exact_gb150_material, gh_form_left_column_width, gh_group_box, gh_kv_chip, material_picker_ui,
@@ -8,8 +9,29 @@ use super::{
 use egui::{Color32, Grid, RichText, Vec2};
 use pv_engine::{EngineCommand, default_ladder_width_for_standard, guardrail_height_for_standard};
 use pv_model::{AttachmentKind, NodeId, PartVisual};
-use pv_standards::{EAR_LUG_SUPPORT_STANDARDS, StandardsCatalog};
+use pv_standards::{
+    DimDeviation, EAR_LUG_SUPPORT_STANDARDS, StandardConformance, StandardsCatalog,
+    check_stiffening_ring_conformance, find_structural_section,
+};
 use pv_ui_kit::{diagrams, theme};
+
+/// 纯函数：根据当前型钢型号同步国标截面尺寸，命中国标记录时返回该记录引用
+pub(crate) fn apply_stiffening_ring_standard_section(
+    section: &mut pv_model::StiffeningRingSection,
+    height_mm: &mut f64,
+    thickness_mm: &mut f64,
+) -> Option<&'static pv_standards::StructuralSectionRecord> {
+    if section.profile_kind == "扁钢" || section.profile_kind.trim().is_empty() {
+        return None;
+    }
+    let rec = find_structural_section(&section.section_model)?;
+    *height_mm = rec.height_h_mm;
+    *thickness_mm = rec.web_thk_mm;
+    section.flange_width_mm = rec.width_b_mm;
+    section.flange_thickness_mm = rec.flange_thk_mm;
+    section.kg_per_m = rec.weight_kg_m;
+    Some(rec)
+}
 
 /// 5. 立式耳座参数弹窗（NB/T 47065.3-2018 查表 + 标高换算 + 长圆孔防热胀）
 #[allow(clippy::too_many_arguments)]
@@ -41,12 +63,34 @@ pub fn show_support_lug_dialog(
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
-            let _ = render_standard_driven_header(ui, "lug_std_hdr_cb", "耳座", &mut std_hdr, true);
-            ui.add_space(3.0);
-            let selected_ear = EAR_LUG_SUPPORT_STANDARDS
+            let matched_ear = EAR_LUG_SUPPORT_STANDARDS
                 .iter()
-                .find(|r| name.contains(r.model_code))
-                .or_else(|| StandardsCatalog::find_ear_lug_support(40.0));
+                .find(|r| name.contains(r.model_code));
+            let default_ear = StandardsCatalog::find_ear_lug_support(40.0);
+            let selected_ear = matched_ear.or(default_ear);
+            let hdr_out = render_standard_driven_header(
+                ui,
+                "lug_std_hdr_cb",
+                "耳座",
+                &mut std_hdr,
+                matched_ear.is_some() || default_ear.is_some(),
+            );
+            if (hdr_out.standard_applied || std_hdr.lock_to_standard)
+                && let Some(ear) = selected_ear
+                && matched_ear.is_none()
+            {
+                *name = format!("耳式支座 {}", ear.model_code);
+            }
+            if matched_ear.is_none() {
+                render_conformance_banner(
+                    ui,
+                    &StandardConformance::CustomNonStandard {
+                        reason: "名称未命中 NB/T 47065.3 标准型号代码".to_string(),
+                        custom_drawing_no: None,
+                    },
+                );
+            }
+            ui.add_space(3.0);
             ui.horizontal(|ui| {
                 Grid::new("lug_form")
                     .num_columns(2)
@@ -253,7 +297,32 @@ pub fn show_stiffening_ring_dialog(
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
-            let _ = render_standard_driven_header(ui, "sring_std_hdr_cb", "加强圈", &mut std_hdr, true);
+            let std_sec_rec = if section.profile_kind == "扁钢" || section.profile_kind.trim().is_empty() {
+                None
+            } else {
+                find_structural_section(&section.section_model)
+            };
+            let hdr_out = render_standard_driven_header(
+                ui,
+                "sring_std_hdr_cb",
+                "加强圈",
+                &mut std_hdr,
+                std_sec_rec.is_some() || section.profile_kind == "扁钢",
+            );
+            if hdr_out.standard_applied || std_hdr.lock_to_standard {
+                apply_stiffening_ring_standard_section(section, height_mm, thickness_mm);
+            }
+            if section.profile_kind != "扁钢" && !section.profile_kind.trim().is_empty() {
+                let sring_conf = check_stiffening_ring_conformance(
+                    std_sec_rec,
+                    Some(*height_mm),
+                    Some(*thickness_mm),
+                    (section.flange_width_mm > 0.0).then_some(section.flange_width_mm),
+                    (section.flange_thickness_mm > 0.0).then_some(section.flange_thickness_mm),
+                    None,
+                );
+                render_conformance_banner(ui, &sring_conf);
+            }
             ui.add_space(3.0);
 
             let parent_di = parent_ctx.map(|p| p.parent_di_mm).unwrap_or(1400.0);
@@ -401,11 +470,14 @@ pub fn show_stiffening_ring_dialog(
                                 });
                                 ui.end_row();
                                 ui.label("截面高 h / 厚 δ:");
-                                ui.horizontal(|ui| {
-                                    ui.add(egui::DragValue::new(height_mm).range(30.0..=350.0).speed(5.0));
-                                    ui.label("×");
-                                    ui.add(egui::DragValue::new(thickness_mm).range(4.0..=40.0).speed(0.5));
-                                    ui.label("mm");
+                                let dims_locked = std_hdr.lock_to_standard && std_sec_rec.is_some();
+                                ui.add_enabled_ui(!dims_locked, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::DragValue::new(height_mm).range(30.0..=350.0).speed(5.0));
+                                        ui.label("×");
+                                        ui.add(egui::DragValue::new(thickness_mm).range(4.0..=40.0).speed(0.5));
+                                        ui.label("mm");
+                                    });
                                 });
                                 ui.end_row();
                             });
@@ -613,6 +685,20 @@ pub fn show_platform_dialog(
             if hdr_out.standard_applied && std_hdr.lock_to_standard {
                 *guardrail_height_mm = std_guardrail_h;
             }
+            if !std_hdr.lock_to_standard && (*guardrail_height_mm - std_guardrail_h).abs() > 0.1 {
+                render_conformance_banner(
+                    ui,
+                    &StandardConformance::ModifiedFromStandard {
+                        base_standard: std_hdr.standard_code.clone(),
+                        deviations: vec![DimDeviation {
+                            field: "护栏高度 H".to_string(),
+                            actual_mm: *guardrail_height_mm,
+                            standard_mm: std_guardrail_h,
+                        }],
+                        custom_drawing_no: None,
+                    },
+                );
+            }
             let (_, _, max_chord_mm) =
                 pspec.recommend_brackets(shell_r, *width_mm, *start_angle_deg, *sweep_angle_deg);
 
@@ -768,10 +854,17 @@ pub fn show_platform_dialog(
                             });
                         ui.horizontal(|ui| {
                             let chord_exceeded = max_chord_mm > max_chord_limit_mm;
+                            let eff_insul_r_mm =
+                                shell_r + pspec.insulation_thickness_mm + pspec.thermal_block_mm;
+                            let plat_w_m = (*width_mm * 1e-3).max(0.4);
+                            let arc_rad = sweep_angle_deg.to_radians().abs().max(0.1);
+                            let plat_area_m2 =
+                                arc_rad * (eff_insul_r_mm * 1e-3 + plat_w_m * 0.5) * plat_w_m;
+                            let total_live_kn = plat_area_m2 * pspec.load_kn_m2.max(0.0);
                             ui.label(
                                 RichText::new(format!(
-                                    "推荐相邻托架夹角: {:.0}° | 直梯与相邻托架夹角: {:.0}° | 相邻托架最大间距: {max_chord_mm:.2} / {max_chord_limit_mm:.0} mm",
-                                    pspec.bracket_step_deg, pspec.ladder_bracket_deg
+                                    "推荐相邻托架夹角: {:.0}° | 面积 {plat_area_m2:.2}m² · 活荷载 {total_live_kn:.1}kN (含绝热R1={eff_insul_r_mm:.0}mm, 垫板{}/梁{}) | 相邻托架最大间距: {max_chord_mm:.2}/{max_chord_limit_mm:.0}mm",
+                                    pspec.bracket_step_deg, pspec.pad_material, pspec.beam_material
                                 ))
                                 .size(10.5)
                                 .color(if chord_exceeded {
@@ -1190,4 +1283,148 @@ pub fn show_ladder_dialog(
         *end_elevation_mm += span;
     }
     (action, cmd)
+}
+
+#[cfg(test)]
+mod t2b_dialog_tests {
+    use super::*;
+    use crate::dialog_helpers::skirt_and_parts::{
+        apply_skirt_standard_chair, build_skirt_pending_attachments, build_skirt_submit_command,
+    };
+    use pv_engine::PvEngine;
+    use pv_standards::{
+        VesselGasketActual, VesselGasketKind, check_vessel_gasket_conformance,
+        find_gb151_tube_pitch,
+    };
+
+    #[test]
+    fn test_five_standard_headers_apply_lookup_and_lock() {
+        // 1) 裙座：NB/T 47041 锚栓查表与回填
+        let mut base_od = 0.0;
+        let mut base_thk = 12.0;
+        let mut bcd = 0.0;
+        let mut chair = pv_model::SkirtChairSpec::default();
+        assert!(apply_skirt_standard_chair(
+            "M30",
+            1200.0,
+            &mut base_od,
+            &mut base_thk,
+            &mut bcd,
+            &mut chair
+        ));
+        assert!(base_od > 1200.0 && bcd > 1200.0 && chair.rib_height_mm > 150.0);
+
+        // 2) 垫片：设备法兰垫片查表与偏离标定
+        let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 600);
+        assert!(vg.is_some());
+        if let Some(rec) = vg {
+            let ok = check_vessel_gasket_conformance(
+                Some(rec),
+                VesselGasketActual {
+                    inner_dia_mm: Some(rec.inner_dia_mm),
+                    outer_dia_mm: Some(rec.outer_dia_mm),
+                    thickness_mm: Some(rec.thickness_mm),
+                },
+                None,
+            );
+            assert!(!ok.is_non_standard());
+            let mod_st = check_vessel_gasket_conformance(
+                Some(rec),
+                VesselGasketActual {
+                    inner_dia_mm: Some(rec.inner_dia_mm + 12.0),
+                    outer_dia_mm: Some(rec.outer_dia_mm),
+                    thickness_mm: Some(rec.thickness_mm),
+                },
+                None,
+            );
+            assert!(mod_st.is_non_standard());
+        }
+
+        // 3) 管板：GB/T 151 管心距标准查表
+        let tp = find_gb151_tube_pitch(25.0);
+        assert!(tp.is_some());
+        if let Some(rec) = tp {
+            assert!(rec.min_pitch_mm >= 32.0);
+        }
+
+        // 4) 耳座：NB/T 47065.3 标准型号查表
+        assert!(StandardsCatalog::find_ear_lug_support(40.0).is_some());
+
+        // 5) 加强圈：国标型钢查表同步与非标偏差检测
+        let mut sec = pv_model::StiffeningRingSection {
+            profile_kind: "槽钢".to_string(),
+            section_model: "[12.6".to_string(),
+            ..Default::default()
+        };
+        let mut h = 50.0;
+        let mut t = 5.0;
+        let rec = apply_stiffening_ring_standard_section(&mut sec, &mut h, &mut t);
+        assert!(rec.is_some());
+        assert!((h - 126.0).abs() < 1e-3);
+        let dev = check_stiffening_ring_conformance(
+            rec,
+            Some(h + 15.0),
+            Some(t),
+            Some(sec.flange_width_mm),
+            Some(sec.flange_thickness_mm),
+            None,
+        );
+        assert!(dev.is_non_standard());
+    }
+
+    #[test]
+    fn test_skirt_new_mode_creates_inspection_holes_atomically() {
+        let mut eng = PvEngine::new();
+        assert!(eng.current().is_some());
+
+        let pending = build_skirt_pending_attachments(
+            true, 500.0, 1200.0, 0.0, 2, true, 100.0, 800.0, 90.0, true, 100.0, 180.0, 2, "Q235B",
+            1000.0, 12.0, 2500.0,
+        );
+        // 2 个检查孔 + 1 个引出管 + 2 个排气孔 = 5 个随行附件
+        assert_eq!(pending.len(), 5);
+
+        let mut extra_cmds = Vec::new();
+        let cmd = build_skirt_submit_command(
+            0,
+            None,
+            "新建原子裙座".to_string(),
+            "Q235B".to_string(),
+            pv_model::MainComponentKind::Skirt {
+                top_diameter_mm: 1000.0,
+                bottom_diameter_mm: 1000.0,
+                thickness_mm: 12.0,
+                height_mm: 2500.0,
+                overlap_bottom_head: true,
+                base_ring_od_mm: 1240.0,
+                base_ring_thickness_mm: 24.0,
+                anchor_bolt_count: 12,
+                anchor_bolt_size: "M30".to_string(),
+                anchor_bolt_circle_mm: 1140.0,
+                chair_spec: pv_model::SkirtChairSpec::default(),
+            },
+            pending,
+            &mut extra_cmds,
+        );
+        assert!(extra_cmds.is_empty());
+        assert!(matches!(cmd, EngineCommand::BatchTransaction { .. }));
+
+        eng.dispatch(cmd);
+        let doc = eng.current().map(|t| &t.doc);
+        assert!(doc.is_some());
+        if let Some(d) = doc {
+            let new_skirt = d.assemblies[0]
+                .main_chain
+                .iter()
+                .find(|m| m.name == "新建原子裙座");
+            assert!(new_skirt.is_some());
+            if let Some(sk) = new_skirt {
+                assert_eq!(
+                    sk.attachments.len(),
+                    5,
+                    "检查孔/引出管/排气孔必须在一次事务中全部挂入新裙座"
+                );
+            }
+        }
+    }
 }

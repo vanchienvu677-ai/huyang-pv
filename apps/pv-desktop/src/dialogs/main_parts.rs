@@ -1,7 +1,11 @@
 //! 主构件三段式参数对话框（封头、筒体、锥壳、设备法兰、球冠/碟形封头、膨胀节、裙座、垫片、管板、平盖）
 
+use super::main_parts_flange_cone::render_dialog_conformance_banner;
 use super::*;
-use crate::dialog_helpers::render_material_mech_card;
+use crate::dialog_helpers::{
+    StandardDrivenHeaderState, render_material_mech_card, render_standard_driven_header,
+};
+use pv_standards::{HeadActual, check_head_conformance};
 
 /// 筒体始端/末端相邻承压构件的识别结果：`Some((构件名, 名义壁厚 mm))`。
 ///
@@ -540,13 +544,50 @@ pub(super) fn try_show_main_part_dialog(
                 head_invalid_reason.is_none() && min_formed >= head_calc.design_thickness_mm;
 
             let is_edit = edit_id.is_some();
+            let std_id = egui::Id::NULL.with(("pv_eh_std_hdr", edit_id.unwrap_or(0)));
+            let mut std_hdr = ctx
+                .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+                .unwrap_or_else(|| {
+                    StandardDrivenHeaderState::new(if standard.trim().is_empty() {
+                        "GB/T 25198-2023"
+                    } else {
+                        standard.as_str()
+                    })
+                });
+            let std_head = StandardsCatalog::find_head_eha((*di_mm).round() as u32);
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_elliptical_head",
                 "椭圆封头 (GB/T 25198-2023)",
-                [720.0, 540.0],
+                [720.0, 560.0],
                 &mut keep_open,
                 |ui| {
+                    let hdr_out = render_standard_driven_header(
+                        ui,
+                        "eh_std_hdr_cb",
+                        "封头",
+                        &mut std_hdr,
+                        std_head.is_some(),
+                    );
+                    if (hdr_out.standard_applied || std_hdr.lock_to_standard)
+                        && let Some(rec) = std_head
+                    {
+                        *straight_flange_mm = rec.straight_flange_h;
+                        *standard = std_hdr.standard_code.clone();
+                    }
+                    let eh_conf = check_head_conformance(
+                        std_head,
+                        HeadActual {
+                            inner_diameter_mm: Some(*di_mm),
+                            straight_flange_mm: Some(*straight_flange_mm),
+                            inner_depth_hi_mm: Some(*di_mm * 0.25),
+                            crown_radius_mm: None,
+                            knuckle_radius_mm: None,
+                        },
+                        None,
+                    );
+                    render_dialog_conformance_banner(ui, &eh_conf);
+                    ui.add_space(3.0);
                     gh_tab_bar(ui, &mut eh_tab, &["几何信息", "设计条件"]);
 
                     if eh_tab == 0 {
@@ -587,8 +628,12 @@ pub(super) fn try_show_main_part_dialog(
                                         });
                                         ui.end_row();
                                         ui.label("直边 h / 名义厚 δn:");
+                                        let lock_sf = std_hdr.lock_to_standard && std_head.is_some();
                                         ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(straight_flange_mm).range(15.0..=100.0).suffix("mm"));
+                                            ui.add_enabled(
+                                                !lock_sf,
+                                                egui::DragValue::new(straight_flange_mm).range(15.0..=100.0).suffix("mm"),
+                                            );
                                             ui.label("δn:");
                                             ui.add(egui::DragValue::new(thickness_mm).range(3.0..=150.0).speed(0.5).suffix("mm"));
                                         });
@@ -892,8 +937,10 @@ pub(super) fn try_show_main_part_dialog(
             ctx.data_mut(|d| {
                 if !keep_open || close_clicked {
                     d.remove_temp::<usize>(eh_tab_id);
+                    d.remove_temp::<StandardDrivenHeaderState>(std_id);
                 } else {
                     d.insert_temp(eh_tab_id, eh_tab);
+                    d.insert_temp(std_id, std_hdr);
                 }
             });
             if !keep_open || close_clicked {
