@@ -557,3 +557,54 @@ fn bom_manhole_uses_standard_table_including_atmospheric() -> Result<(), FabQuot
     ));
     Ok(())
 }
+
+/// P1①：筒体不等厚对焊削边侧表参数消费——BOM 备注含削边明细、
+/// 工艺路线追加削边工序；未配置削边的其他构件不受影响。
+#[test]
+fn cylinder_trim_spec_flows_into_bom_remarks_and_route() -> Result<(), FabQuoteError> {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    let cyl_id = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+        .map(|m| m.id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要筒体".to_string()))?;
+    doc.set_main_extra_meta(
+        cyl_id,
+        &pv_model::MainPartExtraMeta {
+            shell_kind: "卷制筒体".to_string(),
+            cyl_trim_start_len_mm: Some(45.0),
+            cyl_trim_start_thk_mm: Some(12.0),
+            cyl_trim_end_len_mm: Some(60.0),
+            cyl_trim_end_thk_mm: Some(10.0),
+            ..Default::default()
+        },
+    );
+    let scene = evaluate_document(&doc);
+    let bom = BomBuilder::build(&doc, &scene, false)?;
+    let row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == cyl_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少筒体 BOM 行".to_string()))?;
+    assert!(
+        row.remarks.contains("始端削边L45/δ12") && row.remarks.contains("末端削边L60/δ10"),
+        "BOM 备注应包含削边明细，实际：{}",
+        row.remarks
+    );
+    assert!(
+        row.process_route.ends_with("→削边"),
+        "工艺路线应追加削边工序，实际：{}",
+        row.process_route
+    );
+    // 未配置削边的构件路线不含削边工序
+    assert!(
+        bom.items
+            .iter()
+            .filter(|it| it.node_id != cyl_id)
+            .all(|it| !it.process_route.ends_with("→削边")),
+        "未配置削边不得追加削边工序"
+    );
+    Ok(())
+}

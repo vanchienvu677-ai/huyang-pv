@@ -3460,6 +3460,30 @@ fn render_main_extra_meta_rows(
             hovered_hint,
         );
     }
+    if let (Some(l1), Some(d1)) = (
+        extra.cyl_trim_start_len_mm.filter(|v| *v > 0.0),
+        extra.cyl_trim_start_thk_mm.filter(|v| *v > 0.0),
+    ) {
+        glossary_prop_row(
+            ui,
+            "始端削边 (L1 / δ1)",
+            &format!("L1={l1:.0} mm / δ1={d1:.1} mm"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if let (Some(l2), Some(d2)) = (
+        extra.cyl_trim_end_len_mm.filter(|v| *v > 0.0),
+        extra.cyl_trim_end_thk_mm.filter(|v| *v > 0.0),
+    ) {
+        glossary_prop_row(
+            ui,
+            "末端削边 (L2 / δ2)",
+            &format!("L2={l2:.0} mm / δ2={d2:.1} mm"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
     if !extra.cone_kind.trim().is_empty() {
         glossary_prop_row(
             ui,

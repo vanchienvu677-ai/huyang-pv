@@ -1,7 +1,9 @@
 //! 标准化 BOM 聚合构建器实现与工艺下料/工艺路线辅助函数
 
 use super::builder_attachments::{AttachmentBomCtx, append_attachment_bom_items};
-use super::helpers::{main_component_cutting_size, main_component_process_route};
+use super::helpers::{
+    cylinder_trim_note, main_component_cutting_size, main_component_process_route,
+};
 use super::{BomBuilder, BomCategory, BomItem, BomSummary, WeightSource};
 use crate::error::FabQuoteError;
 use crate::material::{MaterialGroup, parse_material};
@@ -270,6 +272,21 @@ impl BomBuilder {
                     )
                 };
                 let main_item_idx = items.len();
+                // P1①：筒体不等厚对焊削边（GB/T 150.4）写入 BOM 备注并追加削边工序
+                let trim_note = cylinder_trim_note(&doc.get_main_extra_meta(mc.id));
+                let route = main_component_process_route(&mc.kind);
+                let process_route = if trim_note.is_empty() {
+                    route.to_string()
+                } else {
+                    format!("{route}→削边")
+                };
+                let remarks = if trim_note.is_empty() {
+                    mc_remarks
+                } else if mc_remarks.is_empty() {
+                    trim_note
+                } else {
+                    format!("{mc_remarks} {trim_note}")
+                };
                 items.push(BomItem {
                     node_id: mc.id,
                     name: mc.name.clone(),
@@ -289,12 +306,12 @@ impl BomBuilder {
                     outer_area_m2: geom_props.outer_area_m2,
                     inner_area_m2: geom_props.inner_area_m2,
                     internal_volume_m3: geom_props.internal_volume_m3,
-                    process_route: main_component_process_route(&mc.kind).to_string(),
+                    process_route,
                     nozzle_group: None,
                     is_standard_purchased: is_std,
                     bolt_count: bolts,
                     extended_bolt_length_mm: ext_bolt_len,
-                    remarks: mc_remarks,
+                    remarks,
                 });
 
                 // 塔器裙座配地脚螺栓时，独立列出地脚螺栓标准件与螺栓座结构件 BOM 行

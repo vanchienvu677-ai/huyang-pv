@@ -755,3 +755,83 @@ fn equipment_flange_reopen_restores_stored_type_gasket_and_bolt() {
         assert!(!*paired_with_gasket, "侧表缺失时配对垫片标记默认未勾选");
     }
 }
+
+/// P1① 回归：筒体削边 L1/δ1/L2/δ2 从侧表还原到编辑弹窗；未配置端保持 0
+#[test]
+fn cylinder_trim_params_restore_from_side_table() {
+    let cyl = MainComponent {
+        id: 9301,
+        name: "筒节".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 1200.0,
+            thickness_mm: 14.0,
+            length_mm: 1800.0,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    };
+    let mut doc = doc_with_main(&cyl);
+    doc.set_main_extra_meta(
+        cyl.id,
+        &pv_model::MainPartExtraMeta {
+            shell_kind: "卷制筒体".to_string(),
+            cyl_trim_start_len_mm: Some(45.0),
+            cyl_trim_start_thk_mm: Some(12.0),
+            ..Default::default()
+        },
+    );
+
+    let mut dlg = ActiveDialog::from_main_component(&cyl);
+    dlg.hydrate_from_doc(&doc);
+    assert!(
+        matches!(
+            dlg,
+            ActiveDialog::Cylinder {
+                edit_id: Some(_),
+                ..
+            }
+        ),
+        "筒体主构件应反建为筒体编辑弹窗: {dlg:?}"
+    );
+    if let ActiveDialog::Cylinder {
+        shell_kind,
+        trim_l1_mm,
+        trim_d1_mm,
+        trim_l2_mm,
+        trim_d2_mm,
+        ..
+    } = &dlg
+    {
+        assert_eq!(shell_kind, "卷制筒体");
+        assert_eq!(*trim_l1_mm, 45.0, "始端削边长度应从侧表还原");
+        assert_eq!(*trim_d1_mm, 12.0, "始端削边厚度应从侧表还原");
+        assert_eq!(*trim_l2_mm, 0.0, "未配置末端削边应保持 0");
+        assert_eq!(*trim_d2_mm, 0.0, "未配置末端削边应保持 0");
+    }
+
+    // 经文档序列化往返后再反建，削边参数仍保持一致
+    let json = serde_json::to_string(&doc).ok();
+    assert!(json.is_some(), "文档序列化不应失败");
+    if let Some(j) = json
+        && let Ok(restored) = serde_json::from_str::<pv_model::PvDocument>(&j)
+    {
+        let mut dlg2 = ActiveDialog::from_main_component(&cyl);
+        dlg2.hydrate_from_doc(&restored);
+        if let ActiveDialog::Cylinder {
+            trim_l1_mm,
+            trim_d1_mm,
+            trim_l2_mm,
+            trim_d2_mm,
+            ..
+        } = &dlg2
+        {
+            assert_eq!(*trim_l1_mm, 45.0);
+            assert_eq!(*trim_d1_mm, 12.0);
+            assert_eq!(*trim_l2_mm, 0.0);
+            assert_eq!(*trim_d2_mm, 0.0);
+        }
+    }
+}

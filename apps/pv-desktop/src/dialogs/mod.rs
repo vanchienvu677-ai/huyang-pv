@@ -80,6 +80,14 @@ pub enum ActiveDialog {
         thickness_mm: f64,
         length_mm: f64,
         shell_kind: String,
+        /// 始端削边长度 L1（mm，0 = 未削边）
+        trim_l1_mm: f64,
+        /// 始端削边后对接厚度 δ1（mm，0 = 未削边）
+        trim_d1_mm: f64,
+        /// 末端削边长度 L2（mm，0 = 未削边）
+        trim_l2_mm: f64,
+        /// 末端削边后对接厚度 δ2（mm，0 = 未削边）
+        trim_d2_mm: f64,
         clad: CladSpec,
         design_cond: ComponentDesignCondition,
     },

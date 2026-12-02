@@ -1027,6 +1027,10 @@ mod hidden_count_tests {
             flange_paired_with_gasket: Some(true),
             flange_gasket_thickness_mm: Some(4.5),
             flange_bolt_dia_mm: Some(30.0),
+            cyl_trim_start_len_mm: Some(45.0),
+            cyl_trim_start_thk_mm: Some(12.0),
+            cyl_trim_end_len_mm: Some(60.0),
+            cyl_trim_end_thk_mm: Some(10.0),
         };
         doc.set_main_extra_meta(node_id, &meta);
         assert!(
@@ -1099,6 +1103,10 @@ mod hidden_count_tests {
             unset.cone_h1_mm, None,
             "缺省字段应解析为 None（沿用弹窗默认）"
         );
+        assert_eq!(unset.cyl_trim_start_len_mm, None);
+        assert_eq!(unset.cyl_trim_end_thk_mm, None);
+        assert_eq!(legacy.cyl_trim_start_len_mm, None);
+        assert_eq!(legacy.cyl_trim_end_len_mm, None);
         Ok(())
     }
 }

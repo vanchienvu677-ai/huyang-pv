@@ -1098,6 +1098,18 @@ pub struct MainPartExtraMeta {
     /// 设备法兰螺柱公称直径 M（mm；`None` = 未设置按 NB/T 标准表由螺栓孔反推）
     #[serde(default)]
     pub flange_bolt_dia_mm: Option<f64>,
+    /// 筒体始端不等厚对焊削边长度 L1（mm，GB/T 150.4 推荐 1:3 斜度；`None` = 未配置削边）
+    #[serde(default)]
+    pub cyl_trim_start_len_mm: Option<f64>,
+    /// 筒体始端削边后对接厚度 δ1（mm，通常削薄至相邻件壁厚；`None` = 未配置）
+    #[serde(default)]
+    pub cyl_trim_start_thk_mm: Option<f64>,
+    /// 筒体末端不等厚对焊削边长度 L2（mm；`None` = 未配置）
+    #[serde(default)]
+    pub cyl_trim_end_len_mm: Option<f64>,
+    /// 筒体末端削边后对接厚度 δ2（mm；`None` = 未配置）
+    #[serde(default)]
+    pub cyl_trim_end_thk_mm: Option<f64>,
 }
 
 impl MainPartExtraMeta {
@@ -1120,6 +1132,10 @@ impl MainPartExtraMeta {
             && !self.flange_paired_with_gasket.unwrap_or(false)
             && self.flange_gasket_thickness_mm.is_none_or(|v| v <= 0.0)
             && self.flange_bolt_dia_mm.is_none_or(|v| v <= 0.0)
+            && self.cyl_trim_start_len_mm.is_none_or(|v| v <= 0.0)
+            && self.cyl_trim_start_thk_mm.is_none_or(|v| v <= 0.0)
+            && self.cyl_trim_end_len_mm.is_none_or(|v| v <= 0.0)
+            && self.cyl_trim_end_thk_mm.is_none_or(|v| v <= 0.0)
     }
 }
 

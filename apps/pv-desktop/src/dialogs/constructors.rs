@@ -36,6 +36,10 @@ impl ActiveDialog {
             thickness_mm: 14.0,
             length_mm: 2000.0,
             shell_kind: "卷制筒体".to_string(),
+            trim_l1_mm: 0.0,
+            trim_d1_mm: 0.0,
+            trim_l2_mm: 0.0,
+            trim_d2_mm: 0.0,
             clad: CladSpec::default(),
             design_cond: ComponentDesignCondition::default(),
         }
@@ -57,6 +61,10 @@ impl ActiveDialog {
             thickness_mm: 14.0,
             length_mm: 1200.0,
             shell_kind: "卷制筒体".to_string(),
+            trim_l1_mm: 0.0,
+            trim_d1_mm: 0.0,
+            trim_l2_mm: 0.0,
+            trim_d2_mm: 0.0,
             clad: CladSpec::default(),
             design_cond: ComponentDesignCondition::default(),
         }
@@ -96,6 +104,10 @@ impl ActiveDialog {
                 clad,
                 design_cond,
                 shell_kind,
+                trim_l1_mm,
+                trim_d1_mm,
+                trim_l2_mm,
+                trim_d2_mm,
                 ..
             } => {
                 if let Some(id) = *edit_id {
@@ -105,6 +117,11 @@ impl ActiveDialog {
                     if !extra.shell_kind.trim().is_empty() {
                         *shell_kind = extra.shell_kind;
                     }
+                    // P1①：还原始/末端不等厚对焊削边参数（0 = 未削边）
+                    *trim_l1_mm = extra.cyl_trim_start_len_mm.unwrap_or(0.0);
+                    *trim_d1_mm = extra.cyl_trim_start_thk_mm.unwrap_or(0.0);
+                    *trim_l2_mm = extra.cyl_trim_end_len_mm.unwrap_or(0.0);
+                    *trim_d2_mm = extra.cyl_trim_end_thk_mm.unwrap_or(0.0);
                 } else {
                     *design_cond = ComponentDesignCondition::from_project_meta(&doc.meta);
                 }

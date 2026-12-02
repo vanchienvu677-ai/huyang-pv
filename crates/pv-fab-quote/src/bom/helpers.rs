@@ -1,6 +1,25 @@
 //! 主构件工艺下料尺寸与制造工艺路线辅助函数
 
-use pv_model::{MainComponentKind, SphericalHeadKind};
+use pv_model::{MainComponentKind, MainPartExtraMeta, SphericalHeadKind};
+
+/// 筒体不等厚对焊削边（GB/T 150.4，1:3 斜度）BOM 备注片段；未配置削边时为空串
+#[must_use]
+pub(super) fn cylinder_trim_note(meta: &MainPartExtraMeta) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let (Some(l1), Some(d1)) = (
+        meta.cyl_trim_start_len_mm.filter(|v| *v > 0.0),
+        meta.cyl_trim_start_thk_mm.filter(|v| *v > 0.0),
+    ) {
+        parts.push(format!("始端削边L{l1:.0}/δ{d1:.0}"));
+    }
+    if let (Some(l2), Some(d2)) = (
+        meta.cyl_trim_end_len_mm.filter(|v| *v > 0.0),
+        meta.cyl_trim_end_thk_mm.filter(|v| *v > 0.0),
+    ) {
+        parts.push(format!("末端削边L{l2:.0}/δ{d2:.0}"));
+    }
+    parts.join(" ")
+}
 
 /// 根据主构件几何类型与展开长计算工艺下料尺寸文本（对齐高惠手册第 14/23 页）
 pub(super) fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> String {
