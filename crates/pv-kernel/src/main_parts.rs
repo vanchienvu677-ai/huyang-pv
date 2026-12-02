@@ -1,17 +1,17 @@
 //! 主构件几何生成（筒体/封头/锥壳/法兰/裙座/球壳/膨胀节）与装配坐标系
 
-use crate::bolt_hole_angle_deg;
 use crate::mesh_builders::{
-    collect_disc_openings, collect_head_radial_openings, collect_polar_head_opening_radius,
-    collect_shell_openings, collect_sphere_openings, equipment_flange_bolt_layout,
-    infer_standard_metric_dia_from_hole_mm, make_box, make_eccentric_hollow_frustum,
-    make_elliptical_head, make_expansion_joint_mesh, make_hollow_frustum,
-    make_hollow_frustum_with_openings, make_perforated_disc_with_openings,
+    ShellOpening, collect_disc_openings, collect_head_radial_openings,
+    collect_polar_head_opening_radius, collect_shell_openings, collect_sphere_openings,
+    equipment_flange_bolt_layout, infer_standard_metric_dia_from_hole_mm, make_box,
+    make_eccentric_hollow_frustum, make_elliptical_head, make_expansion_joint_mesh,
+    make_hollow_frustum, make_hollow_frustum_with_openings, make_perforated_disc_with_openings,
     make_perforated_flange_ring, make_solid_cylinder, make_spherical_dished_head,
     make_standard_anchor_bolt_assembly, make_uv_sphere_with_openings, parse_metric_bolt_dia_mm,
 };
+use crate::{bolt_hole_angle_deg, scale_radial_segs};
 use glam::{Mat4, Quat, Vec3};
-use pv_geom::{CadMesh, PhysicalProps, formulas};
+use pv_geom::{CadMesh, MeshVertex, PhysicalProps, formulas};
 use pv_model::{
     AssemblyPoint, AttachmentKind, InternalBaffleKind, MainComponent, MainComponentKind,
     MainPartExtraMeta, PvDocument, spherical_head_dome_height_mm,
@@ -413,6 +413,28 @@ pub(crate) fn build_main_component_with_meta(
             cg_world_mm: [0.0; 3],
             unfold_length_mm: (*d1_mm + *d2_mm) * 0.5 * PI,
         };
+        return (mesh, props, true);
+    }
+    if let MainComponentKind::Cone {
+        d1_mm,
+        d2_mm,
+        thickness_mm,
+        length_mm,
+    } = &mc.kind
+        && toriconical_has_folds(meta)
+    {
+        let r1i = (*d1_mm * 0.5) as f32;
+        let r2i = (*d2_mm * 0.5) as f32;
+        let openings = collect_shell_openings(mc, 0.5 * (r1i + r2i));
+        let (mesh, props) = build_toriconical_cone_shell_and_props(
+            *d1_mm,
+            *d2_mm,
+            *thickness_mm,
+            *length_mm,
+            meta,
+            mc.density_kg_m3,
+            &openings,
+        );
         return (mesh, props, true);
     }
     if let MainComponentKind::EquipmentFlange {
@@ -1355,4 +1377,396 @@ pub(crate) fn build_skirt_chair_mesh(mc: &MainComponent) -> Option<CadMesh> {
         }
     }
     Some(mesh)
+}
+
+/// 判断锥壳扩展参数是否配置了直边高度或大小端折边过渡半径（G1）
+fn toriconical_has_folds(meta: &MainPartExtraMeta) -> bool {
+    meta.cone_r1_mm > 0.5
+        || meta.cone_r2_mm > 0.5
+        || meta.cone_kind.contains("折边")
+        || meta.cone_h1_mm.is_some_and(|v| v > 0.5)
+        || meta.cone_h2_mm.is_some_and(|v| v > 0.5)
+}
+
+fn push_cone_quad(
+    mesh: &mut CadMesh,
+    p0: Vec3,
+    p1: Vec3,
+    p2: Vec3,
+    p3: Vec3,
+    n0: Vec3,
+    n1: Vec3,
+    n2: Vec3,
+    n3: Vec3,
+) {
+    let base = mesh.vertices.len() as u32;
+    mesh.vertices.extend_from_slice(&[
+        MeshVertex {
+            position: p0.to_array(),
+            normal: n0.to_array(),
+        },
+        MeshVertex {
+            position: p1.to_array(),
+            normal: n1.to_array(),
+        },
+        MeshVertex {
+            position: p2.to_array(),
+            normal: n2.to_array(),
+        },
+        MeshVertex {
+            position: p3.to_array(),
+            normal: n3.to_array(),
+        },
+    ]);
+    mesh.indices
+        .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+}
+
+/// 生成带直边与圆弧折边过渡的锥壳轮廓环 `(z_mm, r_in_mm, r_out_mm)` 序列及对应分段物理量
+#[allow(clippy::too_many_arguments)]
+fn build_toriconical_cone_shell_and_props(
+    d1_mm: f64,
+    d2_mm: f64,
+    thickness_mm: f64,
+    length_mm: f64,
+    meta: &MainPartExtraMeta,
+    rho: f64,
+    openings: &[ShellOpening],
+) -> (CadMesh, PhysicalProps) {
+    let l_total = length_mm.max(20.0);
+    let t = thickness_mm.max(2.0);
+    let (start_d, end_d) = if meta.cone_flipped.unwrap_or(false) {
+        (d2_mm, d1_mm)
+    } else {
+        (d1_mm, d2_mm)
+    };
+    let r1 = (start_d * 0.5).max(10.0);
+    let r2 = (end_d * 0.5).max(10.0);
+    let mut h1 = meta.cone_h1_mm.unwrap_or(0.0).max(0.0);
+    let mut h2 = meta.cone_h2_mm.unwrap_or(0.0).max(0.0);
+    if h1 + h2 > l_total * 0.55 {
+        let scale = (l_total * 0.55) / (h1 + h2).max(1.0);
+        h1 *= scale;
+        h2 *= scale;
+    }
+
+    let z_a = h1;
+    let z_b = l_total - h2;
+    let cone_span = (z_b - z_a).max(10.0);
+    let dr = r2 - r1;
+    let alpha = dr.abs().atan2(cone_span);
+    let dir = if dr >= 0.0 { 1.0 } else { -1.0 };
+
+    // 大小端折边过渡圆弧半径：显式传入或“折边”型式给定工程最小弯折半径（单折边常规优先大端）
+    let mut f1 = if meta.cone_r1_mm > 0.5 {
+        meta.cone_r1_mm
+    } else if meta.cone_kind.contains("双折边") || (meta.cone_kind.contains("单折边") && r1 >= r2)
+    {
+        (0.06 * start_d.max(end_d)).max(t * 2.0)
+    } else {
+        0.0
+    };
+    let mut f2 = if meta.cone_r2_mm > 0.5 {
+        meta.cone_r2_mm
+    } else if meta.cone_kind.contains("双折边") || (meta.cone_kind.contains("单折边") && r2 > r1)
+    {
+        (0.06 * start_d.max(end_d)).max(t * 2.0)
+    } else {
+        0.0
+    };
+    if alpha < 1e-3 {
+        f1 = 0.0;
+        f2 = 0.0;
+    } else {
+        let max_z_proj = cone_span * 0.7;
+        let dz_req = (f1 + f2) * alpha.sin();
+        if dz_req > max_z_proj && dz_req > 1e-6 {
+            let s = max_z_proj / dz_req;
+            f1 *= s;
+            f2 *= s;
+        }
+        let max_r_proj = dr.abs() * 0.7;
+        let dr_req = (f1 + f2) * (1.0 - alpha.cos());
+        if dr_req > max_r_proj && dr_req > 1e-6 {
+            let s = max_r_proj / dr_req;
+            f1 *= s;
+            f2 *= s;
+        }
+    }
+
+    // 构造分段 (z, r_in, cos_slope) 节点序列
+    let mut profile: Vec<(f64, f64, f64)> = Vec::with_capacity(20);
+    profile.push((0.0, r1, 1.0));
+    if h1 > 0.5 {
+        profile.push((h1, r1, 1.0));
+    }
+    let arc_steps = 6_usize;
+    if f1 > 0.5 {
+        for s in 1..=arc_steps {
+            let th = alpha * (s as f64 / arc_steps as f64);
+            let z = z_a + f1 * th.sin();
+            let r = r1 + dir * f1 * (1.0 - th.cos());
+            profile.push((z, r, th.cos().max(0.45)));
+        }
+    }
+    if f2 > 0.5 {
+        for s in 0..=arc_steps {
+            let frac = 1.0 - (s as f64 / arc_steps as f64);
+            let th = alpha * frac;
+            let z = z_b - f2 * th.sin();
+            let r = r2 - dir * f2 * (1.0 - th.cos());
+            profile.push((z, r, th.cos().max(0.45)));
+        }
+    } else {
+        profile.push((z_b, r2, alpha.cos().max(0.45)));
+    }
+    if h2 > 0.5 {
+        profile.push((l_total, r2, 1.0));
+    }
+
+    let mut solid_vol = 0.0_f64;
+    let mut inner_vol = 0.0_f64;
+    let mut outer_area = 0.0_f64;
+    let mut inner_area = 0.0_f64;
+    let mut moment_z = 0.0_f64;
+    let mut mid_arc_len_mm = 0.0_f64;
+    let mut rings: Vec<(f32, f32, f32)> = Vec::with_capacity(profile.len());
+    for &(z, rin, cos_th) in &profile {
+        let thk_radial = if (z - 0.0).abs() < 1e-4 || (z - l_total).abs() < 1e-4 {
+            t
+        } else {
+            (t / cos_th).clamp(t, t * 1.8)
+        };
+        rings.push((z as f32, rin as f32, (rin + thk_radial) as f32));
+    }
+
+    for pair in rings.windows(2) {
+        let (z0, ri0, ro0) = (
+            f64::from(pair[0].0),
+            f64::from(pair[0].1),
+            f64::from(pair[0].2),
+        );
+        let (z1, ri1, ro1) = (
+            f64::from(pair[1].0),
+            f64::from(pair[1].1),
+            f64::from(pair[1].2),
+        );
+        let dz = (z1 - z0).max(0.0);
+        if dz <= 1e-6 {
+            continue;
+        }
+        let rm0 = 0.5 * (ri0 + ro0);
+        let rm1 = 0.5 * (ri1 + ro1);
+        mid_arc_len_mm += dz.hypot(rm1 - rm0);
+        let r_mid_in = 0.5 * (ri0 + ri1);
+        let r_mid_out = 0.5 * (ro0 + ro1);
+        let t_seg = 0.5 * ((ro0 - ri0) + (ro1 - ri1));
+        let (sv, iv, oa, ia) = formulas::cone_props(2.0 * ri0, 2.0 * ri1, t_seg, dz);
+        solid_vol += sv;
+        inner_vol += iv;
+        outer_area += oa;
+        inner_area += ia;
+        moment_z += sv * (0.5 * (z0 + z1));
+        let _ = (r_mid_in, r_mid_out);
+    }
+
+    let mesh = if openings.is_empty() {
+        let segs = scale_radial_segs(48);
+        let mut out_mesh = CadMesh::default();
+        for pair in rings.windows(2) {
+            let (z0, ri0, ro0) = pair[0];
+            let (z1, ri1, ro1) = pair[1];
+            let dz = z1 - z0;
+            if dz <= 1e-5 {
+                continue;
+            }
+            let dro = ro1 - ro0;
+            let dri = ri1 - ri0;
+            for i in 0..segs {
+                let a0 = (i as f32 / segs as f32) * TAU;
+                let a1 = ((i + 1) as f32 / segs as f32) * TAU;
+                let (c0, s0) = (a0.cos(), a0.sin());
+                let (c1, s1) = (a1.cos(), a1.sin());
+                let o00 = Vec3::new(ro0 * c0, ro0 * s0, z0);
+                let o01 = Vec3::new(ro0 * c1, ro0 * s1, z0);
+                let o11 = Vec3::new(ro1 * c1, ro1 * s1, z1);
+                let o10 = Vec3::new(ro1 * c0, ro1 * s0, z1);
+                let no0 = Vec3::new(c0 * dz, s0 * dz, -dro).normalize_or_zero();
+                let no1 = Vec3::new(c1 * dz, s1 * dz, -dro).normalize_or_zero();
+                push_cone_quad(&mut out_mesh, o00, o01, o11, o10, no0, no1, no1, no0);
+
+                let i00 = Vec3::new(ri0 * c0, ri0 * s0, z0);
+                let i01 = Vec3::new(ri0 * c1, ri0 * s1, z0);
+                let i11 = Vec3::new(ri1 * c1, ri1 * s1, z1);
+                let i10 = Vec3::new(ri1 * c0, ri1 * s0, z1);
+                let ni0 = Vec3::new(-c0 * dz, -s0 * dz, dri).normalize_or_zero();
+                let ni1 = Vec3::new(-c1 * dz, -s1 * dz, dri).normalize_or_zero();
+                push_cone_quad(&mut out_mesh, i00, i10, i11, i01, ni0, ni0, ni1, ni1);
+            }
+        }
+        // 首尾闭合环面及轮廓线
+        if let (Some(&(z_s, ri_s, ro_s)), Some(&(z_e, ri_e, ro_e))) = (rings.first(), rings.last())
+        {
+            let segs = scale_radial_segs(48);
+            for i in 0..segs {
+                let a0 = (i as f32 / segs as f32) * TAU;
+                let a1 = ((i + 1) as f32 / segs as f32) * TAU;
+                let (c0, s0) = (a0.cos(), a0.sin());
+                let (c1, s1) = (a1.cos(), a1.sin());
+                let p_i0 = Vec3::new(ri_s * c0, ri_s * s0, z_s);
+                let p_i1 = Vec3::new(ri_s * c1, ri_s * s1, z_s);
+                let p_o1 = Vec3::new(ro_s * c1, ro_s * s1, z_s);
+                let p_o0 = Vec3::new(ro_s * c0, ro_s * s0, z_s);
+                push_cone_quad(
+                    &mut out_mesh,
+                    p_i0,
+                    p_i1,
+                    p_o1,
+                    p_o0,
+                    -Vec3::Z,
+                    -Vec3::Z,
+                    -Vec3::Z,
+                    -Vec3::Z,
+                );
+                let q_i0 = Vec3::new(ri_e * c0, ri_e * s0, z_e);
+                let q_i1 = Vec3::new(ri_e * c1, ri_e * s1, z_e);
+                let q_o1 = Vec3::new(ro_e * c1, ro_e * s1, z_e);
+                let q_o0 = Vec3::new(ro_e * c0, ro_e * s0, z_e);
+                push_cone_quad(
+                    &mut out_mesh,
+                    q_i0,
+                    q_o0,
+                    q_o1,
+                    q_i1,
+                    Vec3::Z,
+                    Vec3::Z,
+                    Vec3::Z,
+                    Vec3::Z,
+                );
+                out_mesh.edge_positions.extend_from_slice(&[
+                    p_o0.to_array(),
+                    p_o1.to_array(),
+                    q_o0.to_array(),
+                    q_o1.to_array(),
+                ]);
+            }
+        }
+        out_mesh
+    } else {
+        let mut out_mesh = CadMesh::default();
+        let seg_total = rings.len().saturating_sub(1);
+        for (idx, pair) in rings.windows(2).enumerate() {
+            let (z0, ri0, ro0) = pair[0];
+            let (z1, ri1, ro1) = pair[1];
+            if (z1 - z0) <= 1e-5 {
+                continue;
+            }
+            let seg = make_hollow_frustum_with_openings(
+                ri0,
+                ro0,
+                ri1,
+                ro1,
+                z0,
+                z1,
+                48,
+                idx == 0 || idx + 1 == seg_total,
+                openings,
+            );
+            out_mesh.append_transformed(&seg, Mat4::IDENTITY);
+        }
+        out_mesh
+    };
+
+    let props = PhysicalProps {
+        weight_kg: solid_vol * rho,
+        solid_volume_m3: solid_vol,
+        internal_volume_m3: inner_vol,
+        outer_area_m2: outer_area,
+        inner_area_m2: inner_area,
+        cg_offset_mm: if solid_vol > 1e-9 {
+            moment_z / solid_vol
+        } else {
+            l_total * 0.5
+        },
+        cg_world_mm: [0.0; 3],
+        unfold_length_mm: if mid_arc_len_mm > 1.0 {
+            (0.5 * (inner_area + outer_area) * 1.0e6) / mid_arc_len_mm
+        } else {
+            PI * ((r1 + r2) + t)
+        },
+    };
+    (mesh, props)
+}
+
+#[cfg(test)]
+mod t2b_g1_tests {
+    use super::*;
+    use pv_model::{MfgStatus, PartVisual};
+
+    #[test]
+    fn test_g1_toriconical_fold_radii_affect_3d_geometry() {
+        let mc = MainComponent {
+            id: 42,
+            name: "双折边锥壳".to_string(),
+            material: "Q345R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Cone {
+                d1_mm: 800.0,
+                d2_mm: 1600.0,
+                thickness_mm: 14.0,
+                length_mm: 900.0,
+            },
+            visual: PartVisual::default(),
+            mfg: MfgStatus::default(),
+            attachments: Vec::new(),
+        };
+
+        // 严格控制变量：基准与折边组均保持相同的直边 h1=40mm / h2=40mm，唯一差异为 r1/r2=0 vs (150, 220)
+        let plain_with_h_meta = MainPartExtraMeta {
+            cone_kind: "正锥".to_string(),
+            cone_r1_mm: 0.0,
+            cone_r2_mm: 0.0,
+            cone_h1_mm: Some(40.0),
+            cone_h2_mm: Some(40.0),
+            ..Default::default()
+        };
+        let (plain_mesh, plain_props, _) =
+            build_main_component_with_meta(&mc, [0.0; 2], &plain_with_h_meta, None);
+
+        let folded_meta = MainPartExtraMeta {
+            cone_kind: "双折边".to_string(),
+            cone_r1_mm: 150.0,
+            cone_r2_mm: 220.0,
+            cone_h1_mm: Some(40.0),
+            cone_h2_mm: Some(40.0),
+            ..Default::default()
+        };
+        let (folded_mesh, folded_props, _) =
+            build_main_component_with_meta(&mc, [0.0; 2], &folded_meta, None);
+
+        assert!(
+            folded_mesh.vertices.len() > plain_mesh.vertices.len(),
+            "带过渡圆弧折边后的 3D 网格顶点数应多于 r1=r2=0 同直边锥壳：{} vs {}",
+            folded_mesh.vertices.len(),
+            plain_mesh.vertices.len()
+        );
+        assert!(
+            (folded_props.weight_kg - plain_props.weight_kg).abs() > 0.5,
+            "折边过渡圆弧 r1/r2 应真实影响物理净重：folded={:.2}kg plain={:.2}kg",
+            folded_props.weight_kg,
+            plain_props.weight_kg
+        );
+        assert!(
+            (folded_props.internal_volume_m3 - plain_props.internal_volume_m3).abs() > 1e-4,
+            "折边过渡圆弧 r1/r2 应真实影响内腔容积：folded={:.5} vs plain={:.5}",
+            folded_props.internal_volume_m3,
+            plain_props.internal_volume_m3
+        );
+        assert!(
+            (folded_props.unfold_length_mm - plain_props.unfold_length_mm).abs() > 0.5,
+            "折边过渡圆弧 r1/r2 应真实影响积分展开周长：folded={:.2}mm vs plain={:.2}mm",
+            folded_props.unfold_length_mm,
+            plain_props.unfold_length_mm
+        );
+    }
 }

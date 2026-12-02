@@ -287,6 +287,7 @@ impl StrengthReportEngine {
         let mut nozzle_checks = Vec::new();
         let mut stiffening_rings: Vec<StiffeningRingInertiaItem> = Vec::new();
         let mut unchecked_components: Vec<String> = Vec::new();
+        let mut extra_validation_issues: Vec<ValidationIssue> = Vec::new();
         let mut primary_sigma_20 = 189.0;
         let mut primary_sigma_t = 189.0;
         // GB 150.1 4.7.2.2 注 2：试验压力应力比 [σ]/[σ]^t 取各受压元件材料比值的最小者（覆盖情况如实记录）
@@ -298,6 +299,23 @@ impl StrengthReportEngine {
             // 与 `liquid.rs::vertical_assembly_volume_and_height` 保持同一有效盛液基准坐标系（跳过裙座高度）
             let mut liquid_cursor_mm = 0.0_f64;
             for mc in &ap.main_chain {
+                let dcond = doc.get_design_cond(mc.id);
+                let mc_has_override = dcond.override_enabled;
+                let (mc_is_ext, is_atmospheric, p_gas, temp_c, c2, phi) = if mc_has_override {
+                    let ext = dcond.design_internal_p_mpa < 0.0;
+                    let atm = !ext && dcond.design_internal_p_mpa <= 0.0;
+                    (
+                        ext,
+                        atm,
+                        dcond.design_internal_p_mpa.max(0.0),
+                        dcond.design_internal_t_c,
+                        dcond.inner_corr_mm.max(0.0),
+                        dcond.long_weld_phi.clamp(0.6, 1.0),
+                    )
+                } else {
+                    (is_external, is_atmospheric, p_gas, temp_c, c2, phi)
+                };
+
                 let advance_mm = mc.kind.axial_advance_mm();
                 let is_skirt = matches!(mc.kind, MainComponentKind::Skirt { .. });
                 let seg_bottom_mm = liquid_cursor_mm;
@@ -336,7 +354,7 @@ impl StrengthReportEngine {
                 };
                 let mat_q =
                     crate::handbook::lookup_gb150_material(&mc.material, mc_nom_thk, temp_c);
-                let (s20, st, e_mpa, c1, mat_std, mat_exact, mat_range) = (
+                let (s20, st, e_mpa, mat_c1, mat_std, mat_exact, mat_range) = (
                     mat_q.sigma_20_mpa,
                     mat_q.sigma_t_mpa,
                     mat_q.elastic_modulus_mpa,
@@ -345,6 +363,23 @@ impl StrengthReportEngine {
                     mat_q.exact_match,
                     mat_q.range_violation,
                 );
+                let c1 = if mc_has_override && dcond.mill_tolerance_mm > 0.0 {
+                    dcond.mill_tolerance_mm
+                } else {
+                    mat_c1
+                };
+                if mc_has_override && mc_is_ext && !is_external && !check_full_vacuum {
+                    extra_validation_issues.push(ValidationIssue {
+                        node_id: Some(mc.id),
+                        severity: crate::validation::IssueSeverity::Warning,
+                        component_tag: mc.name.clone(),
+                        title: "单件外压工况覆写未纳入整机真空校核".to_string(),
+                        message: format!(
+                            "元件「{}」单独设置了负压/外压 {:.3} MPa，建议勾选全真空或外压稳定校核（GB/T 150.3）。",
+                            mc.name, dcond.design_internal_p_mpa
+                        ),
+                    });
+                }
                 if counts_in_test_ratio(&mc.kind) {
                     ratio_tracker.consider(
                         &mc.name,
@@ -403,9 +438,68 @@ impl StrengthReportEngine {
                         } else {
                             "δ = p·Di / (2·[σ]^t·φ - p)".to_string()
                         };
+                        let extra_meta = doc.get_main_extra_meta(mc.id);
+                        let mut trim_notes = Vec::new();
+                        for (end_tag, len_opt, thk_opt) in [
+                            (
+                                "始端",
+                                extra_meta.cyl_trim_start_len_mm,
+                                extra_meta.cyl_trim_start_thk_mm,
+                            ),
+                            (
+                                "末端",
+                                extra_meta.cyl_trim_end_len_mm,
+                                extra_meta.cyl_trim_end_thk_mm,
+                            ),
+                        ] {
+                            if let (Some(t_len), Some(t_thk)) = (len_opt, thk_opt)
+                                && t_len > 0.0
+                                && t_thk > 0.0
+                            {
+                                let d_delta = (*thickness_mm - t_thk).max(0.0);
+                                let slope_str = if d_delta > 0.05 {
+                                    format!("1:{:.1}", t_len / d_delta)
+                                } else {
+                                    "等厚".to_string()
+                                };
+                                trim_notes.push(format!(
+                                    "{end_tag}削边 {t_len:.0}mm→{t_thk:.1}mm ({slope_str})"
+                                ));
+                                if d_delta > 0.05 && t_len + 1e-6 < 3.0 * d_delta {
+                                    extra_validation_issues.push(ValidationIssue {
+                                        node_id: Some(mc.id),
+                                        severity: crate::validation::IssueSeverity::Warning,
+                                        component_tag: mc.name.clone(),
+                                        title: format!("筒体{end_tag}削边斜度过陡"),
+                                        message: format!(
+                                            "{} {end_tag}削边长度 {t_len:.1}mm 小于 GB/T 150.4 推荐 1:3 过渡长度 {:.1}mm（厚差 {d_delta:.1}mm）。",
+                                            mc.name,
+                                            3.0 * d_delta
+                                        ),
+                                    });
+                                }
+                                if t_thk - c2 < est.calculated_thickness_mm {
+                                    extra_validation_issues.push(ValidationIssue {
+                                        node_id: Some(mc.id),
+                                        severity: crate::validation::IssueSeverity::Warning,
+                                        component_tag: mc.name.clone(),
+                                        title: format!("筒体{end_tag}削边对接处有效厚不足"),
+                                        message: format!(
+                                            "{} {end_tag}削边后厚度 {t_thk:.1}mm 扣除 C2={c2:.1}mm 小于计算厚 {:.2}mm，需核对与相邻件对接强度。",
+                                            mc.name, est.calculated_thickness_mm
+                                        ),
+                                    });
+                                }
+                            }
+                        }
+                        let note_with_trim = if trim_notes.is_empty() {
+                            base_note
+                        } else {
+                            format!("{base_note}；{}", trim_notes.join("，"))
+                        };
                         let fnote = match &est.applicability_note {
-                            Some(n) => format!("⚠ {n}；{base_note}"),
-                            None => base_note,
+                            Some(n) => format!("⚠ {n}；{note_with_trim}"),
+                            None => note_with_trim,
                         };
                         components.push(ComponentStrengthCheck {
                             name: mc.name.clone(),
@@ -441,10 +535,16 @@ impl StrengthReportEngine {
                             c1,
                         );
                         shell_formula_invalid = est.applicability_note.is_some();
+                        let extra_meta = doc.get_main_extra_meta(mc.id);
+                        let thin_ratio = if extra_meta.thinning_pct > 0.0 {
+                            (extra_meta.thinning_pct / 100.0).clamp(0.0, 0.45)
+                        } else {
+                            0.15
+                        };
                         let formed = if *min_formed_thickness_mm > 0.0 {
                             (*min_formed_thickness_mm).min(*thickness_mm)
                         } else {
-                            *thickness_mm * 0.85
+                            *thickness_mm * (1.0 - thin_ratio)
                         };
                         let eff = (formed - c2).max(0.0);
                         let mawp = if *inner_diameter_mm + 0.5 * eff > 0.0 {
@@ -458,6 +558,18 @@ impl StrengthReportEngine {
                             "NB/T 47003.1-2022 《钢制焊接常压容器》 / GB/T 25198-2023 《压力容器封头》"
                         } else {
                             "GB/T 150.3-2024 《压力容器 第3部分：设计》 / GB/T 25198-2023 《压力容器封头》"
+                        };
+                        let forming_desc = if !extra_meta.forming_method.trim().is_empty()
+                            || extra_meta.thinning_pct > 0.0
+                        {
+                            let fm = if extra_meta.forming_method.trim().is_empty() {
+                                "常规成形"
+                            } else {
+                                extra_meta.forming_method.trim()
+                            };
+                            format!(", 工艺={fm}(减薄{:.0}%)", thin_ratio * 100.0)
+                        } else {
+                            String::new()
                         };
 
                         components.push(ComponentStrengthCheck {
@@ -478,9 +590,9 @@ impl StrengthReportEngine {
                             passed,
                             formula_note: match &est.applicability_note {
                                 Some(n) => {
-                                    format!("⚠ {n}；K=1.0, pc={p:.3}MPa, 最小成形厚 {formed:.1}mm")
+                                    format!("⚠ {n}；K=1.0, pc={p:.3}MPa, 最小成形厚 {formed:.1}mm{forming_desc}")
                                 }
-                                None => format!("K=1.0, pc={p:.3}MPa, 最小成形厚 {formed:.1}mm"),
+                                None => format!("K=1.0, pc={p:.3}MPa, 最小成形厚 {formed:.1}mm{forming_desc}"),
                             },
                         });
                     }
@@ -725,6 +837,115 @@ impl StrengthReportEngine {
                         chk.formula_note
                     );
                 }
+                if mc_has_override
+                    && let Some(chk) = pushed_shell_idx.and_then(|i| components.get_mut(i))
+                {
+                    chk.formula_note = format!(
+                        "[单件工况覆写: p={:.3}MPa, T={temp_c:.0}℃, C2={c2:.2}mm, φ={phi:.2}]；{}",
+                        dcond.design_internal_p_mpa, chk.formula_note
+                    );
+                }
+
+                // 消费平台载荷/绝热配置 (G6) 与梯子护笼/跨距规范 (G7) 并生成必要的工程提醒
+                for att in &mc.attachments {
+                    match &att.kind {
+                        AttachmentKind::Platform {
+                            sweep_angle_deg,
+                            width_mm,
+                            guardrail_height_mm,
+                            ..
+                        } => {
+                            let pspec = doc.get_platform_spec(att.id);
+                            let parent_ro_m = mc.kind.end_diameter_mm() * 0.5e-3
+                                + (pspec.insulation_thickness_mm + pspec.thermal_block_mm) * 1e-3;
+                            let width_m = (*width_mm * 1e-3).max(0.4);
+                            let arc_rad = sweep_angle_deg.to_radians().abs().max(0.1);
+                            let area_m2 = arc_rad * (parent_ro_m + width_m * 0.5) * width_m;
+                            let total_live_kn = area_m2 * pspec.load_kn_m2.max(0.0);
+                            if pspec.load_kn_m2 <= 0.0 {
+                                extra_validation_issues.push(ValidationIssue {
+                                    node_id: Some(att.id),
+                                    severity: crate::validation::IssueSeverity::Warning,
+                                    component_tag: att.name.clone(),
+                                    title: "平台活载荷数值异常".to_string(),
+                                    message: format!(
+                                        "平台「{}」活载荷为 {:.2} kN/m²，按 HG/T 21543 常规巡检/检修平台应 ≥ 2.0 kN/m²。",
+                                        att.name, pspec.load_kn_m2
+                                    ),
+                                });
+                            } else if pspec.load_kn_m2 > 4.0 {
+                                extra_validation_issues.push(ValidationIssue {
+                                    node_id: Some(att.id),
+                                    severity: crate::validation::IssueSeverity::Warning,
+                                    component_tag: att.name.clone(),
+                                    title: "重型平台载荷提示托架加强".to_string(),
+                                    message: format!(
+                                        "平台「{}」活载荷 {:.2} kN/m²（面积 {area_m2:.2} m²，总活载 {total_live_kn:.1} kN），超出常规 4.0 kN/m²，请校核垫板({})与支撑梁({})。",
+                                        att.name,
+                                        pspec.load_kn_m2,
+                                        pspec.pad_material,
+                                        pspec.beam_material
+                                    ),
+                                });
+                            }
+                            if *guardrail_height_mm > 0.0 && *guardrail_height_mm < 1050.0 {
+                                extra_validation_issues.push(ValidationIssue {
+                                    node_id: Some(att.id),
+                                    severity: crate::validation::IssueSeverity::Warning,
+                                    component_tag: att.name.clone(),
+                                    title: "平台护栏高度偏低".to_string(),
+                                    message: format!(
+                                        "平台「{}」护栏高 {:.0} mm 低于 GB 4053.3 建议最小值 1050 mm（临空 >20 m 宜 ≥1200 mm）。",
+                                        att.name, guardrail_height_mm
+                                    ),
+                                });
+                            }
+                        }
+                        AttachmentKind::Ladder {
+                            start_elevation_mm,
+                            end_elevation_mm,
+                            is_spiral,
+                            has_safety_cage,
+                            has_fall_arrester,
+                            intermediate_platform_elevations_mm,
+                            ..
+                        } => {
+                            let span_mm = (end_elevation_mm - start_elevation_mm).abs();
+                            if !*is_spiral
+                                && span_mm > 3000.0
+                                && !*has_safety_cage
+                                && !*has_fall_arrester
+                            {
+                                extra_validation_issues.push(ValidationIssue {
+                                    node_id: Some(att.id),
+                                    severity: crate::validation::IssueSeverity::Warning,
+                                    component_tag: att.name.clone(),
+                                    title: "直梯超 3m 未配护笼或防坠器".to_string(),
+                                    message: format!(
+                                        "直梯「{}」爬升高度 {:.0} mm > 3000 mm，按 GB 4053.1 应设置安全护笼或防坠器。",
+                                        att.name, span_mm
+                                    ),
+                                });
+                            }
+                            if !*is_spiral
+                                && span_mm > 10000.0
+                                && intermediate_platform_elevations_mm.is_empty()
+                            {
+                                extra_validation_issues.push(ValidationIssue {
+                                    node_id: Some(att.id),
+                                    severity: crate::validation::IssueSeverity::Warning,
+                                    component_tag: att.name.clone(),
+                                    title: "单梯段超 10m 缺中间休息平台".to_string(),
+                                    message: format!(
+                                        "直梯「{}」单段爬高 {:.0} mm > 10000 mm 且未设休息平台，按 GB 4053.1 应分段设置休息平台。",
+                                        att.name, span_mm
+                                    ),
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                }
 
                 // 若该主构件为受压壳体，则对其挂载的所有工艺接管/人孔执行 GB/T 150.3-2024 第 6 章等面积法开孔补强校核
                 if let Some(shell_chk) = pushed_shell_idx.and_then(|i| components.get(i)) {
@@ -873,7 +1094,7 @@ impl StrengthReportEngine {
                             let opening_ratio = d_op / shell_chk.calc_diameter_mm.max(1.0);
                             let is_oversized_opening = opening_ratio > 0.5;
                             let needs_repad = is_oversized_opening || self_avail + 1e-6 < req_a;
-                            let passed = !is_external
+                            let passed = !mc_is_ext
                                 && mat_exact
                                 && noz_exact
                                 && repad_mat_ok
@@ -883,7 +1104,7 @@ impl StrengthReportEngine {
                                 && !noz_formula_invalid
                                 && !is_oversized_opening
                                 && (total_avail + 1e-6 >= req_a);
-                            let std_basis = if is_external {
+                            let std_basis = if mc_is_ext {
                                 "GB/T 150.3-2024 第6章 外压开孔补强（待图算法专项复核）"
                             } else if is_oversized_opening {
                                 "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章（超出 d/Di≤0.5 适用上限） / JB 4732-1995 《钢制压力容器—分析设计标准》"
@@ -1014,7 +1235,8 @@ impl StrengthReportEngine {
         // 若存在带裙座的立式塔式容器，自动联动 NB/T 47041-2014 风载与抗震校核
         let tower_wind = evaluate_tower_wind_if_applicable(doc, temp_c);
 
-        let validation_issues = DocumentValidator::validate(doc);
+        let mut validation_issues = DocumentValidator::validate(doc);
+        validation_issues.extend(extra_validation_issues);
         // 审核 A4：塔器风震为近似公式未校核（tw.passed=None），不视作「已校核合格」；
         // 审核 P0-3：外压弹性初算未按 GB/T 150.3 图算法校核（normative_check=None），
         // 同样不视作「已校核合格」——all_passed 如实反映「尚有未校核项须人工复核」。
@@ -1298,5 +1520,76 @@ mod t1a_tests {
         let rpt2 = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
         assert!(!rpt2.unchecked_components.is_empty());
         assert!(!rpt2.all_passed);
+    }
+
+    #[test]
+    fn test_g10_component_design_cond_overrides_project_pressure_in_calc() {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.4;
+        doc.meta.design_temp_a_c = 100.0;
+        doc.meta.corr_allow_a_mm = 1.0;
+
+        let target_cyl = doc
+            .assemblies
+            .first()
+            .and_then(|ap| {
+                ap.main_chain
+                    .iter()
+                    .find(|mc| matches!(mc.kind, MainComponentKind::Cylinder { .. }))
+            })
+            .map(|mc| (mc.id, mc.name.clone()));
+        assert!(target_cyl.is_some());
+        let (cyl_id, cyl_name) = target_cyl.unwrap_or_default();
+
+        let base_rpt =
+            StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        let base_cyl = base_rpt
+            .components
+            .iter()
+            .find(|c| c.name == cyl_name)
+            .cloned();
+        assert!(base_cyl.is_some());
+
+        // 为该圆筒配置显著更高的单件计算压力、腐蚀裕量及更低焊缝系数
+        doc.set_design_cond(
+            cyl_id,
+            &pv_model::ComponentDesignCondition {
+                override_enabled: true,
+                design_internal_p_mpa: 2.2,
+                design_internal_t_c: 200.0,
+                inner_corr_mm: 3.0,
+                long_weld_phi: 0.85,
+                mill_tolerance_mm: 0.8,
+                ..Default::default()
+            },
+        );
+        // 追加削边与封头减薄参数测试 (G3)
+        doc.set_main_extra_meta(
+            cyl_id,
+            &pv_model::MainPartExtraMeta {
+                cyl_trim_start_len_mm: Some(24.0),
+                cyl_trim_start_thk_mm: Some(12.0),
+                ..Default::default()
+            },
+        );
+
+        let ovr_rpt = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        let ovr_cyl = ovr_rpt.components.iter().find(|c| c.name == cyl_name);
+        assert!(ovr_cyl.is_some());
+        if let (Some(base), Some(ovr)) = (base_cyl, ovr_cyl) {
+            assert!(
+                ovr.calculated_thickness_mm > base.calculated_thickness_mm * 3.5,
+                "单件工况覆写压力从0.4MPa升至2.2MPa后，计算壁厚必须成倍增加：base={}, ovr={}",
+                base.calculated_thickness_mm,
+                ovr.calculated_thickness_mm
+            );
+            assert!(
+                ovr.design_thickness_mm - ovr.calculated_thickness_mm >= 2.99,
+                "单件腐蚀裕量C2=3.0mm必须参与设计壁厚叠加"
+            );
+            assert!((ovr.joint_efficiency - 0.85).abs() < 1e-6);
+            assert!(ovr.formula_note.contains("单件工况覆写"));
+            assert!(ovr.formula_note.contains("始端削边"));
+        }
     }
 }
