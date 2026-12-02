@@ -1102,6 +1102,10 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 att_id: task.att.id,
                 node: Box::new(CachedAttachmentNode {
                     fingerprint: task.att_fp,
+                    follows_parent_explode: !matches!(
+                        task.att.kind,
+                        AttachmentKind::TubeBundle { .. } | AttachmentKind::SphereColumns { .. }
+                    ),
                     explode_base_mm: task.explode_offset_mm,
                     parts: scratch.parts,
                     instanced_batches: scratch.instanced_batches,
@@ -1304,19 +1308,21 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             match slot {
                 AttSlot::Hit(att_id, current_explode) => {
                     if let Some(cached) = cache.attachment_nodes.get_mut(&att_id) {
-                        let delta = current_explode - cached.explode_base_mm;
-                        if delta.length_squared() > 1e-6 {
-                            for p in &mut cached.parts {
-                                p.explode_offset_mm += delta;
+                        if cached.follows_parent_explode {
+                            let delta = current_explode - cached.explode_base_mm;
+                            if delta.length_squared() > 1e-6 {
+                                for p in &mut cached.parts {
+                                    p.explode_offset_mm += delta;
+                                }
+                                for b in &mut cached.instanced_batches {
+                                    b.explode_offset_mm += delta;
+                                }
+                                for f in &mut cached.instanced_fasteners {
+                                    f.explode_offset_mm += delta;
+                                }
+                                cached.explode_base_mm = current_explode;
+                                any_explode_changed = true;
                             }
-                            for b in &mut cached.instanced_batches {
-                                b.explode_offset_mm += delta;
-                            }
-                            for f in &mut cached.instanced_fasteners {
-                                f.explode_offset_mm += delta;
-                            }
-                            cached.explode_base_mm = current_explode;
-                            any_explode_changed = true;
                         }
                         scene.total_aabb.union(&cached.aabb);
                         dry_weight += cached.dry_weight_delta;

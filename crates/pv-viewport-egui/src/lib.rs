@@ -704,18 +704,18 @@ pub fn show_cad_viewport(
                     galley,
                     Color32::BLACK,
                 );
-                if let Some(tid) = note.target_node {
-                    let pin_resp = ui
-                        .interact(
-                            pin_rect,
-                            ui.scope_id().with(("note_pin", note.id)),
-                            Sense::click(),
-                        )
-                        .on_hover_text(format!("[{}] {}", note.author, note.content));
-                    if pin_resp.clicked() {
+                let pin_resp = ui
+                    .interact(
+                        pin_rect,
+                        ui.scope_id().with(("note_pin", note.id)),
+                        Sense::click(),
+                    )
+                    .on_hover_text(format!("[{}] {}", note.author, note.content));
+                if pin_resp.clicked() {
+                    if let Some(tid) = note.target_node {
                         events.picked_node = Some(tid);
-                        events.clear_selection = false;
                     }
+                    events.clear_selection = false;
                 }
             }
         }
@@ -2246,12 +2246,16 @@ mod tests {
     fn test_headless_viewport_iso_pill_click_does_not_clear_selection() {
         let mut vp = ViewportState::default();
         let scene = Arc::new(EvaluatedScene::default());
-        // 第一帧无点击，获取实际布排，CentralPanel 内边距使右上角大约在 (800 - 30 - 42, 32)
-        let _ = run_headless_click(&mut vp, Arc::clone(&scene), &[], None);
-        // 在 CentralPanel 默认 8px margin 下，rect 约为 [8..792, 8..592]
-        // cube_rect = from_min_size(pos2(792 - 110, 8 + 24), (84, 84)) => center.x = 724, top = 32
-        let iso_top_pos = pos2(724.0, 26.0);
+        // 在 CentralPanel 默认 8px margin 下，rect=[8..792, 8..592]
+        // view_cube_rect=(w=96,h=96, right=792-18=774, top=8+24=32) => x=678..774, y=32..128
+        // iso_pill_rect 位于 [x=698..766, y=10..26]，其中 y=14 完全在 cube_rect.expand(4) (top=28) 之上
+        let iso_top_pos = pos2(732.0, 14.0);
         let events = run_headless_click(&mut vp, scene, &[], Some(iso_top_pos));
+        assert_eq!(
+            events.view_cube_clicked,
+            Some(StandardView::Isometric),
+            "点击 ISO 药丸顶部突出区应真实触发等轴测视角切换"
+        );
         assert!(
             !events.clear_selection,
             "点击 ISO 轴测药丸顶部越界区不得穿透触发 clear_selection"
@@ -2295,11 +2299,26 @@ mod tests {
         );
         // target=(0,0,0) 投影在画面中心 (400, 300)，pin_rect 以 pos2(sx, sy - 22.0) 为中心
         let pin_pos = pos2(400.0, 278.0);
-        let events = run_headless_click(&mut vp, scene, &[note], Some(pin_pos));
+        let events = run_headless_click(&mut vp, Arc::clone(&scene), &[note], Some(pin_pos));
         assert_eq!(events.picked_node, Some(777), "点击批注图钉应选中目标节点");
         assert!(
             !events.clear_selection,
             "点击批注图钉时必须强制置 clear_selection = false"
+        );
+
+        // 全局无绑定节点（target_node == None）图钉点击同样不得误触发 clear_selection
+        let global_note = ReviewNote {
+            id: 2,
+            author: "工艺".to_string(),
+            content: "整机核对".to_string(),
+            target_node: None,
+            resolved: false,
+        };
+        let events_global = run_headless_click(&mut vp, scene, &[global_note], Some(pin_pos));
+        assert_eq!(events_global.picked_node, None);
+        assert!(
+            !events_global.clear_selection,
+            "点击无目标节点批注图钉也不得穿透触发 clear_selection"
         );
     }
 

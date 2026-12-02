@@ -2815,6 +2815,82 @@ fn test_cache_hit_stable_revision_on_single_shell_edit() {
 }
 
 #[test]
+fn test_cache_invalidates_on_lining_kind_toggle_and_preserves_independent_explode() {
+    // 1. thickness_mm 与 extend_bolts=true 不变，仅切换 LiningKind::None <-> Ptfe 必须失效重建螺栓
+    let mut doc = preset_3e_128_kettle_exchanger();
+    doc.lining.kind = LiningKind::None;
+    doc.lining.thickness_mm = 4.0;
+    doc.lining.extend_bolts = true;
+    let mut cache = GeometryCache::default();
+    let s1 = evaluate_document_cached(&doc, &mut cache);
+
+    doc.lining.kind = LiningKind::Ptfe;
+    let s2 = evaluate_document_cached(&doc, &mut cache);
+    assert_ne!(
+        s2.revision, s1.revision,
+        "保持 thickness_mm/extend_bolts 不变而切换 lining.kind 必须触发缓存失效并递增 revision"
+    );
+    assert!(
+        cache.last_stats().main_misses > 0 || cache.last_stats().attachment_misses > 0,
+        "切换 lining.kind 时应重建受影响的螺栓节点"
+    );
+
+    // 2. 改变后续主壳体长度以变化链总长（影响前段/后续段 parent_explode），验证 TubeBundle 命中时不误加 delta
+    let mut doc_b = preset_3e_128_kettle_exchanger();
+    let mut cache_b = GeometryCache::default();
+    let _ = evaluate_document_cached(&doc_b, &mut cache_b);
+
+    if let Some(ap) = doc_b.assemblies.first_mut()
+        && let Some(mc) = ap.main_chain.last_mut()
+        && let MainComponentKind::Cylinder { length_mm, .. } = &mut mc.kind
+    {
+        *length_mm += 800.0;
+    } else if let Some(ap) = doc_b.assemblies.first_mut()
+        && let Some(mc) = ap.main_chain.first_mut()
+        && let MainComponentKind::Cylinder { length_mm, .. } = &mut mc.kind
+    {
+        *length_mm += 800.0;
+    }
+    // 也改最后一个壳体名称/长度以外的段以确保链半长变更触发 parent_explode 变化
+    if let Some(ap) = doc_b.assemblies.first_mut() {
+        for mc in &mut ap.main_chain {
+            if matches!(mc.kind, MainComponentKind::Cylinder { .. })
+                && mc.attachments.is_empty()
+                && let MainComponentKind::Cylinder { length_mm, .. } = &mut mc.kind
+            {
+                *length_mm += 600.0;
+                break;
+            }
+        }
+    }
+
+    let cached_scene = evaluate_document_cached(&doc_b, &mut cache_b);
+    let fresh_scene = evaluate_document(&doc_b);
+    for (cp, fp) in cached_scene.parts.iter().zip(fresh_scene.parts.iter()) {
+        assert_eq!(cp.node_id, fp.node_id);
+        assert!(
+            (cp.explode_offset_mm - fp.explode_offset_mm).length() < 1e-3,
+            "缓存求值 explode_offset_mm 必须与全量求值一致: {} cached={:?} fresh={:?}",
+            cp.name,
+            cp.explode_offset_mm,
+            fp.explode_offset_mm
+        );
+    }
+    for (cb, fb) in cached_scene
+        .instanced_batches
+        .iter()
+        .zip(fresh_scene.instanced_batches.iter())
+    {
+        assert!(
+            (cb.explode_offset_mm - fb.explode_offset_mm).length() < 1e-3,
+            "管束 InstancedBatch 缓存爆炸位移不得误叠加 parent_explode: cached={:?} fresh={:?}",
+            cb.explode_offset_mm,
+            fb.explode_offset_mm
+        );
+    }
+}
+
+#[test]
 fn test_pick_filter_skips_isolated_hidden_parts() {
     let make_quad = |z: f32| CadMesh {
         vertices: vec![

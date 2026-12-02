@@ -55,6 +55,7 @@ pub(crate) struct CachedMainNode {
 #[derive(Debug, Clone)]
 pub(crate) struct CachedAttachmentNode {
     pub fingerprint: NodeFingerprint,
+    pub follows_parent_explode: bool,
     pub explode_base_mm: Vec3,
     pub parts: Vec<RenderPart>,
     pub instanced_batches: Vec<InstancedTubeBatch>,
@@ -296,6 +297,7 @@ pub(crate) fn fingerprint_main_node(
     let extra_meta = doc.get_main_extra_meta(mc.id);
     h.feed_serializable(&extra_meta);
     // 仅保留影响几何/螺栓长度的衬里字段，剥离检测电压与通气孔等非几何字段
+    h.feed_serializable(&doc.lining.kind);
     h.feed_f64(doc.lining.thickness_mm);
     h.feed_u8(u8::from(doc.lining.extend_bolts));
     h.feed_serializable(&eq_bolt_plan);
@@ -325,6 +327,7 @@ pub(crate) fn fingerprint_attachment_node(
     h.feed_serializable(&ap.custom_frame);
     h.feed_serializable(&parent.kind);
     h.feed_serializable(att);
+    h.feed_serializable(&doc.lining.kind);
     h.feed_f64(doc.lining.thickness_mm);
     h.feed_u8(u8::from(doc.lining.extend_bolts));
     if matches!(att.kind, AttachmentKind::NameplateAndGround { .. }) {
