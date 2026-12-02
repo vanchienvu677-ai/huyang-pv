@@ -748,6 +748,46 @@ pub enum ActiveDialog {
         thickness_mm: f64,
         start_angle_deg: f64,
     },
+    /// 球罐快捷计算预填弹窗（GB/T 12337，票4 X1：瓜瓣尺寸/球罐强度计算共用，输入逐项标注来源）
+    QuickSphereCalc {
+        /// 0=瓜瓣尺寸计算（默认 5 带）1=球罐强度计算（默认 3 带）
+        mode: u8,
+        inner_diameter_mm: f64,
+        design_pressure_mpa: f64,
+        band_count: u32,
+        /// 内径是否取自模型实测
+        di_from_model: bool,
+        /// 设计压力是否取自模型实测
+        pressure_from_model: bool,
+    },
+    /// 绕管换热器缠绕计算预填弹窗（票4 X1：不再写死 Ø1600×6500 直接出数）
+    QuickWoundCalc {
+        shell_inner_diameter_mm: f64,
+        bundle_height_mm: f64,
+        /// 壳体内径是否取自模型实测
+        di_from_model: bool,
+        /// 缠绕高度是否取自模型实测
+        height_from_model: bool,
+    },
+    /// GB 50341 常压储罐计算预填弹窗（票4 X1：罐壁总高不再写死 8000）
+    QuickStorageTankCalc {
+        diameter_mm: f64,
+        total_height_mm: f64,
+        /// 罐径是否取自模型实测
+        di_from_model: bool,
+        /// 罐壁总高是否取自模型实测
+        height_from_model: bool,
+    },
+    /// 塔器批量平台快捷弹窗（票4 X1：层数可改，不再固定 20 层）
+    BatchPlatformQuick {
+        /// 批量挂载目标主构件 ID（打开弹窗时已定位）
+        parent_main_id: NodeId,
+        levels: u32,
+        start_elevation_mm: f64,
+        spacing_mm: f64,
+        width_mm: f64,
+        standard_code: String,
+    },
 }
 
 /// 单帧弹窗渲染共享上下文（供主构件/附属件/工具子模块复用）

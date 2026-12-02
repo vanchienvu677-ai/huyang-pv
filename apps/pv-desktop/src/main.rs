@@ -21,6 +21,7 @@ mod handbook_dialog;
 mod inspector_panel;
 mod plugins;
 mod project_dialogs;
+mod quick_calc_prefill;
 mod review_mode;
 mod ribbon;
 mod tree_panel;

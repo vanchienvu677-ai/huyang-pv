@@ -412,13 +412,20 @@ pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
                 key: "aes".to_string(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::WoundHx, "绕管换热器", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::WoundHx, "绕管换热器", false, None)
+            .on_hover_text("打开绕管示例模板，并按预填的壳体内径/缠绕高度确认缠绕计算（票4 X1）")
+            .clicked()
+        {
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "wound".to_string(),
             });
-            app.engine.dispatch(EngineCommand::RunWoundTubeCalc {
-                shell_inner_diameter_mm: 1600.0,
-                bundle_height_mm: 6500.0,
+            let ((di, di_src), (h, h_src)) =
+                crate::quick_calc_prefill::wound_calc_prefill(app.engine.current().map(|t| &t.doc));
+            app.open_new_dialog(ActiveDialog::QuickWoundCalc {
+                shell_inner_diameter_mm: di,
+                bundle_height_mm: h,
+                di_from_model: di_src.is_from_model(),
+                height_from_model: h_src.is_from_model(),
             });
         }
     });
@@ -438,19 +445,28 @@ pub(super) fn render_tab_ladder(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::LadderPlatform, "螺旋盘梯", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_ladder(true));
         }
-        if ribbon_large_btn(ui, CadIcon::BatchPlatforms, "批量 20 层", false, None).clicked()
-            && let Some(pid) = find_target_main_id(app)
+        if ribbon_large_btn(ui, CadIcon::BatchPlatforms, "批量平台", false, None)
+            .on_hover_text("批量挂载塔器操作平台（层数等参数在弹窗中确认/修改后才执行）")
+            .clicked()
         {
-            // 批量参数统一取 pv-calc 默认配置，禁止在 Ribbon 硬编码魔法数
-            let cfg = pv_engine::TowerPlatformBatchConfig::default();
-            app.engine.dispatch(EngineCommand::BatchAddTowerPlatforms {
-                parent_main_id: pid,
-                levels: 20, // Ribbon 快捷入口固定 20 层；其余参数取统一默认配置
-                start_elevation_mm: cfg.start_elevation_mm,
-                spacing_mm: cfg.level_spacing_mm,
-                width_mm: cfg.platform_width_mm,
-                standard_code: cfg.standard_code,
-            });
+            match find_target_main_id(app) {
+                Some(pid) => {
+                    // 批量参数统一取 pv-calc 默认配置，禁止在 Ribbon 硬编码魔法数
+                    let cfg = pv_engine::TowerPlatformBatchConfig::default();
+                    app.open_new_dialog(ActiveDialog::BatchPlatformQuick {
+                        parent_main_id: pid,
+                        levels: 20,
+                        start_elevation_mm: cfg.start_elevation_mm,
+                        spacing_mm: cfg.level_spacing_mm,
+                        width_mm: cfg.platform_width_mm,
+                        standard_code: cfg.standard_code,
+                    });
+                }
+                None => {
+                    app.engine.status_message =
+                        "当前文档无可用主构件，请先添加筒体/塔器后再批量挂载平台".to_string();
+                }
+            }
         }
     });
 }
@@ -546,10 +562,19 @@ pub(super) fn render_tab_storage_tank(app: &mut PvStudioApp, ui: &mut Ui) {
                 pv_model::TankRoofKind::Dome,
             ));
         }
-        if ribbon_large_btn(ui, CadIcon::StrengthCalc, "GB 50341 计算", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::RunStorageTankCalc {
-                diameter_mm: di,
-                total_height_mm: 8000.0,
+        if ribbon_large_btn(ui, CadIcon::StrengthCalc, "GB 50341 计算", false, None)
+            .on_hover_text("按预填的罐径/罐壁总高核算变壁厚与罐底排版（确认后才计算）")
+            .clicked()
+        {
+            let ((diam, di_src), (h, h_src)) = crate::quick_calc_prefill::storage_tank_calc_prefill(
+                app.suggested_diameter_mm(),
+                app.engine.current().map(|t| &t.doc),
+            );
+            app.open_new_dialog(ActiveDialog::QuickStorageTankCalc {
+                diameter_mm: diam,
+                total_height_mm: h,
+                di_from_model: di_src.is_from_model(),
+                height_from_model: h_src.is_from_model(),
             });
         }
     });
@@ -600,31 +625,24 @@ pub(super) fn render_tab_spherical_tank(app: &mut PvStudioApp, ui: &mut Ui) {
         }
     });
     ribbon_group(ui, "计算工具 (GB/T 12337)", |ui| {
-        if ribbon_large_btn(ui, CadIcon::PetalSize, "瓜瓣尺寸", false, None).clicked() {
-            let p = app
-                .engine
-                .current()
-                .map(|t| t.doc.meta.design_pressure_a_mpa.max(1.0))
-                .unwrap_or(2.16);
-            app.engine.dispatch(EngineCommand::RunSphereTankCalc {
-                inner_diameter_mm: di,
-                design_pressure_mpa: p,
-                band_count: 5,
-            });
+        if ribbon_large_btn(ui, CadIcon::PetalSize, "瓜瓣尺寸计算", false, None)
+            .on_hover_text("按预填的球壳内径/设计压力/分带数计算瓜瓣分带尺寸（确认后才计算）")
+            .clicked()
+        {
+            open_sphere_quick_calc(app, 0);
         }
-        if ribbon_large_btn(ui, CadIcon::CalcTool, "球罐计算", false, None).clicked() {
-            let p = app
-                .engine
-                .current()
-                .map(|t| t.doc.meta.design_pressure_a_mpa.max(1.0))
-                .unwrap_or(2.16);
-            app.engine.dispatch(EngineCommand::RunSphereTankCalc {
-                inner_diameter_mm: di,
-                design_pressure_mpa: p,
-                band_count: 3,
-            });
+        if ribbon_large_btn(ui, CadIcon::CalcTool, "球罐强度计算", false, None)
+            .on_hover_text("按预填的球壳内径/设计压力/分带数核算壁厚与球壳重量（确认后才计算）")
+            .clicked()
+        {
+            open_sphere_quick_calc(app, 1);
         }
     });
+}
+
+/// 球罐快捷计算预填弹窗（票4 X1：按模型实测值或明确标注的默认假设预填，确认后才计算）
+fn open_sphere_quick_calc(app: &mut PvStudioApp, mode: u8) {
+    app.open_sphere_quick_calc_dialog(mode);
 }
 
 pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
