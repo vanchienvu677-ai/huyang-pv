@@ -1261,7 +1261,7 @@ impl ActiveDialog {
                 }),
             ],
             csv_paste: "位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料,法兰标准,型式,密封面\nV1,80,950,6,300,0,0,1.6,20#,HG/T 20592-2009,WN,RF\nD1,100,950,8,1700,180,0,1.6,20#,HG/T 20592-2009,SO,RF".to_string(),
-            csv_file_path: "output/nozzles.csv".to_string(),
+            csv_file_path: crate::default_output_file_path("nozzles.csv"),
         }
     }
 

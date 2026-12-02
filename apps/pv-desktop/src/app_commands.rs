@@ -49,7 +49,7 @@ impl PvStudioApp {
                 if let Some(tab) = self.engine.current() {
                     self.dialogs.active_dialog = Some(ActiveDialog::ViewportConfig {
                         scheme: tab.viewport.export_color_scheme("当前视口方案"),
-                        scheme_path: "config/viewport_scheme.json".to_string(),
+                        scheme_path: crate::default_config_file_path("viewport_scheme.json"),
                     });
                 }
             }

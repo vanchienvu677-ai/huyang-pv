@@ -87,7 +87,7 @@ fn export_command_registry_id(cmd: &ExportCommand) -> &'static str {
         ExportCommand::ExportHlrIsometricDxf { .. } => "export.hlr_dxf",
         ExportCommand::ExportFeaInp { .. } => "fea.export_inp",
         ExportCommand::ExportPdmsMacro { .. } => "pdms.export_mac",
-        ExportCommand::ExportNozzleDataCsv { .. } => "export.nozzle_csv",
+        ExportCommand::ExportNozzleDataCsv { .. } => "export.nozzle_data_csv",
         ExportCommand::ExportHtmlDelivery { .. } => "export.html_delivery",
         ExportCommand::ExportDeliveryBundle { .. } => "export.delivery_bundle",
         ExportCommand::ExportGhpv { .. } => "export.compatible_package",
@@ -217,7 +217,7 @@ const ALL_MAPPED_IDS: &[&str] = &[
     "export.dxf_preview",
     "fea.export_inp",
     "pdms.export_mac",
-    "export.nozzle_csv",
+    "export.nozzle_data_csv",
     "export.html_delivery",
     "export.delivery_bundle",
     "export.compatible_package",
@@ -270,13 +270,38 @@ const API_ONLY_IDS: &[&str] = &[
     "review.toggle_resolved",
     "storage.calc",
     "calc.sw6_crosscheck",
-    "export.nozzle_csv",
     "export.compatible_package",
     "export.sw6",
     "mfg.set_stage",
     "mfg.update_status",
     "edit.batch_transaction",
 ];
+
+/// 桌面已接线但无 `EngineCommand`/`ExportCommand` 变体映射的桌面级命令 id
+/// （Ribbon/快捷键经 `trigger_registered_command` 触发，纯桌面动作）。
+/// 与注册表的一致性由 xtask `layers` 的「桌面引用命令 id 必须已注册」门禁反向校验。
+const DESKTOP_ONLY_IDS: &[&str] = &[
+    "export.visible_projection_dxf",
+    "file.save_as",
+    "view.fit_selected",
+];
+
+/// ③ 桌面级命令 id 必须已入册且保持面板可见（已接线却隐藏即面板死键）
+#[test]
+fn desktop_only_ids_are_registered_and_visible() -> Result<(), String> {
+    let registry = PvEngine::registered_commands();
+    for id in DESKTOP_ONLY_IDS {
+        let entry = registry
+            .iter()
+            .find(|c| c.id == *id)
+            .ok_or_else(|| format!("桌面命令 {id} 未入 registered_commands()"))?;
+        assert!(
+            entry.palette_visible,
+            "桌面命令 {id} 已在 pv-desktop 接线，必须 palette_visible: true"
+        );
+    }
+    Ok(())
+}
 
 /// 面板动作与 API-only 二分：API-only 不得出现在面板，其余保持可见（面板内容与补注册前一致）
 #[test]

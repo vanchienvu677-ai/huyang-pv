@@ -11,11 +11,11 @@ use pv_engine::{
 use pv_ui_kit::theme;
 use std::sync::Arc;
 
-/// 全局持久化的导出默认目录与预设（保存于 `config/export_prefs.json`）
+/// 全局持久化的导出默认目录与预设（保存于 AppPaths 标准配置目录 `export_prefs.json`）
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ExportPreferences {
-    /// 默认导出根目录（例如 `output` 或用户选择的工程交付目录）
+    /// 默认导出根目录（AppPaths 标准导出目录或用户选择的工程交付目录）
     pub output_dir: String,
     /// 默认按第一组高危介质处理（可在弹窗中按设备临时覆写）
     pub high_hazard_medium: bool,
@@ -34,7 +34,7 @@ impl Default for ExportPreferences {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         Self {
-            output_dir: env_dir.unwrap_or_else(|| "output".to_string()),
+            output_dir: env_dir.unwrap_or_else(|| crate::default_output_file_path("")),
             high_hazard_medium: false,
             check_full_vacuum: false,
             dxf_opts: DxfExportOptions::default(),
@@ -43,20 +43,37 @@ impl Default for ExportPreferences {
     }
 }
 
-/// 从 `config/export_prefs.json` 读取全局导出默认设置
-pub fn load_export_preferences() -> ExportPreferences {
-    std::fs::read_to_string("config/export_prefs.json")
-        .ok()
-        .and_then(|raw| serde_json::from_str::<ExportPreferences>(&raw).ok())
-        .unwrap_or_default()
+/// 规范化导出根目录：空值或旧版相对默认值 `output` 一律映射到 AppPaths 标准导出目录
+/// （打包 .app 从启动器打开时 cwd=`/`，旧持久化配置里的相对 `output` 会静默失败）
+fn normalize_export_root(output_dir: &str) -> String {
+    let trimmed = output_dir.trim();
+    if trimmed.is_empty() || trimmed == "output" {
+        crate::default_output_file_path("")
+    } else {
+        trimmed.to_string()
+    }
 }
 
-/// 保存全局导出默认设置到 `config/export_prefs.json`
+/// 从 AppPaths 标准配置目录 `export_prefs.json` 读取全局导出默认设置
+pub fn load_export_preferences() -> ExportPreferences {
+    let prefs_path = crate::default_config_file_path("export_prefs.json");
+    let mut prefs = std::fs::read_to_string(&prefs_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<ExportPreferences>(&raw).ok())
+        .unwrap_or_default();
+    prefs.output_dir = normalize_export_root(&prefs.output_dir);
+    prefs
+}
+
+/// 保存全局导出默认设置到 AppPaths 标准配置目录 `export_prefs.json`
 pub fn save_export_preferences(prefs: &ExportPreferences) -> Result<(), String> {
     let json =
         serde_json::to_string_pretty(prefs).map_err(|e| format!("序列化导出预设失败: {e}"))?;
-    std::fs::create_dir_all("config").map_err(|e| format!("创建 config 目录失败: {e}"))?;
-    std::fs::write("config/export_prefs.json", json.as_bytes())
+    let prefs_path = crate::default_config_file_path("export_prefs.json");
+    if let Some(parent) = std::path::Path::new(&prefs_path).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
+    }
+    std::fs::write(&prefs_path, json.as_bytes())
         .map_err(|e| format!("写入 export_prefs.json 失败: {e}"))
 }
 
@@ -1086,11 +1103,7 @@ pub(super) fn try_show_export_and_file_io(
                 ExportFooterAction::SavePrefs => {
                     let out = output_dir.trim();
                     let new_prefs = ExportPreferences {
-                        output_dir: if out.is_empty() {
-                            "output".to_string()
-                        } else {
-                            out.to_string()
-                        },
+                        output_dir: normalize_export_root(out),
                         high_hazard_medium: *high_hazard_medium,
                         check_full_vacuum: *check_full_vacuum,
                         dxf_opts: dxf_opts.clone(),
@@ -1174,7 +1187,7 @@ pub(super) fn try_show_export_and_file_io(
                                 );
                                 if ui.small_button("清空").clicked() {
                                     app.io.recent_files.clear();
-                                    let _ = std::fs::remove_file("config/recent_files.json");
+                                    let _ = std::fs::remove_file(recent_files_path());
                                 }
                             });
                             let recents = app.io.recent_files.clone();
@@ -1997,7 +2010,9 @@ pub(crate) fn recent_files_path() -> std::path::PathBuf {
                 .join("recent_files.json");
         }
     }
-    std::path::PathBuf::from("config/recent_files.json")
+    // 平台目录均不可得时的兜底：走 AppPaths 标准配置目录（cwd 降级标记由 AppPaths 提示），
+    // 禁止回退相对 `config/`（打包 .app 从启动器打开时 cwd=`/` 会静默失败）
+    crate::default_config_file_path("recent_files.json").into()
 }
 
 /// 原子写盘最近打开文件列表（同目录临时文件 + rename，避免中途断电写坏）
@@ -2151,8 +2166,24 @@ pub fn scan_local_pvdoc_files() -> Vec<String> {
 mod tests {
     use super::{
         AsyncNativePicker, ExportPreferences, NativePickTarget, derive_ghpv_path,
-        ensure_pvdoc_extension,
+        ensure_pvdoc_extension, normalize_export_root,
     };
+
+    /// 旧版相对默认值 `output` 读入时必须映射到 AppPaths 标准导出目录（cwd=`/` 静默失败修复）
+    #[test]
+    fn normalize_export_root_maps_legacy_relative_default() -> Result<(), String> {
+        let resolved = crate::default_output_file_path("");
+        assert_eq!(normalize_export_root(""), resolved);
+        assert_eq!(normalize_export_root("output"), resolved);
+        assert_eq!(normalize_export_root("  output  "), resolved);
+        assert_eq!(normalize_export_root("custom_out"), "custom_out");
+        assert!(
+            std::path::Path::new(normalize_export_root("").as_str()).is_absolute(),
+            "默认导出根必须绝对路径，实际 {}",
+            normalize_export_root("")
+        );
+        Ok(())
+    }
 
     #[test]
     fn ensure_pvdoc_extension_appends_and_guards_ghpv() {
