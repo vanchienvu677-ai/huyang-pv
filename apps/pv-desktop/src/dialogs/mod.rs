@@ -49,6 +49,10 @@ mod main_parts_flange_cone;
 mod tools;
 pub mod vcad_tables;
 
+#[cfg(test)]
+#[path = "roundtrip_tests.rs"]
+mod roundtrip_tests;
+
 pub use command_palette::show_command_palette;
 
 /// 装配点基准姿态模式（立 / 卧 / 斜三态）

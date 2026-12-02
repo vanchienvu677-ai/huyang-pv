@@ -106,9 +106,22 @@ pub(super) fn try_show_nozzle_dialog(
         } => {
             #[allow(deprecated)]
             let noz_ui_id = egui::Id::new("pv_nozzle_4tab_gh_ui");
-            let mut noz_ui: NozzleDialogUiState = ctx
-                .data_mut(|d| d.get_temp::<NozzleDialogUiState>(noz_ui_id))
-                .unwrap_or_default();
+            let (mut noz_ui, noz_ui_fresh) =
+                ctx.data_mut(|d| match d.get_temp::<NozzleDialogUiState>(noz_ui_id) {
+                    Some(existing) => (existing, false),
+                    None => (NozzleDialogUiState::default(), true),
+                });
+            // 二次编辑人孔时按持久化 NozzleFlangeSpec.manhole_h1_mm 回填瞬态 H1：
+            // 反建（from_attachment）不携带 H1，若不回填，确认提交会用 250.0 默认值
+            // 覆盖上次保存的人孔总高（E0 往返门禁发现的字段丢失，见 roundtrip_tests.rs）
+            if noz_ui_fresh && let Some(id) = *edit_id {
+                if let Some(att) = app.engine.current().and_then(|t| t.doc.find_attachment(id))
+                    && let AttachmentKind::Nozzle { flange_spec, .. } = &att.kind
+                    && flange_spec.manhole_h1_mm > 0.0
+                {
+                    noz_ui.manhole_h1_mm = flange_spec.manhole_h1_mm;
+                }
+            }
             // 票1 E6①：双击「配对法兰盖」等构造子件打开本弹窗时，首帧跳到种子页签（2=配对法兰盖）
             if let Some(seed_tab) = app.dialogs.active_dialog_initial_tab.take() {
                 noz_ui.tab = seed_tab.min(3);
@@ -1603,12 +1616,14 @@ pub(super) fn try_show_nozzle_dialog(
                     close_clicked = true;
                 }
             }
-            ctx.data_mut(|d| d.insert_temp(noz_ui_id, noz_ui));
             if !keep_open || close_clicked {
+                ctx.data_mut(|d| d.remove::<NozzleDialogUiState>(noz_ui_id));
                 clear_dialog_sheet_preview(
                     ctx,
                     egui::Id::NULL.with(("pv_dlg_sheet_nozzle", edit_id.unwrap_or(0))),
                 );
+            } else {
+                ctx.data_mut(|d| d.insert_temp(noz_ui_id, noz_ui));
             }
         }
         _ => {
