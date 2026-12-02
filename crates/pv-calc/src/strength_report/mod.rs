@@ -15,7 +15,7 @@ mod tests;
 mod tower_wind;
 
 use crate::compliance::{
-    MediumHazardGroup, MediumPhase, PressureTestEngine, PressureTestResult, StrengthEstimator,
+    MediumHazardGroup, PressureTestEngine, PressureTestResult, StrengthEstimator,
     Tsg21ClassificationResult, Tsg21Classifier, VacuumStabilityResult,
 };
 use crate::liquid::document_max_level_mm;
@@ -269,7 +269,7 @@ impl StrengthReportEngine {
     #[must_use]
     pub fn evaluate(
         doc: &PvDocument,
-        hazard_group: MediumHazardGroup,
+        _hazard_group: MediumHazardGroup,
         check_full_vacuum: bool,
     ) -> StrengthCalcReport {
         let is_external = doc.meta.design_pressure_a_mpa < 0.0;
@@ -281,12 +281,7 @@ impl StrengthReportEngine {
         let fluid_rho = doc.meta.fluid_density_kg_m3.max(1000.0);
         let max_level_mm = document_max_level_mm(doc);
 
-        let tsg21 = Tsg21Classifier::classify_document(
-            doc,
-            doc.meta.design_pressure_a_mpa,
-            hazard_group,
-            MediumPhase::GasOrLiquefiedGas,
-        );
+        let tsg21 = Tsg21Classifier::classify_document_from_meta(doc);
 
         let mut components = Vec::new();
         let mut nozzle_checks = Vec::new();

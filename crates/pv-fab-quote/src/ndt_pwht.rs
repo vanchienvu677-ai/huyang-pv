@@ -11,7 +11,7 @@ use pv_calc::{
     PressureTestEngine, Tsg21ClassificationResult, VesselCategory, lining_spec_to_system,
 };
 use pv_lining::LiningSystem;
-use pv_model::PvDocument;
+use pv_model::{PvDocument, TechSpecKey};
 use pv_standards::{PwhtRule, gb150_pwht_rule};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,18 @@ pub struct NdtPwhtReport {
     pub pwht_triggered: bool,
     /// PWHT 触发原因说明
     pub pwht_reason: Option<String>,
+    /// A/B 类焊缝 NDT 比例来源：技术特性表原文或「按规则推导」
+    #[serde(default)]
+    pub ndt_rule_source: String,
+    /// PWHT 判定来源：技术特性表原文或「按规则推导」
+    #[serde(default)]
+    pub pwht_rule_source: String,
+    /// 技术特性表显式 NDT 要求无法解析时为 true，比例与费用保持 TBD
+    #[serde(default)]
+    pub ndt_requirement_tbd: bool,
+    /// 技术特性表显式 PWHT 要求无法解析时为 true，不得默认免除
+    #[serde(default)]
+    pub pwht_requirement_tbd: bool,
     /// 第 8 列焊后热处理总费（元）
     pub pwht_total_cny: f64,
     /// 审计提示
@@ -61,8 +73,8 @@ impl NdtPwhtEngine {
     ) -> NdtPwhtReport {
         let mut warnings = Vec::new();
 
-        // 1. RT 探伤比例（焊接接头系数 1.0 或第 III 类容器强制 100%）
-        let rt_ratio_pct = if doc.meta.weld_joint_efficiency >= 0.99
+        // 1. RT 探伤比例：优先采信技术特性表；未填写时明确按规则推导
+        let mut rt_ratio_pct = if doc.meta.weld_joint_efficiency >= 0.99
             || tsg21.final_category == VesselCategory::ClassIII
         {
             100.0
@@ -71,6 +83,29 @@ impl NdtPwhtEngine {
         } else {
             tsg21.recommended_ndt_ratio_pct.max(20.0)
         };
+        let ndt_text = explicit_requirement(doc, TechSpecKey::NdtRequirement);
+        let mut ndt_rule_source = "按规则推导".to_string();
+        let mut ndt_requirement_tbd = false;
+        if let Some(text) = ndt_text {
+            ndt_rule_source = format!("技术特性表：{text}");
+            if let Some(ratio) = parse_ndt_ratio_pct(text) {
+                rt_ratio_pct = ratio;
+            } else {
+                ndt_requirement_tbd = true;
+                rt_ratio_pct = 0.0;
+                warnings.push(format!(
+                    "技术特性表无损检测要求「{text}」无法解析为明确比例，NDT 比例与费用 TBD，不静默套用规则"
+                ));
+            }
+        }
+        if tsg21.classification_tbd && ndt_text.is_none() {
+            ndt_requirement_tbd = true;
+            rt_ratio_pct = 0.0;
+            ndt_rule_source = "按规则推导（划类 TBD，比例待定）".to_string();
+            warnings.push(
+                "TSG 21 划类输入不完整，NDT 规则比例与费用 TBD，不得按 0% 解读为免检".to_string(),
+            );
+        }
 
         let mut ab_length_mm = 0.0;
         let mut pt_mt_length_mm = 0.0;
@@ -225,7 +260,34 @@ impl NdtPwhtEngine {
             }
         }
 
-        let pwht_total_cny = if pwht_triggered {
+        let pwht_text = explicit_requirement(doc, TechSpecKey::Pwht);
+        let mut pwht_rule_source = "按规则推导".to_string();
+        let mut pwht_requirement_tbd = false;
+        if let Some(text) = pwht_text {
+            pwht_rule_source = format!("技术特性表：{text}");
+            match parse_pwht_requirement(text) {
+                Some(required) => {
+                    pwht_triggered = required;
+                    pwht_reason = Some(if required {
+                        format!("技术特性表明确要求焊后热处理：{text}")
+                    } else {
+                        format!("技术特性表明确免除焊后热处理：{text}")
+                    });
+                }
+                None => {
+                    pwht_requirement_tbd = true;
+                    pwht_triggered = false;
+                    pwht_reason = Some(format!(
+                        "TBD：技术特性表焊后热处理要求「{text}」无法解析，不默认免除或触发"
+                    ));
+                    warnings.push(pwht_reason.clone().unwrap_or_default());
+                }
+            }
+        }
+
+        let pwht_total_cny = if pwht_requirement_tbd {
+            0.0
+        } else if pwht_triggered {
             let tons = total_dry_weight_kg.max(0.0) / 1000.0;
             let by_ton = tons * profile.pwht_cny_per_ton.unwrap_or(0.0).max(0.0);
             let min_furnace = profile.pwht_min_furnace_cny.unwrap_or(0.0).max(0.0);
@@ -252,8 +314,69 @@ impl NdtPwhtEngine {
             ndt_total_cny,
             pwht_triggered,
             pwht_reason,
+            ndt_rule_source,
+            pwht_rule_source,
+            ndt_requirement_tbd,
+            pwht_requirement_tbd,
             pwht_total_cny,
             warnings,
         }
     }
+}
+
+fn explicit_requirement(doc: &PvDocument, key: TechSpecKey) -> Option<&str> {
+    doc.meta.tech_spec_text(key).map(str::trim).filter(|text| {
+        !text.is_empty() && *text != "/" && !text.contains("按规则") && !text.contains("规则推导")
+    })
+}
+
+fn parse_ndt_ratio_pct(text: &str) -> Option<f64> {
+    let normalized = text.replace('％', "%");
+    if normalized.matches('%').count() > 1 {
+        return None;
+    }
+    if normalized.contains("免检")
+        || normalized.contains("不检")
+        || normalized.contains("无需检测")
+        || normalized.contains("不需检测")
+    {
+        return Some(0.0);
+    }
+    if normalized.contains("全部") || normalized.contains("100%") {
+        return Some(100.0);
+    }
+    let mut number = String::new();
+    let mut chars = normalized.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_ascii_digit() || ch == '.' {
+            number.push(ch);
+        } else {
+            if !number.is_empty() {
+                if chars.peek() == Some(&'%') {
+                    return number
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| (0.0..=100.0).contains(v));
+                }
+                number.clear();
+            }
+        }
+    }
+    None
+}
+
+fn parse_pwht_requirement(text: &str) -> Option<bool> {
+    if ["免除", "不需", "无需", "不必", "不做", "不进行", "否"]
+        .iter()
+        .any(|word| text.contains(word))
+    {
+        return Some(false);
+    }
+    if ["必须", "需要", "进行", "要求", "是"]
+        .iter()
+        .any(|word| text.contains(word))
+    {
+        return Some(true);
+    }
+    None
 }
