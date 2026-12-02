@@ -848,7 +848,7 @@ pub(super) fn try_show_tool_dialog(
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new(format!("确认导入 ({}个)", rows.len()))
+                                        RichText::new(format!("确认导入 ({} 个)", rows.len()))
                                             .color(Color32::WHITE),
                                     )
                                     .fill(theme::ACCENT_BLUE),

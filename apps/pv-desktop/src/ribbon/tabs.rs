@@ -413,7 +413,7 @@ pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
             });
         }
         if ribbon_large_btn(ui, CadIcon::WoundHx, "绕管换热器", false, None)
-            .on_hover_text("打开绕管示例模板，并按预填的壳体内径/缠绕高度确认缠绕计算（票4 X1）")
+            .on_hover_text("打开绕管示例模板，并按预填的壳体内径/缠绕高度确认缠绕计算")
             .clicked()
         {
             app.engine.dispatch(EngineCommand::OpenPreset {
