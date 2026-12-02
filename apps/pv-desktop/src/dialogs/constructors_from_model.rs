@@ -749,6 +749,16 @@ impl ActiveDialog {
                 )
                 .map(|vf| vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia))
                 .unwrap_or(24.0);
+                let details = vessel_flange_detail_defaults(
+                    flange_type,
+                    *inner_diameter_mm,
+                    *outer_diameter_mm,
+                    *height_mm,
+                    facing,
+                    *pn_mpa,
+                    4.5,
+                    bolt_dia_mm,
+                );
                 Self::EquipmentFlange {
                     edit_id: Some(mc.id),
                     name: mc.name.clone(),
@@ -764,6 +774,15 @@ impl ActiveDialog {
                     paired_with_gasket: false,
                     gasket_thickness_mm: 4.5,
                     bolt_dia_mm,
+                    ring_thickness_mm: details.ring_thickness_mm,
+                    neck_height_h2_mm: details.neck_height_h2_mm,
+                    straight_height_h1_mm: details.straight_height_h1_mm,
+                    fillet_r_mm: details.fillet_r_mm,
+                    facing_d_mm: details.facing_d_mm,
+                    facing_f1_mm: details.facing_f1_mm,
+                    facing_f2_mm: details.facing_f2_mm,
+                    facing_f3_mm: details.facing_f3_mm,
+                    stud_length_mm: details.stud_length_mm,
                 }
             }
             MainComponentKind::SphericalDishedHead {

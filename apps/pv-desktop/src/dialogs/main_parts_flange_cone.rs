@@ -351,6 +351,15 @@ pub(super) fn try_show_cone_or_flange_dialog(
             paired_with_gasket,
             gasket_thickness_mm,
             bolt_dia_mm,
+            ring_thickness_mm,
+            neck_height_h2_mm,
+            straight_height_h1_mm,
+            fillet_r_mm,
+            facing_d_mm,
+            facing_f1_mm,
+            facing_f2_mm,
+            facing_f3_mm,
+            stud_length_mm,
         } => {
             let lining_extra = app
                 .engine
@@ -373,7 +382,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 ctx,
                 "pv_dlg_eq_flange",
                 "设备法兰与配对螺柱 (NB/T 47021~47023)",
-                [680.0, 520.0],
+                [720.0, 620.0],
                 &mut keep_open,
                 |ui| {
                     let mut std_key_changed = false;
@@ -461,11 +470,36 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 ui.add(egui::DragValue::new(height_mm).range(40.0..=500.0));
                             });
                             ui.end_row();
-                            ui.label("螺栓数 / 螺柱M:");
+                            ui.label("盘厚 δ / 锥颈 h2:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(ring_thickness_mm).range(12.0..=300.0).speed(1.0).suffix("mm"));
+                                ui.label("h2:");
+                                ui.add(egui::DragValue::new(neck_height_h2_mm).range(0.0..=300.0).speed(1.0).suffix("mm"));
+                            });
+                            ui.end_row();
+                            ui.label("直边 h1 / 圆弧 R:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(straight_height_h1_mm).range(0.0..=150.0).speed(1.0).suffix("mm"));
+                                ui.label("R:");
+                                ui.add(egui::DragValue::new(fillet_r_mm).range(0.0..=50.0).speed(0.5).suffix("mm"));
+                            });
+                            ui.end_row();
+                            ui.label("螺栓数 / M / 长L:");
                             ui.horizontal(|ui| {
                                 ui.add(egui::DragValue::new(bolt_count).range(8..=96));
                                 ui.label("M");
                                 ui.add(egui::DragValue::new(bolt_dia_mm).range(12.0..=64.0).speed(1.0));
+                                ui.label("L:");
+                                ui.add(egui::DragValue::new(stud_length_mm).range(40.0..=800.0).speed(5.0));
+                                if ui.small_button("算长").on_hover_text("按 NB/T 47027-2012 依据 δ、垫片厚与衬里自动计算标准螺柱长").clicked() {
+                                    let s = StandardsCatalog::calc_nbt47027_stud(
+                                        *bolt_dia_mm,
+                                        *ring_thickness_mm,
+                                        *gasket_thickness_mm,
+                                        lining_extra,
+                                    );
+                                    *stud_length_mm = s.standard_length_mm;
+                                }
                             });
                             ui.end_row();
                             ui.label("密封面 / 垫片厚:");
@@ -488,6 +522,20 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                     });
                                 ui.label("垫片:");
                                 ui.add(egui::DragValue::new(gasket_thickness_mm).range(1.5..=20.0).speed(0.5));
+                            });
+                            ui.end_row();
+                            ui.label("密封面 d / f1:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(facing_d_mm).range(200.0..=6500.0).speed(5.0).suffix("mm"));
+                                ui.label("f1:");
+                                ui.add(egui::DragValue::new(facing_f1_mm).range(0.0..=20.0).speed(0.5).suffix("mm"));
+                            });
+                            ui.end_row();
+                            ui.label("台阶 f2 / 槽深 f3:");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(facing_f2_mm).range(0.0..=20.0).speed(0.5).suffix("mm"));
+                                ui.label("f3:");
+                                ui.add(egui::DragValue::new(facing_f3_mm).range(0.0..=20.0).speed(0.5).suffix("mm"));
                             });
                             ui.end_row();
                             if edit_id.is_none() {
@@ -514,20 +562,28 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             *height_mm = vf.total_height_h;
                             *bolt_count = vf.bolt_count;
                             *bolt_dia_mm = vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia);
+                            let details = vessel_flange_detail_defaults(
+                                *flange_type,
+                                *di_mm,
+                                *do_mm,
+                                *height_mm,
+                                facing,
+                                *pn_mpa,
+                                *gasket_thickness_mm,
+                                *bolt_dia_mm,
+                            );
+                            *ring_thickness_mm = details.ring_thickness_mm;
+                            *neck_height_h2_mm = details.neck_height_h2_mm;
+                            *straight_height_h1_mm = details.straight_height_h1_mm;
+                            *fillet_r_mm = details.fillet_r_mm;
+                            *facing_d_mm = details.facing_d_mm;
+                            *facing_f1_mm = details.facing_f1_mm;
+                            *facing_f2_mm = details.facing_f2_mm;
+                            *facing_f3_mm = details.facing_f3_mm;
+                            *stud_length_mm = details.stud_length_mm;
                         }
-                        let ring_t_preview = std_vf_preview
-                            .map(|vf| vf.thickness_c)
-                            .unwrap_or((*height_mm * 0.45).max(24.0));
-                        let stud_preview = std_vf_preview
-                            .map(|vf| vf.recommended_stud(facing, *gasket_thickness_mm))
-                            .unwrap_or_else(|| {
-                                StandardsCatalog::calc_nbt47027_stud(
-                                    *bolt_dia_mm,
-                                    ring_t_preview,
-                                    *gasket_thickness_mm,
-                                    lining_extra,
-                                )
-                            });
+                        let ring_t_preview = (*ring_thickness_mm).max(12.0);
+                        let stud_len_preview = (*stud_length_mm).max(40.0);
                         let vf_kind_code = match *flange_type {
                             VesselFlangeType::TypeAFlatWeld => "A",
                             VesselFlangeType::TypeBFlatWeld => "B",
@@ -576,7 +632,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                     height_mm.to_bits().hash(h);
                                     bolt_count.hash(h);
                                     vf_bolt_lbl.hash(h);
-                                    stud_preview.standard_length_mm.to_bits().hash(h);
+                                    stud_len_preview.to_bits().hash(h);
                                     std_code.hash(h);
                                 });
                                 render_dialog_sheet_preview(
@@ -602,7 +658,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                                 total_height_h_mm: *height_mm,
                                                 bolt_count: *bolt_count,
                                                 bolt_spec: &vf_bolt_lbl,
-                                                stud_len_mm: stud_preview.standard_length_mm,
+                                                stud_len_mm: stud_len_preview,
                                                 standard: std_code,
                                             },
                                         )
@@ -627,7 +683,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                     *height_mm,
                                     *bolt_count,
                                     &vf_bolt_lbl,
-                                    stud_preview.standard_length_mm,
+                                    stud_len_preview,
                                 );
                             }
                         });
@@ -647,10 +703,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                     } else {
                         None
                     };
-                    let ring_t = exact_vf
-                        .or(fallback_vf)
-                        .map(|vf| vf.thickness_c)
-                        .unwrap_or((*height_mm * 0.45).max(24.0));
+                    let ring_t = (*ring_thickness_mm).max(12.0);
                     let stud = StandardsCatalog::calc_nbt47027_stud(
                         *bolt_dia_mm,
                         ring_t,
@@ -658,8 +711,8 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         lining_extra,
                     );
                     let grip_mm = stud.grip_length_mm;
-                    let std_bolt_len = stud.standard_length_mm;
-                    let one_side_protrusion = stud.one_side_protrusion_mm;
+                    let std_bolt_len = (*stud_length_mm).max(stud.standard_length_mm);
+                    let one_side_protrusion = (std_bolt_len - grip_mm) * 0.5;
 
                     if let Some(vf) = exact_vf {
                         ui.horizontal_wrapped(|ui| {
@@ -687,6 +740,25 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 *height_mm = vf.total_height_h;
                                 *bolt_count = vf.bolt_count;
                                 *bolt_dia_mm = vf.bolt_diameter_mm();
+                                let details = vessel_flange_detail_defaults(
+                                    *flange_type,
+                                    *di_mm,
+                                    *do_mm,
+                                    *height_mm,
+                                    facing,
+                                    *pn_mpa,
+                                    *gasket_thickness_mm,
+                                    *bolt_dia_mm,
+                                );
+                                *ring_thickness_mm = details.ring_thickness_mm;
+                                *neck_height_h2_mm = details.neck_height_h2_mm;
+                                *straight_height_h1_mm = details.straight_height_h1_mm;
+                                *fillet_r_mm = details.fillet_r_mm;
+                                *facing_d_mm = details.facing_d_mm;
+                                *facing_f1_mm = details.facing_f1_mm;
+                                *facing_f2_mm = details.facing_f2_mm;
+                                *facing_f3_mm = details.facing_f3_mm;
+                                *stud_length_mm = details.stud_length_mm;
                             }
                         });
                         if matches!(facing.as_str(), "MFM" | "FM" | "M" | "TG") {
@@ -736,6 +808,25 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 *height_mm = vf.total_height_h;
                                 *bolt_count = vf.bolt_count;
                                 *bolt_dia_mm = vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia);
+                                let details = vessel_flange_detail_defaults(
+                                    *flange_type,
+                                    *di_mm,
+                                    *do_mm,
+                                    *height_mm,
+                                    facing,
+                                    *pn_mpa,
+                                    *gasket_thickness_mm,
+                                    *bolt_dia_mm,
+                                );
+                                *ring_thickness_mm = details.ring_thickness_mm;
+                                *neck_height_h2_mm = details.neck_height_h2_mm;
+                                *straight_height_h1_mm = details.straight_height_h1_mm;
+                                *fillet_r_mm = details.fillet_r_mm;
+                                *facing_d_mm = details.facing_d_mm;
+                                *facing_f1_mm = details.facing_f1_mm;
+                                *facing_f2_mm = details.facing_f2_mm;
+                                *facing_f3_mm = details.facing_f3_mm;
+                                *stud_length_mm = details.stud_length_mm;
                             }
                         });
                     } else {
@@ -838,6 +929,17 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 flange_meta.flange_gasket_thickness_mm =
                     (*gasket_thickness_mm > 0.0).then_some(*gasket_thickness_mm);
                 flange_meta.flange_paired_with_gasket = (*paired_with_gasket).then_some(true);
+                flange_meta.flange_ring_thickness_mm =
+                    (*ring_thickness_mm > 0.0).then_some(*ring_thickness_mm);
+                flange_meta.flange_neck_height_h2_mm = Some(*neck_height_h2_mm);
+                flange_meta.flange_straight_height_h1_mm = Some(*straight_height_h1_mm);
+                flange_meta.flange_fillet_r_mm = Some(*fillet_r_mm);
+                flange_meta.flange_facing_d_mm = (*facing_d_mm > 0.0).then_some(*facing_d_mm);
+                flange_meta.flange_facing_f1_mm = Some(*facing_f1_mm);
+                flange_meta.flange_facing_f2_mm = Some(*facing_f2_mm);
+                flange_meta.flange_facing_f3_mm = Some(*facing_f3_mm);
+                flange_meta.flange_stud_length_mm =
+                    (*stud_length_mm > 0.0).then_some(*stud_length_mm);
                 extra_cmds.push(EngineCommand::SetMainPartExtraMeta {
                     node_id: edit_id.unwrap_or(0),
                     meta: flange_meta,

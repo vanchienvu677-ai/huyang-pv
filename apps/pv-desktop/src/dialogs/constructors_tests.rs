@@ -688,6 +688,15 @@ fn equipment_flange_reopen_restores_stored_type_gasket_and_bolt() {
             flange_bolt_dia_mm: Some(27.0),
             flange_gasket_thickness_mm: Some(3.2),
             flange_paired_with_gasket: Some(true),
+            flange_ring_thickness_mm: Some(46.0),
+            flange_neck_height_h2_mm: Some(38.0),
+            flange_straight_height_h1_mm: Some(12.0),
+            flange_fillet_r_mm: Some(6.0),
+            flange_facing_d_mm: Some(1070.0),
+            flange_facing_f1_mm: Some(2.5),
+            flange_facing_f2_mm: Some(6.0),
+            flange_facing_f3_mm: Some(5.0),
+            flange_stud_length_mm: Some(190.0),
             ..Default::default()
         },
     );
@@ -709,6 +718,15 @@ fn equipment_flange_reopen_restores_stored_type_gasket_and_bolt() {
         bolt_dia_mm,
         gasket_thickness_mm,
         paired_with_gasket,
+        ring_thickness_mm,
+        neck_height_h2_mm,
+        straight_height_h1_mm,
+        fillet_r_mm,
+        facing_d_mm,
+        facing_f1_mm,
+        facing_f2_mm,
+        facing_f3_mm,
+        stud_length_mm,
         ..
     } = &dlg
     {
@@ -723,6 +741,15 @@ fn equipment_flange_reopen_restores_stored_type_gasket_and_bolt() {
             "垫片厚应取侧表持久值而非默认 4.5"
         );
         assert!(*paired_with_gasket, "配对垫片标记应从侧表还原");
+        assert_eq!(*ring_thickness_mm, 46.0);
+        assert_eq!(*neck_height_h2_mm, 38.0);
+        assert_eq!(*straight_height_h1_mm, 12.0);
+        assert_eq!(*fillet_r_mm, 6.0);
+        assert_eq!(*facing_d_mm, 1070.0);
+        assert_eq!(*facing_f1_mm, 2.5);
+        assert_eq!(*facing_f2_mm, 6.0);
+        assert_eq!(*facing_f3_mm, 5.0);
+        assert_eq!(*stud_length_mm, 190.0);
     }
 
     // 侧表缺失：保持既有兜底行为（几何反推 + 标准表螺栓径）

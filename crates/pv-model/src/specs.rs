@@ -1104,6 +1104,33 @@ pub struct MainPartExtraMeta {
     /// 设备法兰螺柱公称直径 M（mm；`None` = 未设置按 NB/T 标准表由螺栓孔反推）
     #[serde(default)]
     pub flange_bolt_dia_mm: Option<f64>,
+    /// 设备法兰法兰盘厚度 δ / C（mm；`None` = 未设置按标准表或几何估算）
+    #[serde(default)]
+    pub flange_ring_thickness_mm: Option<f64>,
+    /// 设备法兰锥颈高度 h2（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_neck_height_h2_mm: Option<f64>,
+    /// 设备法兰直边/焊接端高度 h1（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_straight_height_h1_mm: Option<f64>,
+    /// 设备法兰颈部过渡圆弧半径 R（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_fillet_r_mm: Option<f64>,
+    /// 设备法兰密封面外径 d（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_facing_d_mm: Option<f64>,
+    /// 设备法兰密封面突台高度 f1（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_facing_f1_mm: Option<f64>,
+    /// 设备法兰凹凸/榫槽面凸台/榫高 f2（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_facing_f2_mm: Option<f64>,
+    /// 设备法兰凹凸/榫槽面凹槽深 f3（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_facing_f3_mm: Option<f64>,
+    /// 设备法兰双头螺柱标准长度 L（mm；`None` = 未设置按 NB/T 47027 计算）
+    #[serde(default)]
+    pub flange_stud_length_mm: Option<f64>,
     /// 筒体始端不等厚对焊削边长度 L1（mm，GB/T 150.4 推荐 1:3 斜度；`None` = 未配置削边）
     #[serde(default)]
     pub cyl_trim_start_len_mm: Option<f64>,
@@ -1140,6 +1167,15 @@ impl MainPartExtraMeta {
             && !self.flange_paired_with_gasket.unwrap_or(false)
             && self.flange_gasket_thickness_mm.is_none_or(|v| v <= 0.0)
             && self.flange_bolt_dia_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_ring_thickness_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_neck_height_h2_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_straight_height_h1_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_fillet_r_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_facing_d_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_facing_f1_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_facing_f2_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_facing_f3_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_stud_length_mm.is_none_or(|v| v <= 0.0)
             && self.cyl_trim_start_len_mm.is_none_or(|v| v <= 0.0)
             && self.cyl_trim_start_thk_mm.is_none_or(|v| v <= 0.0)
             && self.cyl_trim_end_len_mm.is_none_or(|v| v <= 0.0)

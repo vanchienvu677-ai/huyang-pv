@@ -57,6 +57,47 @@ pub(super) fn main_component_extra_note_and_route(
                 notes.push("上下翻转".to_string());
             }
         }
+        MainComponentKind::EquipmentFlange { facing, .. } => {
+            if !meta.flange_standard.trim().is_empty() {
+                notes.push(meta.flange_standard.trim().to_string());
+            }
+            if !meta.flange_type_label.trim().is_empty() {
+                notes.push(meta.flange_type_label.trim().to_string());
+            }
+            if let Some(d_t) = meta.flange_ring_thickness_mm.filter(|v| *v > 0.0) {
+                notes.push(format!("δ={d_t:.0}"));
+            }
+            if let Some(h1) = meta.flange_straight_height_h1_mm.filter(|v| *v > 0.0) {
+                notes.push(format!("h1={h1:.0}"));
+            }
+            if let Some(h2) = meta.flange_neck_height_h2_mm.filter(|v| *v > 0.0) {
+                notes.push(format!("h2={h2:.0}"));
+            }
+            if let Some(r) = meta.flange_fillet_r_mm.filter(|v| *v > 0.0) {
+                notes.push(format!("R={r:.0}"));
+            }
+            if let Some(fd) = meta.flange_facing_d_mm.filter(|v| *v > 0.0) {
+                let f1 = meta.flange_facing_f1_mm.unwrap_or(2.0);
+                let mut face = format!("密封面{facing}:d={fd:.0}/f1={f1:.1}");
+                if let (Some(f2), Some(f3)) = (
+                    meta.flange_facing_f2_mm.filter(|v| *v > 0.0),
+                    meta.flange_facing_f3_mm.filter(|v| *v > 0.0),
+                ) {
+                    face.push_str(&format!("/f2={f2:.1}/f3={f3:.1}"));
+                }
+                notes.push(face);
+            }
+            if let Some(stud_l) = meta.flange_stud_length_mm.filter(|v| *v > 0.0) {
+                let bolt = if !meta.flange_bolt_spec.trim().is_empty() {
+                    meta.flange_bolt_spec.trim().to_string()
+                } else if let Some(m) = meta.flange_bolt_dia_mm.filter(|v| *v > 0.0) {
+                    format!("M{m:.0}")
+                } else {
+                    "螺柱".to_string()
+                };
+                notes.push(format!("螺柱{bolt}×{stud_l:.0}"));
+            }
+        }
         _ => {}
     }
     (notes.join(" "), extra_steps)

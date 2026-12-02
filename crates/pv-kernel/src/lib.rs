@@ -914,7 +914,13 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
         {
             let ri = (*inner_diameter_mm * 0.5) as f32;
             let ro = (*outer_diameter_mm * 0.5) as f32;
-            let (n_bolts, bcd_r, hole_r) = equipment_flange_bolt_layout(ri, ro, *bolt_count);
+            let (n_bolts, default_bcd_r, hole_r) =
+                equipment_flange_bolt_layout(ri, ro, *bolt_count);
+            let bcd_r = if task.extra_meta.flange_bcd_mm > 0.0 {
+                (task.extra_meta.flange_bcd_mm * 0.5) as f32
+            } else {
+                default_bcd_r
+            };
             let pn_bar = (*pn_mpa * 10.0).round().max(2.0) as u32;
             let dn_u32 = inner_diameter_mm.round().max(100.0) as u32;
             let std_vf = pv_standards::StandardsCatalog::find_vessel_flange(
@@ -939,7 +945,12 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             let hole_dia_mm = std_vf
                 .map(|vf| vf.bolt_hole_dia as f32)
                 .unwrap_or(hole_r * 2.0);
-            let bolt_dia_mm = infer_standard_metric_dia_from_hole_mm(hole_dia_mm);
+            let bolt_dia_mm = task
+                .extra_meta
+                .flange_bolt_dia_mm
+                .filter(|v| *v > 0.0)
+                .map(|v| v.round().clamp(12.0, 80.0) as u32)
+                .unwrap_or_else(|| infer_standard_metric_dia_from_hole_mm(hole_dia_mm));
             let grip_span = (grip_z1 - grip_z0).abs().max(16.0);
             let lining_extra = if doc.lining.extend_bolts && doc.lining.kind != LiningKind::None {
                 doc.lining.thickness_mm * 2.0
@@ -952,17 +963,23 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 0.0,
                 lining_extra,
             );
+            let eff_stud_len = task
+                .extra_meta
+                .flange_stud_length_mm
+                .filter(|v| *v > 0.0)
+                .map(|l| l + lining_extra)
+                .unwrap_or(stud_calc.standard_length_mm);
             let bolt_unit = make_standard_stud_bolt_assembly_with_len(
                 stud_calc.bolt_dia_mm,
                 grip_z0,
                 grip_z1,
                 true,
                 false,
-                Some(stud_calc.standard_length_mm as f32),
+                Some(eff_stud_len as f32),
             );
             let bolt_spec_label = format!(
                 "{} M{}×{:.0} (重型六角螺母) ×{n_bolts}",
-                stud_calc.standard, stud_calc.bolt_dia_mm, stud_calc.standard_length_mm
+                stud_calc.standard, stud_calc.bolt_dia_mm, eff_stud_len
             );
             let radial_explode = (ro * 0.48).clamp(150.0, 420.0);
             let unit_aabb = bolt_unit.compute_aabb();

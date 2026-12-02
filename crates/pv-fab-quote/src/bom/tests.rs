@@ -650,3 +650,47 @@ fn cone_eccentric_azimuth_and_flip_flow_into_bom() -> Result<(), FabQuoteError> 
     );
     Ok(())
 }
+
+/// P1③：设备法兰细部 δ/h1/h2/R/密封面/螺柱标准长度流入 BOM 备注
+#[test]
+fn equipment_flange_details_flow_into_bom_remarks() -> Result<(), FabQuoteError> {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    let fl_id = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .find(|m| matches!(m.kind, MainComponentKind::EquipmentFlange { .. }))
+        .map(|m| m.id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要设备法兰".to_string()))?;
+    doc.set_main_extra_meta(
+        fl_id,
+        &pv_model::MainPartExtraMeta {
+            flange_type_label: "NB/T 47022 乙型平焊 (B)".to_string(),
+            flange_standard: "NB/T 47022-2012".to_string(),
+            flange_bolt_spec: "M27".to_string(),
+            flange_ring_thickness_mm: Some(46.0),
+            flange_straight_height_h1_mm: Some(10.0),
+            flange_neck_height_h2_mm: Some(44.0),
+            flange_fillet_r_mm: Some(6.0),
+            flange_facing_d_mm: Some(1080.0),
+            flange_facing_f1_mm: Some(2.0),
+            flange_stud_length_mm: Some(190.0),
+            ..Default::default()
+        },
+    );
+    let scene = evaluate_document(&doc);
+    let bom = BomBuilder::build(&doc, &scene, false)?;
+    let row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == fl_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少设备法兰 BOM 行".to_string()))?;
+    for token in ["δ=46", "h1=10", "h2=44", "R=6", "d=1080", "螺柱M27×190"] {
+        assert!(
+            row.remarks.contains(token),
+            "设备法兰 BOM 备注应包含 {token}，实际：{}",
+            row.remarks
+        );
+    }
+    Ok(())
+}

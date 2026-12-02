@@ -148,7 +148,7 @@ pub(crate) fn build_main_component_with_placement(
 pub(crate) fn build_main_component_with_meta(
     mc: &MainComponent,
     end_radial_offset_mm: [f64; 2],
-    _meta: &MainPartExtraMeta,
+    meta: &MainPartExtraMeta,
 ) -> (CadMesh, PhysicalProps, bool) {
     if let MainComponentKind::Cone {
         d1_mm,
@@ -187,6 +187,156 @@ pub(crate) fn build_main_component_with_meta(
             unfold_length_mm: (*d1_mm + *d2_mm) * 0.5 * PI,
         };
         return (mesh, props, true);
+    }
+    if let MainComponentKind::EquipmentFlange {
+        inner_diameter_mm,
+        outer_diameter_mm,
+        height_mm,
+        bolt_count,
+        flipped,
+        ..
+    } = &mc.kind
+        && (meta.flange_ring_thickness_mm.is_some_and(|v| v > 0.0)
+            || meta.flange_bcd_mm > 0.0
+            || meta.flange_facing_f1_mm.is_some_and(|v| v > 0.0))
+    {
+        let rho = mc.density_kg_m3;
+        let ri = (*inner_diameter_mm * 0.5) as f32;
+        let ro = (*outer_diameter_mm * 0.5) as f32;
+        let h = (*height_mm as f32).max(20.0);
+        let ring_t = meta
+            .flange_ring_thickness_mm
+            .filter(|v| *v > 0.0)
+            .map(|v| (v as f32).clamp(12.0, h * 0.92))
+            .unwrap_or(h * 0.55);
+        let rem_h = (h - ring_t).max(0.0);
+        let h1 = meta
+            .flange_straight_height_h1_mm
+            .filter(|v| *v > 0.0)
+            .map(|v| (v as f32).min(rem_h))
+            .unwrap_or(0.0);
+        let h2 = meta
+            .flange_neck_height_h2_mm
+            .filter(|v| *v > 0.0)
+            .map(|v| (v as f32).min((rem_h - h1).max(0.0)))
+            .unwrap_or((rem_h - h1).max(0.0));
+        let (n_bolts, default_bcd_r, default_hole_r) =
+            equipment_flange_bolt_layout(ri, ro, *bolt_count);
+        let bcd_r = if meta.flange_bcd_mm > 0.0 {
+            (meta.flange_bcd_mm * 0.5) as f32
+        } else {
+            default_bcd_r
+        };
+        let hole_r = meta
+            .flange_bolt_dia_mm
+            .filter(|v| *v > 0.0)
+            .map(|d| (d as f32 * 0.5 + 1.5).clamp(7.0, 35.0))
+            .unwrap_or(default_hole_r);
+        let rf_f1 = meta
+            .flange_facing_f1_mm
+            .filter(|v| *v > 0.0)
+            .map(|v| (v as f32).clamp(1.0, 10.0))
+            .unwrap_or(0.0);
+        let rf_r = meta
+            .flange_facing_d_mm
+            .filter(|v| *v > *inner_diameter_mm)
+            .map(|d| ((d * 0.5) as f32).min((bcd_r - hole_r - 2.0).max(ri + 6.0)))
+            .unwrap_or(((ri + bcd_r - hole_r) * 0.5).max(ri + 6.0));
+        let neck_base_r = ri + (ro - ri) * 0.35;
+        let neck_top_r = ri + (ro - ri) * 0.22;
+        let mesh = if *flipped {
+            let mut out = CadMesh::default();
+            if h1 > 0.5 {
+                let straight =
+                    make_hollow_frustum(ri, neck_top_r, ri, neck_top_r, 0.0, h1, 40, true);
+                out.append_transformed(&straight, Mat4::IDENTITY);
+            }
+            if h2 > 0.5 {
+                let neck =
+                    make_hollow_frustum(ri, neck_top_r, ri, neck_base_r, h1, h1 + h2, 40, true);
+                out.append_transformed(&neck, Mat4::IDENTITY);
+            }
+            let ring_z0 = (h - ring_t).max(0.0);
+            let ring =
+                make_perforated_flange_ring(ri, ro, ring_z0, h, bcd_r, hole_r, n_bolts, true);
+            out.append_transformed(&ring, Mat4::IDENTITY);
+            if rf_f1 > 0.5 && rf_r > ri + 2.0 {
+                let rf = make_hollow_frustum(ri, rf_r, ri, rf_r, h, h + rf_f1, 40, true);
+                out.append_transformed(&rf, Mat4::IDENTITY);
+            }
+            out
+        } else {
+            let mut out = CadMesh::default();
+            if rf_f1 > 0.5 && rf_r > ri + 2.0 {
+                let rf = make_hollow_frustum(ri, rf_r, ri, rf_r, -rf_f1, 0.0, 40, true);
+                out.append_transformed(&rf, Mat4::IDENTITY);
+            }
+            let ring =
+                make_perforated_flange_ring(ri, ro, 0.0, ring_t, bcd_r, hole_r, n_bolts, true);
+            out.append_transformed(&ring, Mat4::IDENTITY);
+            if h2 > 0.5 {
+                let neck = make_hollow_frustum(
+                    ri,
+                    neck_base_r,
+                    ri,
+                    neck_top_r,
+                    ring_t,
+                    ring_t + h2,
+                    40,
+                    false,
+                );
+                out.append_transformed(&neck, Mat4::IDENTITY);
+            }
+            if h1 > 0.5 {
+                let straight = make_hollow_frustum(
+                    ri,
+                    neck_top_r,
+                    ri,
+                    neck_top_r,
+                    ring_t + h2,
+                    (ring_t + h2 + h1).min(h),
+                    40,
+                    false,
+                );
+                out.append_transformed(&straight, Mat4::IDENTITY);
+            }
+            out
+        };
+        let ring_vol = PI
+            * ((*outer_diameter_mm / 2000.0).powi(2) - (*inner_diameter_mm / 2000.0).powi(2))
+            * (f64::from(ring_t) / 1000.0);
+        let hole_vol = f64::from(n_bolts)
+            * PI
+            * (f64::from(hole_r) / 1000.0).powi(2)
+            * (f64::from(ring_t) / 1000.0);
+        let neck_vol = PI
+            * (((f64::from(neck_base_r + neck_top_r) * 0.5) / 1000.0).powi(2)
+                - (*inner_diameter_mm / 2000.0).powi(2))
+            * (f64::from(h1 + h2) / 1000.0);
+        let solid_vol = (ring_vol - hole_vol).max(0.0) + neck_vol.max(0.0);
+        let outer_area = PI * (*outer_diameter_mm / 1000.0) * (*height_mm / 1000.0)
+            + 0.5
+                * PI
+                * ((*outer_diameter_mm / 1000.0).powi(2)
+                    - (*inner_diameter_mm / 2000.0).powi(2) * 4.0);
+        let props = PhysicalProps {
+            weight_kg: solid_vol * rho,
+            solid_volume_m3: solid_vol,
+            internal_volume_m3: formulas::cylinder_internal_volume_m3(
+                *inner_diameter_mm,
+                *height_mm,
+            ),
+            outer_area_m2: outer_area,
+            inner_area_m2: PI * (*inner_diameter_mm / 1000.0) * (*height_mm / 1000.0),
+            cg_offset_mm: if *flipped {
+                *height_mm * 0.55
+            } else {
+                *height_mm * 0.45
+            },
+            cg_world_mm: [0.0; 3],
+            unfold_length_mm: *outer_diameter_mm,
+        };
+        return (mesh, props, false);
     }
     build_main_component(mc)
 }

@@ -167,6 +167,15 @@ impl ActiveDialog {
                 paired_with_gasket,
                 gasket_thickness_mm,
                 bolt_dia_mm,
+                ring_thickness_mm,
+                neck_height_h2_mm,
+                straight_height_h1_mm,
+                fillet_r_mm,
+                facing_d_mm,
+                facing_f1_mm,
+                facing_f2_mm,
+                facing_f3_mm,
+                stud_length_mm,
                 ..
             } => {
                 // E5：设备法兰二次编辑须从侧表还原持久化的标准型式与配对垫片参数，
@@ -190,6 +199,51 @@ impl ActiveDialog {
                 }
                 if let Some(p) = extra.flange_paired_with_gasket {
                     *paired_with_gasket = p;
+                }
+                if let Some(v) = extra.flange_ring_thickness_mm
+                    && v > 0.0
+                {
+                    *ring_thickness_mm = v;
+                }
+                if let Some(v) = extra.flange_neck_height_h2_mm
+                    && v >= 0.0
+                {
+                    *neck_height_h2_mm = v;
+                }
+                if let Some(v) = extra.flange_straight_height_h1_mm
+                    && v >= 0.0
+                {
+                    *straight_height_h1_mm = v;
+                }
+                if let Some(v) = extra.flange_fillet_r_mm
+                    && v >= 0.0
+                {
+                    *fillet_r_mm = v;
+                }
+                if let Some(v) = extra.flange_facing_d_mm
+                    && v > 0.0
+                {
+                    *facing_d_mm = v;
+                }
+                if let Some(v) = extra.flange_facing_f1_mm
+                    && v >= 0.0
+                {
+                    *facing_f1_mm = v;
+                }
+                if let Some(v) = extra.flange_facing_f2_mm
+                    && v >= 0.0
+                {
+                    *facing_f2_mm = v;
+                }
+                if let Some(v) = extra.flange_facing_f3_mm
+                    && v >= 0.0
+                {
+                    *facing_f3_mm = v;
+                }
+                if let Some(v) = extra.flange_stud_length_mm
+                    && v > 0.0
+                {
+                    *stud_length_mm = v;
                 }
             }
             _ => {}
@@ -488,6 +542,16 @@ impl ActiveDialog {
                     32,
                     24.0,
                 ));
+        let details = vessel_flange_detail_defaults(
+            flange_type,
+            di_mm,
+            do_mm,
+            height_mm,
+            "RF",
+            pn_mpa,
+            4.5,
+            bolt_dia_mm,
+        );
         Self::EquipmentFlange {
             edit_id: None,
             name: "设备法兰".to_string(),
@@ -503,6 +567,15 @@ impl ActiveDialog {
             paired_with_gasket: false,
             gasket_thickness_mm: 4.5,
             bolt_dia_mm,
+            ring_thickness_mm: details.ring_thickness_mm,
+            neck_height_h2_mm: details.neck_height_h2_mm,
+            straight_height_h1_mm: details.straight_height_h1_mm,
+            fillet_r_mm: details.fillet_r_mm,
+            facing_d_mm: details.facing_d_mm,
+            facing_f1_mm: details.facing_f1_mm,
+            facing_f2_mm: details.facing_f2_mm,
+            facing_f3_mm: details.facing_f3_mm,
+            stud_length_mm: details.stud_length_mm,
         }
     }
 

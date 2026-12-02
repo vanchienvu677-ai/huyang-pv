@@ -1029,6 +1029,15 @@ mod hidden_count_tests {
             flange_paired_with_gasket: Some(true),
             flange_gasket_thickness_mm: Some(4.5),
             flange_bolt_dia_mm: Some(30.0),
+            flange_ring_thickness_mm: Some(58.0),
+            flange_neck_height_h2_mm: Some(62.0),
+            flange_straight_height_h1_mm: Some(14.0),
+            flange_fillet_r_mm: Some(8.0),
+            flange_facing_d_mm: Some(1120.0),
+            flange_facing_f1_mm: Some(2.0),
+            flange_facing_f2_mm: Some(6.0),
+            flange_facing_f3_mm: Some(5.0),
+            flange_stud_length_mm: Some(210.0),
             cyl_trim_start_len_mm: Some(45.0),
             cyl_trim_start_thk_mm: Some(12.0),
             cyl_trim_end_len_mm: Some(60.0),
@@ -1109,10 +1118,14 @@ mod hidden_count_tests {
         assert_eq!(unset.cyl_trim_end_thk_mm, None);
         assert_eq!(unset.cone_eccentric_azimuth_deg, None);
         assert_eq!(unset.cone_flipped, None);
+        assert_eq!(unset.flange_ring_thickness_mm, None);
+        assert_eq!(unset.flange_stud_length_mm, None);
         assert_eq!(legacy.cyl_trim_start_len_mm, None);
         assert_eq!(legacy.cyl_trim_end_len_mm, None);
         assert_eq!(legacy.cone_eccentric_azimuth_deg, None);
         assert_eq!(legacy.cone_flipped, None);
+        assert_eq!(legacy.flange_ring_thickness_mm, None);
+        assert_eq!(legacy.flange_stud_length_mm, None);
         Ok(())
     }
 }

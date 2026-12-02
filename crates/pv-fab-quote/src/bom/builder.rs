@@ -155,12 +155,32 @@ impl BomBuilder {
                     } => {
                         let dn = inner_diameter_mm.round().max(0.0) as u32;
                         let pn_bar = (pn_mpa * 10.0).round().max(0.0) as u32;
-                        let (src, n_bolts, base_bolt_len) = if let Some(vf) =
-                            StandardsCatalog::find_vessel_flange(
-                                VesselFlangeType::LongWeldNeck,
-                                pn_bar,
-                                dn,
-                            )
+                        let fl_meta = doc.get_main_extra_meta(mc.id);
+                        let preferred_ft = if fl_meta.flange_type_label.contains("甲型")
+                            || fl_meta.flange_standard.contains("47021")
+                        {
+                            Some(VesselFlangeType::TypeAFlatWeld)
+                        } else if fl_meta.flange_type_label.contains("乙型")
+                            || fl_meta.flange_standard.contains("47022")
+                        {
+                            Some(VesselFlangeType::TypeBFlatWeld)
+                        } else if fl_meta.flange_type_label.contains("长颈")
+                            || fl_meta.flange_type_label.contains("WN")
+                            || fl_meta.flange_standard.contains("47023")
+                        {
+                            Some(VesselFlangeType::LongWeldNeck)
+                        } else {
+                            None
+                        };
+                        let vf_hit = preferred_ft
+                            .and_then(|ft| StandardsCatalog::find_vessel_flange(ft, pn_bar, dn))
+                            .or_else(|| {
+                                StandardsCatalog::find_vessel_flange(
+                                    VesselFlangeType::LongWeldNeck,
+                                    pn_bar,
+                                    dn,
+                                )
+                            })
                             .or_else(|| {
                                 StandardsCatalog::find_vessel_flange(
                                     VesselFlangeType::TypeBFlatWeld,
@@ -174,7 +194,8 @@ impl BomBuilder {
                                     pn_bar,
                                     dn,
                                 )
-                            }) {
+                            });
+                        let (src, n_bolts, std_bolt_len) = if let Some(vf) = vf_hit {
                             (
                                 WeightSource::StandardTable {
                                     standard: format!("{} {}", vf.full_standard(), vf.spec_key),
@@ -189,6 +210,10 @@ impl BomBuilder {
                                 height_mm * 1.6,
                             )
                         };
+                        let base_bolt_len = fl_meta
+                            .flange_stud_length_mm
+                            .filter(|v| *v > 0.0)
+                            .unwrap_or(std_bolt_len);
                         total_bolts = total_bolts.saturating_add(n_bolts);
                         let ext = extend_bolts.then(|| {
                             compute_extended_bolt_length(base_bolt_len, doc.lining.thickness_mm, 2)

@@ -3560,6 +3560,47 @@ fn render_main_extra_meta_rows(
             hovered_hint,
         );
     }
+    if extra.flange_ring_thickness_mm.is_some_and(|v| v > 0.0)
+        || extra.flange_neck_height_h2_mm.is_some_and(|v| v > 0.0)
+        || extra.flange_straight_height_h1_mm.is_some_and(|v| v > 0.0)
+    {
+        glossary_prop_row(
+            ui,
+            "法兰细部 (δ/h2/h1/R)",
+            &format!(
+                "δ={:.0} / h2={:.0} / h1={:.0} / R={:.0} mm",
+                extra.flange_ring_thickness_mm.unwrap_or(0.0),
+                extra.flange_neck_height_h2_mm.unwrap_or(0.0),
+                extra.flange_straight_height_h1_mm.unwrap_or(0.0),
+                extra.flange_fillet_r_mm.unwrap_or(0.0),
+            ),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if let Some(fd) = extra.flange_facing_d_mm.filter(|v| *v > 0.0) {
+        glossary_prop_row(
+            ui,
+            "密封面细部 (d/f1/f2/f3)",
+            &format!(
+                "d={fd:.0} / f1={:.1} / f2={:.1} / f3={:.1} mm",
+                extra.flange_facing_f1_mm.unwrap_or(0.0),
+                extra.flange_facing_f2_mm.unwrap_or(0.0),
+                extra.flange_facing_f3_mm.unwrap_or(0.0),
+            ),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if let Some(stud_l) = extra.flange_stud_length_mm.filter(|v| *v > 0.0) {
+        glossary_prop_row(
+            ui,
+            "螺柱标准长度 L",
+            &format!("{stud_l:.0} mm"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
 }
 
 fn parse_suggested_coil_axial_mm(msg: &str) -> Option<f64> {
