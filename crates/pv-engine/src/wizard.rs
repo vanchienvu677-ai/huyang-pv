@@ -1,13 +1,24 @@
 //! 向导式设备快速建模与批量管口 CSV 解析
 
-use pv_calc::lookup_gb150_material;
+use pv_calc::{StrengthReportEngine, lookup_gb150_material};
 use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, LiningSpec, MainComponent, MainComponentKind,
-    MfgStatus, Orientation, PartVisual, ProjectMeta, PvDocument, TubeBundleKind, TubeLayoutPattern,
-    WorkMode,
+    MaterialPreset, MfgStatus, Orientation, PartVisual, ProjectMeta, PvDocument,
+    TechSpecMediumGroup, TechSpecMediumPhase, TubeBundleKind, TubeLayoutPattern, WorkMode,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// 向导式创建文档的初始化模式（T2-A）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum WizardInitMode {
+    /// 生成带主壳体/封头/支座的三维设备骨架
+    #[default]
+    BuildSkeleton,
+    /// 仅初始化含工况与标准预设的空白项目，由用户后续手动组装元件
+    EmptyWithDefaults,
+}
 
 /// 向导式建模设备类型（1:1 对齐高惠说明书 4.6 节）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -107,6 +118,45 @@ pub struct EquipmentWizardSpec {
     /// 技术特性表扩展字段（票2 T6；缺省不覆盖已有项目参数）
     #[serde(default)]
     pub tech_spec: WizardTechSpec,
+    /// 初始化模式（生成设备骨架 / 仅建空白项目）
+    #[serde(default)]
+    pub init_mode: WizardInitMode,
+    /// 7 部位主材预设（下发至新建元件构造器与主骨架，Box 化控制向导枚举尺寸）
+    #[serde(default)]
+    pub material_preset: Box<MaterialPreset>,
+    /// 默认管法兰标准代号
+    #[serde(default = "default_wizard_flange_standard")]
+    pub default_flange_standard: String,
+    /// 默认公称压力（MPa）
+    #[serde(default = "default_wizard_pn_mpa")]
+    pub default_pn_mpa: f64,
+    /// 默认接管无缝钢管标准
+    #[serde(default = "default_wizard_pipe_standard")]
+    pub default_pipe_standard: String,
+    /// 标高零点基准（下封头切线 T.L. / 裙座底面 / 卧式中心线）
+    #[serde(default = "default_wizard_elevation_datum")]
+    pub elevation_datum: String,
+    /// 场地基本风压 w0（kPa）
+    #[serde(default)]
+    pub site_wind_pressure_kpa: Option<f64>,
+    /// 抗震设防烈度（6..=9度）
+    #[serde(default)]
+    pub seismic_intensity: Option<u8>,
+    /// 建筑场地类别（I/II/III/IV）
+    #[serde(default)]
+    pub site_soil_class: Option<String>,
+    /// 最低设计金属温度 MDMT（℃）
+    #[serde(default)]
+    pub mdmt_c: Option<f64>,
+    /// 无损检测要求预设
+    #[serde(default)]
+    pub ndt_requirement: Option<String>,
+    /// 焊后热处理要求预设
+    #[serde(default)]
+    pub pwht: Option<String>,
+    /// 显式指定的设备姿态（为空时按设备类型默认决定）
+    #[serde(default)]
+    pub orientation_override: Option<Orientation>,
 }
 
 /// 向导与批量建模可录入的技术特性表字段。
@@ -121,9 +171,9 @@ pub struct WizardTechSpec {
     /// 最高工作温度（℃）
     pub working_temp_c: Option<f64>,
     /// TSG 21 介质相态
-    pub medium_phase: Option<pv_model::TechSpecMediumPhase>,
+    pub medium_phase: Option<TechSpecMediumPhase>,
     /// TSG 21 介质分组
-    pub tsg21_medium_group: Option<pv_model::TechSpecMediumGroup>,
+    pub tsg21_medium_group: Option<TechSpecMediumGroup>,
     /// 气密性 / 泄漏试验要求
     pub leak_test: Option<String>,
     /// 保温材料
@@ -182,6 +232,18 @@ fn default_wizard_fluid_density() -> f64 {
 fn default_wizard_design_life() -> u32 {
     20
 }
+fn default_wizard_flange_standard() -> String {
+    "HG/T 20592-2009".to_string()
+}
+fn default_wizard_pn_mpa() -> f64 {
+    1.6
+}
+fn default_wizard_pipe_standard() -> String {
+    "GB/T 8163-2018".to_string()
+}
+fn default_wizard_elevation_datum() -> String {
+    "下封头切线 T.L.".to_string()
+}
 
 impl Default for EquipmentWizardSpec {
     fn default() -> Self {
@@ -208,7 +270,264 @@ impl Default for EquipmentWizardSpec {
             design_temp_b_c: 0.0,
             corr_allow_b_mm: 0.0,
             tech_spec: WizardTechSpec::default(),
+            init_mode: WizardInitMode::BuildSkeleton,
+            material_preset: Box::default(),
+            default_flange_standard: default_wizard_flange_standard(),
+            default_pn_mpa: default_wizard_pn_mpa(),
+            default_pipe_standard: default_wizard_pipe_standard(),
+            elevation_datum: default_wizard_elevation_datum(),
+            site_wind_pressure_kpa: None,
+            seismic_intensity: None,
+            site_soil_class: None,
+            mdmt_c: None,
+            ndt_requirement: None,
+            pwht: None,
+            orientation_override: None,
         }
+    }
+}
+
+/// 清理模板名避免路径穿越，返回安全 `.json` 文件名
+fn sanitize_wizard_template_filename(raw: &str) -> Result<String, String> {
+    let trimmed = raw
+        .trim()
+        .trim_end_matches(".json")
+        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return Err("向导模板名称不能为空或包含非法路径字符".to_string());
+    }
+    Ok(format!("{trimmed}.json"))
+}
+
+/// 根据介质名称推断合理的 TSG 21 介质相态默认值
+fn infer_default_medium_phase(medium: &str, design_p_mpa: f64) -> TechSpecMediumPhase {
+    if design_p_mpa < 0.0 {
+        return TechSpecMediumPhase::LiquidBelowBoilingPoint;
+    }
+    let m = medium;
+    if m.contains("气")
+        || m.contains("汽")
+        || m.contains("氨")
+        || m.contains("氯")
+        || m.contains("H2")
+        || m.contains("NH3")
+        || m.contains("N2")
+        || m.contains("CO")
+    {
+        TechSpecMediumPhase::GasOrLiquefiedGas
+    } else {
+        TechSpecMediumPhase::LiquidBelowBoilingPoint
+    }
+}
+
+/// 根据介质名称与标准危害表推断 TSG 21 介质分组默认值
+fn infer_default_medium_group(medium: &str) -> TechSpecMediumGroup {
+    let lower = medium.to_ascii_lowercase();
+    for rec in pv_standards::MEDIUM_HAZARD_TABLE {
+        if rec.tsg21_group.contains("第一")
+            && (rec
+                .medium_name
+                .split(['/', ' '])
+                .any(|part| !part.is_empty() && medium.contains(part))
+                || (!rec.formula.is_empty() && lower.contains(&rec.formula.to_ascii_lowercase())))
+        {
+            return TechSpecMediumGroup::Group1ToxicOrExplosive;
+        }
+    }
+    TechSpecMediumGroup::Group2General
+}
+
+/// 将计算推荐壁厚向上圆整至 GB 钢板常见供货规格
+fn round_up_standard_plate_thickness_mm(raw_mm: f64) -> f64 {
+    const PLATES: [f64; 22] = [
+        4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 32.0,
+        34.0, 36.0, 40.0, 45.0, 50.0, 60.0,
+    ];
+    for p in PLATES {
+        if p + 1e-6 >= raw_mm {
+            return p;
+        }
+    }
+    (raw_mm / 2.0).ceil() * 2.0
+}
+
+impl EquipmentWizardSpec {
+    /// 切换初始化模式为「仅建空白项目（应用预设）」
+    pub fn set_empty_with_defaults(&mut self) {
+        self.init_mode = WizardInitMode::EmptyWithDefaults;
+    }
+
+    /// 切换初始化模式为「生成三维设备骨架」
+    pub fn set_build_skeleton(&mut self) {
+        self.init_mode = WizardInitMode::BuildSkeleton;
+    }
+
+    /// 判断当前是否为「仅建空白项目」模式
+    #[must_use]
+    pub fn is_empty_with_defaults(&self) -> bool {
+        self.init_mode == WizardInitMode::EmptyWithDefaults
+    }
+
+    /// 返回当前实际设备姿态（显式指定优先，否则按设备型式决定）
+    #[must_use]
+    pub fn resolved_orientation(&self) -> Orientation {
+        if let Some(ori) = self.orientation_override {
+            return ori;
+        }
+        match self.equipment_type {
+            WizardEquipmentType::VerticalVessel | WizardEquipmentType::Tower => {
+                Orientation::Vertical
+            }
+            WizardEquipmentType::HorizontalVessel
+            | WizardEquipmentType::FixedHeatExchanger
+            | WizardEquipmentType::UTubeHeatExchanger => Orientation::Horizontal,
+        }
+    }
+
+    /// 设置显式设备姿态并按常规习惯同步推荐标高基准
+    pub fn set_orientation(&mut self, orientation: Orientation) {
+        self.orientation_override = Some(orientation);
+        self.elevation_datum = match (self.equipment_type, orientation) {
+            (WizardEquipmentType::Tower, Orientation::Vertical) => "裙座底面".to_string(),
+            (_, Orientation::Vertical) => "下封头切线 T.L.".to_string(),
+            (_, Orientation::Horizontal) => "卧式中心线".to_string(),
+            _ => "装配基准面".to_string(),
+        };
+    }
+
+    /// 一键切换标准套系（`HG/T 20592 欧标` / `HG/T 20615 美标` / `SH/T 3406`）
+    pub fn apply_standard_suite(&mut self, suite: &str) {
+        if suite.contains("20615") || suite.contains("美标") {
+            self.default_flange_standard = "HG/T 20615-2009".to_string();
+            self.default_pipe_standard = "SH/T 3405-2017".to_string();
+        } else if suite.contains("3406") {
+            self.default_flange_standard = "SH/T 3406-2022 (PN)".to_string();
+            self.default_pipe_standard = "SH/T 3405-2017".to_string();
+        } else {
+            self.default_flange_standard = "HG/T 20592-2009".to_string();
+            self.default_pipe_standard = "GB/T 8163-2018".to_string();
+        }
+    }
+
+    /// 返回用户向导工况模板目录（统一经 `AppPaths::resolve().config_dir.join("wizard_templates")`）
+    #[must_use]
+    pub fn wizard_templates_dir() -> PathBuf {
+        pv_storage::app_paths::AppPaths::resolve()
+            .config_dir
+            .join("wizard_templates")
+    }
+
+    /// 保存当前向导工况至指定目录下的模板 JSON 文件
+    pub fn save_template_to_dir(&self, dir: &Path, name: &str) -> Result<PathBuf, String> {
+        let fname = sanitize_wizard_template_filename(name)?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("创建向导模板目录失败: {e}"))?;
+        let path = dir.join(fname);
+        let text =
+            serde_json::to_string_pretty(self).map_err(|e| format!("序列化向导模板失败: {e}"))?;
+        std::fs::write(&path, text).map_err(|e| format!("写入向导模板失败: {e}"))?;
+        Ok(path)
+    }
+
+    /// 保存当前向导工况至标准配置目录 `wizard_templates/`
+    pub fn save_template(&self, name: &str) -> Result<PathBuf, String> {
+        let dir = Self::wizard_templates_dir();
+        self.save_template_to_dir(&dir, name)
+    }
+
+    /// 从指定目录加载向导工况模板
+    pub fn load_template_from_dir(dir: &Path, name: &str) -> Result<Self, String> {
+        let fname = sanitize_wizard_template_filename(name)?;
+        let path = dir.join(fname);
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("读取向导模板失败: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("解析向导模板失败: {e}"))
+    }
+
+    /// 从标准配置目录加载向导工况模板
+    pub fn load_template(name: &str) -> Result<Self, String> {
+        let dir = Self::wizard_templates_dir();
+        Self::load_template_from_dir(&dir, name)
+    }
+
+    /// 列出指定目录下所有已保存模板名
+    #[must_use]
+    pub fn list_templates_in_dir(dir: &Path) -> Vec<String> {
+        let mut names = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if p.extension().and_then(|s| s.to_str()) == Some("json")
+                    && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+                {
+                    names.push(stem.to_string());
+                }
+            }
+        }
+        names.sort();
+        names
+    }
+
+    /// 列出标准配置目录下所有已保存模板名
+    #[must_use]
+    pub fn list_templates() -> Vec<String> {
+        let dir = Self::wizard_templates_dir();
+        Self::list_templates_in_dir(&dir)
+    }
+
+    /// 实时估算右栏摘要：返回 `(TSG 21 预划类, GB/T 150 推荐名义壁厚 mm, 估算总容积 m³, 估算干重 kg)`
+    #[must_use]
+    pub fn recommend_thickness_and_preview(&self) -> (String, f64, f64, f64) {
+        let (di, len, cur_thk) = effective_wizard_dimensions(self);
+        let p = self.design_pressure_mpa.clamp(
+            WIZARD_FIELD_LIMITS.design_pressure_mpa[0],
+            WIZARD_FIELD_LIMITS.design_pressure_mpa[1],
+        );
+        let phi = self.weld_joint_efficiency.clamp(0.6, 1.0);
+        let mat_info = lookup_gb150_material(&self.material, cur_thk, self.design_temp_c);
+        let sigma_t = mat_info.sigma_t_mpa.max(80.0);
+        let calc_thk = if p < 0.0 {
+            // 外压/全真空简化刚度与临界失稳初估（含外压防失稳经验下限与 C2）
+            let p_ext = p.abs().max(0.1);
+            let approx_crit = (p_ext * di * len.min(4000.0)).powf(0.4) * 0.42;
+            approx_crit.max(di / 160.0).max(5.0) + self.corr_allow_mm.max(0.0)
+        } else {
+            let denom = (2.0 * sigma_t * phi - p).max(20.0);
+            (p * di) / denom + self.corr_allow_mm.max(0.0) + 1.0
+        };
+        let min_stiff = (di / 300.0).clamp(4.0, 14.0);
+        let rec_thk = round_up_standard_plate_thickness_mm(calc_thk.max(min_stiff)).clamp(
+            WIZARD_FIELD_LIMITS.shell_thickness_mm[0],
+            WIZARD_FIELD_LIMITS.shell_thickness_mm[1],
+        );
+
+        let r_m = di * 0.0005;
+        let l_m = len * 0.001;
+        let cyl_v = std::f64::consts::PI * r_m * r_m * l_m;
+        let two_heads_v = (4.0 / 3.0) * std::f64::consts::PI * r_m * r_m * (di * 0.00025);
+        let est_vol_m3 = cyl_v + two_heads_v;
+
+        let t_m = cur_thk * 0.001;
+        let shell_wt =
+            std::f64::consts::PI * (di * 0.001 + t_m) * l_m * t_m * mat_info.density_kg_m3;
+        let head_wt = 2.0 * 1.18 * std::f64::consts::PI * r_m * r_m * t_m * mat_info.density_kg_m3;
+        let est_wt_kg = (shell_wt + head_wt) * 1.12;
+
+        let mut preview_spec = self.clone();
+        preview_spec.init_mode = WizardInitMode::BuildSkeleton;
+        let doc = build_wizard_document(&preview_spec);
+        let hazard = match doc.meta.tsg21_medium_group() {
+            Some(TechSpecMediumGroup::Group1ToxicOrExplosive) => {
+                pv_calc::MediumHazardGroup::Group1ToxicOrExplosive
+            }
+            _ => pv_calc::MediumHazardGroup::Group2General,
+        };
+        let tsg_label = if p < 0.0 {
+            "全真空 / 外压容器（按 GB/T 150 外压校核）".to_string()
+        } else {
+            let report = StrengthReportEngine::evaluate(&doc, hazard, false);
+            report.tsg21.category_name
+        };
+
+        (tsg_label, rec_thk, est_vol_m3, est_wt_kg)
     }
 }
 
@@ -224,13 +543,16 @@ pub struct WizardFieldLimits {
     pub shell_length_mm: [f64; 2],
     /// 壳体名义壁厚 δn（mm）
     pub shell_thickness_mm: [f64; 2],
+    /// 设计/工作压力范围（MPa，开放 `-0.1` 支持全真空/外压）
+    pub design_pressure_mpa: [f64; 2],
 }
 
-/// 向导建模字段上下限（GB/T 150 常规设备适用范围）
+/// 向导建模字段上下限（GB/T 150 常规设备与全真空容器适用范围）
 pub const WIZARD_FIELD_LIMITS: WizardFieldLimits = WizardFieldLimits {
     inner_diameter_mm: [300.0, 12_000.0],
     shell_length_mm: [500.0, 40_000.0],
     shell_thickness_mm: [4.0, 150.0],
+    design_pressure_mpa: [-0.1, 35.0],
 };
 
 /// 计算向导参数收敛后的实际生成尺寸（票1 P4：完成提示按实际生成值而非原始输入）
@@ -279,6 +601,16 @@ pub fn wizard_clamp_warnings(spec: &EquipmentWizardSpec) -> Vec<String> {
             spec.shell_thickness_mm,
             WIZARD_FIELD_LIMITS.shell_thickness_mm[0],
             WIZARD_FIELD_LIMITS.shell_thickness_mm[1]
+        ));
+    }
+    let clamped_p = spec.design_pressure_mpa.clamp(
+        WIZARD_FIELD_LIMITS.design_pressure_mpa[0],
+        WIZARD_FIELD_LIMITS.design_pressure_mpa[1],
+    );
+    if (clamped_p - spec.design_pressure_mpa).abs() > 1e-9 {
+        out.push(format!(
+            "设计压力 {:.2}→{clamped_p:.2} MPa（限 -0.1~35.0）",
+            spec.design_pressure_mpa
         ));
     }
     out
@@ -582,17 +914,40 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
         WIZARD_FIELD_LIMITS.shell_thickness_mm[0],
         WIZARD_FIELD_LIMITS.shell_thickness_mm[1],
     );
+    let design_p_a = spec.design_pressure_mpa.clamp(
+        WIZARD_FIELD_LIMITS.design_pressure_mpa[0],
+        WIZARD_FIELD_LIMITS.design_pressure_mpa[1],
+    );
+    let design_p_b = spec.design_pressure_b_mpa.clamp(
+        WIZARD_FIELD_LIMITS.design_pressure_mpa[0],
+        WIZARD_FIELD_LIMITS.design_pressure_mpa[1],
+    );
+    let mut preset = (*spec.material_preset).clone();
+    if !spec.material.trim().is_empty() {
+        preset.shell_plate = spec.material.clone();
+    }
+    let support_mat = if preset.support_steel.trim().is_empty() {
+        "Q235B"
+    } else {
+        preset.support_steel.as_str()
+    };
+    let flange_mat = if preset.flange_forging.trim().is_empty() {
+        "16MnIII"
+    } else {
+        preset.flange_forging.as_str()
+    };
+    let internal_mat = if preset.internal_part.trim().is_empty() {
+        "S30408"
+    } else {
+        preset.internal_part.as_str()
+    };
     let wizard_density =
         lookup_gb150_material(&spec.material, thk, spec.design_temp_c).density_kg_m3;
-    let support_density = lookup_gb150_material("Q235B", 12.0, 20.0).density_kg_m3;
+    let support_density = lookup_gb150_material(support_mat, 12.0, 20.0).density_kg_m3;
     let tubesheet_density =
-        lookup_gb150_material("16MnIII", (thk * 4.5).clamp(45.0, 120.0), 20.0).density_kg_m3;
-    let orientation = match spec.equipment_type {
-        WizardEquipmentType::VerticalVessel | WizardEquipmentType::Tower => Orientation::Vertical,
-        WizardEquipmentType::HorizontalVessel
-        | WizardEquipmentType::FixedHeatExchanger
-        | WizardEquipmentType::UTubeHeatExchanger => Orientation::Horizontal,
-    };
+        lookup_gb150_material(flange_mat, (thk * 4.5).clamp(45.0, 120.0), 20.0).density_kg_m3;
+    let internal_density = lookup_gb150_material(internal_mat, 6.0, 20.0).density_kg_m3;
+    let orientation = spec.resolved_orientation();
     let is_hx = matches!(
         spec.equipment_type,
         WizardEquipmentType::FixedHeatExchanger | WizardEquipmentType::UTubeHeatExchanger
@@ -616,13 +971,9 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             } else {
                 "GB/T 150.1~150.4-2024 《压力容器》".to_string()
             },
-            design_pressure_a_mpa: spec.design_pressure_mpa,
+            design_pressure_a_mpa: design_p_a,
             // 票1 P4 修复：B 腔（管程/夹套）独立输入，仅换热器型式生效，不再误抄 A 腔
-            design_pressure_b_mpa: if is_hx {
-                spec.design_pressure_b_mpa
-            } else {
-                0.0
-            },
+            design_pressure_b_mpa: if is_hx { design_p_b } else { 0.0 },
             design_temp_a_c: spec.design_temp_c,
             design_temp_b_c: if is_hx { spec.design_temp_b_c } else { 0.0 },
             corr_allow_a_mm: spec.corr_allow_mm,
@@ -631,6 +982,27 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             medium: spec.medium.clone(),
             fluid_density_kg_m3: spec.fluid_density_kg_m3,
             design_life_years: spec.design_life_years,
+            material_preset: preset.clone(),
+            default_flange_standard: if spec.default_flange_standard.trim().is_empty() {
+                default_wizard_flange_standard()
+            } else {
+                spec.default_flange_standard.clone()
+            },
+            default_pn_mpa: spec.default_pn_mpa,
+            default_pipe_standard: if spec.default_pipe_standard.trim().is_empty() {
+                default_wizard_pipe_standard()
+            } else {
+                spec.default_pipe_standard.clone()
+            },
+            elevation_datum: if spec.elevation_datum.trim().is_empty() {
+                default_wizard_elevation_datum()
+            } else {
+                spec.elevation_datum.clone()
+            },
+            site_wind_pressure_kpa: spec.site_wind_pressure_kpa,
+            seismic_intensity: spec.seismic_intensity,
+            site_soil_class: spec.site_soil_class.clone(),
+            mdmt_c: spec.mdmt_c,
             extra_params: ProjectMeta::default_engineering_extra_params(),
             ..ProjectMeta::default()
         },
@@ -650,17 +1022,89 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
     };
     doc.meta
         .set_insulation_thickness_mm(Some(spec.insulation_thickness_mm));
+    // 先写入零 TBD 完整技术特性默认值，再用用户显式 tech_spec 覆盖
+    doc.meta.set_working_pressure_mpa(Some(if design_p_a < 0.0 {
+        design_p_a
+    } else {
+        (design_p_a * 0.85).max(0.0)
+    }));
+    doc.meta.set_working_temp_c(Some(spec.design_temp_c));
+    doc.meta
+        .set_medium_phase(Some(infer_default_medium_phase(&spec.medium, design_p_a)));
+    doc.meta
+        .set_tsg21_medium_group(Some(infer_default_medium_group(&spec.medium)));
+    doc.meta.set_leak_test(Some(if design_p_a < 0.0 {
+        "按设计图执行真空氦质谱检漏或0.1MPa气密性试验"
+    } else {
+        "按GB/T 150.1水压试验；一类极度/高度毒性介质另行气密试验"
+    }));
+    doc.meta
+        .set_insulation_material(Some(if spec.insulation_thickness_mm > 0.0 {
+            "岩棉/硅酸铝保温"
+        } else {
+            "无保温"
+        }));
+    doc.meta.set_design_life_note(Some("正常操作使用年限"));
+    doc.meta.set_supervision_note(Some(if design_p_a < 0.0 {
+        "真空/外压设备，按图检验并出厂耐压/检漏报告"
+    } else {
+        "按 TSG 21-2016 规定确定制造监督检验"
+    }));
+    doc.meta
+        .set_filler_info(Some(if spec.equipment_type == WizardEquipmentType::Tower {
+            "规整/散堆塔填料（详内件表）"
+        } else {
+            "无填料"
+        }));
+    if let Some(ref ndt) = spec.ndt_requirement
+        && !ndt.trim().is_empty()
+    {
+        doc.meta.set_ndt_requirement(Some(ndt));
+    }
+    if let Some(ref pwht) = spec.pwht
+        && !pwht.trim().is_empty()
+    {
+        doc.meta.set_pwht(Some(pwht));
+    }
+    if let Some(w) = spec.site_wind_pressure_kpa {
+        doc.meta
+            .extra_params
+            .insert("基本风压Po(Pa)".to_string(), format!("{:.0}", w * 1000.0));
+    }
+    if let Some(seis) = spec.seismic_intensity {
+        doc.meta
+            .extra_params
+            .insert("抗震设防烈度".to_string(), format!("{seis}度"));
+    }
+    if let Some(ref sc) = spec.site_soil_class
+        && !sc.trim().is_empty()
+    {
+        doc.meta
+            .extra_params
+            .insert("场地类别".to_string(), format!("{sc}类"));
+    }
     apply_wizard_tech_spec(&mut doc.meta, &spec.tech_spec);
 
     let ap_id = doc.alloc_id();
+    if spec.init_mode == WizardInitMode::EmptyWithDefaults {
+        doc.assemblies.push(AssemblyPoint {
+            id: ap_id,
+            name: "装配点1".to_string(),
+            origin_mm: [0.0, 0.0, 0.0],
+            orientation,
+            custom_frame: None,
+            main_chain: Vec::new(),
+        });
+        return doc;
+    }
     let mut chain = Vec::new();
 
     if spec.equipment_type == WizardEquipmentType::Tower && spec.include_supports {
         chain.push(MainComponent {
             id: doc.alloc_id(),
             name: "塔器裙座".to_string(),
-            material: spec.material.clone(),
-            density_kg_m3: wizard_density,
+            material: support_mat.to_string(),
+            density_kg_m3: support_density,
             kind: MainComponentKind::Skirt {
                 top_diameter_mm: di,
                 bottom_diameter_mm: di + 160.0,
@@ -721,7 +1165,7 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
         chain.push(MainComponent {
             id: doc.alloc_id(),
             name: "主管板1".to_string(),
-            material: "16MnIII".to_string(),
+            material: flange_mat.to_string(),
             density_kg_m3: tubesheet_density,
             kind: MainComponentKind::Tubesheet {
                 outer_diameter_mm: di + 160.0,
@@ -747,7 +1191,7 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                     shell_atts.push(Attachment {
                         id: doc.alloc_id(),
                         name: lbl.to_string(),
-                        material: "Q235B".to_string(),
+                        material: support_mat.to_string(),
                         density_kg_m3: support_density,
                         kind: AttachmentKind::Saddle {
                             axial_offset_mm: pos,
@@ -765,7 +1209,7 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                 shell_atts.push(Attachment {
                     id: doc.alloc_id(),
                     name: "耳座×4".to_string(),
-                    material: "Q235B".to_string(),
+                    material: support_mat.to_string(),
                     density_kg_m3: support_density,
                     kind: AttachmentKind::SupportLug {
                         axial_offset_mm: len * 0.55,
@@ -790,8 +1234,8 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             } else {
                 "固定管板管束".to_string()
             },
-            material: "S30408".to_string(),
-            density_kg_m3: 7930.0,
+            material: internal_mat.to_string(),
+            density_kg_m3: internal_density,
             kind: AttachmentKind::TubeBundle {
                 bundle_kind: if is_u {
                     TubeBundleKind::UTube
@@ -843,7 +1287,7 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
         chain.push(MainComponent {
             id: doc.alloc_id(),
             name: "主管板2".to_string(),
-            material: "16MnIII".to_string(),
+            material: flange_mat.to_string(),
             density_kg_m3: tubesheet_density,
             kind: MainComponentKind::Tubesheet {
                 outer_diameter_mm: di + 160.0,
@@ -998,6 +1442,76 @@ mod tech_spec_tests {
         let spec: EquipmentWizardSpec = serde_json::from_str(raw).map_err(|e| e.to_string())?;
         assert_eq!(spec.tech_spec, WizardTechSpec::default());
         assert_eq!(spec.corr_allow_b_mm, 0.0);
+        assert_eq!(spec.init_mode, WizardInitMode::BuildSkeleton);
+        assert_eq!(spec.default_flange_standard, "HG/T 20592-2009");
+        Ok(())
+    }
+
+    #[test]
+    fn test_wizard_accepts_vacuum_and_writes_zero_tbd_tech_spec() {
+        let mut spec = EquipmentWizardSpec {
+            equipment_tag: "V-VAC-01".to_string(),
+            design_pressure_mpa: -0.1,
+            medium: "液氯 / 氯气".to_string(),
+            default_flange_standard: "HG/T 20615-2009".to_string(),
+            default_pn_mpa: 2.0,
+            ..EquipmentWizardSpec::default()
+        };
+        spec.tech_spec.working_pressure_mpa = Some(-0.08);
+
+        assert!(wizard_clamp_warnings(&spec).is_empty());
+        let doc = build_wizard_document(&spec);
+        assert!((doc.meta.design_pressure_a_mpa - (-0.1)).abs() < 1e-9);
+        assert_eq!(doc.meta.working_pressure_mpa(), Some(-0.08));
+        assert_eq!(doc.meta.default_flange_standard, "HG/T 20615-2009");
+        assert!((doc.meta.default_pn_mpa - 2.0).abs() < 1e-9);
+        for key in TechSpecKey::ALL {
+            let val = doc.meta.tech_spec_text(*key);
+            assert!(val.is_some(), "键 {} 缺失值", key.name());
+            if let Some(txt) = val {
+                assert!(
+                    !txt.contains("TBD") && !txt.trim().is_empty(),
+                    "向导输出键 {} 不得含 TBD 或空值: {txt}",
+                    key.name()
+                );
+            }
+        }
+        // EmptyWithDefaults 模式不建 3D 骨架但保留完整项目预设
+        let mut empty_spec = spec;
+        empty_spec.set_empty_with_defaults();
+        let empty_doc = build_wizard_document(&empty_spec);
+        assert_eq!(empty_doc.assemblies.len(), 1);
+        assert!(empty_doc.assemblies[0].main_chain.is_empty());
+        assert_eq!(empty_doc.meta.default_flange_standard, "HG/T 20615-2009");
+    }
+
+    #[test]
+    fn test_wizard_template_save_and_load_roundtrip() -> Result<(), String> {
+        let uniq = format!(
+            "pv_wiz_tpl_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let dir = std::env::temp_dir().join(uniq);
+        let mut spec = EquipmentWizardSpec {
+            equipment_tag: "T-808".to_string(),
+            equipment_type: WizardEquipmentType::Tower,
+            design_pressure_mpa: -0.1,
+            site_wind_pressure_kpa: Some(0.65),
+            seismic_intensity: Some(8),
+            mdmt_c: Some(-20.0),
+            ..EquipmentWizardSpec::default()
+        };
+        spec.apply_standard_suite("HG/T 20615 美标");
+
+        let saved = spec.save_template_to_dir(&dir, "真空高塔标准模板")?;
+        assert!(saved.is_file());
+        let list = EquipmentWizardSpec::list_templates_in_dir(&dir);
+        assert_eq!(list, vec!["真空高塔标准模板".to_string()]);
+        let loaded = EquipmentWizardSpec::load_template_from_dir(&dir, "真空高塔标准模板")?;
+        assert_eq!(loaded, spec);
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 }
