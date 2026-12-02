@@ -932,34 +932,42 @@ pub(crate) fn finalize_active_dialog_frame(
         app.dialogs.confirm_discard_active_dialog = true;
     }
     if app.dialogs.confirm_discard_active_dialog {
-        let mut confirm_open = true;
-        let act = crate::dialog_helpers::cad_modal_dialog(
-            ctx,
-            "pv_overlay_discard_active_dialog",
-            "放弃未保存的修改？",
-            [440.0, 176.0],
-            &mut confirm_open,
-            |ui| {
-                ui.label(
-                    RichText::new("当前弹窗有未保存的修改，关闭后将丢失。是否继续？").size(11.8),
-                );
-            },
-            |ui| dialog_footer_buttons_ui(ui, false, false, "放弃修改"),
-        );
-        if !confirm_open {
-            // 点确认框右上角 × 等同于取消放弃，回到编辑弹窗。
+        // 确认框打开期间若用户误触发底层窗口关闭或按键，未点「放弃修改」前绝不直接丢弃表单
+        state.close_clicked = false;
+        state.keep_open = true;
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             app.dialogs.confirm_discard_active_dialog = false;
         } else {
-            match act {
-                Some(DialogAction::ConfirmClose) => {
-                    state.close_clicked = true;
-                    app.dialogs.active_dialog_dirty = false;
-                    app.dialogs.confirm_discard_active_dialog = false;
+            let mut confirm_open = true;
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_overlay_discard_active_dialog",
+                "放弃未保存的修改？",
+                [440.0, 176.0],
+                &mut confirm_open,
+                |ui| {
+                    ui.label(
+                        RichText::new("当前弹窗有未保存的修改，关闭后将丢失。是否继续？")
+                            .size(11.8),
+                    );
+                },
+                |ui| dialog_footer_buttons_ui(ui, false, false, "放弃修改"),
+            );
+            if !confirm_open {
+                // 点确认框右上角 × 等同于取消放弃，回到编辑弹窗。
+                app.dialogs.confirm_discard_active_dialog = false;
+            } else {
+                match act {
+                    Some(DialogAction::ConfirmClose) => {
+                        state.close_clicked = true;
+                        app.dialogs.active_dialog_dirty = false;
+                        app.dialogs.confirm_discard_active_dialog = false;
+                    }
+                    Some(DialogAction::Cancel) => {
+                        app.dialogs.confirm_discard_active_dialog = false;
+                    }
+                    _ => {}
                 }
-                Some(DialogAction::Cancel) => {
-                    app.dialogs.confirm_discard_active_dialog = false;
-                }
-                _ => {}
             }
         }
     }

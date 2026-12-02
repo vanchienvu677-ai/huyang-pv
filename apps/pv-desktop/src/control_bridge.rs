@@ -220,7 +220,7 @@ impl ControlBridge {
 }
 
 /// 判定 MCP 工具是否属于只读查询/视图辅助（审图只读模式下允许放行）
-fn is_readonly_mcp_tool(tool_name: &str) -> bool {
+pub(crate) fn is_readonly_mcp_tool(tool_name: &str) -> bool {
     matches!(
         tool_name,
         "skill_reference"

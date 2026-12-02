@@ -477,7 +477,7 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
 
                         ui.checkbox(
                             &mut app.agent.ai_modeling.acp_config.attach_mcp_server,
-                            RichText::new("会话启动时自动挂载 huyang-pv 实时 MCP 控制工具").size(10.1),
+                            RichText::new("会话启动时自动挂载 PVStudio 实时 MCP 控制工具").size(10.1),
                         );
                         ui.horizontal_wrapped(|ui| {
                             ui.checkbox(
@@ -1241,11 +1241,7 @@ pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &st
         lower_prompt.as_str(),
         "撤销" | "上一步" | "undo" | "重做" | "下一步" | "redo"
     );
-    let is_pure_readonly_check = trimmed_prompt
-        .split(['\n', ';', '；'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .all(|line| line.contains("检查") || line.contains("校核") || line.contains("校验"));
+    let is_pure_readonly_check = is_pure_readonly_review_prompt(trimmed_prompt);
     if app.review.review_mode_active
         && app.review.ai_trial_preview.is_none()
         && !is_pure_undo_redo
@@ -1343,6 +1339,11 @@ pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &st
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
+            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+                review.push("审图批注只读模式下禁止直接保存快照，请先开启「AI 试改」".to_string());
+                undo_tx = app.engine.begin_undo_transaction();
+                continue;
+            }
             let mut label = line.to_string();
             for key in [
                 "保存方案快照",
@@ -1382,6 +1383,11 @@ pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &st
                 any_mutated |= mutated_model;
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
+            }
+            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+                review.push("审图批注只读模式下禁止直接恢复快照，请先开启「AI 试改」".to_string());
+                undo_tx = app.engine.begin_undo_transaction();
+                continue;
             }
             let idx = extract_last_number(line)
                 .map(|v| v.max(0.0) as usize)
@@ -1765,9 +1771,64 @@ pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &st
     }
 }
 
+/// 判断自然语言指令是否为纯只读检查/校核/诊断（含任何改模、写快照、删除、导入或撤销动作词均返回 false）
+fn is_pure_readonly_review_prompt(prompt: &str) -> bool {
+    const READONLY_VERBS: &[&str] = &[
+        "检查", "校核", "校验", "查看", "诊断", "查阅", "测距", "测量",
+    ];
+    const MUTATE_VERBS: &[&str] = &[
+        "改",
+        "设",
+        "增",
+        "添",
+        "加",
+        "删",
+        "移",
+        "翻",
+        "复",
+        "插",
+        "建",
+        "创",
+        "替",
+        "换",
+        "恢复",
+        "保存",
+        "撤销",
+        "重做",
+        "快照",
+        "检查点",
+        "批量",
+        "导入",
+        "新建",
+        "生成",
+        "undo",
+        "redo",
+    ];
+    let lines: Vec<&str> = prompt
+        .split(['\n', ';', '；'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    !lines.is_empty()
+        && lines.iter().all(|line| {
+            let lower = line.to_ascii_lowercase();
+            READONLY_VERBS.iter().any(|v| line.contains(v))
+                && !MUTATE_VERBS.iter().any(|m| lower.contains(m))
+        })
+}
+
 /// 启动后台 LLM 多轮 Tool-Calling 会话
 fn start_llm_agent_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Context) {
     let trimmed = prompt.trim();
+    if app.review.review_mode_active
+        && app.review.ai_trial_preview.is_none()
+        && !is_pure_readonly_review_prompt(trimmed)
+    {
+        let target_node = app.engine.current().and_then(|t| t.selected_node);
+        let saved_draft = app.agent.ai_modeling.input_draft.clone();
+        app.begin_ai_trial_for_note(None, target_node, trimmed.to_string());
+        app.agent.ai_modeling.input_draft = saved_draft;
+    }
     app.agent.ai_modeling.messages.push(AiChatMessage {
         is_user: true,
         summary: trimmed.to_string(),
@@ -1851,11 +1912,14 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                 tool_name,
                 arguments,
             } => {
+                let read_only_review =
+                    app.review.review_mode_active && app.review.ai_trial_preview.is_none();
                 let (reply_json, touched, step_desc, mutated) = run_tool_on_engine(
                     &mut app.engine,
                     &tool_name,
                     &arguments,
                     &app.agent.workspace_root,
+                    read_only_review,
                 );
                 app.agent.ai_modeling.pending_steps.push(step_desc.clone());
                 app.agent.ai_modeling.pending_mutated |= mutated;
@@ -2013,7 +2077,7 @@ fn send_acp_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Context) {
         format!(
             "[PVStudio 桌面端实时协作上下文]\n\
              你正在通过 MCP 工具（pvstudio）直接操控 PVStudio 桌面端 3D 视口。\n\
-             请优先直接调用 `huyang-pv` MCP 工具（如 `skill_reference`、`inspect_design`、`list_commands`、`describe_command`、`measure`、`batch`、`check_parameters`、`screenshot`）完成查阅、建模、测距与自检，无需遍历无关代码仓库文件。\n\
+             请优先直接调用 `pvstudio` MCP 工具（如 `skill_reference`、`inspect_design`、`list_commands`、`describe_command`、`measure`、`batch`、`check_parameters`、`screenshot`）完成查阅、建模、测距与自检，无需遍历无关代码仓库文件。\n\
              {sys_ctx}\n\n\
              [工程师当前指令]\n{trimmed}"
         )
@@ -2103,8 +2167,8 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                 }
                 let mcp_note = if mcp_attached {
                     match app.agent.agent_activity.bridge_port {
-                        Some(p) => format!("已挂载 huyang-pv MCP (127.0.0.1:{p})"),
-                        None => "已挂载 huyang-pv 无头 MCP".to_string(),
+                        Some(p) => format!("已挂载 PVStudio MCP (127.0.0.1:{p})"),
+                        None => "已挂载 PVStudio 无头 MCP".to_string(),
                     }
                 } else {
                     "未找到 pv-cli，仅纯对话模式".to_string()

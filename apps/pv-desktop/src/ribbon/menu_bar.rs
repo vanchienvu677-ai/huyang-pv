@@ -348,8 +348,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .clicked()
         {
             if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
-                app.engine
-                    .dispatch(EngineCommand::DuplicateNode { node_id: id });
+                app.dispatch_core_command(EngineCommand::DuplicateNode { node_id: id });
             }
             ui.close();
         }

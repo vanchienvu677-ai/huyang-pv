@@ -193,7 +193,7 @@ impl PvStudioApp {
                     | EngineCommand::UpdateMainComponent { .. }
             );
             if !is_mut || self.can_mutate_geometry("右键修改构件") {
-                self.engine.dispatch(cmd);
+                self.dispatch_core_command(cmd);
             }
         }
         if let Some(del_id) = pending_delete_id
@@ -570,11 +570,11 @@ impl PvStudioApp {
         if !keep_dialog || clear_action || esc_close {
             self.dialogs.pending_delete_action = None;
         }
-        if let Some(cmd) = confirm_cmd {
-            self.engine.dispatch(cmd);
-            if !self.engine.status_message.contains("Ctrl+Z") {
-                self.engine.status_message.push_str("（Ctrl+Z 可撤销）");
-            }
+        if let Some(cmd) = confirm_cmd
+            && self.dispatch_core_command(cmd)
+            && !self.engine.status_message.contains("Ctrl+Z")
+        {
+            self.engine.status_message.push_str("（Ctrl+Z 可撤销）");
         }
     }
 

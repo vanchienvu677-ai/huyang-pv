@@ -1147,73 +1147,20 @@ impl PvStudioApp {
             .into_owned()
     }
 
-    /// 判定引擎命令是否会修改文档持久化模型（含撤回栈/检查点/制造阶段/内衬/单价配置等）
-    /// 集成合入 `T1-B` 后可直接对接 `cmd.is_document_mutating()`
+    /// 判定引擎命令在审图只读模式下是否应被拦截（直接复用 `EngineCommand::is_document_mutating` 唯一真源，
+    /// 并叠加审图模式特例：放行批注记录、模式切换与新建/预设切换，拦截检查点写入）
     pub(crate) fn is_document_mutating(cmd: &EngineCommand) -> bool {
         match cmd {
-            EngineCommand::AddReviewNote { .. }
-            | EngineCommand::ToggleNoteResolved { .. }
-            | EngineCommand::ShowAllParts
-            | EngineCommand::IsolatePart { .. }
-            | EngineCommand::ToggleSubPartVisible { .. }
-            | EngineCommand::IsolateSubPart { .. }
-            | EngineCommand::InspectWeldSummary
-            | EngineCommand::RunStorageTankCalc { .. }
-            | EngineCommand::RunSphereTankCalc { .. }
-            | EngineCommand::RunSiloCalc { .. }
-            | EngineCommand::CrossCheckSw6 { .. }
-            | EngineCommand::RunWoundTubeCalc { .. }
-            | EngineCommand::ComputeQuote { .. }
-            | EngineCommand::SetWorkMode { .. }
-            | EngineCommand::NewEmptyDocument
-            | EngineCommand::OpenPreset { .. }
-            | EngineCommand::GenerateFromWizard { .. }
-            | EngineCommand::ToggleStressTubeBundle
-            | EngineCommand::LoadReferenceMesh { .. }
-            | EngineCommand::ToggleReferenceMeshesVisible
-            | EngineCommand::UpdateReferenceMeshPose { .. }
-            | EngineCommand::ClearReferenceMeshes => false,
             EngineCommand::BatchTransaction { commands, .. } => {
                 commands.iter().any(Self::is_document_mutating)
             }
-            EngineCommand::AddAssemblyPoint { .. }
-            | EngineCommand::ToggleOrientation { .. }
-            | EngineCommand::AppendMainComponent { .. }
-            | EngineCommand::UpdateMainComponent { .. }
-            | EngineCommand::AttachToMain { .. }
-            | EngineCommand::DeleteNode { .. }
-            | EngineCommand::FlipEllipticalHead { .. }
-            | EngineCommand::SetPartVisual { .. }
-            | EngineCommand::SetMfgStage { .. }
-            | EngineCommand::UpdateMfgStatus { .. }
-            | EngineCommand::UpdateLining { .. }
-            | EngineCommand::SaveCheckpoint { .. }
-            | EngineCommand::RestoreCheckpoint { .. }
-            | EngineCommand::SetComponentStandard { .. }
-            | EngineCommand::AutoAssignColors
-            | EngineCommand::UpdatePricingProfile { .. }
-            | EngineCommand::BatchAddTowerPlatforms { .. }
-            | EngineCommand::InsertMainComponent { .. }
-            | EngineCommand::MoveMainComponent { .. }
-            | EngineCommand::DuplicateNode { .. }
-            | EngineCommand::UpdateAttachment { .. }
-            | EngineCommand::UpdateAssemblyPoint { .. }
-            | EngineCommand::DuplicateAssemblyPoint { .. }
-            | EngineCommand::DeleteAssemblyPoint { .. }
-            | EngineCommand::BatchAttachNozzles { .. }
-            | EngineCommand::ApplyNozzleSchedule { .. }
-            | EngineCommand::UpdateProjectMeta { .. }
-            | EngineCommand::UpdateMaterialPreset { .. }
-            | EngineCommand::SetNodeCladAndDesignCond { .. }
-            | EngineCommand::SetMainPartExtraMeta { .. }
-            | EngineCommand::SetMainPlacementOverride { .. }
-            | EngineCommand::SetPlatformDetailSpec { .. }
-            | EngineCommand::UpdateEnterpriseProfile { .. }
-            | EngineCommand::InsertReusableComponent { .. }
-            | EngineCommand::ApplyMaterialToNode { .. }
-            | EngineCommand::ApplyMaterialToAllShells { .. }
-            | EngineCommand::Undo
-            | EngineCommand::Redo => true,
+            EngineCommand::AddReviewNote { .. }
+            | EngineCommand::ToggleNoteResolved { .. }
+            | EngineCommand::SetWorkMode { .. }
+            | EngineCommand::NewEmptyDocument
+            | EngineCommand::OpenPreset { .. } => false,
+            EngineCommand::SaveCheckpoint { .. } => true,
+            other => other.is_document_mutating(),
         }
     }
 
@@ -1795,6 +1742,9 @@ impl eframe::App for PvStudioApp {
         let top_modal_open = self.dialogs.pending_export_action.is_some()
             || self.dialogs.pending_delete_action.is_some()
             || self.dialogs.pending_close_action.is_some()
+            || self.dialogs.confirm_discard_active_dialog
+            || self.dialogs.confirm_discard_project_dialog
+            || self.dialogs.confirm_review_quote_apply
             || self.dialogs.show_about_dialog
             || self.dialogs.show_palette
             || self.ui.viewport_context_menu.is_some();
@@ -2006,6 +1956,21 @@ mod tests {
             label: "混合事务".to_string(),
             commands: vec![EngineCommand::ShowAllParts, EngineCommand::Undo],
         }));
+        assert!(!app.dispatch_core_command(EngineCommand::ToggleStressTubeBundle));
+        assert!(!app.dispatch_core_command(EngineCommand::DuplicateNode { node_id: 1 }));
+        assert!(!app.dispatch_core_command(EngineCommand::AutoAssignColors));
+        assert!(!app.dispatch_core_command(EngineCommand::ToggleOrientation { assembly_index: 0 }));
+
+        // ApiAgent 底层工具执行入口在审图只读模式下同样强制拦截写工具
+        let (tool_reply, _, _, tool_mut) = ai_agent::run_tool_on_engine(
+            &mut app.engine,
+            "undo",
+            &json!({}),
+            &app.agent.workspace_root,
+            true,
+        );
+        assert!(!tool_mut);
+        assert!(tool_reply.contains("\"ok\":false"));
 
         // 3. 只读/批注/临时报价测算命令放行
         assert!(app.dispatch_core_command(EngineCommand::ShowAllParts));
@@ -2139,39 +2104,224 @@ mod tests {
         assert!(!app.dialogs.confirm_discard_project_dialog);
         assert!(x_state.keep_open);
         assert!(app.dialogs.active_dialog.is_some());
+
+        // 场景 C：确认框已打开期间，即使再次发生底层关闭请求（close_clicked=true, keep_open=false），
+        // 也不得绕过确认静默丢弃编辑
+        let mut second_close = dialogs::DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: false,
+            close_clicked: true,
+            submit_cmd: None,
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        };
+        let mut out_c = ctx.run_ui(raw(), |ui| {
+            dialogs::finalize_active_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                ActiveDialog::new_cylinder(1200.0),
+                &mut second_close,
+            );
+        });
+        out_c.textures_delta.clear();
+        assert!(app.dialogs.confirm_discard_active_dialog);
+        assert!(app.dialogs.active_dialog_dirty);
+        assert!(second_close.keep_open);
+        assert!(!second_close.close_clicked);
+        assert!(app.dialogs.active_dialog.is_some());
+
+        // 场景 D：确认框打开期间按 Esc，应取消确认框并留在编辑状态而不丢失修改
+        let esc_raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut after_esc = dialogs::DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: true,
+            close_clicked: false,
+            submit_cmd: None,
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        };
+        let mut out_d = ctx.run_ui(esc_raw.clone(), |ui| {
+            dialogs::finalize_active_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                ActiveDialog::new_cylinder(1200.0),
+                &mut after_esc,
+            );
+        });
+        out_d.textures_delta.clear();
+        assert!(!app.dialogs.confirm_discard_active_dialog);
+        assert!(app.dialogs.active_dialog_dirty);
+        assert!(app.dialogs.active_dialog.is_some());
+
+        // 场景 E：项目弹窗（Quote14）脏状态下点关闭触发确认框；确认框期间再次关闭/按 Esc 不得丢弃
+        app.dialogs.project_dialog_dirty = true;
+        app.dialogs.confirm_discard_project_dialog = false;
+        let quote_dlg = ProjectDialog::Quote14 {
+            profile: pv_engine::PricingProfile::default(),
+            show_profile_editor: false,
+            cache: None,
+        };
+        let mut p_frame1 = project_dialogs::ProjectDialogFrameState {
+            keep_open: false,
+            close_clicked: true,
+            ..Default::default()
+        };
+        let mut pout1 = ctx.run_ui(raw(), |ui| {
+            project_dialogs::finalize_project_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                quote_dlg.clone(),
+                &mut p_frame1,
+            );
+        });
+        pout1.textures_delta.clear();
+        assert!(app.dialogs.confirm_discard_project_dialog);
+        assert!(app.dialogs.project_dialog_dirty);
+        assert!(app.dialogs.project_dialog.is_some());
+
+        let mut p_frame2 = project_dialogs::ProjectDialogFrameState {
+            keep_open: false,
+            close_clicked: true,
+            ..Default::default()
+        };
+        let mut pout2 = ctx.run_ui(raw(), |ui| {
+            project_dialogs::finalize_project_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                quote_dlg.clone(),
+                &mut p_frame2,
+            );
+        });
+        pout2.textures_delta.clear();
+        assert!(app.dialogs.confirm_discard_project_dialog);
+        assert!(app.dialogs.project_dialog_dirty);
+        assert!(p_frame2.keep_open);
+        assert!(!p_frame2.close_clicked);
+
+        let mut p_frame3 = project_dialogs::ProjectDialogFrameState {
+            keep_open: true,
+            close_clicked: false,
+            ..Default::default()
+        };
+        let mut pout3 = ctx.run_ui(esc_raw, |ui| {
+            project_dialogs::finalize_project_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                quote_dlg.clone(),
+                &mut p_frame3,
+            );
+        });
+        pout3.textures_delta.clear();
+        assert!(!app.dialogs.confirm_discard_project_dialog);
+        assert!(app.dialogs.project_dialog_dirty);
+        assert!(app.dialogs.project_dialog.is_some());
     }
 
     #[test]
     fn test_no_forbidden_brand_terms_in_desktop_ui() {
-        let checked_files: &[(&str, &str)] = &[
-            (
-                "project_dialogs/tech_quote_bom.rs",
-                include_str!("project_dialogs/tech_quote_bom.rs"),
-            ),
-            ("workspace_chrome.rs", include_str!("workspace_chrome.rs")),
-            (
-                "dialog_helpers/sheet_preview.rs",
-                include_str!("dialog_helpers/sheet_preview.rs"),
-            ),
-            ("acp_client.rs", include_str!("acp_client.rs")),
-            ("ai_agent.rs", include_str!("ai_agent.rs")),
-            ("ai_modeling_panel.rs", include_str!("ai_modeling_panel.rs")),
-            ("ribbon/tabs.rs", include_str!("ribbon/tabs.rs")),
-            (
-                "inspector_panel/tabs.rs",
-                include_str!("inspector_panel/tabs.rs"),
-            ),
-            ("dialogs/mod.rs", include_str!("dialogs/mod.rs")),
-        ];
-        for (name, src) in checked_files {
-            assert!(!src.contains("GHPV"), "{name} 不得包含 GHPV");
-            assert!(
-                !src.contains("pv-fab-quote"),
-                "{name} 不得包含 pv-fab-quote"
-            );
-            assert!(!src.contains("pv-export"), "{name} 不得包含 pv-export");
-            assert!(!src.contains("HuyangPV"), "{name} 不得包含 HuyangPV");
-            assert!(!src.contains("vcad_tables"), "{name} 不得包含 vcad_tables");
+        fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        collect_rs_files(&path, out);
+                    } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
+                        out.push(path);
+                    }
+                }
+            }
+        }
+
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_rs_files(&src_dir, &mut files);
+        files.sort();
+        assert!(files.len() >= 20, "应覆盖全部桌面端源码文件");
+
+        for path in files {
+            let rel = path
+                .strip_prefix(&src_dir)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let Ok(src) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let is_acp_client = rel == "acp_client.rs";
+            for (idx, line) in src.lines().enumerate() {
+                let trimmed = line.trim();
+                // 测试区块开始即止（只审计非 #[cfg(test)] 生产代码）
+                if trimmed == "#[cfg(test)]" {
+                    break;
+                }
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                assert!(
+                    !trimmed.contains("pv-fab-quote"),
+                    "{rel}:{} 不得暴露内部 crate 名 pv-fab-quote",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("pv-export"),
+                    "{rel}:{} 不得暴露内部 crate 名 pv-export",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("HuyangPV"),
+                    "{rel}:{} 不得保留内部品牌名 HuyangPV",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("vcad_tables"),
+                    "{rel}:{} 不得保留内部表模块名 vcad_tables",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("高惠"),
+                    "{rel}:{} 非注释生产代码不得含品牌词高惠",
+                    idx + 1
+                );
+                if trimmed.contains("GHPV") {
+                    // 仅允许解析兼容旧文件字段键 `[GHPV:` / `GHPV.` / `.ghpv`
+                    let is_compat_key = trimmed.contains("\"[GHPV:") || trimmed.contains("\"GHPV.");
+                    assert!(
+                        is_compat_key,
+                        "{rel}:{} 非兼容解析路径不得保留 GHPV: {trimmed}",
+                        idx + 1
+                    );
+                }
+                if !is_acp_client {
+                    assert!(
+                        !trimmed.contains("huyang-pv"),
+                        "{rel}:{} 不得暴露内部代号 huyang-pv: {trimmed}",
+                        idx + 1
+                    );
+                }
+            }
         }
         assert!(
             !include_str!("ribbon/tabs.rs").contains("\"保存快照\""),
