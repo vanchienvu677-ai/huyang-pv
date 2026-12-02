@@ -12,9 +12,7 @@ use crate::error::FabQuoteError;
 use crate::ndt_pwht::{NdtPwhtEngine, NdtPwhtReport};
 use crate::pricing::PricingProfile;
 use crate::weld_extractor::{WeldExtractionConfig, WeldExtractor};
-use pv_calc::{
-    MediumPhase, Tsg21Classifier, evaluate_document_lining_area, infer_medium_hazard_group,
-};
+use pv_calc::{Tsg21Classifier, evaluate_document_lining_area};
 use pv_kernel::EvaluatedScene;
 use pv_model::{LiningKind, PvDocument};
 use schemars::JsonSchema;
@@ -144,7 +142,7 @@ impl Quote14Engine {
         }
 
         let mut warnings = Vec::new();
-        let missing_tbd_fields: Vec<String> = profile
+        let mut missing_tbd_fields: Vec<String> = profile
             .missing_tbd_fields()
             .into_iter()
             .map(str::to_string)
@@ -159,14 +157,15 @@ impl Quote14Engine {
         let welds = ConsumableCalculator::calculate(&seams, profile)?;
         warnings.extend(welds.warnings.iter().cloned());
 
-        // 3. TSG 21 划类（委托给全库统一介质危害分组推断）
-        let hazard = infer_medium_hazard_group(doc);
-        let tsg21 = Tsg21Classifier::classify_document(
-            doc,
-            doc.meta.design_pressure_a_mpa,
-            hazard,
-            MediumPhase::GasOrLiquefiedGas,
-        );
+        // 3. TSG 21 划类：只读技术特性表真实工作压力与相态，缺失时显式 TBD
+        let tsg21 = Tsg21Classifier::classify_document_from_meta(doc);
+        if tsg21.classification_tbd {
+            warnings.push(
+                "技术特性表缺少真实工作压力或介质相态，TSG 21 划类 TBD；第 11~14 列待核定，不得按非监检设备签发"
+                    .to_string(),
+            );
+            missing_tbd_fields.push("划类：真实工作压力/介质相态".to_string());
+        }
 
         // 4. 湖阳特种内衬面积核算
         let lining_summary = evaluate_document_lining_area(doc);
@@ -479,6 +478,15 @@ impl Quote14Engine {
         {
             tbd_columns.push(11);
         }
+        if tsg21.classification_tbd && !tbd_columns.contains(&11) {
+            tbd_columns.push(11);
+        }
+        if ndt_pwht.ndt_requirement_tbd && !tbd_columns.contains(&7) {
+            tbd_columns.push(7);
+        }
+        if ndt_pwht.pwht_requirement_tbd && !tbd_columns.contains(&8) {
+            tbd_columns.push(8);
+        }
         if !tbd_columns.is_empty() {
             tbd_columns.push(12);
         }
@@ -617,7 +625,14 @@ mod tests {
     use super::*;
     use crate::pricing::{GrooveTemplateProfile, SingleProcessQuota, WeldProcessQuotaTable};
     use pv_kernel::evaluate_document;
-    use pv_model::{LiningSpec, presets};
+    use pv_model::{LiningSpec, PvDocument, TechSpecMediumGroup, TechSpecMediumPhase, presets};
+
+    fn set_classification_inputs(doc: &mut PvDocument) {
+        doc.meta
+            .set_working_pressure_mpa(Some(doc.meta.design_pressure_a_mpa.max(0.1)));
+        doc.meta
+            .set_medium_phase(Some(TechSpecMediumPhase::GasOrLiquefiedGas));
+    }
 
     /// 构造单元测试专用报价夹具（仅用于单元测试验证会计恒等式与分支逻辑，非厂内真实定额）
     fn test_fixture_profile() -> PricingProfile {
@@ -707,7 +722,8 @@ mod tests {
 
     #[test]
     fn quote14_audit_invariants_hold_on_3e_128_with_instanced_tubes() -> Result<(), FabQuoteError> {
-        let doc = presets::preset_3e_128_kettle_exchanger();
+        let mut doc = presets::preset_3e_128_kettle_exchanger();
+        set_classification_inputs(&mut doc);
         let scene = evaluate_document(&doc);
         let profile = test_fixture_profile();
 
@@ -731,6 +747,7 @@ mod tests {
     fn glass_flake_vessel_exempts_vacuum_test_fee_and_keeps_vent_hole_false()
     -> Result<(), FabQuoteError> {
         let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
         doc.lining = LiningSpec {
             kind: LiningKind::GlassFlake,
             thickness_mm: 2.5,
@@ -747,6 +764,52 @@ mod tests {
         assert_eq!(report.ndt_pwht.vacuum_test_fee_cny, 0.0);
         assert!(report.ndt_pwht.requires_spark_test);
         assert!(report.columns.audit_invariants_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn quote14_uses_real_working_pressure_near_scope_threshold() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.8;
+        doc.meta
+            .set_tsg21_medium_group(Some(TechSpecMediumGroup::Group1ToxicOrExplosive));
+        doc.meta
+            .set_medium_phase(Some(TechSpecMediumPhase::GasOrLiquefiedGas));
+        let scene = evaluate_document(&doc);
+        let profile = test_fixture_profile();
+
+        doc.meta.set_working_pressure_mpa(Some(0.099));
+        let below = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(!below.requires_gov_inspection);
+        assert!(!below.tsg21_category.contains("TBD"));
+
+        doc.meta.set_working_pressure_mpa(Some(0.1));
+        let at_boundary = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(at_boundary.requires_gov_inspection);
+        assert_eq!(at_boundary.tsg21_category, "第 II 类压力容器");
+        assert!(at_boundary.columns.audit_invariants_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn quote14_marks_missing_classification_and_requirements_tbd() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let report = Quote14Engine::evaluate(&doc, &scene, &test_fixture_profile())?;
+        assert!(report.tsg21_category.contains("TBD"));
+        for col in [7, 11, 12, 13, 14] {
+            assert!(report.column_is_tbd(col), "第 {col} 列必须为 TBD");
+        }
+
+        set_classification_inputs(&mut doc);
+        doc.meta.set_ndt_requirement(Some("按工艺卡执行"));
+        doc.meta.set_pwht(Some("另行确认"));
+        let report = Quote14Engine::evaluate(&doc, &scene, &test_fixture_profile())?;
+        assert!(report.ndt_pwht.ndt_requirement_tbd);
+        assert!(report.ndt_pwht.pwht_requirement_tbd);
+        assert!(report.column_is_tbd(7));
+        assert!(report.column_is_tbd(8));
+        assert_eq!(report.ndt_pwht.pwht_total_cny, 0.0);
         Ok(())
     }
 }

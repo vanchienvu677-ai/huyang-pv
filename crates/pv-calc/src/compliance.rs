@@ -7,7 +7,7 @@
 //! - 支持液柱静压叠加核算（立式/高大容器底部实测试验压力 `P_bottom = P_top + ρ·g·H`）
 
 use crate::document_internal_volume_and_max_di;
-use pv_model::PvDocument;
+use pv_model::{PvDocument, TechSpecMediumPhase};
 use pv_standards::tsg21_chart;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -240,6 +240,9 @@ pub struct Tsg21ClassificationResult {
     pub requires_gov_inspection: bool,
     pub min_license_level: String,
     pub recommended_ndt_ratio_pct: f64,
+    /// 缺少真实工作压力或介质相态等划类输入时为 true；此时类别与推荐值仅供占位，不得签发
+    #[serde(default)]
+    pub classification_tbd: bool,
     pub chambers: Vec<ChamberPlotPoint>,
     pub warnings: Vec<String>,
 }
@@ -311,23 +314,10 @@ impl Tsg21Classifier {
                 category: VesselCategory::NonSupervised,
                 margin_to_next_class_pct: None,
                 near_boundary_warning: false,
-                reason: {
-                    // 全部调用点目前以设计压力充当工作压力位（模型未单独录入工作压力）：
-                    // 两者相同时如实写"设计压力"，不得把设计压力的数值说成工作压力
-                    let same =
-                        (input.working_pressure_mpa - input.design_pressure_mpa).abs() < 1e-9;
-                    let (label, shown) = if same {
-                        (
-                            "设计压力（模型未单独录入工作压力）",
-                            input.design_pressure_mpa,
-                        )
-                    } else {
-                        ("工作压力", input.working_pressure_mpa)
-                    };
-                    format!(
-                        "{label} {shown:.3} MPa < 0.1 MPa（常压或纯外压容器），不属 TSG 21-2016 第 1.3 条管辖范围"
-                    )
-                },
+                reason: format!(
+                    "真实工作压力 {:.3} MPa < 0.1 MPa（常压或纯外压容器），不属 TSG 21-2016 第 1.3 条管辖范围；设计压力 {:.3} MPa 仅用于查图，不替代工作压力",
+                    input.working_pressure_mpa, p_design
+                ),
             };
         }
 
@@ -495,12 +485,83 @@ impl Tsg21Classifier {
             requires_gov_inspection: final_cat.requires_gov_inspection(),
             min_license_level: final_cat.min_license_level().to_string(),
             recommended_ndt_ratio_pct,
+            classification_tbd: false,
             chambers: points,
             warnings,
         }
     }
 
-    /// 对 `PvDocument` 快捷执行 TSG 21-2016 划类
+    /// 从技术特性表真实工作压力与介质相态执行文档划类。
+    ///
+    /// 关键输入缺失时返回显式 TBD 占位结果，绝不以设计压力顶替工作压力、
+    /// 绝不以固定气相代替未知相态。低温液体未录入气相空间容积时按全容积
+    /// 保守判定，避免把本应纳入监管的设备误排除。
+    #[must_use]
+    pub fn classify_document_from_meta(doc: &PvDocument) -> Tsg21ClassificationResult {
+        let (vol_m3, _) = document_internal_volume_and_max_di(doc);
+        let working_pressure = doc
+            .meta
+            .working_pressure_mpa()
+            .filter(|p| p.is_finite() && *p >= 0.0);
+        let phase = doc.meta.medium_phase();
+        if working_pressure.is_none() || phase.is_none() {
+            let mut missing = Vec::new();
+            if working_pressure.is_none() {
+                missing.push("真实工作压力（缺失、非法或为负）".to_string());
+            }
+            if phase.is_none() {
+                missing.push("介质相态（缺失或不可解析）".to_string());
+            }
+            let reason = format!(
+                "TBD：{}；不以设计压力顶替工作压力，不以固定相态降档，划类不可签发",
+                missing.join("、")
+            );
+            return Tsg21ClassificationResult {
+                final_category: VesselCategory::NonSupervised,
+                category_name: "TBD（划类输入不完整）".to_string(),
+                requires_gov_inspection: false,
+                min_license_level: "TBD（待补真实工作压力与介质相态）".to_string(),
+                recommended_ndt_ratio_pct: 0.0,
+                classification_tbd: true,
+                chambers: vec![ChamberPlotPoint {
+                    chamber_name: "壳程主腔".to_string(),
+                    chart_id: "TBD".to_string(),
+                    volume_m3: vol_m3,
+                    design_pressure_mpa: doc.meta.design_pressure_a_mpa,
+                    pv_mpa_m3: doc.meta.design_pressure_a_mpa.max(0.0) * vol_m3,
+                    category: VesselCategory::NonSupervised,
+                    margin_to_next_class_pct: None,
+                    near_boundary_warning: false,
+                    reason: reason.clone(),
+                }],
+                warnings: vec![reason],
+            };
+        }
+        let phase = match phase {
+            Some(TechSpecMediumPhase::GasOrLiquefiedGas) => MediumPhase::GasOrLiquefiedGas,
+            Some(TechSpecMediumPhase::LiquidAtOrAboveBoilingPoint) => {
+                MediumPhase::LiquidAtOrAboveBoilingPoint
+            }
+            Some(TechSpecMediumPhase::LiquidBelowBoilingPoint) => {
+                MediumPhase::LiquidBelowBoilingPoint {
+                    gas_space_volume_m3: vol_m3,
+                }
+            }
+            None => MediumPhase::GasOrLiquefiedGas,
+        };
+        let hazard_group = doc.meta.tsg21_medium_group().map_or_else(
+            || infer_medium_hazard_group(doc),
+            |group| match group {
+                pv_model::TechSpecMediumGroup::Group1ToxicOrExplosive => {
+                    MediumHazardGroup::Group1ToxicOrExplosive
+                }
+                pv_model::TechSpecMediumGroup::Group2General => MediumHazardGroup::Group2General,
+            },
+        );
+        Self::classify_document(doc, working_pressure.unwrap_or(0.0), hazard_group, phase)
+    }
+
+    /// 对 `PvDocument` 快捷执行 TSG 21-2016 划类（显式参数入口，供已有调用方使用）
     #[must_use]
     pub fn classify_document(
         doc: &PvDocument,
@@ -1144,6 +1205,48 @@ mod tests {
             is_simple_vessel_eligible: false,
         });
         assert_eq!(full_liquid.category, VesselCategory::NonSupervised);
+    }
+
+    #[test]
+    fn document_classification_uses_real_working_pressure_at_scope_boundary() {
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.8;
+        doc.meta.set_working_pressure_mpa(Some(0.099));
+        doc.meta
+            .set_medium_phase(Some(TechSpecMediumPhase::GasOrLiquefiedGas));
+        doc.meta
+            .set_tsg21_medium_group(Some(pv_model::TechSpecMediumGroup::Group1ToxicOrExplosive));
+        let below = Tsg21Classifier::classify_document_from_meta(&doc);
+        assert!(!below.classification_tbd);
+        assert_eq!(below.final_category, VesselCategory::NonSupervised);
+        assert!(below.chambers[0].reason.contains("真实工作压力 0.099 MPa"));
+
+        doc.meta.set_working_pressure_mpa(Some(0.1));
+        let at_boundary = Tsg21Classifier::classify_document_from_meta(&doc);
+        assert!(!at_boundary.classification_tbd);
+        assert_eq!(at_boundary.final_category, VesselCategory::ClassII);
+        assert!(at_boundary.requires_gov_inspection);
+    }
+
+    #[test]
+    fn document_classification_missing_inputs_are_explicit_tbd() {
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.8;
+        doc.meta.set_working_pressure_mpa(None);
+        doc.meta.set_medium_phase(None);
+        let result = Tsg21Classifier::classify_document_from_meta(&doc);
+        assert!(result.classification_tbd);
+        assert!(result.category_name.contains("TBD"));
+        assert!(result.warnings[0].contains("真实工作压力"));
+        assert!(result.warnings[0].contains("介质相态"));
+        assert!(!result.requires_gov_inspection);
+
+        doc.meta.set_working_pressure_mpa(Some(0.3));
+        doc.meta
+            .set_medium_phase(Some(TechSpecMediumPhase::LiquidBelowBoilingPoint));
+        let liquid = Tsg21Classifier::classify_document_from_meta(&doc);
+        assert!(!liquid.classification_tbd);
+        assert!(liquid.requires_gov_inspection);
     }
 
     #[test]

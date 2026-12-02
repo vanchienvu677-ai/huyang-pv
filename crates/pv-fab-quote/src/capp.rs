@@ -10,7 +10,7 @@ use crate::material::MaterialGroup;
 use crate::ndt_pwht::NdtPwhtEngine;
 use crate::pricing::PricingProfile;
 use crate::weld_extractor::{WeldClass, WeldExtractionConfig, WeldExtractor};
-use pv_calc::{MediumPhase, Tsg21Classifier, infer_medium_hazard_group};
+use pv_calc::Tsg21Classifier;
 use pv_kernel::EvaluatedScene;
 use pv_model::{LiningKind, MainComponentKind, PvDocument};
 use schemars::JsonSchema;
@@ -68,8 +68,17 @@ pub struct CappProcessCard {
     pub design_code: String,
     /// 焊缝总长（m）
     pub total_weld_length_m: f64,
-    /// 是否需要焊后热处理（PWHT）
+    /// 是否需要焊后热处理（PWHT）；要求为 TBD 时false仅表示尚未触发，不得解读为免除
     pub requires_pwht: bool,
+    /// 划类输入不完整，工艺卡仅供草稿复核，不可签发
+    #[serde(default)]
+    pub classification_tbd: bool,
+    /// NDT 要求无法解析，须停工复核
+    #[serde(default)]
+    pub ndt_requirement_tbd: bool,
+    /// PWHT 要求无法解析，须停工复核
+    #[serde(default)]
+    pub pwht_requirement_tbd: bool,
     /// 是否包含特种防腐内衬
     pub has_special_lining: bool,
     /// 按工艺流向排列的全部工序步骤
@@ -88,12 +97,7 @@ impl CappEngine {
     ) -> Result<CappProcessCard, FabQuoteError> {
         let seams = WeldExtractor::extract(doc, scene, &WeldExtractionConfig::default())?;
         let welds = ConsumableCalculator::calculate(&seams, profile)?;
-        let tsg21 = Tsg21Classifier::classify_document(
-            doc,
-            doc.meta.design_pressure_a_mpa,
-            infer_medium_hazard_group(doc),
-            MediumPhase::GasOrLiquefiedGas,
-        );
+        let tsg21 = Tsg21Classifier::classify_document_from_meta(doc);
         let ndt = NdtPwhtEngine::evaluate(
             doc,
             &tsg21,
@@ -128,6 +132,28 @@ impl CappEngine {
                 });
                 seq += 10;
             };
+
+        if tsg21.classification_tbd {
+            push_step(
+                "技术特性表划类输入复核（TBD）",
+                "技术部/质检部",
+                QcPointLevel::HoldPoint,
+                "TSG 21-2016 《固定式压力容器安全技术监察规程》",
+                format!(
+                    "{}；未完成前本工艺卡仅供草稿复核，不得按非监检设备签发",
+                    tsg21.warnings.join("；")
+                ),
+            );
+        }
+        if ndt.pwht_requirement_tbd {
+            push_step(
+                "焊后热处理要求复核（TBD）",
+                "技术部/热处理车间",
+                QcPointLevel::HoldPoint,
+                "GB/T 150.4-2024 《压力容器 第4部分：制造、检验和验收》",
+                ndt.pwht_reason.clone().unwrap_or_default(),
+            );
+        }
 
         push_step(
             "材料入厂复验与标识移植",
@@ -199,10 +225,17 @@ impl CappEngine {
             "无损检测室",
             QcPointLevel::HoldPoint,
             "NB/T 47013.2~5-2015 《承压设备无损检测》",
-            format!(
-                "A/B 类焊缝拍片 {} 张（比例 {:.0}%），接管与角焊缝表面检测 {:.2} m",
-                ndt.rt_film_count, ndt.rt_ratio_pct, ndt.pt_mt_length_m
-            ),
+            if ndt.ndt_requirement_tbd {
+                format!(
+                    "A/B 类焊缝 NDT 比例与拍片数 TBD（{}），接管与角焊缝表面检测 {:.2} m",
+                    ndt.ndt_rule_source, ndt.pt_mt_length_m
+                )
+            } else {
+                format!(
+                    "A/B 类焊缝拍片 {} 张（比例 {:.0}%），接管与角焊缝表面检测 {:.2} m；比例来源：{}",
+                    ndt.rt_film_count, ndt.rt_ratio_pct, ndt.pt_mt_length_m, ndt.ndt_rule_source
+                )
+            },
         );
 
         if ndt.pwht_triggered {
@@ -216,8 +249,8 @@ impl CappEngine {
                 QcPointLevel::HoldPoint,
                 "GB/T 150.4-2024 《压力容器 第4部分：制造、检验和验收》 / NB/T 47015-2023 《压力容器焊接规程》",
                 format!(
-                    "{reason}（炉重约 {:.0} kg），严格记录升温/保温/降温曲线并存档",
-                    scene.summary.dry_weight_kg
+                    "{reason}（炉重约 {:.0} kg）；判定来源：{}；严格记录升温/保温/降温曲线并存档",
+                    scene.summary.dry_weight_kg, ndt.pwht_rule_source
                 ),
             );
         }
@@ -228,8 +261,12 @@ impl CappEngine {
             QcPointLevel::HoldPoint,
             "TSG 21-2016 《固定式压力容器安全技术监察规程》 / GB/T 150.4-2024 《压力容器 第4部分：制造、检验和验收》",
             format!(
-                "设计压力 {:.3} MPa，充水试压总重 {:.0} kg；双表校验保压 ≥30 min 无渗漏无异常变形",
-                doc.meta.design_pressure_a_mpa, scene.summary.hydro_test_weight_kg
+                "设计压力 {:.3} MPa，真实工作压力 {}，充水试压总重 {:.0} kg；双表校验保压 ≥30 min 无渗漏无异常变形",
+                doc.meta.design_pressure_a_mpa,
+                doc.meta
+                    .working_pressure_mpa()
+                    .map_or_else(|| "TBD".to_string(), |p| format!("{p:.3} MPa")),
+                scene.summary.hydro_test_weight_kg
             ),
         );
 
@@ -299,6 +336,9 @@ impl CappEngine {
             design_code: doc.meta.design_code.clone(),
             total_weld_length_m: welds.total_weld_length_m,
             requires_pwht: ndt.pwht_triggered,
+            classification_tbd: tsg21.classification_tbd,
+            ndt_requirement_tbd: ndt.ndt_requirement_tbd,
+            pwht_requirement_tbd: ndt.pwht_requirement_tbd,
             has_special_lining: has_lining,
             steps,
         })
@@ -318,7 +358,9 @@ impl CappEngine {
             "- 设计规范：{} | 焊缝总长：{:.2} m | PWHT：{} | 特种内衬：{}\n",
             card.design_code,
             card.total_weld_length_m,
-            if card.requires_pwht {
+            if card.pwht_requirement_tbd {
+                "TBD（须复核）"
+            } else if card.requires_pwht {
                 "需要"
             } else {
                 "免除"
@@ -351,11 +393,19 @@ impl CappEngine {
 mod tests {
     use super::*;
     use pv_kernel::evaluate_document;
-    use pv_model::{LiningKind, presets};
+    use pv_model::{LiningKind, PvDocument, TechSpecKey, TechSpecMediumPhase, presets};
+
+    fn set_classification_inputs(doc: &mut PvDocument) {
+        doc.meta
+            .set_working_pressure_mpa(Some(doc.meta.design_pressure_a_mpa.max(0.1)));
+        doc.meta
+            .set_medium_phase(Some(TechSpecMediumPhase::GasOrLiquefiedGas));
+    }
 
     #[test]
     fn capp_includes_lining_step_and_glass_flake_redline() -> Result<(), FabQuoteError> {
         let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
         doc.lining.kind = LiningKind::GlassFlake;
         doc.lining.vent_hole = false;
         let scene = evaluate_document(&doc);
@@ -369,7 +419,8 @@ mod tests {
 
     #[test]
     fn capp_includes_tubesheet_step_for_3e128() -> Result<(), FabQuoteError> {
-        let doc = presets::preset_3e_128_kettle_exchanger();
+        let mut doc = presets::preset_3e_128_kettle_exchanger();
+        set_classification_inputs(&mut doc);
         let scene = evaluate_document(&doc);
         let card = CappEngine::generate(&doc, &scene, &PricingProfile::default())?;
         assert!(
@@ -391,6 +442,67 @@ mod tests {
                 step.standard_ref
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn capp_trusts_dialog_ndt_and_pwht_or_marks_rule_source() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
+        doc.meta.set_ndt_requirement(Some("A/B 类焊缝 RT 50% II级"));
+        doc.meta.set_pwht(Some("不需要焊后热处理"));
+        let scene = evaluate_document(&doc);
+        let card = CappEngine::generate(&doc, &scene, &PricingProfile::default())?;
+        assert!(!card.requires_pwht);
+        assert!(!card.steps.iter().any(|s| s.operation_name.contains("PWHT")));
+        let ndt = card
+            .steps
+            .iter()
+            .find(|s| s.operation_name.contains("无损检测"))
+            .ok_or_else(|| FabQuoteError::InvalidParameter("应包含 NDT 工序".to_string()))?;
+        assert!(ndt.key_requirements.contains("50%"));
+        assert!(ndt.key_requirements.contains("技术特性表"));
+
+        doc.meta.set_ndt_requirement(None);
+        doc.meta.set_pwht(Some("按规则推导"));
+        let card = CappEngine::generate(&doc, &scene, &PricingProfile::default())?;
+        let ndt = card
+            .steps
+            .iter()
+            .find(|s| s.operation_name.contains("无损检测"))
+            .ok_or_else(|| FabQuoteError::InvalidParameter("应包含 NDT 工序".to_string()))?;
+        assert!(ndt.key_requirements.contains("按规则推导"));
+        Ok(())
+    }
+
+    #[test]
+    fn capp_marks_incomplete_or_unparseable_inputs_as_hold_points() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let card = CappEngine::generate(&doc, &scene, &PricingProfile::default())?;
+        assert!(card.classification_tbd);
+        assert!(card.steps.iter().any(|s| {
+            s.operation_name.contains("划类输入复核")
+                && s.qc_point == QcPointLevel::HoldPoint
+                && s.key_requirements.contains("不得按非监检设备签发")
+        }));
+        assert!(
+            !card
+                .steps
+                .iter()
+                .any(|s| s.operation_name.contains("PWHT)"))
+        );
+
+        set_classification_inputs(&mut doc);
+        doc.meta
+            .set_tech_spec_text(TechSpecKey::Pwht, Some("按工艺另行确定"));
+        let card = CappEngine::generate(&doc, &scene, &PricingProfile::default())?;
+        assert!(card.pwht_requirement_tbd);
+        assert!(!card.requires_pwht);
+        assert!(card.steps.iter().any(|s| {
+            s.operation_name.contains("焊后热处理要求复核") && s.qc_point == QcPointLevel::HoldPoint
+        }));
+        assert!(CappEngine::to_markdown(&card).contains("TBD（须复核）"));
         Ok(())
     }
 }

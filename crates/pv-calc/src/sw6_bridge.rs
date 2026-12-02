@@ -120,6 +120,12 @@ pub struct Sw6EquipmentHeader {
 pub struct Sw6DesignConditions {
     /// 设计压力（MPa）
     pub design_pressure_mpa: f64,
+    /// 技术特性表真实工作压力（MPa）；缺失时保留 None，由划类入口标记 TBD
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_pressure_mpa: Option<f64>,
+    /// 技术特性表介质相态；缺失时保留 None，不以固定气相代替
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub medium_phase: Option<pv_model::TechSpecMediumPhase>,
     /// 设计温度（℃）
     pub design_temp_c: f64,
     /// 腐蚀裕量 C2（mm）
@@ -229,6 +235,8 @@ pub fn export_sw6_transfer(doc: &PvDocument, report: &StrengthCalcReport) -> Sw6
         },
         design_conditions: Sw6DesignConditions {
             design_pressure_mpa: report.design_pressure_mpa,
+            working_pressure_mpa: doc.meta.working_pressure_mpa(),
+            medium_phase: doc.meta.medium_phase(),
             design_temp_c: report.design_temp_c,
             corrosion_allowance_mm: report.corrosion_allowance_mm,
             weld_joint_efficiency: report.weld_joint_efficiency,
@@ -809,9 +817,17 @@ mod tests {
     /// 中转文件必须携带设计条件与物性，缺一项即失去互通意义。
     #[test]
     fn transfer_document_carries_conditions_and_material_props() {
-        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.set_working_pressure_mpa(Some(0.05));
+        doc.meta
+            .set_medium_phase(Some(pv_model::TechSpecMediumPhase::GasOrLiquefiedGas));
         let report = sample_report();
         let t = export_sw6_transfer(&doc, &report);
+        assert_eq!(t.design_conditions.working_pressure_mpa, Some(0.05));
+        assert_eq!(
+            t.design_conditions.medium_phase,
+            Some(pv_model::TechSpecMediumPhase::GasOrLiquefiedGas)
+        );
         assert!(t.design_conditions.design_pressure_mpa >= 0.0);
         assert!(t.design_conditions.weld_joint_efficiency > 0.0);
         assert!(

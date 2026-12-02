@@ -72,11 +72,13 @@ impl StrengthReportEngine {
 
         let _ = writeln!(out, "## 二、法定合规划类与试验要求\n");
 
-        // 如实说明取值口径：模型未单独录入工作压力与介质相态（全部调用点以设计压力充当工作压力位、相态固定）
         let _ = writeln!(
             out,
-            "- 说明：模型未单独录入工作压力与介质相态——划类按设计压力作工作压力、相态按气体/液化气体保守取值\n"
+            "- 说明：划类读取技术特性表中的真实工作压力与介质相态；设计压力仅用于图 A-1/A-2 查点，不替代工作压力\n"
         );
+        for warning in &rep.tsg21.warnings {
+            let _ = writeln!(out, "- **划类提示**：{warning}");
+        }
         let _ = writeln!(out, "- **容器类别**：{}", rep.tsg21.category_name);
         let _ = writeln!(
             out,
@@ -88,11 +90,21 @@ impl StrengthReportEngine {
             },
             rep.tsg21.min_license_level
         );
-        let _ = writeln!(
-            out,
-            "- **推荐 A/B 类焊缝无损检测比例**（NB/T 47013.2~5-2015 《承压设备无损检测》）：{:.0}%",
-            rep.tsg21.recommended_ndt_ratio_pct
-        );
+        if rep.tsg21.classification_tbd {
+            let _ = writeln!(
+                out,
+                "- **推荐 A/B 类焊缝无损检测比例**：TBD（划类输入不完整）"
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "- **推荐 A/B 类焊缝无损检测比例**（NB/T 47013.2~5-2015 《承压设备无损检测》）：{:.0}%",
+                rep.tsg21.recommended_ndt_ratio_pct
+            );
+        }
+        for chamber in &rep.tsg21.chambers {
+            let _ = writeln!(out, "- **划类依据**：{}", chamber.reason);
+        }
         if is_atm {
             let _ = writeln!(
                 out,

@@ -168,8 +168,7 @@ fn pressure_test_ratio_covers_heads_and_nozzles() -> Result<(), String> {
     Ok(())
 }
 
-/// 划类文案如实：当前引擎全部调用点把设计压力当"工作压力"传入（模型未单独录入工作压力），
-/// 理由文案不得写成"工作压力 x MPa"；只有工作压力确与设计压力不同（单独录入）时才这么写。
+/// 划类文案如实：工作压力决定是否适用 TSG 21，设计压力只用于查图，二者不得混称。
 #[test]
 fn classification_reason_text_is_truthful() {
     use pv_calc::compliance::{
@@ -187,11 +186,12 @@ fn classification_reason_text_is_truthful() {
     };
     let same = Tsg21Classifier::classify_chamber(&input(0.05, 0.05));
     assert!(
-        same.reason.contains("设计压力") && !same.reason.contains("工作压力 0.05"),
-        "工作压力位传的是设计压力时文案应如实：{}",
+        same.reason.contains("真实工作压力 0.050 MPa")
+            && same.reason.contains("设计压力 0.050 MPa 仅用于查图"),
+        "工作压力与设计压力应分别如实表述：{}",
         same.reason
     );
-    let distinct = Tsg21Classifier::classify_chamber(&input(0.08, 0.05));
+    let distinct = Tsg21Classifier::classify_chamber(&input(0.08, 0.5));
     assert!(
         distinct.reason.contains("工作压力"),
         "工作压力确有单独录入时应写工作压力：{}",
