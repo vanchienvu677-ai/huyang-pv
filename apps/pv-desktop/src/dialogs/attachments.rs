@@ -1,6 +1,121 @@
 //! 附属件类参数对话框（鞍座、耳座、加强圈、平台、梯子、球罐支柱、预焊件、螺旋破风板；接管/人孔委托至 `attachments_nozzle`）
 
 use super::*;
+use pv_standards::{SaddleActual, StandardConformance, check_saddle_conformance};
+
+/// 纯函数：根据鞍座弹窗参数生成提交命令；若勾选对称成对，在新建态同时生成配对固定端(F)/滑动端(S)鞍座
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_saddle_submit_commands(
+    parent_id: NodeId,
+    parent_length_mm: f64,
+    edit_id: Option<NodeId>,
+    name: &str,
+    material: &str,
+    axial_offset_mm: f64,
+    center_height_mm: f64,
+    wrap_angle_deg: f64,
+    width_mm: f64,
+    spec: &SaddleDetailSpec,
+    symmetric_pair: bool,
+) -> (Option<EngineCommand>, Vec<EngineCommand>) {
+    let kind = AttachmentKind::Saddle {
+        axial_offset_mm,
+        center_height_mm,
+        wrap_angle_deg,
+        width_mm,
+        spec: spec.clone(),
+    };
+    if let Some(id) = edit_id {
+        return (
+            Some(EngineCommand::UpdateAttachment {
+                node_id: id,
+                name: name.to_string(),
+                material: material.to_string(),
+                kind,
+            }),
+            Vec::new(),
+        );
+    }
+    if !symmetric_pair {
+        return (
+            Some(EngineCommand::AttachToMain {
+                parent_main_id: parent_id,
+                name: name.to_string(),
+                material: material.to_string(),
+                kind,
+                visual: PartVisual::rgb(138, 184, 52),
+            }),
+            Vec::new(),
+        );
+    }
+    let strip_suffix = name
+        .trim()
+        .trim_end_matches("-F")
+        .trim_end_matches("-S")
+        .trim_end_matches("(F)")
+        .trim_end_matches("(S)")
+        .trim();
+    let first_name = if spec.is_sliding {
+        format!("{strip_suffix}-S")
+    } else {
+        format!("{strip_suffix}-F")
+    };
+    let mut mirror_spec = spec.clone();
+    mirror_spec.is_sliding = !spec.is_sliding;
+    let second_name = if mirror_spec.is_sliding {
+        format!("{strip_suffix}-S")
+    } else {
+        format!("{strip_suffix}-F")
+    };
+    let mirror_axial = (parent_length_mm - axial_offset_mm).max(axial_offset_mm + 400.0);
+    let mirror_kind = AttachmentKind::Saddle {
+        axial_offset_mm: mirror_axial,
+        center_height_mm,
+        wrap_angle_deg,
+        width_mm,
+        spec: mirror_spec,
+    };
+    let cmd1 = EngineCommand::AttachToMain {
+        parent_main_id: parent_id,
+        name: first_name,
+        material: material.to_string(),
+        kind,
+        visual: PartVisual::rgb(138, 184, 52),
+    };
+    let cmd2 = EngineCommand::AttachToMain {
+        parent_main_id: parent_id,
+        name: second_name,
+        material: material.to_string(),
+        kind: mirror_kind,
+        visual: PartVisual::rgb(138, 184, 52),
+    };
+    (Some(cmd1), vec![cmd2])
+}
+
+/// 辅助：渲染鞍座或其它附件偏差黄牌
+fn render_attachment_conformance_banner(ui: &mut egui::Ui, status: &StandardConformance) {
+    let mut warnings = Vec::new();
+    match status {
+        StandardConformance::ModifiedFromStandard {
+            base_standard,
+            deviations,
+            ..
+        } => {
+            let diff = status
+                .format_deviation_summary()
+                .unwrap_or_else(|| format!("共 {} 项尺寸偏离标准", deviations.len()));
+            warnings.push(format!(
+                "与标准不一致（改自 {base_standard}，BOM 将标红注明“非标(改自 {base_standard})”）：{diff}"
+            ));
+        }
+        StandardConformance::CustomNonStandard { reason, .. } => {
+            warnings.push(format!("按图非标件（{reason}，BOM 将标注“非标(按图)”）"));
+        }
+        StandardConformance::StandardExact { .. } => return,
+    }
+    let _ = gh_validation_banner(ui, &[], &warnings);
+    ui.add_space(3.0);
+}
 
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_attachment_dialog(
@@ -36,23 +151,77 @@ pub(super) fn try_show_attachment_dialog(
             spec,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
+            let is_edit = edit_id.is_some();
+            let sym_id = egui::Id::NULL.with(("pv_saddle_symmetric_pair", edit_id.unwrap_or(0)));
+            let mut symmetric_pair = ctx
+                .data_mut(|d| d.get_temp::<bool>(sym_id))
+                .unwrap_or(false);
             let std_id = egui::Id::NULL.with(("pv_saddle_std_hdr", edit_id.unwrap_or(0)));
+            let init_di = pctx
+                .as_ref()
+                .map(|p| p.parent_di_mm)
+                .unwrap_or_else(|| app.suggested_diameter_mm());
+            let init_ang = if *wrap_angle_deg >= 135.0 { 150 } else { 120 };
+            let init_series = if spec.saddle_type.trim().is_empty() {
+                "BI"
+            } else {
+                spec.saddle_type.trim()
+            };
+            let init_std_sad =
+                StandardsCatalog::find_saddle(init_series, init_ang, init_di.round() as u32)
+                    .or_else(|| {
+                        StandardsCatalog::find_saddle("BI", init_ang, init_di.round() as u32)
+                    })
+                    .or_else(|| {
+                        StandardsCatalog::find_saddle("BII", init_ang, init_di.round() as u32)
+                    })
+                    .or_else(|| {
+                        StandardsCatalog::find_saddle("A", init_ang, init_di.round() as u32)
+                    });
+            let init_sad_dev = check_saddle_conformance(
+                init_std_sad,
+                SaddleActual {
+                    axis_height_h_mm: Some((*center_height_mm - init_di * 0.5).max(0.0)),
+                    wrap_angle_deg: Some(*wrap_angle_deg),
+                    base_plate_len_b1_mm: Some(*width_mm),
+                    base_plate_width_b2_mm: None,
+                },
+                None,
+            )
+            .is_non_standard();
             let mut std_hdr = ctx
                 .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
-                .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47065.1-2018"));
-            let is_edit = edit_id.is_some();
+                .unwrap_or_else(|| {
+                    let mut s = StandardDrivenHeaderState::new("NB/T 47065.1-2018");
+                    if is_edit && init_sad_dev {
+                        s.lock_to_standard = false;
+                    }
+                    s
+                });
             let btn_lbl = if is_edit {
                 "保存修改"
+            } else if symmetric_pair {
+                "成对挂载 F+S"
             } else {
                 "确定挂载"
             };
+            let can_confirm_cell = std::cell::Cell::new(true);
+            let mut open_ent_capture = false;
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_saddle",
                 "卧式鞍座 (NB/T 47065.1-2018)",
-                [745.0, 565.0],
+                [745.0, 580.0],
                 &mut keep_open,
                 |ui| {
+                    let mut errs = Vec::new();
+                    if name.trim().is_empty() {
+                        errs.push("鞍座名称不能为空".to_string());
+                    }
+                    if *width_mm <= 0.0 || *center_height_mm <= 0.0 {
+                        errs.push("鞍座底板宽度 b1 与中心高 H 必须大于 0".to_string());
+                    }
+                    can_confirm_cell.set(gh_validation_banner(ui, &errs, &[]));
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
                     ui.add_space(4.0);
                     let parent_di = pctx.as_ref().map(|p| p.parent_di_mm).unwrap_or_else(|| app.suggested_diameter_mm());
@@ -81,12 +250,23 @@ pub(super) fn try_show_attachment_dialog(
                         .or(sad_a);
                     let hdr_out =
                         render_standard_driven_header(ui, "saddle_std_hdr_cb", "鞍座", &mut std_hdr, std_sad.is_some());
-                    if (hdr_out.standard_applied || std_hdr.lock_to_standard)
+                    if hdr_out.standard_applied
                         && let Some(rec) = std_sad
                     {
                         *center_height_mm = parent_di * 0.5 + rec.axis_height_h;
                         *width_mm = rec.base_plate_len_b1;
                     }
+                    let sad_conf = check_saddle_conformance(
+                        std_sad,
+                        SaddleActual {
+                            axis_height_h_mm: Some((*center_height_mm - parent_di * 0.5).max(0.0)),
+                            wrap_angle_deg: Some(*wrap_angle_deg),
+                            base_plate_len_b1_mm: Some(*width_mm),
+                            base_plate_width_b2_mm: None,
+                        },
+                        None,
+                    );
+                    render_attachment_conformance_banner(ui, &sad_conf);
 
                     // 顶部高惠选型控制栏：A/BI/BII + 固定端(F)/滑动端(S) + 腹板位置 + 一键推荐
                     Frame::new()
@@ -130,10 +310,13 @@ pub(super) fn try_show_attachment_dialog(
                     let min_pad_thk = (0.6 * shell_thk).ceil();
                     let min_pad_width = (*width_mm + 1.56 * (rm * shell_thk).sqrt()).ceil();
 
+                    let avail_w = ui.available_width();
+                    let left_w = (avail_w * 0.35).clamp(210.0, 290.0);
+                    let right_w = (avail_w - left_w - 10.0).max(320.0);
                     ui.horizontal(|ui| {
                         // 左列：三视图标注图 + 垫板三条件实时校核卡
                         ui.vertical(|ui| {
-                            ui.set_width(250.0);
+                            ui.set_width(left_w);
                             let sheet_cache_id =
                                 egui::Id::NULL.with(("pv_dlg_sheet_saddle", edit_id.unwrap_or(0)));
                             let mut show_std_sheet = false;
@@ -260,7 +443,7 @@ pub(super) fn try_show_attachment_dialog(
 
                         // 右列：高惠风格分组表单（基本参数 + 4 组 NB/T 47065.1 标准细部）
                         ui.vertical(|ui| {
-                            ui.set_width(450.0);
+                            ui.set_width(right_w);
                             gh_group_box(ui, "基本定位与包角", |ui| {
                                 Grid::new("sad_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                     ui.label("支座名称:");
@@ -301,13 +484,30 @@ pub(super) fn try_show_attachment_dialog(
                                         .on_disabled_hover_text("已按 NB/T 47065.1 锁定底板宽；取消「按标准锁定尺寸」可非标覆写");
                                     });
                                     ui.end_row();
+                                    if !is_edit {
+                                        let parent_len_show = pctx
+                                            .as_ref()
+                                            .map(|p| p.parent_length_mm)
+                                            .unwrap_or(4000.0);
+                                        let mirror_x = (parent_len_show - *axial_offset_mm)
+                                            .max(*axial_offset_mm + 400.0);
+                                        ui.label("对称成对:");
+                                        ui.checkbox(
+                                            &mut symmetric_pair,
+                                            format!(
+                                                "同步生成对称鞍座（自动配 F+S，对侧切线端 X={mirror_x:.0}mm）"
+                                            ),
+                                        );
+                                        ui.end_row();
+                                    }
                                 });
                             });
                             ui.add_space(4.0);
                             if let Some(sad) = std_sad {
+                                let sub_card_w = ((right_w - 8.0) * 0.5).max(170.0);
                                 ui.horizontal(|ui| {
                                     ui.vertical(|ui| {
-                                        ui.set_width(218.0);
+                                        ui.set_width(sub_card_w);
                                         gh_group_box(ui, "底板与腹板 (NB/T 47065.1)", |ui| {
                                             gh_kv_chip(ui, "底板长 L1×宽 b1", &format!("{:.0} × {:.0} mm", sad.base_plate_width_b2, sad.base_plate_len_b1), false);
                                             gh_kv_chip(ui, "底板厚 t1 / 腹板厚 t2", &format!("{:.0} / {:.0} mm", sad.base_thickness_s2, sad.web_thickness_s1), false);
@@ -315,7 +515,7 @@ pub(super) fn try_show_attachment_dialog(
                                         });
                                     });
                                     ui.vertical(|ui| {
-                                        ui.set_width(218.0);
+                                        ui.set_width(sub_card_w);
                                         gh_group_box(ui, "筋板与垫板细部", |ui| {
                                             gh_kv_chip(ui, "筋板厚 t3", &format!("{:.0} mm", sad.rib_thickness_s3), false);
                                             gh_kv_chip(ui, "垫板宽 b4 × 厚 t4", &format!("{:.0} × {:.0} mm", sad.repad_width, sad.repad_thickness), true);
@@ -377,9 +577,33 @@ pub(super) fn try_show_attachment_dialog(
                         });
                     });
                 },
-                |ui| dialog_footer_buttons_ui(ui, is_edit, true, btn_lbl),
+                |ui| {
+                    let mut action = DialogAction::None;
+                    ui.horizontal(|ui| {
+                        if ui
+                            .small_button("★ 存入企业元件库")
+                            .on_hover_text("打开企业复用元件库，直接将当前鞍座方案入库复用")
+                            .clicked()
+                        {
+                            open_ent_capture = true;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            action = dialog_footer_checked_buttons_ui(
+                                ui,
+                                is_edit,
+                                true,
+                                btn_lbl,
+                                can_confirm_cell.get(),
+                            );
+                        });
+                    });
+                    action
+                },
             )
             .unwrap_or(DialogAction::None);
+            if open_ent_capture {
+                attachments_nozzle::open_enterprise_library_capture_for_node(app, *edit_id);
+            }
             if act == DialogAction::Cancel {
                 close_clicked = true;
             } else if matches!(
@@ -388,32 +612,31 @@ pub(super) fn try_show_attachment_dialog(
                     | DialogAction::ConfirmAndContinue
                     | DialogAction::ConfirmClose
             ) {
-                let kind = AttachmentKind::Saddle {
-                    axial_offset_mm: *axial_offset_mm,
-                    center_height_mm: *center_height_mm,
-                    wrap_angle_deg: *wrap_angle_deg,
-                    width_mm: *width_mm,
-                    spec: spec.clone(),
-                };
-                if let Some(id) = *edit_id {
-                    submit_cmd = Some(EngineCommand::UpdateAttachment {
-                        node_id: id,
-                        name: name.clone(),
-                        material: material.clone(),
-                        kind,
-                    });
-                } else if let Some(pid) = pctx
+                if let Some(pid) = pctx
                     .as_ref()
                     .map(|p| p.parent_id)
                     .or_else(|| resolve_target_main_id(app))
                 {
-                    submit_cmd = Some(EngineCommand::AttachToMain {
-                        parent_main_id: pid,
-                        name: name.clone(),
-                        material: material.clone(),
-                        kind,
-                        visual: PartVisual::rgb(138, 184, 52),
-                    });
+                    let p_len = pctx
+                        .as_ref()
+                        .map(|p| p.parent_length_mm)
+                        .filter(|l| *l > 100.0)
+                        .unwrap_or(4000.0);
+                    let (first_cmd, more_cmds) = build_saddle_submit_commands(
+                        pid,
+                        p_len,
+                        *edit_id,
+                        name,
+                        material,
+                        *axial_offset_mm,
+                        *center_height_mm,
+                        *wrap_angle_deg,
+                        *width_mm,
+                        spec,
+                        symmetric_pair,
+                    );
+                    submit_cmd = first_cmd;
+                    extra_cmds.extend(more_cmds);
                 }
                 if act == DialogAction::ConfirmAndContinue {
                     *axial_offset_mm += 2000.0;
@@ -423,13 +646,19 @@ pub(super) fn try_show_attachment_dialog(
                 }
             }
             if !keep_open || close_clicked {
-                ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+                ctx.data_mut(|d| {
+                    d.remove_temp::<StandardDrivenHeaderState>(std_id);
+                    d.remove_temp::<bool>(sym_id);
+                });
                 clear_dialog_sheet_preview(
                     ctx,
                     egui::Id::NULL.with(("pv_dlg_sheet_saddle", edit_id.unwrap_or(0))),
                 );
             } else {
-                ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+                ctx.data_mut(|d| {
+                    d.insert_temp(std_id, std_hdr);
+                    d.insert_temp(sym_id, symmetric_pair);
+                });
             }
         }
         ActiveDialog::SupportLug {
@@ -1141,4 +1370,82 @@ pub(super) fn try_show_attachment_dialog(
         state.apply_bg = apply_bg;
     }
     handled
+}
+
+#[cfg(test)]
+mod t2c_saddle_tests {
+    use super::*;
+
+    #[test]
+    fn test_saddle_symmetric_pair_generates_fixed_and_sliding() {
+        let spec = SaddleDetailSpec {
+            saddle_type: "BI".to_string(),
+            is_sliding: false,
+            ..Default::default()
+        };
+
+        let (first, extra) = build_saddle_submit_commands(
+            100,
+            5000.0,
+            None,
+            "BI 1600-F",
+            "Q235B",
+            800.0,
+            1100.0,
+            120.0,
+            250.0,
+            &spec,
+            true,
+        );
+        assert!(first.is_some());
+        assert_eq!(
+            extra.len(),
+            1,
+            "勾选对称生成时应同时生成固定端与滑动端两台鞍座"
+        );
+
+        let is_valid_pair = matches!(
+            (&first, extra.first()),
+            (
+                Some(EngineCommand::AttachToMain { .. }),
+                Some(EngineCommand::AttachToMain { .. }),
+            )
+        );
+        assert!(is_valid_pair, "返回的不是对称 Saddle AttachToMain 命令对");
+        if let (
+            Some(EngineCommand::AttachToMain {
+                name: n1,
+                kind:
+                    AttachmentKind::Saddle {
+                        axial_offset_mm: ax1,
+                        spec: s1,
+                        ..
+                    },
+                ..
+            }),
+            Some(EngineCommand::AttachToMain {
+                name: n2,
+                kind:
+                    AttachmentKind::Saddle {
+                        axial_offset_mm: ax2,
+                        spec: s2,
+                        ..
+                    },
+                ..
+            }),
+        ) = (first, extra.first())
+        {
+            assert!(!s1.is_sliding, "首座应为固定端 (F)");
+            assert!(s2.is_sliding, "对称鞍座应自动配为滑动端 (S)");
+            assert!(
+                n1.ends_with("-F") && n2.ends_with("-S"),
+                "命名须含 -F/-S：{n1} vs {n2}"
+            );
+            assert!((ax1 - 800.0).abs() < 1e-6);
+            assert!(
+                (*ax2 - 4200.0).abs() < 1e-6,
+                "对称端距另一端切线应等于 A=800mm (即 L-A=4200mm)，实际 {ax2}"
+            );
+        }
+    }
 }

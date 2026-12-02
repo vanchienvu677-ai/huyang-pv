@@ -1,7 +1,53 @@
 //! 工艺接管与人孔三段式参数对话框（含 HG/T 20592/20615/20623 法兰、补强圈与 DRC-3 外伸联动）
 
 use super::*;
+use pv_standards::{StandardConformance, check_elbow_conformance, check_pipe_flange_conformance};
 use std::sync::Mutex;
+
+/// 纯函数：解析接管/人孔弹窗首帧落地页签；当外部种子未指定且为「法兰人孔」入口时直达 Tab 3（人孔/手孔）
+#[must_use]
+pub(crate) fn initial_nozzle_dialog_tab(seed: Option<usize>, is_manhole: bool) -> usize {
+    if let Some(t) = seed {
+        t.min(3)
+    } else if is_manhole {
+        3
+    } else {
+        0
+    }
+}
+
+/// 辅助：从元件参数弹窗左下角一键直达企业复用元件库入库页签（并自动聚焦当前节点）
+pub(crate) fn open_enterprise_library_capture_for_node(
+    app: &mut PvStudioApp,
+    node_id: Option<NodeId>,
+) {
+    if let Some(id) = node_id
+        && let Some(tab) = app.engine.current_mut()
+    {
+        tab.selected_node = Some(id);
+    }
+    let mut ent = crate::enterprise_db_dialog::EnterpriseDbDialogState::load_for_app(app);
+    ent.active_tab = crate::enterprise_db_dialog::EnterpriseDbTab::ReusableComponents;
+    app.dialogs.project_dialog = Some(crate::project_dialogs::ProjectDialog::EnterpriseDb(
+        Box::new(ent),
+    ));
+}
+
+/// VCAD 管口 5 类内附件选项映射（名称 ↔ 内核防冲/破涡/导流/缓冲结构体映射）
+const VCAD_NOZZLE_INTERNALS: [(&str, InternalBaffleKind); 5] = [
+    ("防涡流板", InternalBaffleKind::VortexBreaker),
+    ("防冲挡板", InternalBaffleKind::ImpingementPlate),
+    ("支撑筋板", InternalBaffleKind::ShellOverflowBaffle),
+    ("气体出口挡板", InternalBaffleKind::HelicalGuideVane),
+    ("缓冲板", InternalBaffleKind::DistributorPipe),
+];
+
+const ELBOW_STANDARD_OPTIONS: [&str; 4] = [
+    "GB/T 12459-2017",
+    "HG/T 20592-2009",
+    "SH/T 3408-2022",
+    "企标衬氟/PO弯头",
+];
 
 /// 高惠 PV「沿用上次数据」记忆结构（跨弹窗打开保留最近一次提交的管口工艺与分材配置）
 #[derive(Debug, Clone)]
@@ -36,6 +82,13 @@ struct NozzleDialogUiState {
     manhole_h1_mm: f64,
     /// 首次打开时把焦点落到名称输入框
     focus_name: bool,
+    /// 弯头执行标准下拉选择（不再写死 GB/T 12459-2017）
+    elbow_standard: String,
+    /// VCAD 管口 5 类内附件配置开关及型号索引（0..5）
+    attach_internal_baffle: bool,
+    internal_baffle_idx: usize,
+    internal_baffle_size_mm: f64,
+    internal_baffle_thk_mm: f64,
 }
 
 impl Default for NozzleDialogUiState {
@@ -45,6 +98,11 @@ impl Default for NozzleDialogUiState {
             preview_mode: 0,
             manhole_h1_mm: 250.0,
             focus_name: true,
+            elbow_standard: "GB/T 12459-2017".to_string(),
+            attach_internal_baffle: false,
+            internal_baffle_idx: 0,
+            internal_baffle_size_mm: 200.0,
+            internal_baffle_thk_mm: 8.0,
         }
     }
 }
@@ -117,13 +175,23 @@ pub(super) fn try_show_nozzle_dialog(
             if noz_ui_fresh && let Some(id) = *edit_id {
                 if let Some(att) = app.engine.current().and_then(|t| t.doc.find_attachment(id))
                     && let AttachmentKind::Nozzle { flange_spec, .. } = &att.kind
-                    && flange_spec.manhole_h1_mm > 0.0
                 {
-                    noz_ui.manhole_h1_mm = flange_spec.manhole_h1_mm;
+                    if flange_spec.manhole_h1_mm > 0.0 {
+                        noz_ui.manhole_h1_mm = flange_spec.manhole_h1_mm;
+                    }
+                    if !flange_spec.elbow_standard.trim().is_empty() {
+                        noz_ui.elbow_standard = flange_spec.elbow_standard.clone();
+                    }
                 }
             }
-            // 票1 E6①：双击「配对法兰盖」等构造子件打开本弹窗时，首帧跳到种子页签（2=配对法兰盖）
-            if let Some(seed_tab) = app.dialogs.active_dialog_initial_tab.take() {
+            if noz_ui_fresh {
+                noz_ui.internal_baffle_size_mm = (*dn_mm * 1.4).max(160.0);
+                // 票1 E6① + 票2 T2-C：双击子件种子优先，其次从 Ribbon/菜单打开法兰人孔直达 Tab 3
+                noz_ui.tab = initial_nozzle_dialog_tab(
+                    app.dialogs.active_dialog_initial_tab.take(),
+                    *is_manhole,
+                );
+            } else if let Some(seed_tab) = app.dialogs.active_dialog_initial_tab.take() {
                 noz_ui.tab = seed_tab.min(3);
             }
             let title = if *is_manhole {
@@ -214,13 +282,26 @@ pub(super) fn try_show_nozzle_dialog(
             );
 
             let is_edit = edit_id.is_some();
+            let std_id = egui::Id::NULL.with(("pv_nozzle_std_hdr", edit_id.unwrap_or(0)));
+            let init_flg_conf =
+                check_pipe_flange_conformance(std_flg, flange_standard_code, None, false);
+            let mut std_hdr = ctx
+                .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+                .unwrap_or_else(|| {
+                    let mut s = StandardDrivenHeaderState::new(flange_standard_code);
+                    if is_edit && init_flg_conf.is_non_standard() {
+                        s.lock_to_standard = false;
+                    }
+                    s
+                });
             let btn_lbl = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
+            let mut open_ent_capture = false;
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_nozzle",
                 title,
-                [790.0, 585.0],
+                [790.0, 600.0],
                 &mut keep_open,
                 |ui| {
                     let mut errors = Vec::new();
@@ -233,7 +314,44 @@ pub(super) fn try_show_nozzle_dialog(
                     if *wall_thickness_mm <= 0.0 {
                         errors.push("壁厚必须大于 0".to_string());
                     }
-                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &[]));
+                    let hdr_out = render_standard_driven_header(
+                        ui,
+                        "noz_std_hdr_cb",
+                        "法兰",
+                        &mut std_hdr,
+                        std_flg.is_some(),
+                    );
+                    if hdr_out.standard_applied && *pn_mpa <= 0.0 && !is_class_std {
+                        *pn_mpa = 1.6;
+                    }
+                    let mut banner_warnings = Vec::new();
+                    if *pn_mpa > 0.0 || is_class_std {
+                        let conf = check_pipe_flange_conformance(
+                            std_flg,
+                            flange_standard_code,
+                            None,
+                            false,
+                        );
+                        match conf {
+                            StandardConformance::ModifiedFromStandard {
+                                base_standard,
+                                deviations,
+                                ..
+                            } => {
+                                banner_warnings.push(format!(
+                                    "管法兰偏离 {base_standard}（BOM 将标红注明“非标(改自 {base_standard})”）：共 {} 项",
+                                    deviations.len()
+                                ));
+                            }
+                            StandardConformance::CustomNonStandard { reason, .. } => {
+                                banner_warnings.push(format!(
+                                    "当前规格未在 {flange_standard_code} 匹配（{reason}，BOM 将标注“非标(按图)”）"
+                                ));
+                            }
+                            StandardConformance::StandardExact { .. } => {}
+                        }
+                    }
+                    can_confirm_cell.set(gh_validation_banner(ui, &errors, &banner_warnings));
                     // 顶部母壳上下文 + 无法兰一键切换 + 沿用上次数据
                     ui.horizontal_wrapped(|ui| {
                         render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -518,6 +636,63 @@ pub(super) fn try_show_nozzle_dialog(
                                                 .color(theme::WORKSHOP_GREEN),
                                             );
                                         }
+                                        // 弹窗内实时 GB/T 150.3 等面积法开孔补强估算反馈
+                                        let parent_di_calc = pctx
+                                            .as_ref()
+                                            .map(|p| p.parent_di_mm)
+                                            .unwrap_or(1200.0);
+                                        let parent_thk_calc = (parent_r_out - parent_di_calc * 0.5).max(8.0);
+                                        let mat_q_s = exact_gb150_material(
+                                            shell_mat.as_deref().unwrap_or(material.as_str()),
+                                            parent_thk_calc,
+                                            design_t,
+                                        );
+                                        let noz_q_s = exact_gb150_material(
+                                            material,
+                                            *wall_thickness_mm,
+                                            design_t,
+                                        );
+                                        let st_s = mat_q_s.sigma_t_mpa.max(50.0);
+                                        let st_n = noz_q_s.sigma_t_mpa.max(50.0);
+                                        let fr_s = (st_n / st_s).min(1.0);
+                                        let shell_calc_t = (design_p.max(0.0) * parent_di_calc)
+                                            / (2.0 * st_s * weld_phi.clamp(0.6, 1.0) - design_p.max(0.0)).max(10.0);
+                                        let shell_eff_t = (parent_thk_calc - corr_a).max(0.0);
+                                        let noz_eff_t = (*wall_thickness_mm - corr_a).max(0.0);
+                                        let d_op = (*dn_mm + 2.0 * corr_a).max(10.0);
+                                        let req_a = d_op * shell_calc_t + 2.0 * noz_eff_t * shell_calc_t * (1.0 - fr_s);
+                                        let b_w = (2.0 * d_op).max(d_op + 2.0 * parent_thk_calc + 2.0 * *wall_thickness_mm);
+                                        let avail_a1 = ((b_w - d_op) * (shell_eff_t - shell_calc_t)).max(0.0);
+                                        let h1 = (d_op * noz_eff_t).sqrt().min(2.5 * shell_eff_t).min(2.5 * noz_eff_t);
+                                        let noz_calc_t = (design_p.max(0.0) * d_op) / (2.0 * st_n - design_p.max(0.0)).max(10.0);
+                                        let avail_a2 = (2.0 * h1 * (noz_eff_t - noz_calc_t) * fr_s).max(0.0);
+                                        let rp_add = if *has_repad {
+                                            find_reinforcing_pad(dn_mm.round() as u32)
+                                                .map(|r| (r.pad_od_mm - *dn_mm) * r.typical_thk_mm)
+                                                .unwrap_or((*dn_mm * 0.45) * parent_thk_calc.min(14.0))
+                                        } else {
+                                            0.0
+                                        };
+                                        let total_avail_a = avail_a1 + avail_a2 + rp_add;
+                                        let (reinf_msg, reinf_col) = if design_p <= 0.0 {
+                                            ("常压开孔，免 GB/T 150.3 内压等面积补强计算".to_string(), theme::TEXT_SECONDARY)
+                                        } else if total_avail_a + 1e-6 >= req_a {
+                                            (
+                                                format!(
+                                                    "✓ GB/T 150.3 补强满足：需 A={req_a:.0}mm² ≤ 现有多余 A1+A2+Ae={total_avail_a:.0}mm²"
+                                                ),
+                                                theme::WORKSHOP_GREEN,
+                                            )
+                                        } else {
+                                            (
+                                                format!(
+                                                    "⚠ GB/T 150.3 补强缺口 {:.0}mm²（需 A={req_a:.0}, 已有 {total_avail_a:.0}），建议加设/加厚补强圈或增厚接管",
+                                                    req_a - total_avail_a
+                                                ),
+                                                Color32::from_rgb(206, 42, 42),
+                                            )
+                                        };
+                                        ui.label(RichText::new(reinf_msg).size(10.4).color(reinf_col));
                                     });
                                 }
                                 1 => {
@@ -615,7 +790,7 @@ pub(super) fn try_show_nozzle_dialog(
                                         });
                                     });
                                     ui.add_space(4.0);
-                                    gh_group_box(ui, "带 90° 弯头配置（GB/T 12459-2017 表 2 / 表 5）", |ui| {
+                                    gh_group_box(ui, "带 90° 弯头配置（支持多执行标准选择）", |ui| {
                                         ui.checkbox(has_elbow, "配置 90° 对焊弯头（穿裙座/转向引出）");
                                         if *has_elbow {
                                             let std_elbow = pv_standards::find_elbow(dn_mm.round() as u32);
@@ -623,6 +798,15 @@ pub(super) fn try_show_nozzle_dialog(
                                             // 与 3D 内核、BOM 同源：弹窗显示的半径就是实际建模与计重的半径
                                             let bend_r =
                                                 pv_standards::elbow_bend_radius_mm(*dn_mm, elbow_radius_kind.as_str());
+                                            let elbow_conf = check_elbow_conformance(
+                                                std_elbow,
+                                                noz_ui.elbow_standard.as_str(),
+                                                is_short,
+                                                false,
+                                                None,
+                                                Some(bend_r),
+                                                None,
+                                            );
                                             // 标准未作规定的规格（DN15 / DN20 短半径、DN600 以上短半径、表外 DN）
                                             // 按 D 倍数估算，界面如实标注
                                             let is_standard_radius =
@@ -633,6 +817,20 @@ pub(super) fn try_show_nozzle_dialog(
                                                 "（标准未作规定，按 D 倍数估算）".to_owned()
                                             };
                                             Grid::new("noz_tab1_elbow").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                                ui.label("执行标准:");
+                                                egui::ComboBox::from_id_salt("noz_elbow_std_cb")
+                                                    .selected_text(&noz_ui.elbow_standard)
+                                                    .width(178.0)
+                                                    .show_ui(ui, |ui| {
+                                                        for opt in ELBOW_STANDARD_OPTIONS {
+                                                            ui.selectable_value(
+                                                                &mut noz_ui.elbow_standard,
+                                                                opt.to_string(),
+                                                                opt,
+                                                            );
+                                                        }
+                                                    });
+                                                ui.end_row();
                                                 ui.label("曲率半径型式:");
                                                 ui.horizontal(|ui| {
                                                     if ui.radio(!is_short, "长半径 (1.5D)").clicked() {
@@ -659,6 +857,16 @@ pub(super) fn try_show_nozzle_dialog(
                                                 });
                                                 ui.end_row();
                                             });
+                                            if let Some(dev_msg) = elbow_conf.format_deviation_summary() {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "⚠ {dev_msg}（BOM 将标红注明：{}）",
+                                                        elbow_conf.format_standard_column()
+                                                    ))
+                                                    .size(10.2)
+                                                    .color(Color32::from_rgb(196, 102, 16)),
+                                                );
+                                            }
                                             if let Some(el) = std_elbow {
                                                 // 标准不作规定的系列 / 规格在表里记为 0，界面显示为“—”而不是 Φ0
                                                 let od_series_ii = if el.od_series_ii_mm > 0.0 {
@@ -716,6 +924,35 @@ pub(super) fn try_show_nozzle_dialog(
                                                         .color(Color32::from_rgb(217, 119, 6)),
                                                 );
                                             }
+                                        }
+                                    });
+                                    ui.add_space(4.0);
+                                    gh_group_box(ui, "VCAD 管口 5 类内附件伴随挂载", |ui| {
+                                        ui.checkbox(
+                                            &mut noz_ui.attach_internal_baffle,
+                                            "随管口同方位伴随挂载内附件（防涡/防冲/筋板/挡板/缓冲）",
+                                        );
+                                        if noz_ui.attach_internal_baffle {
+                                            Grid::new("noz_tab1_vcad_baffle").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                                                let cur_idx = noz_ui.internal_baffle_idx.min(VCAD_NOZZLE_INTERNALS.len() - 1);
+                                                ui.label("内附件型式:");
+                                                egui::ComboBox::from_id_salt("noz_vcad_internal_cb")
+                                                    .selected_text(VCAD_NOZZLE_INTERNALS[cur_idx].0)
+                                                    .width(165.0)
+                                                    .show_ui(ui, |ui| {
+                                                        for (idx, (lbl, _)) in VCAD_NOZZLE_INTERNALS.iter().enumerate() {
+                                                            ui.selectable_value(&mut noz_ui.internal_baffle_idx, idx, *lbl);
+                                                        }
+                                                    });
+                                                ui.end_row();
+                                                ui.label("特征尺寸 / 板厚:");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(egui::DragValue::new(&mut noz_ui.internal_baffle_size_mm).range(40.0..=1500.0).speed(10.0).suffix("mm"));
+                                                    ui.label("×");
+                                                    ui.add(egui::DragValue::new(&mut noz_ui.internal_baffle_thk_mm).range(4.0..=30.0).speed(0.5).suffix("mm"));
+                                                });
+                                                ui.end_row();
+                                            });
                                         }
                                     });
                                 }
@@ -1523,9 +1760,33 @@ pub(super) fn try_show_nozzle_dialog(
                         });
                     });
                 },
-                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, true, btn_lbl, can_confirm_cell.get()),
+                |ui| {
+                    let mut action = DialogAction::None;
+                    ui.horizontal(|ui| {
+                        if ui
+                            .small_button("★ 存入企业元件库")
+                            .on_hover_text("打开企业复用元件库，将本管口/人孔组件入库复用")
+                            .clicked()
+                        {
+                            open_ent_capture = true;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            action = dialog_footer_checked_buttons_ui(
+                                ui,
+                                is_edit,
+                                true,
+                                btn_lbl,
+                                can_confirm_cell.get(),
+                            );
+                        });
+                    });
+                    action
+                },
             )
             .unwrap_or(DialogAction::None);
+            if open_ent_capture {
+                open_enterprise_library_capture_for_node(app, *edit_id);
+            }
             if act == DialogAction::Cancel {
                 close_clicked = true;
             } else if matches!(
@@ -1554,6 +1815,34 @@ pub(super) fn try_show_nozzle_dialog(
                         has_elbow: *has_elbow,
                     });
                 }
+                let mut built_flange_spec = flange_spec_from_dialog(
+                    *flange_standard,
+                    flange_standard_code,
+                    *flange_type,
+                    *class_rating,
+                    facing,
+                    flange_material,
+                    repad_material,
+                    *internal_projection_mm,
+                    *eccentricity_mm,
+                    *has_blind_flange,
+                    *has_mating_fasteners,
+                    *has_elbow,
+                    service_purpose,
+                    reinforce_type,
+                    *tilt_angle_deg,
+                    elbow_radius_kind,
+                    *elbow_orient_deg,
+                    manhole_open_dir,
+                    *manhole_open_angle_deg,
+                    manhole_standard,
+                    manhole_facing,
+                    is_manhole.then_some(noz_ui.manhole_h1_mm),
+                    Some(*generate_part_drawing),
+                );
+                if *has_elbow && !noz_ui.elbow_standard.trim().is_empty() {
+                    built_flange_spec.elbow_standard = noz_ui.elbow_standard.clone();
+                }
                 let kind = AttachmentKind::Nozzle {
                     dn_mm: *dn_mm,
                     projection_mm: *projection_mm,
@@ -1563,31 +1852,7 @@ pub(super) fn try_show_nozzle_dialog(
                     has_repad: *has_repad,
                     pn_mpa: *pn_mpa,
                     is_manhole: *is_manhole,
-                    flange_spec: flange_spec_from_dialog(
-                        *flange_standard,
-                        flange_standard_code,
-                        *flange_type,
-                        *class_rating,
-                        facing,
-                        flange_material,
-                        repad_material,
-                        *internal_projection_mm,
-                        *eccentricity_mm,
-                        *has_blind_flange,
-                        *has_mating_fasteners,
-                        *has_elbow,
-                        service_purpose,
-                        reinforce_type,
-                        *tilt_angle_deg,
-                        elbow_radius_kind,
-                        *elbow_orient_deg,
-                        manhole_open_dir,
-                        *manhole_open_angle_deg,
-                        manhole_standard,
-                        manhole_facing,
-                        is_manhole.then_some(noz_ui.manhole_h1_mm),
-                        Some(*generate_part_drawing),
-                    ),
+                    flange_spec: built_flange_spec,
                 };
                 if let Some(id) = *edit_id {
                     submit_cmd = Some(EngineCommand::UpdateAttachment {
@@ -1609,6 +1874,30 @@ pub(super) fn try_show_nozzle_dialog(
                         visual: PartVisual::rgb(46, 198, 92),
                     });
                 }
+                if noz_ui.attach_internal_baffle
+                    && let Some(pid) = pctx
+                        .as_ref()
+                        .map(|p| p.parent_id)
+                        .or_else(|| resolve_target_main_id(app))
+                {
+                    let (b_lbl, b_kind) = VCAD_NOZZLE_INTERNALS[noz_ui
+                        .internal_baffle_idx
+                        .min(VCAD_NOZZLE_INTERNALS.len() - 1)];
+                    extra_cmds.push(EngineCommand::AttachToMain {
+                        parent_main_id: pid,
+                        name: format!("{name}-{b_lbl}"),
+                        material: material.clone(),
+                        kind: AttachmentKind::InternalBaffleOrPipe {
+                            baffle_kind: b_kind,
+                            axial_offset_mm: *axial_offset_mm,
+                            angle_deg: *angle_deg,
+                            size_mm: noz_ui.internal_baffle_size_mm,
+                            thickness_mm: noz_ui.internal_baffle_thk_mm,
+                        },
+                        visual: PartVisual::rgb(220, 148, 42),
+                    });
+                    noz_ui.attach_internal_baffle = false;
+                }
                 if act == DialogAction::ConfirmAndContinue {
                     *name = next_incremented_tag(name);
                     *axial_offset_mm += 400.0;
@@ -1617,13 +1906,19 @@ pub(super) fn try_show_nozzle_dialog(
                 }
             }
             if !keep_open || close_clicked {
-                ctx.data_mut(|d| d.remove::<NozzleDialogUiState>(noz_ui_id));
+                ctx.data_mut(|d| {
+                    d.remove::<NozzleDialogUiState>(noz_ui_id);
+                    d.remove_temp::<StandardDrivenHeaderState>(std_id);
+                });
                 clear_dialog_sheet_preview(
                     ctx,
                     egui::Id::NULL.with(("pv_dlg_sheet_nozzle", edit_id.unwrap_or(0))),
                 );
             } else {
-                ctx.data_mut(|d| d.insert_temp(noz_ui_id, noz_ui));
+                ctx.data_mut(|d| {
+                    d.insert_temp(noz_ui_id, noz_ui);
+                    d.insert_temp(std_id, std_hdr);
+                });
             }
         }
         _ => {
@@ -1694,4 +1989,27 @@ fn recommended_center_projection_with_drc(dn_mm: f64, pn_mpa: f64, shell_r_out: 
     };
     let drc_min = (shell_r_out + flg_thk + insertion.max(tool_env)).ceil();
     (shell_r_out + hg_l1).ceil().max(drc_min)
+}
+
+#[cfg(test)]
+mod t2c_nozzle_tests {
+    use super::*;
+
+    #[test]
+    fn test_manhole_entry_opens_tab3() {
+        // 1) 从 Ribbon/菜单点「法兰人孔」(is_manhole=true, 无外部种子) 必须直达 Tab 3（人孔/手孔）
+        assert_eq!(
+            initial_nozzle_dialog_tab(None, true),
+            3,
+            "法兰人孔入口必须直达页签 3（人孔/手孔）"
+        );
+        // 2) 普通工艺接管默认打开 Tab 0
+        assert_eq!(initial_nozzle_dialog_tab(None, false), 0);
+        // 3) 显式种子页签（如双击树构造子件跳转弯头/配对法兰盖）保留并限幅于 0..=3
+        assert_eq!(initial_nozzle_dialog_tab(Some(2), true), 2);
+        assert_eq!(initial_nozzle_dialog_tab(Some(9), false), 3);
+        // 4) 校验 5 类 VCAD 内附件及多种弯头标准选项齐全
+        assert_eq!(VCAD_NOZZLE_INTERNALS.len(), 5);
+        assert!(ELBOW_STANDARD_OPTIONS.len() >= 3);
+    }
 }
