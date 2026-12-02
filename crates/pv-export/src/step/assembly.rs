@@ -3,7 +3,8 @@
 use crate::dto::{ExportStats, ExportTechSummary};
 use crate::error::ExportError;
 use crate::step::analytic_brep::{
-    try_write_main_component_brep, write_analytic_hollow_cylinder, write_placement_from_mat4,
+    try_write_main_component_brep, write_analytic_hollow_cylinder, write_analytic_solid_cylinder,
+    write_placement_from_mat4,
 };
 use crate::step::encoding::quote_step_string;
 use crate::step::mesh_clean::{clean_cad_mesh, write_faceted_brep};
@@ -81,8 +82,10 @@ pub fn build_step_assembly(
     }
     attach_properties(&mut writer, root_pd, &root_props);
 
-    let part_map: HashMap<NodeId, &pv_kernel::RenderPart> =
-        scene.parts.iter().map(|p| (p.node_id, p)).collect();
+    let mut part_map: HashMap<NodeId, Vec<&pv_kernel::RenderPart>> = HashMap::new();
+    for p in &scene.parts {
+        part_map.entry(p.node_id).or_default().push(p);
+    }
     let batch_map: HashMap<NodeId, &InstancedTubeBatch> = scene
         .instanced_batches
         .iter()
@@ -138,7 +141,11 @@ pub fn build_step_assembly(
             if !nested_in_skirt {
                 cursor_mm += advance;
             }
-            if options.hide_bolts_gaskets && matches!(mc.kind, MainComponentKind::Gasket { .. }) {
+            let skip_bolts_gaskets =
+                options.hide_bolts_gaskets || options.mode == StepExportMode::PipingSimplified;
+            let skip_internals =
+                options.hide_internals || options.mode == StepExportMode::PipingSimplified;
+            if skip_bolts_gaskets && matches!(mc.kind, MainComponentKind::Gasket { .. }) {
                 continue;
             }
 
@@ -148,20 +155,30 @@ pub fn build_step_assembly(
             } else {
                 None
             };
-            let mc_solid_id = match mc_body_solid {
-                Some(id) => Some(id),
+            let mc_items: Vec<StepId> = match mc_body_solid {
+                Some(id) => vec![id],
                 None => part_map
                     .get(&mc.id)
-                    .and_then(|rp| clean_cad_mesh(&rp.mesh, options.mesh_weld_tolerance_mm).ok())
-                    .and_then(|cm| write_faceted_brep(&mut writer, &mc.name, &cm).ok()),
+                    .map(|parts| {
+                        parts
+                            .iter()
+                            .filter(|rp| !should_skip_subpart(rp, skip_bolts_gaskets))
+                            .filter_map(|rp| {
+                                clean_cad_mesh(&rp.mesh, options.mesh_weld_tolerance_mm)
+                                    .ok()
+                                    .and_then(|cm| {
+                                        write_faceted_brep(&mut writer, &rp.name, &cm).ok()
+                                    })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             };
 
-            if let Some(sid) = mc_solid_id {
-                let color = resolve_rgb(mc.visual, mc.mfg.stage, options.use_workshop_colors);
-                write_styled_item(&mut writer, sid, color);
+            let mc_color = resolve_rgb(mc.visual, mc.mfg.stage, options.use_workshop_colors);
+            for &sid in &mc_items {
+                write_styled_item(&mut writer, sid, mc_color);
             }
-
-            let mc_items: Vec<StepId> = mc_solid_id.into_iter().collect();
             let (mc_pd, _mc_pds, mc_sr) =
                 create_product_node(&mut writer, &ctx, &mc_label, &mc.name, &mc_items);
             link_assembly_child(
@@ -202,7 +219,7 @@ pub fn build_step_assembly(
                 continue;
             }
             for att in &mc.attachments {
-                if options.hide_internals
+                if skip_internals
                     && matches!(
                         att.kind,
                         AttachmentKind::TubeBundle { .. }
@@ -221,6 +238,7 @@ pub fn build_step_assembly(
                             continue;
                         }
                         if let Some(batch) = batch_map.get(&att.id) {
+                            let hw_parts = part_map.get(&att.id).map(Vec::as_slice).unwrap_or(&[]);
                             let (proto_cnt, inst_cnt) = export_tube_bundle(
                                 &mut writer,
                                 &ctx,
@@ -229,7 +247,7 @@ pub fn build_step_assembly(
                                 mc_sr,
                                 att,
                                 batch,
-                                part_map.get(&att.id).copied(),
+                                hw_parts,
                                 options,
                                 &mut warnings,
                             )?;
@@ -238,19 +256,38 @@ pub fn build_step_assembly(
                         }
                     }
                     _ => {
-                        let att_solid = part_map
+                        let att_items: Vec<StepId> = part_map
                             .get(&att.id)
-                            .and_then(|rp| {
-                                clean_cad_mesh(&rp.mesh, options.mesh_weld_tolerance_mm).ok()
+                            .map(|parts| {
+                                parts
+                                    .iter()
+                                    .filter(|rp| !should_skip_subpart(rp, skip_bolts_gaskets))
+                                    .filter_map(|rp| {
+                                        if options.mode == StepExportMode::PipingSimplified
+                                            && matches!(
+                                                rp.sub_part_key.as_deref(),
+                                                Some("管法兰" | "法兰盖(BL)" | "接管" | "人孔筒节")
+                                            )
+                                            && let Some(sid) =
+                                                try_write_simplified_cylinder_brep(&mut writer, rp)
+                                        {
+                                            return Some(sid);
+                                        }
+                                        clean_cad_mesh(&rp.mesh, options.mesh_weld_tolerance_mm)
+                                            .ok()
+                                            .and_then(|cm| {
+                                                write_faceted_brep(&mut writer, &rp.name, &cm).ok()
+                                            })
+                                    })
+                                    .collect()
                             })
-                            .and_then(|cm| write_faceted_brep(&mut writer, &att.name, &cm).ok());
+                            .unwrap_or_default();
 
-                        if let Some(sid) = att_solid {
-                            let color =
-                                resolve_rgb(att.visual, att.mfg.stage, options.use_workshop_colors);
-                            write_styled_item(&mut writer, sid, color);
+                        let att_color =
+                            resolve_rgb(att.visual, att.mfg.stage, options.use_workshop_colors);
+                        for &sid in &att_items {
+                            write_styled_item(&mut writer, sid, att_color);
                         }
-                        let att_items: Vec<StepId> = att_solid.into_iter().collect();
                         let att_label = format!("{} [{}]", att.name, att.kind.spec_description());
                         let (att_pd, _att_pds, att_sr) = create_product_node(
                             &mut writer,
@@ -303,6 +340,149 @@ pub fn build_step_assembly(
     Ok((content, stats, warnings))
 }
 
+fn should_skip_subpart(rp: &pv_kernel::RenderPart, skip_bolts_gaskets: bool) -> bool {
+    skip_bolts_gaskets && matches!(rp.sub_part_key.as_deref(), Some("垫片" | "螺柱/螺母组"))
+}
+
+/// 配管提资精简模式下，将高面数管法兰/法兰盖或直管接管网格包络为解析圆柱实体以控制文件体积 (<2MB)
+fn try_write_simplified_cylinder_brep(
+    writer: &mut StepWriter,
+    rp: &pv_kernel::RenderPart,
+) -> Option<StepId> {
+    let verts = &rp.mesh.vertices;
+    let indices = &rp.mesh.indices;
+    if verts.is_empty() || indices.len() < 3 {
+        return None;
+    }
+
+    let mut total_area = 0.0_f64;
+    let mut tri_normals: Vec<(f64, Vec3)> = Vec::new();
+    // 统计端面法向簇（法兰/盲板端面面积占比大，直管则由圆柱侧面法向围成垂直环）
+    let mut buckets: HashMap<(i32, i32, i32), (f64, Vec3)> = HashMap::new();
+    for &tri in indices.as_chunks::<3>().0 {
+        let (Some(v0), Some(v1), Some(v2)) = (
+            verts.get(tri[0] as usize),
+            verts.get(tri[1] as usize),
+            verts.get(tri[2] as usize),
+        ) else {
+            continue;
+        };
+        let p0 = Vec3::from(v0.position);
+        let p1 = Vec3::from(v1.position);
+        let p2 = Vec3::from(v2.position);
+        let cross = (p1 - p0).cross(p2 - p0);
+        let area2 = cross.length();
+        if area2 <= 1e-6 || !area2.is_finite() {
+            continue;
+        }
+        let mut n = cross / area2;
+        if n.z < -1e-4 || (n.z.abs() <= 1e-4 && (n.y < -1e-4 || (n.y.abs() <= 1e-4 && n.x < 0.0))) {
+            n = -n;
+        }
+        let area_f64 = f64::from(area2);
+        total_area += area_f64;
+        tri_normals.push((area_f64, n));
+        let key = (
+            (n.x * 100.0).round() as i32,
+            (n.y * 100.0).round() as i32,
+            (n.z * 100.0).round() as i32,
+        );
+        let entry = buckets.entry(key).or_insert((0.0, Vec3::ZERO));
+        entry.0 += area_f64;
+        entry.1 += n * area2;
+    }
+    if total_area <= 1e-6 || tri_normals.is_empty() {
+        return None;
+    }
+
+    let is_pipe_neck = matches!(rp.sub_part_key.as_deref(), Some("接管" | "人孔筒节"));
+    let axis = if !is_pipe_neck {
+        let (_, (_, dir_sum)) = buckets.into_iter().max_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+        if dir_sum.length_squared() < 1e-8 {
+            return None;
+        }
+        dir_sum.normalize()
+    } else {
+        // 直管侧面法向均垂直于管轴；任取两组大面积近似正交的侧面法向叉乘即得管轴
+        let (_, n0) = *tri_normals.iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+        let n1 = tri_normals
+            .iter()
+            .filter(|(_, n)| n0.dot(*n).abs() < 0.5)
+            .max_by(|a, b| {
+                let wa = a.0 * f64::from(1.0 - n0.dot(a.1).abs());
+                let wb = b.0 * f64::from(1.0 - n0.dot(b.1).abs());
+                wa.total_cmp(&wb)
+            })
+            .map(|(_, n)| *n)?;
+        let cross_axis = n0.cross(n1);
+        if cross_axis.length_squared() < 1e-6 {
+            return None;
+        }
+        let cand = cross_axis.normalize();
+        // 验证至少 70% 表面积的法向近似垂直于候选管轴（弯头等弯曲件会安全回退为网格）
+        let perp_area: f64 = tri_normals
+            .iter()
+            .filter(|(_, n)| n.dot(cand).abs() < 0.12)
+            .map(|(a, _)| *a)
+            .sum();
+        if perp_area < total_area * 0.70 {
+            return None;
+        }
+        cand
+    };
+    let ref_vec = if axis.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
+    let u = ref_vec.cross(axis).normalize_or_zero();
+    let v = axis.cross(u).normalize_or_zero();
+    if u.length_squared() < 1e-8 || v.length_squared() < 1e-8 {
+        return None;
+    }
+
+    let mut min_u = f32::INFINITY;
+    let mut max_u = f32::NEG_INFINITY;
+    let mut min_v = f32::INFINITY;
+    let mut max_v = f32::NEG_INFINITY;
+    let mut min_z = f32::INFINITY;
+    let mut max_z = f32::NEG_INFINITY;
+    for vert in verts {
+        let p = Vec3::from(vert.position);
+        min_u = min_u.min(p.dot(u));
+        max_u = max_u.max(p.dot(u));
+        min_v = min_v.min(p.dot(v));
+        max_v = max_v.max(p.dot(v));
+        min_z = min_z.min(p.dot(axis));
+        max_z = max_z.max(p.dot(axis));
+    }
+    let height = max_z - min_z;
+    if !height.is_finite() || height < 1.0 {
+        return None;
+    }
+    let center_uv = u * (0.5 * (min_u + max_u)) + v * (0.5 * (min_v + max_v));
+    let mut max_r = 0.0_f32;
+    for vert in verts {
+        let p = Vec3::from(vert.position);
+        let radial = (p - axis * p.dot(axis)) - center_uv;
+        max_r = max_r.max(radial.length());
+    }
+    if !max_r.is_finite() || max_r < 1.0 {
+        return None;
+    }
+
+    let base_origin = center_uv + axis * min_z;
+    let xform = Mat4::from_cols(
+        u.extend(0.0),
+        v.extend(0.0),
+        axis.extend(0.0),
+        base_origin.extend(1.0),
+    );
+    Some(write_analytic_solid_cylinder(
+        writer,
+        &rp.name,
+        f64::from(max_r),
+        f64::from(height),
+        xform,
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn export_tube_bundle(
     writer: &mut StepWriter,
@@ -312,7 +492,7 @@ fn export_tube_bundle(
     parent_sr: StepId,
     att: &pv_model::Attachment,
     batch: &InstancedTubeBatch,
-    hardware_part: Option<&pv_kernel::RenderPart>,
+    hardware_parts: &[&pv_kernel::RenderPart],
     options: &StepExportOptions,
     warnings: &mut Vec<String>,
 ) -> Result<(usize, usize), ExportError> {
@@ -330,14 +510,21 @@ fn export_tube_bundle(
     );
 
     // 折流板与拉杆硬件（轻量网格）
-    if let Some(hw) = hardware_part
-        && let Ok(cm) = clean_cad_mesh(&hw.mesh, options.mesh_weld_tolerance_mm)
-        && let Ok(sid) = write_faceted_brep(writer, "折流板与拉杆组", &cm)
-    {
+    let hw_sids: Vec<StepId> = hardware_parts
+        .iter()
+        .filter_map(|hw| {
+            clean_cad_mesh(&hw.mesh, options.mesh_weld_tolerance_mm)
+                .ok()
+                .and_then(|cm| write_faceted_brep(writer, &hw.name, &cm).ok())
+        })
+        .collect();
+    if !hw_sids.is_empty() {
         let color = resolve_rgb(att.visual, att.mfg.stage, options.use_workshop_colors);
-        write_styled_item(writer, sid, color);
+        for &sid in &hw_sids {
+            write_styled_item(writer, sid, color);
+        }
         let (hw_pd, _, hw_sr) =
-            create_product_node(writer, ctx, "折流板与拉杆组", "baffles_tierods", &[sid]);
+            create_product_node(writer, ctx, "折流板与拉杆组", "baffles_tierods", &hw_sids);
         link_assembly_child(
             writer,
             ctx,
@@ -583,4 +770,102 @@ fn assembly_frame_quat(ap: &AssemblyPoint) -> Quat {
         glam::Vec4::new(0.0, 0.0, 0.0, 1.0),
     );
     Quat::from_mat4(&mat)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::step::{StepExportOptions, export_step_to_string};
+    use pv_model::{
+        AssemblyPoint, Attachment, AttachmentKind, MainComponent, MainComponentKind, MfgStatus,
+        NozzleFlangeSpec, Orientation, PartVisual, presets,
+    };
+
+    #[test]
+    fn test_step_export_preserves_all_subparts_of_nozzle() -> Result<(), String> {
+        let mut doc = presets::empty_document(1);
+        doc.meta.equipment_name = "STEP子零件测试".to_string();
+        let mut ap = AssemblyPoint {
+            id: doc.alloc_id(),
+            name: "卧式主装配".to_string(),
+            origin_mm: [0.0, 0.0, 0.0],
+            orientation: Orientation::Horizontal,
+            custom_frame: None,
+            main_chain: Vec::new(),
+        };
+        let mut shell = MainComponent {
+            id: doc.alloc_id(),
+            name: "筒体1".to_string(),
+            material: "Q345R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: 1000.0,
+                thickness_mm: 12.0,
+                length_mm: 2000.0,
+            },
+            visual: PartVisual::default(),
+            mfg: MfgStatus::default(),
+            attachments: Vec::new(),
+        };
+        let nozzle_id = doc.alloc_id();
+        let nozzle = Attachment {
+            id: nozzle_id,
+            name: "N1".to_string(),
+            material: "Q345R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::Nozzle {
+                dn_mm: 150.0,
+                projection_mm: 180.0,
+                wall_thickness_mm: 6.0,
+                axial_offset_mm: 800.0,
+                angle_deg: 90.0,
+                has_repad: true,
+                pn_mpa: 1.6,
+                is_manhole: false,
+                flange_spec: NozzleFlangeSpec {
+                    standard: "HG/T 20592-2009".to_string(),
+                    flange_type: "WN".to_string(),
+                    facing: "RF".to_string(),
+                    ..Default::default()
+                },
+            },
+            visual: PartVisual::default(),
+            mfg: MfgStatus::default(),
+        };
+        shell.attachments.push(nozzle);
+        ap.main_chain.push(shell);
+        doc.assemblies.push(ap);
+
+        let scene = pv_kernel::evaluate_document(&doc);
+        let nozzle_parts: Vec<&pv_kernel::RenderPart> = scene
+            .parts
+            .iter()
+            .filter(|p| p.node_id == nozzle_id)
+            .collect();
+        assert!(
+            nozzle_parts.len() >= 3,
+            "带法兰+补强圈的接管应产出至少 3 个子件 RenderPart，实际 {}",
+            nozzle_parts.len()
+        );
+
+        let (step_text, _report) = export_step_to_string(
+            &doc,
+            &scene,
+            None,
+            &StepExportOptions {
+                prefer_analytic_brep: false,
+                use_solidcore_brep: false,
+                ..Default::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        // 每个子件应各自生成 1 个 FACETED_BREP，而不能被 HashMap 覆盖只剩 1 个
+        let brep_count = step_text.matches("FACETED_BREP(").count();
+        assert!(
+            brep_count > nozzle_parts.len(),
+            "STEP 装配应保留接管全部 {} 个子件的 FACETED_BREP（实际总数 {brep_count}）",
+            nozzle_parts.len()
+        );
+        Ok(())
+    }
 }

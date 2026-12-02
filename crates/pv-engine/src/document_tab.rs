@@ -90,6 +90,8 @@ pub struct DocumentTab {
     pub reference_meshes: Vec<ReferenceMeshLayer>,
     /// 外部高保真 B-Rep 工程包（如 `.sc`）解码缓存，非空时优先直出精确网格并保留完整树/视口交互
     pub imported_brep_parts: HashMap<NodeId, ImportedBrepPart>,
+    /// SEC-27：最近一次 SW6-2011 计算书核对单（随文档标签隔离，供图样附件与特检院提资复用）
+    pub last_sw6_sheet: Option<pv_calc::sw6_bridge::CrossCheckSheet>,
     /// 构件节点级增量几何缓存（局部编辑时跳过未变更壳体与万管管束重建）
     geom_cache: GeometryCache,
     /// 撤销栈（Arc 共享快照 + VecDeque O(1) 淘汰，Undo/Redo 零深拷贝交换）
@@ -173,6 +175,7 @@ impl DocumentTab {
             quote_cache: None,
             reference_meshes: Vec::new(),
             imported_brep_parts: HashMap::new(),
+            last_sw6_sheet: None,
             geom_cache,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
@@ -494,6 +497,7 @@ impl DocumentTab {
             quote_cache: None,
             reference_meshes: Vec::new(),
             imported_brep_parts,
+            last_sw6_sheet: None,
             geom_cache: GeometryCache::default(),
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
@@ -506,63 +510,104 @@ impl DocumentTab {
         tab
     }
 
-    fn evaluate_imported_brep_scene(&self) -> EvaluatedScene {
-        let mut scene = EvaluatedScene {
-            revision: pv_kernel::next_scene_revision(),
-            ..Default::default()
-        };
+    /// 按节点粒度混合求值：未编辑的导入 B-Rep 节点直出精确 B-Rep 网格，已编辑或新增节点走参数化求值
+    fn evaluate_hybrid_brep_scene(&mut self) -> EvaluatedScene {
+        let mut scene = evaluate_document_cached(&self.doc, &mut self.geom_cache);
+        let brep_ids: std::collections::HashSet<NodeId> =
+            self.imported_brep_parts.keys().copied().collect();
+
+        scene.parts.retain(|p| !brep_ids.contains(&p.node_id));
+        scene
+            .instanced_batches
+            .retain(|b| !brep_ids.contains(&b.node_id));
+
+        for ap in &self.doc.assemblies {
+            for mc in &ap.main_chain {
+                if let Some(data) = self.imported_brep_parts.get(&mc.id) {
+                    let explode_offset = [
+                        data.explode_dir[0] * 350.0,
+                        data.explode_dir[1] * 350.0,
+                        data.explode_dir[2] * 350.0,
+                    ];
+                    let rp = pv_kernel::build_imported_brep_render_part(
+                        mc.id,
+                        mc.name.clone(),
+                        data.type_label.clone(),
+                        data.spec.clone(),
+                        data.is_shell,
+                        mc.visual,
+                        mc.mfg.stage,
+                        explode_offset,
+                        data.mesh.clone(),
+                        data.props,
+                    );
+                    scene.props_by_id.insert(mc.id, data.props);
+                    scene.parts.push(rp);
+                }
+                for att in &mc.attachments {
+                    if let Some(data) = self.imported_brep_parts.get(&att.id) {
+                        let explode_offset = [
+                            data.explode_dir[0] * 350.0,
+                            data.explode_dir[1] * 350.0,
+                            data.explode_dir[2] * 350.0,
+                        ];
+                        let rp = pv_kernel::build_imported_brep_render_part(
+                            att.id,
+                            att.name.clone(),
+                            data.type_label.clone(),
+                            data.spec.clone(),
+                            data.is_shell,
+                            att.visual,
+                            att.mfg.stage,
+                            explode_offset,
+                            data.mesh.clone(),
+                            data.props,
+                        );
+                        scene.props_by_id.insert(att.id, data.props);
+                        scene.parts.push(rp);
+                    }
+                }
+            }
+        }
+
+        // 重新按合并后的节点汇总整机物理指标与 AABB
+        let mut total_aabb = pv_geom::Aabb::empty();
+        let mut tri_count = 0_usize;
+        for rp in &scene.parts {
+            total_aabb.union(&rp.aabb);
+            tri_count += rp.mesh.indices.len() / 3;
+        }
         let mut dry_weight = 0.0_f64;
         let mut total_outer = 0.0_f64;
         let mut total_inner = 0.0_f64;
         let mut total_vol = 0.0_f64;
         let mut weighted_cg = [0.0_f64; 3];
-
-        let mut push_node = |id: NodeId,
-                             name: &str,
-                             visual: pv_model::PartVisual,
-                             mfg_stage: pv_model::MfgStage| {
-            let Some(data) = self.imported_brep_parts.get(&id) else {
-                return;
-            };
-            let explode_offset = [
-                data.explode_dir[0] * 350.0,
-                data.explode_dir[1] * 350.0,
-                data.explode_dir[2] * 350.0,
-            ];
-            let rp = pv_kernel::build_imported_brep_render_part(
-                id,
-                name.to_string(),
-                data.type_label.clone(),
-                data.spec.clone(),
-                data.is_shell,
-                visual,
-                mfg_stage,
-                explode_offset,
-                data.mesh.clone(),
-                data.props,
-            );
-            scene.total_aabb.union(&rp.aabb);
-            scene.summary.triangle_count += rp.mesh.indices.len() / 3;
-            dry_weight += data.props.weight_kg;
-            total_outer += data.props.outer_area_m2;
-            total_inner += data.props.inner_area_m2;
-            total_vol += data.props.internal_volume_m3;
-            for i in 0..3 {
-                weighted_cg[i] += data.props.cg_world_mm[i] * data.props.weight_kg;
-            }
-            scene.props_by_id.insert(id, data.props);
-            scene.parts.push(rp);
-        };
-
         for ap in &self.doc.assemblies {
             for mc in &ap.main_chain {
-                push_node(mc.id, &mc.name, mc.visual, mc.mfg.stage);
+                if let Some(p) = scene.props_by_id.get(&mc.id) {
+                    dry_weight += p.weight_kg;
+                    total_outer += p.outer_area_m2;
+                    total_inner += p.inner_area_m2;
+                    total_vol += p.internal_volume_m3;
+                    for i in 0..3 {
+                        weighted_cg[i] += p.cg_world_mm[i] * p.weight_kg;
+                    }
+                }
                 for att in &mc.attachments {
-                    push_node(att.id, &att.name, att.visual, att.mfg.stage);
+                    if let Some(p) = scene.props_by_id.get(&att.id) {
+                        dry_weight += p.weight_kg;
+                        total_outer += p.outer_area_m2;
+                        total_inner += p.inner_area_m2;
+                        total_vol += p.internal_volume_m3;
+                        for i in 0..3 {
+                            weighted_cg[i] += p.cg_world_mm[i] * p.weight_kg;
+                        }
+                    }
                 }
             }
         }
-
+        scene.total_aabb = total_aabb;
+        scene.summary.triangle_count = tri_count;
         scene.summary.dry_weight_kg = dry_weight;
         scene.summary.operating_weight_kg = dry_weight;
         scene.summary.hydro_test_weight_kg = dry_weight;
@@ -576,7 +621,6 @@ impl DocumentTab {
                 weighted_cg[2] / dry_weight,
             ];
         }
-        scene.summary.tsg21_category = "SolidCraft B-Rep 导入工程".to_string();
         scene
     }
 
@@ -596,7 +640,7 @@ impl DocumentTab {
             return;
         }
         let mut evaluated = if !self.imported_brep_parts.is_empty() {
-            self.evaluate_imported_brep_scene()
+            self.evaluate_hybrid_brep_scene()
         } else {
             evaluate_document_cached(&self.doc, &mut self.geom_cache)
         };

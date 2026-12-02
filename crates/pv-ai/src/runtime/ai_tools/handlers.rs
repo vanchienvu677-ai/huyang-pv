@@ -161,15 +161,17 @@ pub(super) fn dispatch_inner(
                 _ => StepExportMode::AssemblyInstanced,
             };
             let path_str = path.display().to_string();
-            engine.dispatch_export(ExportCommand::ExportStep {
-                path: path_str.clone(),
-                options: StepExportOptions {
-                    mode,
-                    ..Default::default()
-                },
-            });
-            summary_line = engine.status_message.clone();
-            json!({ "path": path_str, "status": engine.status_message })
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportStep {
+                    path: path_str.clone(),
+                    options: StepExportOptions {
+                        mode,
+                        ..Default::default()
+                    },
+                })
+                .map_err(|err| (-32000, err.to_string()))?;
+            summary_line = outcome.message.clone();
+            json!({ "path": path_str, "status": outcome.message })
         }
         "export_dxf" => {
             let raw = args
@@ -182,15 +184,17 @@ pub(super) fn dispatch_inner(
                 .get("include_unfold")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            engine.dispatch_export(ExportCommand::ExportDxf {
-                path: path_str.clone(),
-                options: DxfExportOptions {
-                    include_unfold_sheet: include_unfold,
-                    ..Default::default()
-                },
-            });
-            summary_line = engine.status_message.clone();
-            json!({ "path": path_str, "status": engine.status_message })
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportDxf {
+                    path: path_str.clone(),
+                    options: DxfExportOptions {
+                        include_unfold_sheet: include_unfold,
+                        ..Default::default()
+                    },
+                })
+                .map_err(|err| (-32000, err.to_string()))?;
+            summary_line = outcome.message.clone();
+            json!({ "path": path_str, "status": outcome.message })
         }
         "export_dwg" => {
             let raw = args
@@ -203,18 +207,20 @@ pub(super) fn dispatch_inner(
                 .get("include_unfold")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            engine.dispatch_export(ExportCommand::ExportDwg {
-                path: path_str.clone(),
-                options: DwgExportOptions {
-                    dxf_options: DxfExportOptions {
-                        include_unfold_sheet: include_unfold,
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportDwg {
+                    path: path_str.clone(),
+                    options: DwgExportOptions {
+                        dxf_options: DxfExportOptions {
+                            include_unfold_sheet: include_unfold,
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
-                    ..Default::default()
-                },
-            });
-            summary_line = engine.status_message.clone();
-            json!({ "path": path_str, "status": engine.status_message })
+                })
+                .map_err(|err| (-32000, err.to_string()))?;
+            summary_line = outcome.message.clone();
+            json!({ "path": path_str, "status": outcome.message })
         }
         "export_part_drawings" => {
             let raw = args
@@ -236,15 +242,17 @@ pub(super) fn dispatch_inner(
                             .map(str::to_string)
                             .collect::<Vec<_>>()
                     });
-            engine.dispatch_export(ExportCommand::ExportPartDrawings {
-                output_dir: dir_str.clone(),
-                encoding: DxfTextEncoding::default(),
-                also_export_dwg,
-                dwg_version: DwgVersion::R2018,
-                selected_part_nos,
-            });
-            summary_line = engine.status_message.clone();
-            json!({ "output_dir": dir_str, "also_export_dwg": also_export_dwg, "status": engine.status_message })
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportPartDrawings {
+                    output_dir: dir_str.clone(),
+                    encoding: DxfTextEncoding::default(),
+                    also_export_dwg,
+                    dwg_version: DwgVersion::R2018,
+                    selected_part_nos,
+                })
+                .map_err(|err| (-32000, err.to_string()))?;
+            summary_line = outcome.message.clone();
+            json!({ "output_dir": dir_str, "also_export_dwg": also_export_dwg, "status": outcome.message })
         }
         "export_fabrication_dxf" => {
             let raw = args
@@ -260,12 +268,14 @@ pub(super) fn dispatch_inner(
             if let Some(st) = args.get("min_long_seam_stagger_mm").and_then(Value::as_f64) {
                 options.min_long_seam_stagger_mm = st;
             }
-            engine.dispatch_export(ExportCommand::ExportFabricationDxf {
-                path: path_str.clone(),
-                options,
-            });
-            summary_line = engine.status_message.clone();
-            json!({ "path": path_str, "status": engine.status_message })
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportFabricationDxf {
+                    path: path_str.clone(),
+                    options,
+                })
+                .map_err(|err| (-32000, err.to_string()))?;
+            summary_line = outcome.message.clone();
+            json!({ "path": path_str, "status": outcome.message })
         }
         "export_mesh" => {
             let raw = args
@@ -294,17 +304,19 @@ pub(super) fn dispatch_inner(
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
             let path_str = path.to_string_lossy().into_owned();
-            engine.dispatch_export(ExportCommand::ExportMesh {
-                path: path_str.clone(),
-                options: MeshExportOptions {
-                    format,
-                    quality,
-                    y_up_meters: true,
-                    include_fasteners,
-                },
-            });
-            summary_line = engine.status_message.clone();
-            json!({ "path": path_str, "status": engine.status_message })
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportMesh {
+                    path: path_str.clone(),
+                    options: MeshExportOptions {
+                        format,
+                        quality,
+                        y_up_meters: true,
+                        include_fasteners,
+                    },
+                })
+                .map_err(|err| (-32000, err.to_string()))?;
+            summary_line = outcome.message.clone();
+            json!({ "path": path_str, "status": outcome.message })
         }
         "export_hlr_dxf" => {
             let raw = args
@@ -324,16 +336,18 @@ pub(super) fn dispatch_inner(
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
             let path_str = path.to_string_lossy().into_owned();
-            engine.dispatch_export(ExportCommand::ExportHlrIsometricDxf {
-                path: path_str.clone(),
-                options: HlrDxfOptions {
-                    view,
-                    show_hidden_lines,
-                    ..Default::default()
-                },
-            });
-            summary_line = engine.status_message.clone();
-            json!({ "path": path_str, "status": engine.status_message })
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportHlrIsometricDxf {
+                    path: path_str.clone(),
+                    options: HlrDxfOptions {
+                        view,
+                        show_hidden_lines,
+                        ..Default::default()
+                    },
+                })
+                .map_err(|err| (-32000, err.to_string()))?;
+            summary_line = outcome.message.clone();
+            json!({ "path": path_str, "status": outcome.message })
         }
         "screenshot" => handle_screenshot(engine, args, ctx, &mut summary_line)?,
         "build_from_spec" => {
@@ -492,6 +506,22 @@ fn resolve_path_for_ctx(ctx: &AiToolContext<'_>, raw: &str) -> Result<PathBuf, (
     resolve_workspace_path_in(&root, raw).map_err(|e| (-32002, e))
 }
 
+fn canonicalize_attachment_kind_paths(
+    kind: &mut pv_model::AttachmentKind,
+    ctx: &AiToolContext<'_>,
+) -> Result<(), (i32, String)> {
+    if let pv_model::AttachmentKind::CustomPart {
+        shape: pv_model::CustomPartShape::ExternalMesh { mesh_path, .. },
+        ..
+    } = kind
+    {
+        *mesh_path = resolve_path_for_ctx(ctx, mesh_path)?
+            .to_string_lossy()
+            .into_owned();
+    }
+    Ok(())
+}
+
 fn canonicalize_engine_command(
     cmd: &mut EngineCommand,
     ctx: &AiToolContext<'_>,
@@ -507,12 +537,80 @@ fn canonicalize_engine_command(
                 .to_string_lossy()
                 .into_owned();
         }
+        EngineCommand::AttachToMain { kind, .. } | EngineCommand::UpdateAttachment { kind, .. } => {
+            canonicalize_attachment_kind_paths(kind, ctx)?;
+        }
+        EngineCommand::InsertReusableComponent { item, .. } => match &mut item.payload {
+            pv_model::ReusableComponentPayload::Main { .. } => {}
+            pv_model::ReusableComponentPayload::Attachment { kind, .. } => {
+                canonicalize_attachment_kind_paths(kind, ctx)?;
+            }
+            pv_model::ReusableComponentPayload::Composite { attachments, .. } => {
+                for member in attachments {
+                    canonicalize_attachment_kind_paths(&mut member.kind, ctx)?;
+                }
+            }
+        },
         EngineCommand::BatchTransaction { commands, .. } => {
             for command in commands {
                 canonicalize_engine_command(command, ctx)?;
             }
         }
-        _ => {}
+        EngineCommand::NewEmptyDocument
+        | EngineCommand::OpenPreset { .. }
+        | EngineCommand::AddAssemblyPoint { .. }
+        | EngineCommand::ToggleOrientation { .. }
+        | EngineCommand::AppendMainComponent { .. }
+        | EngineCommand::UpdateMainComponent { .. }
+        | EngineCommand::DeleteNode { .. }
+        | EngineCommand::FlipEllipticalHead { .. }
+        | EngineCommand::SetPartVisual { .. }
+        | EngineCommand::SetMfgStage { .. }
+        | EngineCommand::UpdateMfgStatus { .. }
+        | EngineCommand::SetWorkMode { .. }
+        | EngineCommand::UpdateLining { .. }
+        | EngineCommand::ToggleStressTubeBundle
+        | EngineCommand::AddReviewNote { .. }
+        | EngineCommand::ToggleNoteResolved { .. }
+        | EngineCommand::SaveCheckpoint { .. }
+        | EngineCommand::RestoreCheckpoint { .. }
+        | EngineCommand::ShowAllParts
+        | EngineCommand::IsolatePart { .. }
+        | EngineCommand::ToggleSubPartVisible { .. }
+        | EngineCommand::IsolateSubPart { .. }
+        | EngineCommand::SetComponentStandard { .. }
+        | EngineCommand::AutoAssignColors
+        | EngineCommand::ComputeQuote { .. }
+        | EngineCommand::UpdatePricingProfile { .. }
+        | EngineCommand::InspectWeldSummary
+        | EngineCommand::BatchAddTowerPlatforms { .. }
+        | EngineCommand::RunStorageTankCalc { .. }
+        | EngineCommand::RunSphereTankCalc { .. }
+        | EngineCommand::RunSiloCalc { .. }
+        | EngineCommand::RunWoundTubeCalc { .. }
+        | EngineCommand::InsertMainComponent { .. }
+        | EngineCommand::MoveMainComponent { .. }
+        | EngineCommand::DuplicateNode { .. }
+        | EngineCommand::UpdateAssemblyPoint { .. }
+        | EngineCommand::DuplicateAssemblyPoint { .. }
+        | EngineCommand::DeleteAssemblyPoint { .. }
+        | EngineCommand::BatchAttachNozzles { .. }
+        | EngineCommand::ApplyNozzleSchedule { .. }
+        | EngineCommand::GenerateFromWizard { .. }
+        | EngineCommand::UpdateProjectMeta { .. }
+        | EngineCommand::UpdateMaterialPreset { .. }
+        | EngineCommand::SetNodeCladAndDesignCond { .. }
+        | EngineCommand::SetMainPartExtraMeta { .. }
+        | EngineCommand::SetPlatformDetailSpec { .. }
+        | EngineCommand::SetMainPlacementOverride { .. }
+        | EngineCommand::UpdateEnterpriseProfile { .. }
+        | EngineCommand::ApplyMaterialToNode { .. }
+        | EngineCommand::ApplyMaterialToAllShells { .. }
+        | EngineCommand::ToggleReferenceMeshesVisible
+        | EngineCommand::UpdateReferenceMeshPose { .. }
+        | EngineCommand::ClearReferenceMeshes
+        | EngineCommand::Undo
+        | EngineCommand::Redo => {}
     }
     Ok(())
 }
@@ -1756,5 +1854,154 @@ fn command_target_node_id(cmd: &EngineCommand) -> Option<NodeId> {
             Some(*node_id)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod whitelist_tests {
+    use super::*;
+    use pv_model::{
+        AttachmentKind, CustomPartShape, PartVisual, ReusableComponentItem,
+        ReusableComponentPayload,
+    };
+
+    #[test]
+    fn test_external_mesh_path_blocked_by_mcp_whitelist() -> Result<(), String> {
+        let base = std::env::temp_dir().join(format!("pv_ext_mesh_wl_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let ws = base.join("ws");
+        std::fs::create_dir_all(&ws).map_err(|e| e.to_string())?;
+        let mut engine = PvEngine::new();
+
+        let parent_id = engine
+            .current()
+            .and_then(|t| t.doc.assemblies.first())
+            .and_then(|a| a.main_chain.first())
+            .map(|m| m.id)
+            .ok_or_else(|| "missing main component".to_string())?;
+
+        // 1. AttachToMain 携带越界 ExternalMesh 路径 -> 必须被白名单拦截 (-32002)
+        let mut cmd_attach = EngineCommand::AttachToMain {
+            parent_main_id: parent_id,
+            name: "越界外购件".to_string(),
+            material: "Q345R".to_string(),
+            kind: AttachmentKind::CustomPart {
+                part_no: "EXT-01".to_string(),
+                shape: CustomPartShape::ExternalMesh {
+                    mesh_path: "/etc/passwd".to_string(),
+                    scale: 1.0,
+                },
+                axial_offset_mm: 100.0,
+                angle_deg: 0.0,
+                radial_offset_mm: 0.0,
+                rot_deg: [0.0; 3],
+                override_weight_kg: None,
+                is_purchased: true,
+                remark: String::new(),
+            },
+            visual: PartVisual::default(),
+        };
+        let ctx_disk = AiToolContext {
+            workspace_root: Some(&ws),
+            allow_disk_io: true,
+        };
+        let err_attach = canonicalize_engine_command(&mut cmd_attach, &ctx_disk);
+        assert_eq!(err_attach.err().map(|(c, _)| c), Some(-32002));
+
+        // 2. UpdateAttachment 携带工作区内相对路径但 allow_disk_io = false -> 必须拦截 (-32002)
+        let mut cmd_update = EngineCommand::UpdateAttachment {
+            node_id: parent_id,
+            name: "外购件".to_string(),
+            material: "Q345R".to_string(),
+            kind: AttachmentKind::CustomPart {
+                part_no: "EXT-02".to_string(),
+                shape: CustomPartShape::ExternalMesh {
+                    mesh_path: "meshes/part.stl".to_string(),
+                    scale: 1.0,
+                },
+                axial_offset_mm: 100.0,
+                angle_deg: 0.0,
+                radial_offset_mm: 0.0,
+                rot_deg: [0.0; 3],
+                override_weight_kg: None,
+                is_purchased: true,
+                remark: String::new(),
+            },
+        };
+        let ctx_no_disk = AiToolContext {
+            workspace_root: Some(&ws),
+            allow_disk_io: false,
+        };
+        let err_no_disk = canonicalize_engine_command(&mut cmd_update, &ctx_no_disk);
+        assert_eq!(err_no_disk.err().map(|(c, _)| c), Some(-32002));
+
+        // 3. InsertReusableComponent 携带 ../ 穿越路径 -> 必须拦截 (-32002)
+        let mut cmd_reuse = EngineCommand::InsertReusableComponent {
+            item: ReusableComponentItem {
+                code: "HY-EXT".to_string(),
+                name: "越界复用件".to_string(),
+                category: "接管人孔".to_string(),
+                enterprise_drawing_no: "DWG-1".to_string(),
+                tags: Vec::new(),
+                notes: String::new(),
+                payload: ReusableComponentPayload::Attachment {
+                    name: "越界复用件".to_string(),
+                    material: "Q345R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: AttachmentKind::CustomPart {
+                        part_no: "EXT-03".to_string(),
+                        shape: CustomPartShape::ExternalMesh {
+                            mesh_path: "../../secret.stl".to_string(),
+                            scale: 1.0,
+                        },
+                        axial_offset_mm: 100.0,
+                        angle_deg: 0.0,
+                        radial_offset_mm: 0.0,
+                        rot_deg: [0.0; 3],
+                        override_weight_kg: None,
+                        is_purchased: true,
+                        remark: String::new(),
+                    },
+                    visual: PartVisual::default(),
+                    platform_spec: None,
+                },
+            },
+            parent_main_id: Some(parent_id),
+        };
+        let err_reuse = canonicalize_engine_command(&mut cmd_reuse, &ctx_disk);
+        assert_eq!(err_reuse.err().map(|(c, _)| c), Some(-32002));
+
+        // 4. 工作区内合法路径通过归一化
+        std::fs::create_dir_all(ws.join("meshes")).map_err(|e| e.to_string())?;
+        std::fs::write(ws.join("meshes/part.stl"), b"solid x\nendsolid x\n")
+            .map_err(|e| e.to_string())?;
+        canonicalize_engine_command(&mut cmd_update, &ctx_disk)
+            .map_err(|(c, m)| format!("{c}: {m}"))?;
+        if let EngineCommand::UpdateAttachment {
+            kind:
+                AttachmentKind::CustomPart {
+                    shape: CustomPartShape::ExternalMesh { mesh_path, .. },
+                    ..
+                },
+            ..
+        } = cmd_update
+        {
+            assert!(mesh_path.ends_with("part.stl"));
+        } else {
+            return Err("unexpected command variant".to_string());
+        }
+
+        // 5. export_step 目标路径无激活文档时返回 -32000 而非静默成功
+        engine.tabs.clear();
+        let err_export = dispatch_inner(
+            &mut engine,
+            "export_step",
+            &json!({ "path": "out.stp" }),
+            &ctx_disk,
+        );
+        assert_eq!(err_export.err().map(|(c, _)| c), Some(-32000));
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
     }
 }

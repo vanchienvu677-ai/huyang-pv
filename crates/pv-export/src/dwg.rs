@@ -12,6 +12,7 @@ use crate::dxf::layout::build_engineering_sheet;
 use crate::dxf::r12_writer::write_r12_dxf;
 use crate::dxf::{DxfExportOptions, DxfTextEncoding};
 use crate::error::ExportError;
+use crate::issue_gate::ExportComplianceContext;
 use pv_kernel::EvaluatedScene;
 use pv_model::PvDocument;
 use schemars::JsonSchema;
@@ -149,6 +150,31 @@ pub fn export_dwg_to_file(
     tech: Option<&ExportTechSummary>,
     options: &DwgExportOptions,
 ) -> Result<ExportReport, ExportError> {
+    export_dwg_to_file_inner(path, doc, scene, bom, tech, options, None)
+}
+
+/// 导出原生二进制 AutoCAD `.dwg` 2D 工程施工图并强制执行 `ExportComplianceContext` 签发/水印双门禁
+pub fn export_dwg_to_file_with_compliance(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    bom: Option<&ExportBomTable>,
+    tech: Option<&ExportTechSummary>,
+    options: &DwgExportOptions,
+    compliance: &ExportComplianceContext,
+) -> Result<ExportReport, ExportError> {
+    export_dwg_to_file_inner(path, doc, scene, bom, tech, options, Some(compliance))
+}
+
+fn export_dwg_to_file_inner(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    bom: Option<&ExportBomTable>,
+    tech: Option<&ExportTechSummary>,
+    options: &DwgExportOptions,
+    compliance: Option<&ExportComplianceContext>,
+) -> Result<ExportReport, ExportError> {
     let fallback_bom;
     let effective_bom = match bom {
         Some(b) => b,
@@ -158,8 +184,27 @@ pub fn export_dwg_to_file(
         }
     };
 
-    let sheet = build_engineering_sheet(doc, scene, effective_bom, tech, &options.dxf_options)?;
-    write_sheet_to_dwg_file(path, &sheet, options.version, options.verify_roundtrip)
+    let mut sheet = build_engineering_sheet(doc, scene, effective_bom, tech, &options.dxf_options)?;
+    let mut gate_warnings = Vec::new();
+    if let Some(ctx) = compliance {
+        let outcome = ctx.enforce_sheet(&mut sheet)?;
+        if outcome.draft_watermark_stamped {
+            gate_warnings.push(
+                "检测到图纸含未闭环 TBD/待定项，已在原生 DWG 内自动加盖草稿水印 (PV_DRAFT)"
+                    .to_string(),
+            );
+        }
+        if outcome.sketch_watermark_stamped {
+            gate_warnings.push(
+                "未满足四级审签，已在原生 DWG 内自动加盖非施工图提示水印 (PV_WATERMARK)"
+                    .to_string(),
+            );
+        }
+    }
+    let mut report =
+        write_sheet_to_dwg_file(path, &sheet, options.version, options.verify_roundtrip)?;
+    report.warnings.extend(gate_warnings);
+    Ok(report)
 }
 
 /// 将任意 `DrawingSheet`（总图或独立部件图）原子写出为原生二进制 AutoCAD `.dwg` 文件
@@ -268,6 +313,53 @@ mod tests {
         let summary = inspect_external_dwg(&out_path)?;
         assert_eq!(summary.entity_count, rep.stats.entity_count);
         let _ = std::fs::remove_file(&out_path);
+        Ok(())
+    }
+
+    #[test]
+    fn dwg_compliance_blocks_formal_tbd_and_stamps_draft() -> Result<(), ExportError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_code = "GB/T 150-2024 待定".to_string();
+        let scene = evaluate_document(&doc);
+
+        let blocked_path =
+            std::env::temp_dir().join(format!("huyang_pv_test_blocked_{}.dwg", std::process::id()));
+        let _ = std::fs::remove_file(&blocked_path);
+        let formal = ExportComplianceContext::formal(
+            crate::sei_gate::SeiComplianceGate::sample_fully_signed(),
+            None,
+        );
+        let res = export_dwg_to_file_with_compliance(
+            &blocked_path,
+            &doc,
+            &scene,
+            None,
+            None,
+            &DwgExportOptions::default(),
+            &formal,
+        );
+        assert!(res.is_err(), "含中文待定的 DWG 正式签发必须拦截");
+        assert!(!blocked_path.exists(), "被拦截的 DWG 不得落盘");
+
+        let draft_path =
+            std::env::temp_dir().join(format!("huyang_pv_test_draft_{}.dwg", std::process::id()));
+        let _ = std::fs::remove_file(&draft_path);
+        let draft = ExportComplianceContext::draft(None);
+        let rep = export_dwg_to_file_with_compliance(
+            &draft_path,
+            &doc,
+            &scene,
+            None,
+            None,
+            &DwgExportOptions::default(),
+            &draft,
+        )?;
+        assert!(
+            rep.warnings.iter().any(|w| w.contains("PV_DRAFT")),
+            "草稿模式含待定项必须在原生 DWG 内加盖草稿水印"
+        );
+        assert!(draft_path.exists());
+        let _ = std::fs::remove_file(&draft_path);
         Ok(())
     }
 }
