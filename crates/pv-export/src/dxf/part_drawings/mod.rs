@@ -26,6 +26,7 @@
 //! 每张部件图均具备独立 GB/T 14689 标准图框、零件标题栏及制造检验技术要求，
 //! 支持一键批量导出 `.dxf` 与原生二进制 `.dwg`（`AC1032`），并同步产出部件图清单目录。
 
+mod catalog;
 mod common;
 mod custom_nonstd;
 mod flange_manhole;
@@ -2827,6 +2828,9 @@ fn export_selected_part_drawings_inner(
     std::fs::create_dir_all(dir)
         .map_err(|e| ExportError::Io(format!("创建部件图导出目录失败: {e}")))?;
 
+    // 落盘循环会消耗条目；清单目录先借用收集轻量快照
+    let catalog_rows: Vec<catalog::CatalogRow> =
+        entries.iter().map(catalog::CatalogRow::from).collect();
     let mut files = Vec::with_capacity(entries.len());
 
     for entry in entries {
@@ -2860,12 +2864,19 @@ fn export_selected_part_drawings_inner(
         });
     }
 
+    // 同步产出部件图清单目录（xlsx + csv），失败不阻断已成功落盘的图纸包
+    let mut catalog_files = Vec::new();
+    match catalog::write_catalog_files(dir, &catalog_rows) {
+        Ok(paths) => catalog_files = paths,
+        Err(e) => warnings.push(format!("部件图清单目录生成失败（不影响图纸导出）: {e}")),
+    }
+
     Ok(PartDrawingBundleReport {
         output_dir: dir.display().to_string(),
         part_count: files.len(),
         files,
         warnings,
-        catalog_files: Vec::new(),
+        catalog_files,
     })
 }
 
