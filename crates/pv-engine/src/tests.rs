@@ -16,7 +16,7 @@ fn export_delivery_bundle_creates_complete_archive() -> Result<(), String> {
         MediumHazardGroup::Group2General,
         false,
     )?;
-    assert_eq!(summary.exported_files.len(), 12);
+    assert_eq!(summary.exported_files.len(), 15);
     assert!(summary.total_bytes > 5000);
     let manifest_content = std::fs::read_to_string(&summary.manifest_md_path)
         .map_err(|e| format!("read 交付清单.md failed: {e}"))?;
@@ -30,6 +30,9 @@ fn export_delivery_bundle_creates_complete_archive() -> Result<(), String> {
     assert!(manifest_content.contains("_部件图集"));
     assert!(manifest_content.contains("_制造图.dxf"));
     assert!(manifest_content.contains("_三维装配.stp"));
+    assert!(manifest_content.contains("_技术特性表.docx"));
+    assert!(manifest_content.contains("_技术特性表.xlsx"));
+    assert!(manifest_content.contains("_技术特性表.csv"));
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

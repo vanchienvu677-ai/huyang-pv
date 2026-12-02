@@ -5,10 +5,12 @@
 //! - 严禁依赖同层 L3 crate（`pv-fab-quote` / `pv-viewport` / `pv-storage`）与任何 GUI/GPU 库
 //! - 全线零 `unsafe`、`unwrap`、`expect`、`panic`、`todo!`
 
+pub mod csv;
 pub mod dto;
 pub mod dwg;
 pub mod dxf;
 pub mod error;
+pub mod excel;
 pub mod fea;
 pub mod html_viewer;
 pub mod issue_gate;
@@ -17,7 +19,11 @@ pub mod pdms;
 pub mod sei_gate;
 pub mod sha256;
 pub mod step;
+pub mod word;
 
+pub use csv::{
+    TechSpecRow, TechSpecTable, export_tech_spec_csv_to_file, export_tech_spec_csv_to_string,
+};
 pub use dto::{ExportBomRow, ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
 pub use dwg::{
     DwgExportOptions, DwgVersion, ExternalDwgSummary, export_dwg_to_file, inspect_external_dwg,
@@ -41,6 +47,7 @@ pub use dxf::{
     extract_welding_detail_params, roman_detail_index,
 };
 pub use error::ExportError;
+pub use excel::{export_tech_spec_xlsx_to_bytes, export_tech_spec_xlsx_to_file};
 pub use fea::{FeaExportOptions, export_fea_inp_to_file, export_fea_inp_to_string};
 pub use html_viewer::{
     HtmlDeliveryOptions, export_html_delivery_to_file, export_html_delivery_to_string,
@@ -53,6 +60,7 @@ pub use pdms::{PdmsExportOptions, export_pdms_macro_to_file, export_pdms_macro_t
 pub use step::{
     StepExportMode, StepExportOptions, StepUpAxis, export_step_to_file, export_step_to_string,
 };
+pub use word::{export_tech_spec_docx_to_bytes, export_tech_spec_docx_to_file};
 
 use pv_kernel::EvaluatedScene;
 use pv_model::PvDocument;
