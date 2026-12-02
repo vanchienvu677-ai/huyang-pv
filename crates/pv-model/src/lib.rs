@@ -1464,6 +1464,51 @@ impl PvDocument {
         }
         self.dirty = true;
     }
+
+    /// 读取同一构件节点下特定子部件作用域（如 `"gasket"` / `"blind"` / `"elbow"`）的非标尺寸覆写，
+    /// 避免管口下多个并存标准件误用主法兰覆写值
+    #[must_use]
+    pub fn get_sub_standard_override(
+        &self,
+        id: NodeId,
+        scope: &str,
+    ) -> Option<StandardDimOverride> {
+        let sc = scope.trim();
+        if sc.is_empty() {
+            return self.get_standard_override(id);
+        }
+        self.meta
+            .extra_params
+            .get(&format!("{}{id}.{sc}", Self::STANDARD_OVERRIDE_PREFIX))
+            .and_then(|json| serde_json::from_str::<StandardDimOverride>(json).ok())
+            .filter(|ov| !ov.is_empty())
+    }
+
+    /// 写入或清除同一构件节点下特定子部件作用域（如 `"gasket"` / `"blind"` / `"elbow"`）的非标尺寸覆写
+    pub fn set_sub_standard_override(
+        &mut self,
+        id: NodeId,
+        scope: &str,
+        ov: Option<&StandardDimOverride>,
+    ) {
+        let sc = scope.trim();
+        if sc.is_empty() {
+            self.set_standard_override(id, ov);
+            return;
+        }
+        let key = format!("{}{id}.{sc}", Self::STANDARD_OVERRIDE_PREFIX);
+        match ov.filter(|o| !o.is_empty()) {
+            Some(spec) => {
+                if let Ok(json) = serde_json::to_string(spec) {
+                    self.meta.extra_params.insert(key, json);
+                }
+            }
+            None => {
+                self.meta.extra_params.remove(&key);
+            }
+        }
+        self.dirty = true;
+    }
 }
 
 #[cfg(test)]
@@ -1857,6 +1902,24 @@ mod tests {
             .ok_or_else(|| "应可读回 StandardDimOverride".to_string())?;
         assert_eq!(got.outer_diameter_mm, Some(230.0));
         assert_eq!(got.custom_drawing_no.as_deref(), Some("HY-FL-001"));
+
+        let gasket_ov = StandardDimOverride {
+            outer_diameter_mm: Some(165.0),
+            ..Default::default()
+        };
+        doc.set_sub_standard_override(node_id, "gasket", Some(&gasket_ov));
+        assert_eq!(
+            doc.get_sub_standard_override(node_id, "gasket")
+                .and_then(|v| v.outer_diameter_mm),
+            Some(165.0)
+        );
+        assert!(doc.get_sub_standard_override(node_id, "blind").is_none());
+        assert_eq!(
+            doc.get_standard_override(node_id)
+                .and_then(|v| v.outer_diameter_mm),
+            Some(230.0)
+        );
+        doc.set_sub_standard_override(node_id, "gasket", None);
         doc.set_standard_override(node_id, None);
         assert!(doc.get_standard_override(node_id).is_none());
         Ok(())

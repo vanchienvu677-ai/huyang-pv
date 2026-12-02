@@ -975,13 +975,25 @@ mod tests {
     fn test_modified_flange_triggers_quote14_tbd() -> Result<(), FabQuoteError> {
         let mut doc = presets::preset_v1101_vertical_ptfe_tank();
         set_classification_inputs(&mut doc);
-        let nozzle_id = doc
-            .assemblies
-            .iter()
-            .flat_map(|a| a.main_chain.iter())
-            .flat_map(|m| m.attachments.iter())
-            .find(|a| matches!(a.kind, pv_model::AttachmentKind::Nozzle { .. }))
-            .map(|a| a.id)
+        let mut nozzle_id_opt = None;
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                for att in &mut mc.attachments {
+                    if let pv_model::AttachmentKind::Nozzle {
+                        is_manhole: false,
+                        flange_spec,
+                        ..
+                    } = &mut att.kind
+                        && nozzle_id_opt.is_none()
+                    {
+                        flange_spec.has_blind_flange = true;
+                        flange_spec.has_mating_fasteners = true;
+                        nozzle_id_opt = Some(att.id);
+                    }
+                }
+            }
+        }
+        let nozzle_id = nozzle_id_opt
             .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要接管".to_string()))?;
 
         let scene = evaluate_document(&doc);
@@ -1012,8 +1024,13 @@ mod tests {
             "ModifiedFromStandard 外购法兰应取消自动套标准外购价"
         );
         assert!(
-            modified.warnings.iter().any(|w| w.contains("非标(改自")),
-            "应产生改制非标外购件复核警告：{:?}",
+            modified
+                .warnings
+                .iter()
+                .filter(|w| w.contains("非标(改自"))
+                .count()
+                == 1,
+            "仅修改主法兰时不应误伤配对垫片与盲板 BL 触发重复警告：{:?}",
             modified.warnings
         );
         Ok(())

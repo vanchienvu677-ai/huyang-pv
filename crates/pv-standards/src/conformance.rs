@@ -115,7 +115,7 @@ impl StandardConformance {
                 custom_drawing_no,
                 ..
             } => {
-                let mut parts: Vec<String> = deviations
+                let parts: Vec<String> = deviations
                     .iter()
                     .map(|d| {
                         format!(
@@ -136,7 +136,6 @@ impl StandardConformance {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                 {
-                    parts.clear();
                     Some(format!("{body} [图号:{dwg}]"))
                 } else {
                     Some(body)
@@ -739,7 +738,7 @@ pub fn check_head_conformance(
 /// 5. 卧式鞍座实际尺寸快照
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SaddleActual {
-    /// 净高度 h = center_height_mm - vessel_od_mm / 2.0（传 None 时跳过净高比对）
+    /// 净高度 h = center_height_mm - 壳体参考半径（与建模弹窗按 parent_di * 0.5 换算对齐；传 None 时跳过净高比对）
     pub axis_height_h_mm: Option<f64>,
     /// 包角（度）
     pub wrap_angle_deg: Option<f64>,

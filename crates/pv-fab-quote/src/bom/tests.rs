@@ -933,22 +933,26 @@ fn test_standard_exact_flange_keeps_standard_code() -> Result<(), FabQuoteError>
 fn test_flange_modified_od_marked_nonstandard_with_deviations_in_bom() -> Result<(), FabQuoteError>
 {
     let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
-    let nozzle_id = doc
-        .assemblies
-        .iter()
-        .flat_map(|a| a.main_chain.iter())
-        .flat_map(|m| m.attachments.iter())
-        .find(|a| {
-            matches!(
-                a.kind,
-                AttachmentKind::Nozzle {
+    let mut nozzle_id_opt = None;
+    for ap in &mut doc.assemblies {
+        for mc in &mut ap.main_chain {
+            for att in &mut mc.attachments {
+                if let AttachmentKind::Nozzle {
                     is_manhole: false,
+                    flange_spec,
                     ..
+                } = &mut att.kind
+                    && nozzle_id_opt.is_none()
+                {
+                    flange_spec.has_blind_flange = true;
+                    flange_spec.has_mating_fasteners = true;
+                    nozzle_id_opt = Some(att.id);
                 }
-            )
-        })
-        .map(|a| a.id)
-        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少接管".to_string()))?;
+            }
+        }
+    }
+    let nozzle_id =
+        nozzle_id_opt.ok_or_else(|| FabQuoteError::InvalidParameter("缺少接管".to_string()))?;
 
     doc.set_standard_override(
         nozzle_id,
@@ -967,8 +971,28 @@ fn test_flange_modified_od_marked_nonstandard_with_deviations_in_bom() -> Result
         .iter()
         .find(|it| it.node_id == nozzle_id && it.name.contains("管法兰"))
         .ok_or_else(|| FabQuoteError::InvalidParameter("缺少管法兰 BOM 行".to_string()))?;
+    let gasket_row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == nozzle_id && it.name.contains("垫片"))
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少配对垫片 BOM 行".to_string()))?;
+    let blind_row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == nozzle_id && it.name.contains("法兰盖(BL)"))
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少配对盲板 BOM 行".to_string()))?;
 
     assert!(flange_row.standard_status.is_modified());
+    assert!(
+        gasket_row.standard_status.is_exact(),
+        "仅修改主法兰时，配对垫片不得受主法兰覆写误污染：{:?}",
+        gasket_row.standard_status
+    );
+    assert!(
+        blind_row.standard_status.is_exact(),
+        "仅修改主法兰时，配对盲板 BL 不得受主法兰覆写误污染：{:?}",
+        blind_row.standard_status
+    );
     assert!(
         flange_row
             .standard_status

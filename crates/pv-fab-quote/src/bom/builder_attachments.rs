@@ -489,10 +489,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     let dn_u32 = dn_mm.round().max(0.0) as u32;
                     let gasket_rec =
                         find_gasket_standard(dn_u32, true).filter(|r| r.dn_mm == dn_u32);
+                    let gasket_std_ov = doc.get_sub_standard_override(att.id, "gasket");
                     let gasket_conf = check_pipe_gasket_conformance(
                         gasket_rec,
                         gasket_std_str,
-                        att_std_ov.as_ref(),
+                        gasket_std_ov.as_ref(),
                     );
                     let mut gasket_wt_src = WeightSource::Estimated {
                         basis: format!(
@@ -504,7 +505,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         &gasket_conf,
                         &mut gasket_wt_src,
                         &mut gasket_remarks,
-                        att_std_ov
+                        gasket_std_ov
                             .as_ref()
                             .is_some_and(|o| o.force_custom_nonstandard),
                     );
@@ -585,10 +586,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         .unwrap_or((flange_wt * 0.95).max(1.0));
                     let bl_std_label =
                         format!("{} BL DN{dn_mm:.0}", flange_spec.full_standard_citation());
+                    let blind_std_ov = doc.get_sub_standard_override(att.id, "blind");
                     let bl_conf = check_pipe_flange_conformance(
                         bl_rec,
                         &bl_std_label,
-                        att_std_ov.as_ref(),
+                        blind_std_ov.as_ref(),
                         pipe_series_b,
                     );
                     let mut bl_wt_src = if bl_rec.is_some() {
@@ -640,6 +642,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                             flange_spec.elbow_standard.trim()
                         )
                     };
+                    let elbow_std_ov = doc.get_sub_standard_override(att.id, "elbow");
                     let elbow_conf = check_elbow_conformance(
                         elbow_rec,
                         &elbow_std_str,
@@ -647,7 +650,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         pipe_series_b,
                         None,
                         None,
-                        att_std_ov.as_ref(),
+                        elbow_std_ov.as_ref(),
                     );
                     let mut elbow_wt_src = WeightSource::GeometricFallback;
                     let mut elbow_remarks = String::new();
@@ -655,7 +658,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         &elbow_conf,
                         &mut elbow_wt_src,
                         &mut elbow_remarks,
-                        att_std_ov.is_some(),
+                        elbow_std_ov.is_some() || elbow_rec.is_none(),
                     );
                     ctx.items.push(BomItem {
                         node_id: att.id,
@@ -2027,13 +2030,32 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             remark,
             ..
         } => {
-            let wt_src = if override_weight_kg.is_some() {
+            let mut wt_src = if override_weight_kg.is_some() {
                 WeightSource::Estimated {
                     basis: "自定义件手填净重".to_string(),
                 }
             } else {
                 WeightSource::GeometricFallback
             };
+            let custom_conf = StandardConformance::CustomNonStandard {
+                reason: att_std_ov
+                    .as_ref()
+                    .and_then(|o| o.custom_reason.clone())
+                    .unwrap_or_else(|| "自定义非标件".to_string()),
+                custom_drawing_no: att_std_ov
+                    .as_ref()
+                    .and_then(|o| o.custom_drawing_no.clone())
+                    .or_else(|| (!part_no.trim().is_empty()).then(|| part_no.trim().to_string())),
+            };
+            let mut custom_remarks = remark.clone();
+            if override_weight_kg.is_some() && !custom_remarks.contains("手填净重") {
+                if custom_remarks.trim().is_empty() {
+                    custom_remarks = "手填净重".to_string();
+                } else {
+                    custom_remarks.push_str(" 手填净重");
+                }
+            }
+            apply_conformance_mark(&custom_conf, &mut wt_src, &mut custom_remarks, true);
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -2067,19 +2089,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 is_standard_purchased: *is_purchased,
                 bolt_count: None,
                 extended_bolt_length_mm: None,
-                remarks: remark.clone(),
-                standard_status: StandardConformance::CustomNonStandard {
-                    reason: att_std_ov
-                        .as_ref()
-                        .and_then(|o| o.custom_reason.clone())
-                        .unwrap_or_else(|| "自定义非标件".to_string()),
-                    custom_drawing_no: att_std_ov
-                        .as_ref()
-                        .and_then(|o| o.custom_drawing_no.clone())
-                        .or_else(|| {
-                            (!part_no.trim().is_empty()).then(|| part_no.trim().to_string())
-                        }),
-                },
+                remarks: custom_remarks,
+                standard_status: custom_conf,
             });
         }
     }

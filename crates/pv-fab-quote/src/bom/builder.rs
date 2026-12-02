@@ -373,7 +373,7 @@ impl BomBuilder {
                         inner_diameter_mm,
                         outer_diameter_mm,
                         thickness_mm,
-                        radial_expand_mm,
+                        ..
                     } => {
                         internal_node_ids.insert(mc.id);
                         let gasket_kind = if mc.material.contains("金属包") {
@@ -386,10 +386,10 @@ impl BomBuilder {
                         let dn_guess = inner_diameter_mm.round().max(0.0) as u32;
                         let rec = pv_standards::find_vessel_gasket(gasket_kind, dn_guess)
                             .filter(|r| (f64::from(r.dn_mm) - *inner_diameter_mm).abs() <= 45.0);
-                        let (eff_in, eff_out) = (
-                            *inner_diameter_mm + *radial_expand_mm * 2.0,
-                            *outer_diameter_mm + *radial_expand_mm * 2.0,
-                        );
+                        let (eff_in, eff_out) = mc
+                            .kind
+                            .gasket_effective_diameters_mm()
+                            .unwrap_or((*inner_diameter_mm, *outer_diameter_mm));
                         let conf = check_vessel_gasket_conformance(
                             rec,
                             VesselGasketActual {
@@ -399,7 +399,6 @@ impl BomBuilder {
                             },
                             mc_std_ov.as_ref(),
                         );
-                        let mark_custom = mc_std_ov.is_some() || radial_expand_mm.abs() > 0.1;
                         (
                             BomCategory::Gasket,
                             true,
@@ -408,7 +407,7 @@ impl BomBuilder {
                             None,
                             None,
                             conf,
-                            mark_custom,
+                            true,
                         )
                     }
                     MainComponentKind::Tubesheet { hole_count, .. } => {
@@ -703,17 +702,25 @@ impl BomBuilder {
             }
         }
 
-        // 为全部主构件与附属件 BOM 行贯通「执行标准」：优先保留非标改制标记；否则体现用户自定义标准或构件默认执行标准
+        // 为全部主构件与附属件 BOM 行贯通「执行标准」：优先保留非标改制/按图标记；否则体现用户自定义标准或构件默认执行标准
         for item in &mut items {
-            if item.standard_status.is_modified() {
-                continue;
-            }
             let custom_std = doc
                 .meta
                 .extra_params
                 .get(&format!("__std.{}", item.node_id))
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty());
+            let already_marked_nonstandard_col = item.standard_status.is_modified()
+                || matches!(
+                    &item.weight_source,
+                    WeightSource::Estimated { basis } if basis == "非标(按图)"
+                );
+            if already_marked_nonstandard_col {
+                if let Some(custom) = custom_std {
+                    append_remark_once(&mut item.remarks, &format!("参考标准/图号:{custom}"));
+                }
+                continue;
+            }
             if let Some(custom) = custom_std {
                 match &mut item.weight_source {
                     WeightSource::StandardTable { standard } => {
