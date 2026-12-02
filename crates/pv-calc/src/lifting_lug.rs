@@ -309,22 +309,49 @@ impl LiftingLugEngine {
             inp.lug_kind,
             LiftingLugKind::TrunnionShaft
         ) {
-            // 轴耳（AX）：按实心/厚壁圆轴悬臂弯曲 + 剪切校核
-            let d = inp.thickness_or_dia_mm.max(40.0);
-            let l_arm = (inp.projection_mm * 0.55).max(30.0);
-            let w_z = PI * d.powi(3) / 32.0;
-            let a_shaft = PI * d * d * 0.25;
+            // 轴耳（AX）：查 HG/T 21574-2018 表 10.0.2/10.0.4 空心钢管标准规格 (D0, S)
+            let exact_ax = if inp.thickness_or_dia_mm > 0.0 {
+                pv_standards::AX_LUG_DETAIL_STANDARDS
+                    .iter()
+                    .find(|r| (r.shaft_od_d0_mm - inp.thickness_or_dia_mm).abs() < 1.0)
+            } else {
+                pv_standards::AX_LUG_DETAIL_STANDARDS
+                    .iter()
+                    .find(|r| r.rated_load_ton + 1e-6 >= inp.rated_load_ton)
+                    .or_else(|| pv_standards::AX_LUG_DETAIL_STANDARDS.last())
+            };
+            let (d0, s_wall, l_std, code) = if let Some(rec) = exact_ax {
+                (
+                    rec.shaft_od_d0_mm,
+                    rec.shaft_thk_s_mm,
+                    rec.projection_l_mm,
+                    rec.code,
+                )
+            } else {
+                let d0 = inp.thickness_or_dia_mm.max(40.0);
+                let s_wall = (d0 * 0.08).clamp(6.0, 24.0);
+                (d0, s_wall, 120.0, "AX-CUSTOM")
+            };
+            let di = (d0 - 2.0 * s_wall).max(0.0);
+            let proj = if inp.projection_mm > 0.0 {
+                inp.projection_mm
+            } else {
+                l_std
+            };
+            let l_arm = (proj * 0.55).max(30.0);
+            let w_z = PI * (d0.powi(4) - di.powi(4)) / (32.0 * d0.max(1.0));
+            let a_shaft = PI * 0.25 * (d0 * d0 - di * di);
             let sigma_bend = (f_d_n * l_arm) / w_z.max(1.0);
             let tau_shaft = f_d_n / a_shaft.max(1.0);
-            let weld_len = PI * d;
-            let weld_leg = (d * 0.14).clamp(8.0, 22.0);
+            let weld_len = PI * d0;
+            let weld_leg = (s_wall * 0.7).clamp(6.0, 22.0);
             let tau_w = f_d_n / (0.7 * weld_leg * weld_len).max(1.0);
             (
                 sigma_bend,
                 0.0,
                 tau_shaft,
                 tau_w,
-                "轴耳悬臂弯曲/剪切（轴径按输入值）".to_string(),
+                format!("HG/T 21574-2018 {code} 空心管轴 Φ{d0:.0}×{s_wall:.0}"),
             )
         } else if let Some(sp) = inp.sp_detail.as_ref() {
             // ══ 侧壁板式吊耳（SP）：HG/T 21574-2018 附录 A 全公式链 ══
@@ -1152,7 +1179,31 @@ mod tests {
 
         // 头部净截面按 F_L = F_v / cos(60°) = 2·F_v，比值应严格为 2.0
         assert!((res60.head_net_ratio / res0.head_net_ratio - 2.0).abs() < 0.02);
-        // B-B 卧置组合应力按 F_v，与吊索角无关，应与 θ=0° 一致
+        // B-B 卧置组合组合应力按 F_v，与吊索角无关，应与 θ=0° 一致
         assert!((res60.bb_comb_ratio - res0.bb_comb_ratio).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_ax_lug_uses_hollow_pipe_modulus() {
+        let inp = LiftingLugCalcInput::new(
+            "轴耳 AXA-1",
+            LiftingLugKind::TrunnionShaft,
+            "Q345R",
+            189.0,
+            2,
+            10.0,
+            120.0,
+            159.0,
+            0.0,
+        );
+        let res = LiftingLugEngine::calculate(&inp);
+        assert!(res.geometry_source.contains("空心管轴"));
+        assert!(res.geometry_source.contains("AXA-1"));
+        // 159x12 空心管截面积明显小于实心圆截面，弯曲应力应大于实心假设
+        let solid_w = PI * 159.0_f64.powi(3) / 32.0;
+        let f_d_n = 1.2 * 1.1 * (10.0 * 0.5) * 9.80665 * 1000.0;
+        let l_arm = 120.0 * 0.55;
+        let solid_sigma = (f_d_n * l_arm) / solid_w;
+        assert!(res.primary_stress_mpa > solid_sigma);
     }
 }

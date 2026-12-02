@@ -779,9 +779,16 @@ impl FlangeMatGroup {
     ];
 }
 
-/// 查询 HG/T 20592-2009 管法兰在指定温度下的最大允许工作压力 MAWP（MPa）
+/// 查询 HG/T 20592-2009 管法兰在指定温度下的最大允许工作压力 MAWP（MPa）；超过 400℃ 返回 `None`
 #[must_use]
-pub fn lookup_flange_mawp_20592(group: FlangeMatGroup, pn_bar: u32, temp_c: f64) -> f64 {
+pub fn lookup_flange_mawp_20592_checked(
+    group: FlangeMatGroup,
+    pn_bar: u32,
+    temp_c: f64,
+) -> Option<f64> {
+    if !temp_c.is_finite() || temp_c > 400.0 {
+        return None;
+    }
     let pn_mpa = f64::from(pn_bar) / 10.0;
     // 对应 TEMP_GRID [20, 100, 150, 200, 250, 300, 350, 400] 的折减系数（依据 HG/T 20592-2009 附录压力-温度额定值）
     let factors: [f64; 8] = match group {
@@ -790,18 +797,27 @@ pub fn lookup_flange_mawp_20592(group: FlangeMatGroup, pn_bar: u32, temp_c: f64)
         FlangeMatGroup::Stainless316L => [1.00, 0.90, 0.81, 0.74, 0.69, 0.64, 0.61, 0.58],
     };
     let ratio = interp_temp_grid(&factors, temp_c);
-    (pn_mpa * ratio * 1000.0).round() / 1000.0
+    Some((pn_mpa * ratio * 1000.0).round() / 1000.0)
+}
+
+/// 查询 HG/T 20592-2009 管法兰在指定温度下的最大允许工作压力 MAWP（MPa）；超过 400℃ 返回 `0.0`（不再静默钳位）
+#[must_use]
+pub fn lookup_flange_mawp_20592(group: FlangeMatGroup, pn_bar: u32, temp_c: f64) -> f64 {
+    lookup_flange_mawp_20592_checked(group, pn_bar, temp_c).unwrap_or(0.0)
 }
 
 /// 查询 ASME B16.5 / HG/T 20615 Class 系列管法兰在指定温度下的最大允许工作压力 MAWP（MPa）
 ///
-/// 覆盖常用压力级：Class 150 / 300 / 600 / 900 / 1500 / 2500；表外 Class 等级返回 `None`。
+/// 覆盖常用压力级：Class 150 / 300 / 600 / 900 / 1500 / 2500；表外 Class 等级或超过 400℃ 返回 `None`。
 #[must_use]
 pub fn lookup_flange_mawp_asme_class(
     group: FlangeMatGroup,
     class_rating: u32,
     temp_c: f64,
 ) -> Option<f64> {
+    if !temp_c.is_finite() || temp_c > 400.0 {
+        return None;
+    }
     // 对应 TEMP_GRID [20, 100, 150, 200, 250, 300, 350, 400] ℃（单位：MPa，依据 ASME B16.5 Group 1.1 / 2.1 / 2.2）
     let curve: [f64; 8] = match (group, class_rating) {
         (FlangeMatGroup::CarbonSteel3E0, 150) => [1.96, 1.77, 1.58, 1.38, 1.21, 1.02, 0.84, 0.65],
@@ -905,18 +921,22 @@ pub fn audit_document_flange_mawp(doc: &PvDocument) -> Vec<FlangeMawpAuditItem> 
                     mc.material.as_str()
                 };
                 let group = FlangeMatGroup::from_material(mat);
-                let mawp = lookup_flange_mawp_20592(group, pn_bar, mc_t);
+                let mawp_opt = lookup_flange_mawp_20592_checked(group, pn_bar, mc_t);
+                let (mawp, passed, rating_label) = match mawp_opt {
+                    Some(m) => (m, m + 1e-6 >= mc_p, format!("PN{pn_bar}")),
+                    None => (0.0, false, format!("PN{pn_bar} (超温>{mc_t:.0}℃越界)")),
+                };
                 let margin = ((mawp - mc_p) * 1000.0).round() / 1000.0;
                 items.push(FlangeMawpAuditItem {
                     node_id: mc.id,
                     name: mc.name.clone(),
                     kind_label: "设备法兰".to_string(),
-                    rating_label: format!("PN{pn_bar}"),
+                    rating_label,
                     material: mat.to_string(),
                     design_pressure_mpa: mc_p,
                     design_temp_c: mc_t,
                     allowable_mawp_mpa: mawp,
-                    passed: mawp + 1e-6 >= mc_p,
+                    passed,
                     margin_mpa: margin,
                 });
             }
@@ -938,17 +958,21 @@ pub fn audit_document_flange_mawp(doc: &PvDocument) -> Vec<FlangeMawpAuditItem> 
                     };
                     let mat = flange_spec.effective_flange_material(fallback_mat);
                     let group = FlangeMatGroup::from_material(mat);
-                    let (rating_label, mawp) = if flange_spec.is_class_series()
+                    let (rating_label, mawp, passed) = if flange_spec.is_class_series()
                         && let Some(cl) = flange_spec.class_rating
-                        && let Some(cl_mawp) = lookup_flange_mawp_asme_class(group, cl, mc_t)
                     {
-                        (format!("Class {cl}"), cl_mawp)
+                        match lookup_flange_mawp_asme_class(group, cl, mc_t) {
+                            Some(cl_mawp) => {
+                                (format!("Class {cl}"), cl_mawp, cl_mawp + 1e-6 >= mc_p)
+                            }
+                            None => (format!("Class {cl} (超温/越界)"), 0.0, false),
+                        }
                     } else {
                         let pn_bar = (*pn_mpa * 10.0).round().max(1.0) as u32;
-                        (
-                            format!("PN{pn_bar}"),
-                            lookup_flange_mawp_20592(group, pn_bar, mc_t),
-                        )
+                        match lookup_flange_mawp_20592_checked(group, pn_bar, mc_t) {
+                            Some(m) => (format!("PN{pn_bar}"), m, m + 1e-6 >= mc_p),
+                            None => (format!("PN{pn_bar} (超温>{mc_t:.0}℃越界)"), 0.0, false),
+                        }
                     };
                     let margin = ((mawp - mc_p) * 1000.0).round() / 1000.0;
                     items.push(FlangeMawpAuditItem {
@@ -960,7 +984,7 @@ pub fn audit_document_flange_mawp(doc: &PvDocument) -> Vec<FlangeMawpAuditItem> 
                         design_pressure_mpa: mc_p,
                         design_temp_c: mc_t,
                         allowable_mawp_mpa: mawp,
-                        passed: mawp + 1e-6 >= mc_p,
+                        passed,
                         margin_mpa: margin,
                     });
                 }
@@ -1447,6 +1471,18 @@ mod tests {
             .ok_or("Class 150 exists")?;
         assert!((cl150 - 1.96).abs() < 1e-3);
         assert!(lookup_flange_mawp_asme_class(FlangeMatGroup::CarbonSteel3E0, 125, 20.0).is_none());
+        assert!(
+            lookup_flange_mawp_asme_class(FlangeMatGroup::CarbonSteel3E0, 150, 450.0).is_none(),
+            "ASME Class 法兰超过 400℃ 上限不得静默钳位"
+        );
+        assert!(
+            lookup_flange_mawp_20592_checked(FlangeMatGroup::CarbonSteel3E0, 16, 450.0).is_none(),
+            "超过 400℃ 上限的法兰 MAWP 不得静默钳位"
+        );
+        assert!(
+            (lookup_flange_mawp_20592(FlangeMatGroup::CarbonSteel3E0, 16, 450.0) - 0.0).abs()
+                < 1e-6
+        );
         Ok(())
     }
 
@@ -1461,6 +1497,12 @@ mod tests {
         doc.meta.design_pressure_a_mpa = 3.0;
         let fail_items = audit_document_flange_mawp(&doc);
         assert!(fail_items.iter().any(|i| !i.passed && i.margin_mpa < 0.0));
+
+        // 温度超过 400℃ 上限时不得静默钳位放行
+        doc.meta.design_pressure_a_mpa = 0.5;
+        doc.meta.design_temp_a_c = 450.0;
+        let over_temp_items = audit_document_flange_mawp(&doc);
+        assert!(over_temp_items.iter().any(|i| !i.passed));
 
         let t24 = calc_flange_bolt_torque_nm(24.0, 280.0, 0.16).ok_or("M24 torque")?;
         assert!(t24.tensile_stress_area_mm2 > 340.0 && t24.tensile_stress_area_mm2 < 370.0);

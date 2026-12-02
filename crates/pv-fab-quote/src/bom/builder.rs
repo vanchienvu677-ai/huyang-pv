@@ -37,11 +37,18 @@ impl BomBuilder {
                 let mat_cls = match parse_material(&mc.material, None) {
                     Ok(c) => c,
                     Err(e) => {
-                        warnings.push(format!("构件「{}」{e}，暂按碳钢归类提示人工复核", mc.name));
+                        warnings.push(format!(
+                            "构件「{}」{e}，标记为未知材料 (TBD) 禁止回退碳钢",
+                            mc.name
+                        ));
                         crate::material::MaterialClassification {
                             normalized_grade: mc.material.clone(),
-                            group: MaterialGroup::CarbonSteel,
-                            weld_metal_density_kg_m3: mc.density_kg_m3.max(7850.0),
+                            group: MaterialGroup::UnknownMaterial(mc.material.clone()),
+                            weld_metal_density_kg_m3: if mc.density_kg_m3 > 100.0 {
+                                mc.density_kg_m3
+                            } else {
+                                0.0
+                            },
                         }
                     }
                 };
@@ -595,13 +602,17 @@ impl BomBuilder {
                         MaterialGroup::CarbonSteel => {
                             carbon_steel_weight_kg += item.total_weight_kg
                         }
-                        MaterialGroup::StainlessSteel => {
+                        MaterialGroup::StainlessSteel | MaterialGroup::DuplexStainless => {
                             stainless_steel_weight_kg += item.total_weight_kg;
                         }
                         MaterialGroup::CladPlate { .. } => {
                             clad_plate_weight_kg += item.total_weight_kg;
                         }
-                        MaterialGroup::NonWeldable => {}
+                        MaterialGroup::CrMoSteel
+                        | MaterialGroup::NickelAlloy
+                        | MaterialGroup::TitaniumAlloy
+                        | MaterialGroup::NonWeldable
+                        | MaterialGroup::UnknownMaterial(_) => {}
                     }
                 }
             }
@@ -610,13 +621,18 @@ impl BomBuilder {
                 && !internal_node_ids.contains(&item.node_id)
             {
                 match item.material_group {
-                    MaterialGroup::CarbonSteel | MaterialGroup::CladPlate { .. } => {
+                    MaterialGroup::CarbonSteel
+                    | MaterialGroup::CrMoSteel
+                    | MaterialGroup::CladPlate { .. } => {
                         carbon_outer_area_m2 += item.outer_area_m2;
                     }
-                    MaterialGroup::StainlessSteel => {
+                    MaterialGroup::StainlessSteel | MaterialGroup::DuplexStainless => {
                         stainless_surface_area_m2 += item.outer_area_m2 + item.inner_area_m2;
                     }
-                    MaterialGroup::NonWeldable => {}
+                    MaterialGroup::NickelAlloy
+                    | MaterialGroup::TitaniumAlloy
+                    | MaterialGroup::NonWeldable
+                    | MaterialGroup::UnknownMaterial(_) => {}
                 }
             }
         }

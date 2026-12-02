@@ -76,6 +76,12 @@ pub struct CappProcessCard {
     /// NDT 要求无法解析，须停工复核
     #[serde(default)]
     pub ndt_requirement_tbd: bool,
+    /// RT 射线检测比例（%）
+    #[serde(default)]
+    pub rt_ratio_pct: f64,
+    /// RT 拍片折算张数（张）
+    #[serde(default)]
+    pub rt_film_count: u32,
     /// PWHT 要求无法解析，须停工复核
     #[serde(default)]
     pub pwht_requirement_tbd: bool,
@@ -338,6 +344,8 @@ impl CappEngine {
             requires_pwht: ndt.pwht_triggered,
             classification_tbd: tsg21.classification_tbd,
             ndt_requirement_tbd: ndt.ndt_requirement_tbd,
+            rt_ratio_pct: ndt.rt_ratio_pct,
+            rt_film_count: ndt.rt_film_count,
             pwht_requirement_tbd: ndt.pwht_requirement_tbd,
             has_special_lining: has_lining,
             steps,
@@ -462,6 +470,15 @@ mod tests {
             .ok_or_else(|| FabQuoteError::InvalidParameter("应包含 NDT 工序".to_string()))?;
         assert!(ndt.key_requirements.contains("50%"));
         assert!(ndt.key_requirements.contains("技术特性表"));
+        assert!(
+            !card.ndt_requirement_tbd
+                && (card.rt_ratio_pct - 50.0).abs() < 1e-6
+                && card.rt_film_count > 0,
+            "50% RT 应精确解析而非 TBD 且拍片数 > 0，实际: tbd={}, pct={}, films={}",
+            card.ndt_requirement_tbd,
+            card.rt_ratio_pct,
+            card.rt_film_count
+        );
 
         doc.meta.set_ndt_requirement(None);
         doc.meta.set_pwht(Some("按规则推导"));

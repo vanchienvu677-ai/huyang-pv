@@ -35,13 +35,17 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
         Ok(c) => c,
         Err(e) => {
             ctx.warnings.push(format!(
-                "附属件「{}」{e}，暂按碳钢归类提示人工复核",
+                "附属件「{}」{e}，标记为未知材料 (TBD) 禁止回退碳钢",
                 att.name
             ));
             crate::material::MaterialClassification {
                 normalized_grade: att.material.clone(),
-                group: MaterialGroup::CarbonSteel,
-                weld_metal_density_kg_m3: att.density_kg_m3.max(7850.0),
+                group: MaterialGroup::UnknownMaterial(att.material.clone()),
+                weld_metal_density_kg_m3: if att.density_kg_m3 > 100.0 {
+                    att.density_kg_m3
+                } else {
+                    0.0
+                },
             }
         }
     };
@@ -278,13 +282,20 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 let flg_cls = if flg_mat_raw == att.material {
                     att_cls.clone()
                 } else {
-                    parse_material(flg_mat_raw, None).unwrap_or_else(|_| {
-                        crate::material::MaterialClassification {
-                            normalized_grade: flg_mat_raw.to_string(),
-                            group: att_cls.group.clone(),
-                            weld_metal_density_kg_m3: att_cls.weld_metal_density_kg_m3,
+                    match parse_material(flg_mat_raw, None) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            ctx.warnings.push(format!(
+                                "接管「{}」独立法兰材料「{flg_mat_raw}」{e}，标记为未知材料 (TBD) 禁止回退接管材质",
+                                att.name
+                            ));
+                            crate::material::MaterialClassification {
+                                normalized_grade: flg_mat_raw.to_string(),
+                                group: MaterialGroup::UnknownMaterial(flg_mat_raw.to_string()),
+                                weld_metal_density_kg_m3: 0.0,
+                            }
                         }
-                    })
+                    }
                 };
                 let mut pipe_cut_extra = String::new();
                 if flange_spec.internal_projection_mm > 1.0 {
