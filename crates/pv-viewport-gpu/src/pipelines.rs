@@ -33,7 +33,8 @@ pub(super) struct CutInstancedPipelines {
 pub(super) enum SolidPassKind {
     Opaque,
     UncutOpaque,
-    Alpha,
+    AlphaFrontCull,
+    AlphaBackCull,
     HiddenDepthOnly,
 }
 
@@ -54,13 +55,14 @@ pub(super) fn create_solid_pipeline(
     kind: SolidPassKind,
     sample_count: u32,
 ) -> wgpu::RenderPipeline {
-    let (label, fs_entry, blend, write_mask, depth_write, bias) = match kind {
+    let (label, fs_entry, blend, write_mask, depth_write, cull_mode, bias) = match kind {
         SolidPassKind::Opaque => (
             "solid_opaque_pipeline",
             "fs_solid",
             None,
             wgpu::ColorWrites::ALL,
             true,
+            None,
             wgpu::DepthBiasState {
                 constant: 2,
                 slope_scale: 1.0,
@@ -73,18 +75,29 @@ pub(super) fn create_solid_pipeline(
             None,
             wgpu::ColorWrites::ALL,
             true,
+            None,
             wgpu::DepthBiasState {
                 constant: 2,
                 slope_scale: 1.0,
                 clamp: 0.0,
             },
         ),
-        SolidPassKind::Alpha => (
-            "solid_alpha_pipeline",
+        SolidPassKind::AlphaFrontCull => (
+            "solid_alpha_front_cull_pipeline",
             "fs_solid",
             Some(wgpu::BlendState::ALPHA_BLENDING),
             wgpu::ColorWrites::ALL,
             false,
+            Some(wgpu::Face::Front),
+            wgpu::DepthBiasState::default(),
+        ),
+        SolidPassKind::AlphaBackCull => (
+            "solid_alpha_back_cull_pipeline",
+            "fs_solid",
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            wgpu::ColorWrites::ALL,
+            false,
+            Some(wgpu::Face::Back),
             wgpu::DepthBiasState::default(),
         ),
         SolidPassKind::HiddenDepthOnly => (
@@ -93,6 +106,7 @@ pub(super) fn create_solid_pipeline(
             None,
             wgpu::ColorWrites::empty(),
             true,
+            None,
             wgpu::DepthBiasState {
                 constant: 2,
                 slope_scale: 1.5,
@@ -121,7 +135,7 @@ pub(super) fn create_solid_pipeline(
         }),
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
-            cull_mode: None,
+            cull_mode,
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {

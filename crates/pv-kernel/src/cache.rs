@@ -41,6 +41,7 @@ pub struct CacheEvalStats {
 #[derive(Debug, Clone)]
 pub(crate) struct CachedMainNode {
     pub fingerprint: NodeFingerprint,
+    pub explode_base_mm: Vec3,
     pub parts: Vec<RenderPart>,
     pub instanced_fasteners: Vec<InstancedFastenerBatch>,
     pub modeling_warnings: Vec<ModelingWarning>,
@@ -54,6 +55,7 @@ pub(crate) struct CachedMainNode {
 #[derive(Debug, Clone)]
 pub(crate) struct CachedAttachmentNode {
     pub fingerprint: NodeFingerprint,
+    pub explode_base_mm: Vec3,
     pub parts: Vec<RenderPart>,
     pub instanced_batches: Vec<InstancedTubeBatch>,
     pub instanced_fasteners: Vec<InstancedFastenerBatch>,
@@ -73,6 +75,7 @@ pub struct GeometryCache {
     pub(crate) main_nodes: HashMap<NodeId, CachedMainNode>,
     pub(crate) attachment_nodes: HashMap<NodeId, CachedAttachmentNode>,
     pub(crate) last_stats: CacheEvalStats,
+    pub(crate) last_revision: u64,
 }
 
 impl GeometryCache {
@@ -81,6 +84,7 @@ impl GeometryCache {
         self.main_nodes.clear();
         self.attachment_nodes.clear();
         self.last_stats = CacheEvalStats::default();
+        self.last_revision = 0;
     }
 
     /// 获取最近一次 `evaluate_document_cached` 的命中/重建统计
@@ -265,7 +269,6 @@ pub(crate) fn fingerprint_main_node(
     doc: &PvDocument,
     mc: &MainComponent,
     local_to_world: Mat4,
-    explode_offset_mm: Vec3,
     precision: u8,
     use_brep: bool,
     eq_bolt_plan: Option<(f32, f32)>,
@@ -275,7 +278,6 @@ pub(crate) fn fingerprint_main_node(
     h.feed_u8(precision);
     h.feed_u8(u8::from(use_brep));
     h.feed_f32_slice(&local_to_world.to_cols_array());
-    h.feed_f32_slice(&explode_offset_mm.to_array());
     h.feed_serializable(&mc.id);
     h.feed_serializable(&mc.name);
     h.feed_serializable(&mc.material);
@@ -293,7 +295,9 @@ pub(crate) fn fingerprint_main_node(
     h.feed_serializable(&placement);
     let extra_meta = doc.get_main_extra_meta(mc.id);
     h.feed_serializable(&extra_meta);
-    h.feed_serializable(&doc.lining);
+    // 仅保留影响几何/螺栓长度的衬里字段，剥离检测电压与通气孔等非几何字段
+    h.feed_f64(doc.lining.thickness_mm);
+    h.feed_u8(u8::from(doc.lining.extend_bolts));
     h.feed_serializable(&eq_bolt_plan);
     h.feed_serializable(&tubesheet_ctx);
     h.feed_opt_str(lookup_subhide(doc, mc.id));
@@ -309,7 +313,6 @@ pub(crate) fn fingerprint_attachment_node(
     parent: &MainComponent,
     parent_to_world: Mat4,
     parent_radius_mm: f64,
-    parent_explode: Vec3,
     precision: u8,
     use_brep: bool,
 ) -> NodeFingerprint {
@@ -318,12 +321,12 @@ pub(crate) fn fingerprint_attachment_node(
     h.feed_u8(u8::from(use_brep));
     h.feed_f32_slice(&parent_to_world.to_cols_array());
     h.feed_f64(parent_radius_mm);
-    h.feed_f32_slice(&parent_explode.to_array());
     h.feed_serializable(&ap.orientation);
     h.feed_serializable(&ap.custom_frame);
     h.feed_serializable(&parent.kind);
     h.feed_serializable(att);
-    h.feed_serializable(&doc.lining);
+    h.feed_f64(doc.lining.thickness_mm);
+    h.feed_u8(u8::from(doc.lining.extend_bolts));
     if matches!(att.kind, AttachmentKind::NameplateAndGround { .. }) {
         // 铭牌接地极依据同装配点整链的最大直径与估算容积决定大设备(D>=2.5m/V>=50m3)接地数量与伸出长度
         // 必须与 `attachments::process` 保持严格同源，避免修改同链其它主段跨阈值时命中脏缓存

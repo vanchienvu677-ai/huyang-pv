@@ -58,11 +58,13 @@ pub struct GpuCadResources {
     bg_pipeline: wgpu::RenderPipeline,
     solid_opaque_pipeline: wgpu::RenderPipeline,
     solid_uncut_pipeline: wgpu::RenderPipeline,
-    solid_alpha_pipeline: wgpu::RenderPipeline,
+    solid_alpha_front_cull_pipeline: wgpu::RenderPipeline,
+    solid_alpha_back_cull_pipeline: wgpu::RenderPipeline,
     hidden_depth_pipeline: wgpu::RenderPipeline,
     instanced_pipeline: wgpu::RenderPipeline,
     instanced_uncut_pipeline: wgpu::RenderPipeline,
-    instanced_alpha_pipeline: wgpu::RenderPipeline,
+    instanced_alpha_front_cull_pipeline: wgpu::RenderPipeline,
+    instanced_alpha_back_cull_pipeline: wgpu::RenderPipeline,
     cut_solid_count: wgpu::RenderPipeline,
     cut_instanced: CutInstancedPipelines,
     section_cap_color_pipeline: wgpu::RenderPipeline,
@@ -310,12 +312,20 @@ impl GpuCadResources {
             SolidPassKind::UncutOpaque,
             sample_count,
         );
-        let solid_alpha_pipeline = create_solid_pipeline(
+        let solid_alpha_front_cull_pipeline = create_solid_pipeline(
             device,
             &shader,
             &cad_layout,
             mesh_vbuf_layout.clone(),
-            SolidPassKind::Alpha,
+            SolidPassKind::AlphaFrontCull,
+            sample_count,
+        );
+        let solid_alpha_back_cull_pipeline = create_solid_pipeline(
+            device,
+            &shader,
+            &cad_layout,
+            mesh_vbuf_layout.clone(),
+            SolidPassKind::AlphaBackCull,
             sample_count,
         );
         let hidden_depth_pipeline = create_solid_pipeline(
@@ -375,9 +385,9 @@ impl GpuCadResources {
         let instanced_pipeline = create_inst_opaque("instanced_pipeline", "fs_instanced_opaque");
         let instanced_uncut_pipeline =
             create_inst_opaque("instanced_uncut_pipeline", "fs_instanced_uncut");
-        let instanced_alpha_pipeline =
+        let create_inst_alpha = |label: &str, cull_face: wgpu::Face| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("instanced_alpha_pipeline"),
+                label: Some(label),
                 layout: Some(&cad_layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
@@ -400,7 +410,7 @@ impl GpuCadResources {
                 }),
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
-                    cull_mode: Some(wgpu::Face::Back),
+                    cull_mode: Some(cull_face),
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -413,7 +423,12 @@ impl GpuCadResources {
                 multisample: msaa_state(sample_count),
                 multiview_mask: None,
                 cache: None,
-            });
+            })
+        };
+        let instanced_alpha_front_cull_pipeline =
+            create_inst_alpha("instanced_alpha_front_cull_pipeline", wgpu::Face::Front);
+        let instanced_alpha_back_cull_pipeline =
+            create_inst_alpha("instanced_alpha_back_cull_pipeline", wgpu::Face::Back);
 
         let cut_solid_count = create_section_count_pipeline(
             device,
@@ -508,11 +523,13 @@ impl GpuCadResources {
             bg_pipeline,
             solid_opaque_pipeline,
             solid_uncut_pipeline,
-            solid_alpha_pipeline,
+            solid_alpha_front_cull_pipeline,
+            solid_alpha_back_cull_pipeline,
             hidden_depth_pipeline,
             instanced_pipeline,
             instanced_uncut_pipeline,
-            instanced_alpha_pipeline,
+            instanced_alpha_front_cull_pipeline,
+            instanced_alpha_back_cull_pipeline,
             cut_solid_count,
             cut_instanced,
             section_cap_color_pipeline,
@@ -927,6 +944,7 @@ impl GpuCadResources {
                 GpuLiquidBuffer {
                     revision: scene.revision,
                     level_q,
+                    local_aabb: liq.compute_aabb(),
                     vbuf,
                     ibuf,
                     index_count: liq.indices.len() as u32,
@@ -1132,63 +1150,111 @@ impl GpuCadResources {
             }
 
             // Pass 4: 半透明壳体（XrayShell / 幽灵隔离态）、幽灵态实例化批次与三维液位水柱
-            let has_trans_inst = self
-                .cached_instanced
-                .iter()
-                .any(|b| b.visible && b.is_transparent);
-            if has_trans_inst {
-                pass.set_pipeline(&self.instanced_alpha_pipeline);
-                pass.set_bind_group(0, &self.frame_bg, &[]);
-                for batch in self
-                    .cached_instanced
-                    .iter()
-                    .filter(|b| b.visible && b.is_transparent)
-                {
-                    if !active_planes.is_empty()
-                        && batch.clip_class == ClipClass::Straddling
-                        && batch.section_inst_buf.is_some()
-                    {
-                        let kept = batch.section_uncut_count + batch.section_straddling_count;
-                        draw_instanced_range(&mut pass, batch, true, 0..kept);
-                        draw_calls += 1;
-                        instanced_tubes = instanced_tubes.saturating_add(kept);
-                    } else {
-                        draw_instanced_range(&mut pass, batch, false, 0..batch.instance_count);
-                        draw_calls += 1;
-                        instanced_tubes = instanced_tubes.saturating_add(batch.instance_count);
-                    }
-                }
+            // 统一按视距降序排序（由远及近），按「背面 → 正面」双 Pass 绘制以保证内外表面混合顺序正确
+            enum TransparentEntry<'a> {
+                Part(&'a GpuPartBuffer),
+                Instanced(&'a GpuInstancedBatch),
+                Liquid(&'a GpuLiquidBuffer),
             }
-            let has_trans_part = self
+            let mut trans_items: Vec<(f32, TransparentEntry<'_>)> = Vec::new();
+            for part in self
                 .cached_parts
                 .iter()
-                .any(|p| p.visible && p.is_transparent);
-            let has_liquid = self
-                .cached_liquid
-                .as_ref()
-                .is_some_and(|liq| liq.index_count > 0);
-            if has_trans_part || has_liquid {
-                pass.set_pipeline(&self.solid_alpha_pipeline);
+                .filter(|p| p.visible && p.is_transparent)
+            {
+                let offset = part.explode_offset_mm
+                    * vp_state.effective_explode_for_stage(part.assembly_stage)
+                    + part.bundle_pull_offset_mm * vp_state.effective_bundle_pull();
+                let center = part.local_aabb.center() + offset;
+                trans_items.push((
+                    (center - eye).length_squared(),
+                    TransparentEntry::Part(part),
+                ));
+            }
+            for batch in self
+                .cached_instanced
+                .iter()
+                .filter(|b| b.visible && b.is_transparent)
+            {
+                let exp_factor = if batch.is_fastener {
+                    vp_state.effective_explode_for_stage(batch.assembly_stage)
+                } else {
+                    vp_state.effective_explode_for_stage(1)
+                };
+                let offset = batch.explode_offset_mm * exp_factor
+                    + batch.bundle_pull_offset_mm * vp_state.effective_bundle_pull();
+                let center = batch.local_aabb.center() + offset;
+                trans_items.push((
+                    (center - eye).length_squared(),
+                    TransparentEntry::Instanced(batch),
+                ));
+            }
+            if let Some(liq) = &self.cached_liquid
+                && liq.index_count > 0
+            {
+                let center = liq.local_aabb.center();
+                trans_items.push((
+                    (center - eye).length_squared(),
+                    TransparentEntry::Liquid(liq),
+                ));
+            }
+            trans_items.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+            if !trans_items.is_empty() {
                 pass.set_bind_group(0, &self.frame_bg, &[]);
-                for part in self
-                    .cached_parts
-                    .iter()
-                    .filter(|p| p.visible && p.is_transparent)
-                {
-                    pass.set_bind_group(1, &part.part_bg, &[]);
-                    pass.set_vertex_buffer(0, part.vbuf.slice(..));
-                    pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..part.index_count, 0, 0..1);
-                    draw_calls += 1;
-                }
-                if let Some(liq) = &self.cached_liquid
-                    && liq.index_count > 0
-                {
-                    pass.set_bind_group(1, &liq.part_bg, &[]);
-                    pass.set_vertex_buffer(0, liq.vbuf.slice(..));
-                    pass.set_index_buffer(liq.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..liq.index_count, 0, 0..1);
-                    draw_calls += 1;
+                for (_, item) in trans_items {
+                    match item {
+                        TransparentEntry::Part(part) => {
+                            pass.set_bind_group(1, &part.part_bg, &[]);
+                            pass.set_vertex_buffer(0, part.vbuf.slice(..));
+                            pass.set_index_buffer(part.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                            for pipe in [
+                                &self.solid_alpha_front_cull_pipeline,
+                                &self.solid_alpha_back_cull_pipeline,
+                            ] {
+                                pass.set_pipeline(pipe);
+                                pass.draw_indexed(0..part.index_count, 0, 0..1);
+                                draw_calls += 1;
+                            }
+                        }
+                        TransparentEntry::Liquid(liq) => {
+                            pass.set_bind_group(1, &liq.part_bg, &[]);
+                            pass.set_vertex_buffer(0, liq.vbuf.slice(..));
+                            pass.set_index_buffer(liq.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                            for pipe in [
+                                &self.solid_alpha_front_cull_pipeline,
+                                &self.solid_alpha_back_cull_pipeline,
+                            ] {
+                                pass.set_pipeline(pipe);
+                                pass.draw_indexed(0..liq.index_count, 0, 0..1);
+                                draw_calls += 1;
+                            }
+                        }
+                        TransparentEntry::Instanced(batch) => {
+                            let use_section = !active_planes.is_empty()
+                                && batch.clip_class == ClipClass::Straddling
+                                && batch.section_inst_buf.is_some();
+                            let count = if use_section {
+                                batch.section_uncut_count + batch.section_straddling_count
+                            } else {
+                                batch.instance_count
+                            };
+                            for (idx, pipe) in [
+                                &self.instanced_alpha_front_cull_pipeline,
+                                &self.instanced_alpha_back_cull_pipeline,
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                pass.set_pipeline(pipe);
+                                draw_instanced_range(&mut pass, batch, use_section, 0..count);
+                                draw_calls += 1;
+                                if idx == 1 {
+                                    instanced_tubes = instanced_tubes.saturating_add(count);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

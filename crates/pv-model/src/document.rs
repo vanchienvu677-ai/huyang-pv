@@ -447,13 +447,33 @@ impl PvDocument {
         false
     }
 
-    /// 删除指定构件节点（主构件或附属件，同时清理关联复层/设计条件/平台细部元数据）
+    /// 全部 10 类构件级侧表键前缀（挂于 `meta.extra_params`）
+    const NODE_EXTRA_PREFIXES: [&'static str; 10] = [
+        "__clad.",
+        "__dcond.",
+        "__plat.",
+        "__subhide.",
+        "__std.",
+        "__snap.",
+        "__main_extra.",
+        "__mc_place.",
+        "__ladder.",
+        "__att_extra.",
+    ];
+
+    /// 删除指定构件节点（主构件或附属件，同时清理关联的全部 10 类侧表键及主构件下所有子附件的侧表键）
     pub fn delete_node(&mut self, id: NodeId) -> bool {
         for ap in &mut self.assemblies {
-            let before = ap.main_chain.len();
-            ap.main_chain.retain(|m| m.id != id);
-            if ap.main_chain.len() != before {
-                self.clear_node_extra_specs(id);
+            if let Some(pos) = ap.main_chain.iter().position(|m| m.id == id) {
+                let removed = ap.main_chain.remove(pos);
+                let mut ids_to_clear = Vec::with_capacity(1 + removed.attachments.len());
+                ids_to_clear.push(removed.id);
+                for att in &removed.attachments {
+                    ids_to_clear.push(att.id);
+                }
+                for target_id in ids_to_clear {
+                    self.clear_node_extra_specs(target_id);
+                }
                 self.dirty = true;
                 return true;
             }
@@ -471,11 +491,9 @@ impl PvDocument {
     }
 
     fn clear_node_extra_specs(&mut self, id: NodeId) {
-        self.meta.extra_params.remove(&format!("__clad.{id}"));
-        self.meta.extra_params.remove(&format!("__dcond.{id}"));
-        self.meta.extra_params.remove(&format!("__plat.{id}"));
-        self.meta.extra_params.remove(&format!("__subhide.{id}"));
-        self.meta.extra_params.remove(&format!("__std.{id}"));
+        for prefix in Self::NODE_EXTRA_PREFIXES {
+            self.meta.extra_params.remove(&format!("{prefix}{id}"));
+        }
     }
 
     /// 读取构件当前隐藏的子零件键列表（例如接管的 `管法兰`、`垫片`、`螺柱/螺母组`、`补强圈`）
@@ -1223,5 +1241,51 @@ mod hidden_count_tests {
                 "紧接下封头的筒体以切线为基准时，相对筒体起点的局部偏移应减去直边高度: start={from_start}, tl={from_tl}"
             );
         }
+    }
+
+    #[test]
+    fn test_delete_main_clears_all_ten_extra_prefixes_and_children() -> Result<(), String> {
+        let mut doc = crate::presets::preset_y101_spray_tower();
+        let (main_id, child_ids): (crate::NodeId, Vec<crate::NodeId>) = doc
+            .assemblies
+            .first()
+            .and_then(|ap| {
+                ap.main_chain
+                    .iter()
+                    .find(|m| !m.attachments.is_empty())
+                    .map(|m| (m.id, m.attachments.iter().map(|a| a.id).collect()))
+            })
+            .ok_or_else(|| "preset_y101_spray_tower 应包含带附属件的主构件".to_string())?;
+
+        assert!(!child_ids.is_empty(), "主构件至少应有一个子附件");
+        for target_id in std::iter::once(main_id).chain(child_ids.iter().copied()) {
+            for prefix in crate::PvDocument::NODE_EXTRA_PREFIXES {
+                doc.meta
+                    .extra_params
+                    .insert(format!("{prefix}{target_id}"), "{}".to_string());
+            }
+        }
+        // 写入一个无关文档级键，确保不会被误删
+        doc.meta
+            .extra_params
+            .insert("__doc_keep".to_string(), "1".to_string());
+
+        assert!(doc.delete_node(main_id), "delete_node 应返回 true");
+
+        for target_id in std::iter::once(main_id).chain(child_ids.iter().copied()) {
+            for prefix in crate::PvDocument::NODE_EXTRA_PREFIXES {
+                let key = format!("{prefix}{target_id}");
+                assert!(
+                    !doc.meta.extra_params.contains_key(&key),
+                    "删除主构件后侧表键 {key} 必须被清理"
+                );
+            }
+        }
+        assert_eq!(
+            doc.meta.extra_params.get("__doc_keep").map(String::as_str),
+            Some("1"),
+            "非目标节点键不得被误删"
+        );
+        Ok(())
     }
 }

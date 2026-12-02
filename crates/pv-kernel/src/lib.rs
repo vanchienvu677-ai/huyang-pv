@@ -25,7 +25,10 @@ pub mod step_import;
 
 pub use cache::{CacheEvalStats, GeometryCache};
 pub use ghpv_brep::{GhpvBrepSlot, decode_ghpv_brep_v4};
-pub use raycast::{RayHit, pick_ray, pick_ray_multi_clip, pick_ray_with_clip_equations};
+pub use raycast::{
+    PickFilter, RayHit, pick_ray, pick_ray_multi_clip, pick_ray_with_clip_equations,
+    pick_ray_with_filter,
+};
 
 use attachments::build_attachment;
 use cache::{
@@ -474,11 +477,13 @@ pub fn evaluate_document(doc: &PvDocument) -> EvaluatedScene {
 #[must_use]
 pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> EvaluatedScene {
     let mut scene = EvaluatedScene {
-        revision: NEXT_SCENE_REVISION.fetch_add(1, Ordering::Relaxed),
+        revision: 0,
         total_aabb: Aabb::empty(),
         ..Default::default()
     };
 
+    let prev_main_count = cache.main_nodes.len();
+    let prev_att_count = cache.attachment_nodes.len();
     let precision = mesh_precision();
     let doc_brep = doc_requests_brep(doc);
     #[cfg(not(feature = "solidcore-brep"))]
@@ -488,14 +493,14 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
     let mut live_att = HashSet::new();
 
     enum MainSlot {
-        Hit(NodeId),
+        Hit(NodeId, Vec3),
         Miss {
             mc_id: NodeId,
             node: Box<CachedMainNode>,
         },
     }
     enum AttSlot {
-        Hit(NodeId),
+        Hit(NodeId, Vec3),
         Miss {
             att_id: NodeId,
             node: Box<CachedAttachmentNode>,
@@ -624,7 +629,6 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 doc,
                 mc,
                 local_to_world,
-                explode_offset_mm,
                 precision,
                 use_mc_brep,
                 plan_bolt,
@@ -638,7 +642,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 .is_some_and(|e| e.fingerprint == main_fp)
             {
                 stats.main_hits += 1;
-                Some(MainSlot::Hit(mc.id))
+                Some(MainSlot::Hit(mc.id, explode_offset_mm))
             } else {
                 stats.main_misses += 1;
                 let extra_meta = doc.get_main_extra_meta(mc.id);
@@ -695,7 +699,6 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     mc,
                     local_to_world,
                     parent_radius_mm,
-                    explode_offset_mm,
                     precision,
                     use_att_brep,
                 );
@@ -705,7 +708,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     .is_some_and(|e| e.fingerprint == att_fp)
                 {
                     stats.attachment_hits += 1;
-                    att_slots.push(Some(AttSlot::Hit(att.id)));
+                    att_slots.push(Some(AttSlot::Hit(att.id, explode_offset_mm)));
                 } else {
                     stats.attachment_misses += 1;
                     att_slots.push(None);
@@ -749,9 +752,9 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
         #[cfg_attr(not(feature = "solidcore-brep"), allow(unused_mut))]
         let mut node_warnings: Vec<ModelingWarning> = Vec::new();
         #[cfg(feature = "solidcore-brep")]
-        if task.use_mc_brep && !has_eccentric_cone {
-            let (brep_mesh, brep_props, _cuts, brep_warns) =
-                brep::build_main_component_brep(mc, precision, mesh, props);
+        let cg_local_override: Option<[f64; 3]> = if task.use_mc_brep && !has_eccentric_cone {
+            let (brep_mesh, brep_props, _cuts, brep_warns, brep_cg_local) =
+                brep::build_main_component_brep_with_cg(mc, precision, mesh, props);
             mesh = brep_mesh;
             props = brep_props;
             for msg in brep_warns {
@@ -763,14 +766,23 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     severity: ModelingWarningSeverity::Warning,
                 });
             }
-        }
+            brep_cg_local
+        } else {
+            None
+        };
         #[cfg(not(feature = "solidcore-brep"))]
-        let _ = has_eccentric_cone;
+        let cg_local_override: Option<[f64; 3]> = {
+            let _ = has_eccentric_cone;
+            None
+        };
         let mut world_mesh = CadMesh::default();
         world_mesh.append_transformed(&mesh, task.local_to_world);
         mesh = world_mesh;
 
-        let cg_local = Vec3::new(0.0, 0.0, props.cg_offset_mm as f32);
+        let cg_local = match cg_local_override {
+            Some(c) => Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32),
+            None => Vec3::new(0.0, 0.0, props.cg_offset_mm as f32),
+        };
         let cg_world = task.local_to_world.transform_point3(cg_local);
         props.cg_world_mm = [
             f64::from(cg_world.x),
@@ -1038,6 +1050,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 mc_id: mc.id,
                 node: Box::new(CachedMainNode {
                     fingerprint: task.main_fp,
+                    explode_base_mm: task.explode_offset_mm,
                     parts: node_parts,
                     instanced_fasteners: node_fasteners,
                     modeling_warnings: node_warnings,
@@ -1089,6 +1102,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 att_id: task.att.id,
                 node: Box::new(CachedAttachmentNode {
                     fingerprint: task.att_fp,
+                    explode_base_mm: task.explode_offset_mm,
                     parts: scratch.parts,
                     instanced_batches: scratch.instanced_batches,
                     instanced_fasteners: scratch.instanced_fasteners,
@@ -1222,12 +1236,24 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
     let mut total_vol = 0.0_f64;
     let mut total_outer = 0.0_f64;
     let mut total_inner = 0.0_f64;
+    let mut any_explode_changed = false;
 
     for plan in main_plans {
         if let Some(main_slot) = plan.slot {
             match main_slot {
-                MainSlot::Hit(mc_id) => {
-                    if let Some(cached) = cache.main_nodes.get(&mc_id) {
+                MainSlot::Hit(mc_id, current_explode) => {
+                    if let Some(cached) = cache.main_nodes.get_mut(&mc_id) {
+                        let delta = current_explode - cached.explode_base_mm;
+                        if delta.length_squared() > 1e-6 {
+                            for p in &mut cached.parts {
+                                p.explode_offset_mm += delta;
+                            }
+                            for f in &mut cached.instanced_fasteners {
+                                f.explode_offset_mm += delta;
+                            }
+                            cached.explode_base_mm = current_explode;
+                            any_explode_changed = true;
+                        }
                         let props = cached.props;
                         scene.total_aabb.union(&cached.aabb);
                         dry_weight += props.weight_kg;
@@ -1276,8 +1302,22 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
 
         for slot in plan.att_slots.into_iter().flatten() {
             match slot {
-                AttSlot::Hit(att_id) => {
-                    if let Some(cached) = cache.attachment_nodes.get(&att_id) {
+                AttSlot::Hit(att_id, current_explode) => {
+                    if let Some(cached) = cache.attachment_nodes.get_mut(&att_id) {
+                        let delta = current_explode - cached.explode_base_mm;
+                        if delta.length_squared() > 1e-6 {
+                            for p in &mut cached.parts {
+                                p.explode_offset_mm += delta;
+                            }
+                            for b in &mut cached.instanced_batches {
+                                b.explode_offset_mm += delta;
+                            }
+                            for f in &mut cached.instanced_fasteners {
+                                f.explode_offset_mm += delta;
+                            }
+                            cached.explode_base_mm = current_explode;
+                            any_explode_changed = true;
+                        }
                         scene.total_aabb.union(&cached.aabb);
                         dry_weight += cached.dry_weight_delta;
                         total_outer += cached.total_outer_delta;
@@ -1331,6 +1371,21 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
 
     cache.retain_live_nodes(&live_main, &live_att);
     cache.last_stats = stats;
+
+    // 100% 命中且拓扑无增删、爆炸基准位移未变时复用既有 revision，消除显存抖动
+    let topo_unchanged = stats.main_misses == 0
+        && stats.attachment_misses == 0
+        && cache.main_nodes.len() == prev_main_count
+        && cache.attachment_nodes.len() == prev_att_count
+        && !any_explode_changed
+        && cache.last_revision != 0;
+    scene.revision = if topo_unchanged {
+        cache.last_revision
+    } else {
+        let rev = NEXT_SCENE_REVISION.fetch_add(1, Ordering::Relaxed);
+        cache.last_revision = rev;
+        rev
+    };
 
     // 计算整机重心与三态重量
     if dry_weight > 1e-6 {

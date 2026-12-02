@@ -46,6 +46,18 @@ pub fn build_main_component_brep(
     fallback_mesh: CadMesh,
     fallback_props: PhysicalProps,
 ) -> (CadMesh, PhysicalProps, usize, Vec<String>) {
+    let (mesh, props, cut_count, warnings, _cg_local) =
+        build_main_component_brep_with_cg(mc, precision, fallback_mesh, fallback_props);
+    (mesh, props, cut_count, warnings)
+}
+
+/// 构建主构件的 B-Rep 网格与物理属性，并返回可选的精确三维局部质心（供上层完整变换 X/Y/Z）
+pub(crate) fn build_main_component_brep_with_cg(
+    mc: &MainComponent,
+    precision: u8,
+    fallback_mesh: CadMesh,
+    fallback_props: PhysicalProps,
+) -> (CadMesh, PhysicalProps, usize, Vec<String>, Option<[f64; 3]>) {
     let mut warnings = Vec::new();
     let raw_body = match build_main_component_body(mc) {
         Ok(b) => b,
@@ -54,7 +66,7 @@ pub fn build_main_component_brep(
                 "主构件「{}」B-Rep 实体构造失败，已回退至参数化解析网格：{err}",
                 mc.name
             ));
-            return (fallback_mesh, fallback_props, 0, warnings);
+            return (fallback_mesh, fallback_props, 0, warnings, None);
         }
     };
     let (cut_body, cut_count) = cut_nozzles_on_main_body(mc, raw_body, &mut warnings);
@@ -77,18 +89,20 @@ pub fn build_main_component_brep(
         }
     };
 
-    let props = if should_calibrate_props_from_brep(mc) {
+    let (props, cg_local_opt) = if should_calibrate_props_from_brep(mc) {
         let (calibrated, warn_opt) =
             measure_body_physical_props_checked(&cut_body, mc.density_kg_m3, fallback_props);
         if let Some(msg) = warn_opt {
             warnings.push(format!("主构件「{}」{msg}", mc.name));
+            (calibrated, None)
+        } else {
+            (calibrated, Some(calibrated.cg_world_mm))
         }
-        calibrated
     } else {
-        fallback_props
+        (fallback_props, None)
     };
 
-    (mesh, props, cut_count, warnings)
+    (mesh, props, cut_count, warnings, cg_local_opt)
 }
 
 /// 构建单只接管的真实 B-Rep 管颈（内腔对齐修剪）与贴合母壳马鞍形补强圈网格（位于父主构件局部坐标系中）

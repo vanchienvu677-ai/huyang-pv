@@ -251,6 +251,94 @@ pub fn pick_ray_multi_clip(
     )
 }
 
+/// 拾取同源过滤条件（与 GPU 渲染管线共享隔离隐藏、紧固件/垫片显隐、分阶段爆炸与管束抽芯语义）
+#[derive(Debug, Clone)]
+pub struct PickFilter<'a> {
+    /// 若为 `Some(targets)`，仅允许拾取 `targets` 内的节点（对应 `IsolateMode::Hidden`）
+    pub isolate_visible_nodes: Option<&'a [NodeId]>,
+    /// 是否可拾取紧固件与密封垫片
+    pub show_fasteners_gaskets: bool,
+    /// 各装配阶段（0..=4）的有效爆炸展开因子
+    pub explode_factors_by_stage: [f32; 5],
+    /// 有效管束抽芯因子
+    pub bundle_pull_factor: f32,
+}
+
+impl Default for PickFilter<'_> {
+    fn default() -> Self {
+        Self::uniform(0.0, 0.0)
+    }
+}
+
+impl<'a> PickFilter<'a> {
+    /// 构造全阶段统一爆炸因子的默认拾取过滤器
+    #[must_use]
+    pub const fn uniform(explode_factor: f32, bundle_pull_factor: f32) -> Self {
+        Self {
+            isolate_visible_nodes: None,
+            show_fasteners_gaskets: true,
+            explode_factors_by_stage: [explode_factor; 5],
+            bundle_pull_factor,
+        }
+    }
+
+    #[inline]
+    fn allows_node(&self, node_id: NodeId) -> bool {
+        match self.isolate_visible_nodes {
+            Some(targets) => targets.contains(&node_id),
+            None => true,
+        }
+    }
+
+    #[inline]
+    fn explode_for_stage(&self, stage: u8) -> f32 {
+        self.explode_factors_by_stage[usize::from(stage.min(4))]
+    }
+}
+
+#[inline]
+fn is_gasket_part(part: &RenderPart) -> bool {
+    part.sub_part_key.as_deref() == Some("垫片")
+        || matches!(part.type_label.as_str(), "垫片" | "密封垫片")
+}
+
+/// 与 `pv_viewport::part_assembly_stage` 保持同源的装配阶段归属判定
+#[inline]
+fn infer_part_assembly_stage(type_label: &str, is_shell: bool) -> u8 {
+    if type_label == "法兰紧固件" {
+        3
+    } else if matches!(type_label, "补强圈" | "管口法兰" | "人孔法兰")
+        || type_label.contains("接管")
+        || type_label.contains("人孔")
+        || type_label.contains("手孔")
+        || type_label.contains("视镜")
+        || type_label.contains("液位")
+        || type_label.contains("平台")
+        || type_label.contains("梯")
+        || type_label.contains("吊耳")
+    {
+        4
+    } else if type_label.contains("管束") || type_label.contains("管板") {
+        1
+    } else if type_label.contains("法兰")
+        || type_label.contains("垫片")
+        || type_label.contains("封头")
+        || type_label.contains("锥壳")
+        || type_label.contains("平盖")
+        || type_label.contains("球壳")
+    {
+        2
+    } else if is_shell
+        || type_label.contains("鞍座")
+        || type_label.contains("筒体")
+        || type_label.contains("裙座")
+    {
+        0
+    } else {
+        4
+    }
+}
+
 /// CPU 射线拾取（支持最多 6 个任意法向剖切面 `[nx, ny, nz, d]`，约定 `dot(n, p) > d` 被剖除）
 #[must_use]
 pub fn pick_ray_with_clip_equations(
@@ -260,6 +348,19 @@ pub fn pick_ray_with_clip_equations(
     explode_factor: f32,
     bundle_pull_factor: f32,
     clip_equations: &[[f32; 4]],
+) -> Option<RayHit> {
+    let filter = PickFilter::uniform(explode_factor, bundle_pull_factor);
+    pick_ray_with_filter(scene, ray_origin, ray_dir, clip_equations, &filter)
+}
+
+/// CPU 射线拾取（支持 `PickFilter` 与渲染管线同源过滤及最多 6 个任意法向剖切面）
+#[must_use]
+pub fn pick_ray_with_filter(
+    scene: &EvaluatedScene,
+    ray_origin: Vec3,
+    ray_dir: Vec3,
+    clip_equations: &[[f32; 4]],
+    filter: &PickFilter<'_>,
 ) -> Option<RayHit> {
     let dir = ray_dir.normalize_or_zero();
     if dir.length_squared() < 1e-8 {
@@ -271,11 +372,15 @@ pub fn pick_ray_with_clip_equations(
     // 1. 普通网格按 AABB 射线进入距离从近到远排序，命中更近者后立即对更远部件早退剪枝
     let mut cand_parts: Vec<(f32, usize, Vec3)> = Vec::with_capacity(scene.parts.len());
     for (idx, part) in scene.parts.iter().enumerate() {
-        if !part.visual.visible {
+        if !part.visual.visible
+            || !filter.allows_node(part.node_id)
+            || (!filter.show_fasteners_gaskets && is_gasket_part(part))
+        {
             continue;
         }
-        let offset = part.explode_offset_mm * explode_factor
-            + part.bundle_pull_offset_mm * bundle_pull_factor;
+        let stage = infer_part_assembly_stage(&part.type_label, part.is_shell);
+        let offset = part.explode_offset_mm * filter.explode_for_stage(stage)
+            + part.bundle_pull_offset_mm * filter.bundle_pull_factor;
         let shifted_aabb = Aabb {
             min: [
                 part.aabb.min[0] + offset.x,
@@ -370,11 +475,11 @@ pub fn pick_ray_with_clip_equations(
     }
 
     for batch in &scene.instanced_batches {
-        if !batch.visible || batch.instances.is_empty() {
+        if !batch.visible || batch.instances.is_empty() || !filter.allows_node(batch.node_id) {
             continue;
         }
-        let offset = batch.explode_offset_mm * explode_factor
-            + batch.bundle_pull_offset_mm * bundle_pull_factor;
+        let offset = batch.explode_offset_mm * filter.explode_for_stage(1)
+            + batch.bundle_pull_offset_mm * filter.bundle_pull_factor;
         pick_instanced_mesh(
             batch.node_id,
             &batch.unit_mesh,
@@ -388,22 +493,24 @@ pub fn pick_ray_with_clip_equations(
         );
     }
 
-    for batch in &scene.instanced_fasteners {
-        if !batch.visible || batch.instances.is_empty() {
-            continue;
+    if filter.show_fasteners_gaskets {
+        for batch in &scene.instanced_fasteners {
+            if !batch.visible || batch.instances.is_empty() || !filter.allows_node(batch.node_id) {
+                continue;
+            }
+            let offset = batch.explode_offset_mm * filter.explode_for_stage(batch.assembly_stage);
+            pick_instanced_mesh(
+                batch.node_id,
+                &batch.unit_mesh,
+                &batch.instances,
+                &batch.aabb,
+                offset,
+                ray_origin,
+                dir,
+                clip_equations,
+                &mut best,
+            );
         }
-        let offset = batch.explode_offset_mm * explode_factor;
-        pick_instanced_mesh(
-            batch.node_id,
-            &batch.unit_mesh,
-            &batch.instances,
-            &batch.aabb,
-            offset,
-            ray_origin,
-            dir,
-            clip_equations,
-            &mut best,
-        );
     }
 
     best
