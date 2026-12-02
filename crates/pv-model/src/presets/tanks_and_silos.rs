@@ -31,6 +31,7 @@ pub fn preset_spherical_tank() -> PvDocument {
             material_preset: Default::default(),
             bom_include_tower_internals: true,
             extra_params: Default::default(),
+            ..ProjectMeta::default()
         },
         lining: LiningSpec::default(),
         assemblies: Vec::new(),
@@ -150,6 +151,7 @@ pub fn preset_t301_atmospheric_storage_tank() -> PvDocument {
             material_preset: Default::default(),
             bom_include_tower_internals: true,
             extra_params: Default::default(),
+            ..ProjectMeta::default()
         },
         lining: LiningSpec::default(),
         assemblies: Vec::new(),
@@ -359,6 +361,7 @@ pub fn preset_s401_industrial_silo() -> PvDocument {
             material_preset: Default::default(),
             bom_include_tower_internals: true,
             extra_params: Default::default(),
+            ..ProjectMeta::default()
         },
         lining: LiningSpec::default(),
         assemblies: Vec::new(),

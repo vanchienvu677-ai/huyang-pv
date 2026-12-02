@@ -6,7 +6,10 @@ pub(super) use super::import_attachments::convert_attachment_node;
 pub(super) use super::import_components::convert_component_node;
 use super::import_components::convert_component_node_full_with_shape_slots;
 use super::*;
-use pv_model::{AssemblyPoint, LiningSpec, MainComponentKind, NodeId, ProjectMeta, WorkMode};
+use pv_model::{
+    AssemblyPoint, LiningSpec, MainComponentKind, NodeId, ProjectMeta, TechSpecMediumGroup,
+    TechSpecMediumPhase, WorkMode, parse_tech_spec_number,
+};
 /// 将反序列化后的 GHPV 节点树转译为标准 `PvDocument`
 pub(super) fn convert_ghpv_to_pvdoc_with_shape_slots(
     root_json: GhpvDocumentRoot,
@@ -123,6 +126,8 @@ pub(super) fn convert_ghpv_to_pvdoc_with_shape_slots(
             }
         }
         bridge_ghpv_root_engineering_params(&mut meta, contrast);
+        // 技术特性表统一键名：补类型化字段，同时保留原始中文键/英文键文本不动
+        meta.hydrate_tech_spec_from_extra_params();
     }
 
     // R4：往返保留 GHPV 原生元数据（itemno / appVersion / createdBy / created / modified）→ extra_params（键前缀 GHPV.），
@@ -758,6 +763,40 @@ fn bridge_ghpv_root_engineering_params(meta: &mut ProjectMeta, contrast: &HashMa
             meta.extra_params.insert(cn_key.to_string(), v.to_string());
         }
     }
+    // 技术特性表：GHPV 原生英文键统一经 typed accessor 写入，兼容旧中文键消费者
+    if let Some(v) = get("WorkingPressureA").and_then(parse_tech_spec_number) {
+        meta.set_working_pressure_mpa(Some(v));
+    }
+    if let Some(v) = get("WorkingTemperatureA").and_then(parse_tech_spec_number) {
+        meta.set_working_temp_c(Some(v));
+    }
+    if let Some(v) = get("pwhtA").filter(|v| *v != "/") {
+        meta.set_pwht(Some(v));
+    }
+    if let Some(v) = get("LEAKAGETESTINGA").filter(|v| *v != "/") {
+        meta.set_leak_test(Some(v));
+    }
+    if let Some(v) = get("insumaterialA").filter(|v| *v != "/") {
+        meta.set_insulation_material(Some(v));
+    }
+    if let Some(v) = get("insuthicknessA").and_then(parse_tech_spec_number) {
+        meta.set_insulation_thickness_mm(Some(v));
+    }
+    if let Some(v) = get("MEDIUMPHASE").and_then(TechSpecMediumPhase::parse) {
+        meta.set_medium_phase(Some(v));
+    }
+    if let Some(v) = get("MEDIUMGROUP").and_then(TechSpecMediumGroup::parse) {
+        meta.set_tsg21_medium_group(Some(v));
+    }
+    if let Some(v) = get("DESIGNLIFENOTE") {
+        meta.set_design_life_note(Some(v));
+    }
+    if let Some(v) = get("SUPERVISIONNOTE") {
+        meta.set_supervision_note(Some(v));
+    }
+    if let Some(v) = get("FILLERINFO") {
+        meta.set_filler_info(Some(v));
+    }
     // 从高惠根 contrast 自动同步设备主材预设（壳体/接管/锻件/紧固件/垫片/支座/换热管）
     if let Some(v) = get("mtplatenameA")
         && v != "/"
@@ -861,8 +900,8 @@ fn bridge_ghpv_root_engineering_params(meta: &mut ProjectMeta, contrast: &HashMa
             (true, true) => String::new(),
         };
         if !combined.is_empty() {
-            meta.extra_params
-                .insert("无损检测要求".to_string(), combined);
+            // 同时写「无损检测要求」与图纸读取的「无损检测」，消除键名分裂
+            meta.set_ndt_requirement(Some(&combined));
         }
     }
 }

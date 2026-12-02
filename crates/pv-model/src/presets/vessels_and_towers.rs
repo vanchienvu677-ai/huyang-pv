@@ -34,6 +34,7 @@ pub fn preset_v1101_vertical_ptfe_tank() -> PvDocument {
             material_preset: Default::default(),
             bom_include_tower_internals: true,
             extra_params: Default::default(),
+            ..ProjectMeta::default()
         },
         lining: LiningSpec {
             kind: LiningKind::Ptfe,
@@ -287,6 +288,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
             material_preset: Default::default(),
             bom_include_tower_internals: true,
             extra_params,
+            ..ProjectMeta::default()
         },
         lining: LiningSpec::default(),
         assemblies: Vec::new(),
@@ -943,6 +945,7 @@ pub fn preset_pressure_transfer_drum_10m3() -> PvDocument {
             material_preset: MaterialPreset::stainless_s30408(),
             bom_include_tower_internals: true,
             extra_params: extra,
+            ..ProjectMeta::default()
         },
         lining: LiningSpec::default(),
         assemblies: Vec::new(),

@@ -11,6 +11,7 @@ pub mod presets;
 pub mod skirt_chair;
 pub mod spec;
 mod specs;
+pub mod tech_spec_access;
 
 use attachments::default_true;
 pub use attachments::{
@@ -27,6 +28,10 @@ pub use specs::{
     AttachmentExtraSpec, CladSpec, ComponentDesignCondition, EnterpriseProfile, LadderDetailSpec,
     MainPartExtraMeta, MainPlacementOverride, NozzleFlangeSpec, PlatformDetailSpec,
     SaddleDetailSpec, SkirtChairSpec, StiffeningRingSection,
+};
+pub use tech_spec_access::{
+    TechSpecKey, TechSpecMediumGroup, TechSpecMediumPhase, TechSpecValueError,
+    parse_tech_spec_number,
 };
 
 pub use skirt_chair::{SkirtChairSteel, skirt_chair_steel, skirt_chair_steel_for_bolt};
@@ -502,6 +507,8 @@ impl MaterialPreset {
 
 /// 工程设计总参数（1:1 对齐 GHPV View 右侧 `工程参数` 表）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+// 结构级 default：旧 `.pvdoc` / `.ghpv` 无 v2.4.0 新增字段时仍能加载
+#[serde(default)]
 pub struct ProjectMeta {
     /// 设备位号（如 `3E-128`、`V-1101`）
     pub equipment_tag: String,
@@ -541,7 +548,34 @@ pub struct ProjectMeta {
     /// 塔内件（塔盘/填料/除沫器）是否计入 BOM 重量与报价（默认计入；甲供或另行采购时可关闭）
     #[serde(default = "default_true")]
     pub bom_include_tower_internals: bool,
-    /// 自定义扩展属性键值对
+    /// 最高工作压力（MPa）；未录入时由 `working_pressure_mpa()` 回退旧键
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_pressure_mpa: Option<f64>,
+    /// 最高工作温度（℃）；未录入时由 `working_temp_c()` 回退旧键
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_temp_c: Option<f64>,
+    /// TSG 21 介质相态；未录入时由 `medium_phase()` 回退旧键
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub medium_phase: Option<TechSpecMediumPhase>,
+    /// TSG 21 介质分组；未录入时由 `tsg21_medium_group()` 回退旧键
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tsg21_medium_group: Option<TechSpecMediumGroup>,
+    /// 气密性 / 泄漏试验要求
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leak_test: Option<String>,
+    /// 保温材料（如岩棉 / 硅酸铝）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insulation_material: Option<String>,
+    /// 设计年限备注（如「15年（不含衬里）」）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_life_note: Option<String>,
+    /// 监检说明（如「按压力容器设计制造，但不属于压力容器」）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervision_note: Option<String>,
+    /// 填料信息（材质 / 型号 / 装填高度）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filler_info: Option<String>,
+    /// 自定义扩展属性键值对（兼容旧中文键与 GHPV 英文键，统一走 typed accessor）
     pub extra_params: BTreeMap<String, String>,
 }
 
@@ -566,6 +600,15 @@ impl Default for ProjectMeta {
             weld_joint_efficiency: 0.85,
             material_preset: MaterialPreset::default(),
             bom_include_tower_internals: true,
+            working_pressure_mpa: None,
+            working_temp_c: None,
+            medium_phase: None,
+            tsg21_medium_group: None,
+            leak_test: None,
+            insulation_material: None,
+            design_life_note: None,
+            supervision_note: None,
+            filler_info: None,
             extra_params: Self::default_engineering_extra_params(),
         }
     }
