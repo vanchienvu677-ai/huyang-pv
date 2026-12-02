@@ -764,6 +764,70 @@ fn draw_bom_column(
     base_y + total_h
 }
 
+/// 从 `extra_params` 按候选键顺序取首个非空文本（无 typed accessor 的旧键专用）
+fn design_extra_text(meta: &pv_model::ProjectMeta, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|key| meta.extra_params.get(*key))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// 主体受压元件材质：保留「Q245R衬HRLL」「16MnDR内衬PTFE」等已有衬里后缀，
+/// 未写后缀但文档配置了内衬时按语言补出后缀，避免把衬里设备画成裸碳钢。
+fn shell_material_label(material: &str, lining: LiningKind, lang: DrawingLanguage) -> String {
+    let mat = material.trim();
+    if mat.is_empty() {
+        return String::new();
+    }
+    let already_lined = mat.contains('衬') || mat.contains('+') || mat.contains('/');
+    if lining == LiningKind::None || already_lined {
+        return mat.to_string();
+    }
+    let code = lining.code();
+    let (zh_suffix, en_suffix) = match lining {
+        LiningKind::Ptfe => (format!("内衬{code}"), format!("lined {code}")),
+        LiningKind::Rubber | LiningKind::ButylRubber => (
+            format!("衬{}", lining.label().trim_start_matches('衬')),
+            format!("lined {code}"),
+        ),
+        _ => (format!("衬{code}"), format!("lined {code}")),
+    };
+    match lang {
+        DrawingLanguage::English => format!("{mat} {en_suffix}"),
+        DrawingLanguage::Bilingual => format!("{mat}{zh_suffix} / {mat} {en_suffix}"),
+        DrawingLanguage::Chinese => format!("{mat}{zh_suffix}"),
+    }
+}
+
+/// 容器类别归一：上游「第 I/II 类压力容器」「非监检范围（常压/微型）」等文案
+/// 收敛为图面惯用的「Ⅰ/Ⅱ类」「常压(ATM)」写法，双语各自表述。
+fn vessel_category_label(raw: &str, lang: DrawingLanguage) -> String {
+    let text = raw.trim();
+    if text.is_empty()
+        || text.contains("非监检")
+        || text.contains("常压")
+        || text.contains("不属于")
+        || text.to_uppercase().contains("ATM")
+    {
+        return lang.pick("常压(ATM)", "Atmospheric (ATM)");
+    }
+    let mut classes: Vec<&str> = Vec::new();
+    if text.contains('Ⅰ') || (text.contains(" I ") && !text.contains(" II ")) {
+        classes.push("Ⅰ");
+    }
+    if text.contains('Ⅱ') || text.contains(" II ") || text.contains("ClassII") {
+        classes.push("Ⅱ");
+    }
+    if text.contains('Ⅲ') || text.contains(" III ") || text.contains("ClassIII") {
+        classes.push("Ⅲ");
+    }
+    if classes.is_empty() {
+        return lang.pick(text, text);
+    }
+    let joined = classes.join("/");
+    lang.pick(&format!("{joined}类"), &format!("Class {joined}"))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_design_data_table(
     sheet: &mut DrawingSheet,
@@ -777,7 +841,8 @@ fn draw_design_data_table(
     text_h: f64,
     lang: DrawingLanguage,
 ) -> f64 {
-    let is_dual = doc.meta.design_pressure_b_mpa > 0.0
+    let meta = &doc.meta;
+    let is_dual = meta.design_pressure_b_mpa > 0.0
         || doc.assemblies.iter().any(|a| {
             a.main_chain.iter().any(|m| {
                 m.attachments
@@ -786,158 +851,289 @@ fn draw_design_data_table(
             })
         });
 
-    let mut rows: Vec<(String, String)> = Vec::new();
+    // (标签, 值)：值为 None 表示跨双栏的分区标题行
+    let mut rows: Vec<(String, Option<String>)> = Vec::new();
     rows.push((
         lang.pick("设计数据表", "DESIGN DATA"),
-        if is_dual {
+        Some(if is_dual {
             lang.pick("壳程 / 管程", "Shell / Tube")
         } else {
             lang.pick("单腔", "Single")
-        },
+        }),
     ));
+
+    // ---------------- 一、设计参数区 ----------------
+    rows.push((lang.pick("一、设计参数区", "1. Design Parameters"), None));
     rows.push((
         lang.pick("设计压力 (MPa)", "Design Press. (MPa)"),
-        if is_dual {
+        Some(if is_dual {
             format!(
                 "{:.2} / {:.2}",
-                doc.meta.design_pressure_a_mpa, doc.meta.design_pressure_b_mpa
+                meta.design_pressure_a_mpa, meta.design_pressure_b_mpa
             )
         } else {
-            format!("{:.2}", doc.meta.design_pressure_a_mpa)
-        },
+            format!("{:.2}", meta.design_pressure_a_mpa)
+        }),
     ));
     rows.push((
         lang.pick("设计温度 (℃)", "Design Temp. (C)"),
-        if is_dual {
-            format!(
-                "{:.0} / {:.0}",
-                doc.meta.design_temp_a_c, doc.meta.design_temp_b_c
-            )
+        Some(if is_dual {
+            format!("{:.0} / {:.0}", meta.design_temp_a_c, meta.design_temp_b_c)
         } else {
-            format!("{:.0}", doc.meta.design_temp_a_c)
-        },
+            format!("{:.0}", meta.design_temp_a_c)
+        }),
+    ));
+    // 工作压力 / 温度统一走 M 泳道 typed accessor（兼容旧中文键与 GHPV 英文键）
+    rows.push((
+        lang.pick("最高工作压力 (MPa)", "Working Press. (MPa)"),
+        Some(
+            meta.working_pressure_mpa()
+                .map(|v| format!("{v}"))
+                .unwrap_or_else(|| lang.pick("未录入", "N/A")),
+        ),
+    ));
+    rows.push((
+        lang.pick("工作温度 (℃)", "Working Temp. (C)"),
+        Some(
+            meta.working_temp_c()
+                .map(|v| format!("{v}"))
+                .unwrap_or_else(|| lang.pick("未录入", "N/A")),
+        ),
     ));
     rows.push((
         lang.pick("设计规范", "Design Code"),
-        doc.meta.design_code.clone(),
+        Some(meta.design_code.clone()),
     ));
+    let design_life = format!("{} {}", meta.design_life_years, lang.pick("年", "yr"));
     rows.push((
         lang.pick("设计使用年限", "Design Life"),
-        format!("{} {}", doc.meta.design_life_years, lang.pick("年", "yr")),
+        Some(match meta.design_life_note() {
+            Some(note) if !note.trim().is_empty() => format!("{design_life}（{note}）"),
+            _ => design_life,
+        }),
     ));
-    rows.push((lang.pick("介质", "Medium"), doc.meta.medium.clone()));
-    if doc.meta.design_pressure_a_mpa <= 0.0 {
-        rows.push((
-            lang.pick("容器类别", "Vessel Category"),
-            lang.pick("常压非监检容器", "Atmospheric Vessel"),
-        ));
-    } else {
-        rows.push((
-            lang.pick("TSG 21-2016 类别", "TSG 21-2016 Category"),
-            tech.map(|t| t.tsg21_category.clone())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| scene.summary.tsg21_category.clone()),
-        ));
-    }
+    rows.push((lang.pick("介质", "Medium"), Some(meta.medium.clone())));
     rows.push((
-        lang.pick("焊接接头系数 / 腐蚀裕量", "Joint Eff. / Corr. Allow."),
-        format!(
-            "{:.2} / {:.1}mm",
-            doc.meta.weld_joint_efficiency, doc.meta.corr_allow_a_mm
+        lang.pick("介质相态", "Medium Phase"),
+        Some(
+            meta.medium_phase()
+                .map_or_else(|| lang.pick("未录入", "N/A"), |v| v.label().to_string()),
         ),
     ));
+    rows.push((
+        lang.pick("TSG 21 介质分组", "TSG 21 Medium Group"),
+        Some(
+            meta.tsg21_medium_group()
+                .map_or_else(|| lang.pick("未录入", "N/A"), |v| v.label().to_string()),
+        ),
+    ));
+    rows.push((
+        lang.pick("物料密度 (kg/m³)", "Fluid Density (kg/m³)"),
+        Some(format!("{:.1}", meta.fluid_density_kg_m3)),
+    ));
+    rows.push((
+        lang.pick("全容积 (m³)", "Total Volume (m³)"),
+        Some(format!("{:.2}", scene.summary.total_internal_vol_m3)),
+    ));
+    // 容器类别归一为「Ⅰ/Ⅱ类」「常压(ATM)」写法
+    let category_raw = tech
+        .map(|t| t.tsg21_category.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(scene.summary.tsg21_category.as_str());
+    rows.push((
+        lang.pick("容器类别", "Vessel Category"),
+        Some(vessel_category_label(category_raw, lang)),
+    ));
+    // MAWP 无 typed 字段：按弹窗/高惠可能写入的键名回退；未录入显示占位，不虚构数值
+    rows.push((
+        lang.pick("MAWP (MPa)", "MAWP (MPa)"),
+        Some(
+            design_extra_text(
+                meta,
+                &["MAWP(MPa)", "MAWP", "最大允许工作压力(MPa)", "mawpA"],
+            )
+            .unwrap_or_else(|| lang.pick("—", "N/A")),
+        ),
+    ));
+    rows.push((
+        lang.pick("充装系数", "Filling Ratio"),
+        Some(design_extra_text(meta, &["充装系数"]).unwrap_or_else(|| lang.pick("—", "N/A"))),
+    ));
+    rows.push((
+        lang.pick("焊接接头系数 / 腐蚀裕量", "Joint Eff. / Corr. Allow."),
+        Some(format!(
+            "{:.2} / {:.1}mm",
+            meta.weld_joint_efficiency, meta.corr_allow_a_mm
+        )),
+    ));
+    rows.push((
+        lang.pick("B 腔腐蚀裕量 (mm)", "B-side Corr. Allow. (mm)"),
+        Some(format!("{:.1}", meta.corr_allow_b_mm)),
+    ));
+    // 主体材质支持「Q245R衬HRLL」「16MnDR内衬PTFE」等衬里后缀写法
     let mut shell_mats: Vec<String> = Vec::new();
     for ap in &doc.assemblies {
         for mc in &ap.main_chain {
-            if !mc.material.trim().is_empty() && !shell_mats.contains(&mc.material) {
-                shell_mats.push(mc.material.clone());
+            let labeled = shell_material_label(&mc.material, doc.lining.kind, lang);
+            if !labeled.is_empty() && !shell_mats.contains(&labeled) {
+                shell_mats.push(labeled);
             }
         }
     }
     if !shell_mats.is_empty() {
         rows.push((
             lang.pick("主要受压元件材质", "Main Shell Materials"),
-            shell_mats
-                .into_iter()
-                .take(3)
-                .collect::<Vec<_>>()
-                .join(" / "),
+            Some(
+                shell_mats
+                    .into_iter()
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join(" / "),
+            ),
         ));
     }
+    // 环境载荷与场地参数归入设计参数区
+    for (key, label_zh, label_en) in [
+        (
+            "基本风压Po(Pa)",
+            "基本风压 Po (Pa)",
+            "Basic Wind Press. (Pa)",
+        ),
+        ("地面粗糙度类别", "地面粗糙度类别", "Terrain Roughness"),
+        ("抗震设防烈度", "抗震设防烈度", "Seismic Fortification"),
+        ("基本雪压(Pa)", "基本雪压 (Pa)", "Basic Snow Load (Pa)"),
+        ("场地类别", "场地类别", "Site Category"),
+        ("安全技术规范", "安全技术规范", "Safety Technical Code"),
+        ("介质特性", "介质特性", "Medium Hazard"),
+    ] {
+        if let Some(val) = design_extra_text(meta, &[key]) {
+            rows.push((lang.pick(label_zh, label_en), Some(val)));
+        }
+    }
     rows.push((
-        lang.pick("全容积 (m³)", "Total Volume (m³)"),
-        format!("{:.2}", scene.summary.total_internal_vol_m3),
+        lang.pick("填料信息", "Filler Info"),
+        Some(
+            meta.filler_info()
+                .map_or_else(|| lang.pick("无", "None"), str::to_string),
+        ),
     ));
     rows.push((
         lang.pick("净重/操作/充水 (kg)", "Empty/Oper./Full Wt (kg)"),
-        format!(
+        Some(format!(
             "{:.0} / {:.0} / {:.0}",
             scene.summary.dry_weight_kg,
             scene.summary.operating_weight_kg,
             scene.summary.hydro_test_weight_kg
-        ),
+        )),
     ));
-    let ndt_desc = doc
-        .meta
-        .extra_params
-        .get("无损检测")
-        .cloned()
-        .filter(|s| !s.trim().is_empty())
+
+    // ---------------- 二、制造检验要求区 ----------------
+    rows.push((
+        lang.pick("二、制造检验要求区", "2. Fabrication & Inspection"),
+        None,
+    ));
+    rows.push((
+        lang.pick("焊接规程", "Welding Procedure"),
+        Some(design_extra_text(meta, &["焊接规程"]).unwrap_or_else(|| lang.pick("—", "N/A"))),
+    ));
+    rows.push((
+        lang.pick("焊接材料", "Welding Consumables"),
+        Some(design_extra_text(meta, &["焊材标准"]).unwrap_or_else(|| lang.pick("—", "N/A"))),
+    ));
+    // 无损检测统一走 M 泳道 TechSpecKey accessor：弹窗写「无损检测要求」，图纸不再直读旧「无损检测」键
+    let ndt_desc = meta
+        .ndt_requirement()
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
-            if doc.meta.design_pressure_a_mpa <= 0.0 {
-                "A/B:20%RT-III; C/D:100%MT-I".to_string()
+            if meta.design_pressure_a_mpa <= 0.0 {
+                lang.pick("A/B:20%RT-III; C/D:100%MT-I", "A/B:20%RT-III; C/D:100%MT-I")
             } else if let Some(t) = tech
                 && !t.ndt_requirement.is_empty()
             {
                 format!("A/B:{}; C/D:100%MT-I", t.ndt_requirement)
             } else {
-                "A/B:20%RT-II; C/D:100%MT-I".to_string()
+                lang.pick("A/B:20%RT-II; C/D:100%MT-I", "A/B:20%RT-II; C/D:100%MT-I")
             }
         });
-    rows.push((lang.pick("无损检测 (NDT)", "NDT Requirement"), ndt_desc));
-    if doc.meta.design_pressure_a_mpa <= 0.0 {
+    rows.push((
+        lang.pick("无损检测 (NDT)", "NDT Requirement"),
+        Some(ndt_desc),
+    ));
+    rows.push((
+        lang.pick("焊后热处理 (PWHT)", "PWHT"),
+        Some(
+            meta.pwht()
+                .map_or_else(|| lang.pick("—", "N/A"), str::to_string),
+        ),
+    ));
+    rows.push((
+        lang.pick("泄漏试验", "Leak Test"),
+        Some(
+            meta.leak_test()
+                .map_or_else(|| lang.pick("—", "N/A"), str::to_string),
+        ),
+    ));
+    if meta.design_pressure_a_mpa <= 0.0 {
         rows.push((
             lang.pick("试验要求", "Test Requirement"),
-            lang.pick("盛水试验（常压容器）", "Water Fill Leak Test (ATM)"),
+            Some(lang.pick("盛水试漏 48h（常压）", "Water Fill Leak Test 48h (ATM)")),
         ));
     } else if let Some(t) = tech
         && !t.pressure_test_desc.is_empty()
     {
         rows.push((
             lang.pick("耐压试验", "Pressure Test"),
-            t.pressure_test_desc.clone(),
+            Some(t.pressure_test_desc.clone()),
         ));
     }
-    // ---- 对标 VCAD 18 项 / 高惠 .ghpv contrast 表补齐的缺失项 ----
-    // 这些字段高惠 .ghpv 的 contrast 表中全部具备（已核实真实文件 223 键），
-    // 且 ghpv.rs 导入时已整体 dump 进 extra_params，故此处只需按高惠真实键名渲染，
-    // 无需改动 pv-model。键名与中文标签的映射即"高惠技术特性表字段对照表"。
-    const GAOHUI_TECH_KEYS: [(&str, &str); 8] = [
-        // (高惠 .ghpv contrast 键, 图面中文标签)
-        ("WorkingPressureA", "最高工作压力 (MPa)"),
-        ("WorkingTemperatureA", "工作温度 (℃)"),
-        ("LEAKAGETESTINGA", "气密性/泄漏试验"),
-        ("DesignExPressureA", "设计外压/负压 (MPa)"),
-        ("pwhtA", "焊后热处理 (PWHT)"),
-        ("mtpipenameA", "接管材料"),
-        ("mtgasketnameA", "垫片材料"),
-        ("PERMISSIONLEVEL", "特种设备设计许可级别"),
-    ];
-    for (key, label) in GAOHUI_TECH_KEYS {
-        if let Some(val) = doc.meta.extra_params.get(key)
-            && !val.trim().is_empty()
-        {
-            rows.push((label.to_string(), val.trim().to_string()));
+    rows.push((
+        lang.pick("保温材料", "Insulation Material"),
+        Some(
+            meta.insulation_material()
+                .map_or_else(|| lang.pick("—", "N/A"), str::to_string),
+        ),
+    ));
+    rows.push((
+        lang.pick("保温层厚度 (mm)", "Insulation Thickness (mm)"),
+        Some(
+            meta.insulation_thickness_mm()
+                .map_or_else(|| lang.pick("—", "N/A"), |v| format!("{v}")),
+        ),
+    ));
+    if doc.lining.kind != LiningKind::None {
+        rows.push((
+            lang.pick("特种防腐内衬", "Special Lining"),
+            Some(format!(
+                "{} {:.1}mm (电火花 {:.0}kV)",
+                doc.lining.kind.label(),
+                doc.lining.thickness_mm,
+                doc.lining.spark_test_kv
+            )),
+        ));
+    }
+    // .ghpv 独有且无 typed accessor 的制造检验键（已被 accessor 覆盖的 4 项不再重复渲染）
+    for (key, label_zh, label_en) in [
+        (
+            "DesignExPressureA",
+            "设计外压/负压 (MPa)",
+            "External Design Press. (MPa)",
+        ),
+        ("mtpipenameA", "接管材料", "Nozzle Material"),
+        ("mtgasketnameA", "垫片材料", "Gasket Material"),
+        (
+            "PERMISSIONLEVEL",
+            "特种设备设计许可级别",
+            "Design License Level",
+        ),
+        ("油漆包装运输", "油漆包装运输", "Painting & Packing"),
+    ] {
+        if let Some(val) = design_extra_text(meta, &[key]) {
+            rows.push((lang.pick(label_zh, label_en), Some(val)));
         }
     }
-    // 高惠的四级签署链（dwgdesign/dwgckd/dwgdiscapp/dwgappr + dwgdate + dwgdescription）
-    // 与 SEC-28 门禁互为补充：此处呈报签署状态，便于图审前核对。
-    if let Some(desc) = doc
-        .meta
-        .extra_params
-        .get("dwgdescription")
-        .filter(|s| !s.trim().is_empty())
-    {
+    // 高惠四级签署链与 SEC-28 门禁互补：此处呈报签署状态便于图审前核对
+    if let Some(desc) = design_extra_text(meta, &["dwgdescription"]) {
         let signers = [
             ("dwgdesign", "设计"),
             ("dwgckd", "校核"),
@@ -945,47 +1141,28 @@ fn draw_design_data_table(
             ("dwgappr", "批准"),
         ]
         .iter()
-        .filter_map(|(k, lbl)| {
-            doc.meta
-                .extra_params
-                .get(*k)
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| format!("{lbl}:{}", s.trim()))
-        })
+        .filter_map(|(k, lbl)| design_extra_text(meta, &[*k]).map(|s| format!("{lbl}:{s}")))
         .collect::<Vec<_>>();
-        let date = doc
-            .meta
-            .extra_params
-            .get("dwgdate")
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| format!(" 日期:{}", s.trim()))
+        let date = design_extra_text(meta, &["dwgdate"])
+            .map(|s| format!(" 日期:{s}"))
             .unwrap_or_default();
         rows.push((
-            "图签状态".to_string(),
-            if signers.is_empty() {
-                format!("{}{}", desc.trim(), date)
+            lang.pick("图签状态", "Signature Status"),
+            Some(if signers.is_empty() {
+                format!("{desc}{date}")
             } else {
-                format!("{} | {}{}", desc.trim(), signers.join(" / "), date)
-            },
+                format!("{desc} | {}{date}", signers.join(" / "))
+            }),
         ));
     }
-    for key in ["基本风压Po(Pa)", "抗震设防烈度", "保温层厚度(mm)"] {
-        if let Some(val) = doc.meta.extra_params.get(key)
-            && !val.trim().is_empty()
-        {
-            rows.push((key.to_string(), val.clone()));
-        }
-    }
-    if doc.lining.kind != LiningKind::None {
-        rows.push((
-            "特种防腐内衬".to_string(),
-            format!(
-                "{} {:.1}mm (电火花 {:.0}kV)",
-                doc.lining.kind.label(),
-                doc.lining.thickness_mm,
-                doc.lining.spark_test_kv
-            ),
-        ));
+    // 备注行：监检说明走 accessor 优先，旧「备注」键回退
+    if let Some(remark) = meta
+        .supervision_note()
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
+        .or_else(|| design_extra_text(meta, &["备注"]))
+    {
+        rows.push((lang.pick("备注", "Remarks"), Some(remark)));
     }
 
     let row_h = if rows.len() > 12 {
@@ -997,30 +1174,209 @@ fn draw_design_data_table(
     let bot_y = top_y - total_h;
     sheet.add_rect("PV_TABLE", x, bot_y, w, total_h);
     let mid_x = x + w * 0.44;
-    sheet.add_line("PV_TABLE", mid_x, bot_y, mid_x, top_y);
 
     for (i, (k, v)) in rows.iter().enumerate() {
         let ry = top_y - row_h * ((i + 1) as f64);
         sheet.add_line("PV_TABLE", x, ry, x + w, ry);
+        // 分区标题跨双栏，不画中间竖线；数据行才保留两栏分隔
+        if v.is_some() {
+            sheet.add_line("PV_TABLE", mid_x, ry, mid_x, ry + row_h);
+        }
+        let is_section = v.is_none();
         sheet.add_text(
             "PV_TEXT",
             x + 2.5 * scale,
             ry + row_h * 0.28,
-            text_h * 0.74,
+            text_h * if is_section { 0.80 } else { 0.74 },
             0.0,
             TextAlign::Left,
             k,
         );
-        sheet.add_text(
-            "PV_TEXT",
-            mid_x + 2.5 * scale,
-            ry + row_h * 0.28,
-            text_h * 0.74,
-            0.0,
-            TextAlign::Left,
-            v,
-        );
+        if let Some(value) = v {
+            sheet.add_text(
+                "PV_TEXT",
+                mid_x + 2.5 * scale,
+                ry + row_h * 0.28,
+                text_h * 0.74,
+                0.0,
+                TextAlign::Left,
+                value,
+            );
+        }
     }
 
     bot_y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dxf::{DxfTextEncoding, export_dxf_to_string};
+    use pv_kernel::evaluate_document;
+    use pv_model::{TechSpecKey, TechSpecMediumGroup, TechSpecMediumPhase, presets};
+
+    fn utf8_dxf(doc: &PvDocument, lang: DrawingLanguage) -> Result<String, ExportError> {
+        let scene = evaluate_document(doc);
+        let (dxf, _) = export_dxf_to_string(
+            doc,
+            &scene,
+            None,
+            None,
+            &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
+                language: lang,
+                ..Default::default()
+            },
+        )?;
+        Ok(dxf)
+    }
+
+    /// 图纸读弹窗键一致性：弹窗经 typed accessor 写入 → 生成 DXF → 断言行文本。
+    /// 覆盖 M 泳道全部业务键，并验证双语标签成对出现。
+    #[test]
+    fn popup_accessor_keys_are_rendered_in_design_data_table() -> Result<(), ExportError> {
+        let mut doc = presets::preset_3e_128_kettle_exchanger();
+        let meta = &mut doc.meta;
+        meta.set_working_pressure_mpa(Some(0.77));
+        meta.set_working_temp_c(Some(137.0));
+        meta.set_ndt_requirement(Some("RT 88% | 图纸一致性标记"));
+        meta.set_pwht(Some("PWHT-图面一致"));
+        meta.set_leak_test(Some("氦检漏-图面一致"));
+        meta.set_insulation_material(Some("岩棉-图面一致"));
+        meta.set_insulation_thickness_mm(Some(66.0));
+        meta.set_medium_phase(Some(TechSpecMediumPhase::LiquidBelowBoilingPoint));
+        meta.set_tsg21_medium_group(Some(TechSpecMediumGroup::Group1ToxicOrExplosive));
+        meta.set_design_life_note(Some("12年（不含衬里）"));
+        meta.set_supervision_note(Some("按压力容器设计制造但不属于压力容器-图面一致"));
+        meta.set_filler_info(Some("陶瓷规整填料 250Y-图面一致"));
+        // 无 typed accessor 的旧键仍按弹窗写出的键名读取
+        for (key, value) in [
+            ("焊接规程", "WPS-图面一致"),
+            ("焊材标准", "焊材-图面一致"),
+            ("基本雪压(Pa)", "678"),
+            ("场地类别", "Ⅲ类"),
+            ("充装系数", "0.88"),
+        ] {
+            meta.extra_params.insert(key.to_string(), value.to_string());
+        }
+
+        // 写入入口同步了全部别名，弹窗 / 图纸 / GHPV 三侧同源
+        assert_eq!(
+            meta.tech_spec_text(TechSpecKey::NdtRequirement),
+            Some("RT 88% | 图纸一致性标记")
+        );
+
+        let zh = utf8_dxf(&doc, DrawingLanguage::Chinese)?;
+        for expected in [
+            "一、设计参数区",
+            "二、制造检验要求区",
+            "物料密度",
+            "B 腔腐蚀裕量",
+            "基本雪压",
+            "场地类别",
+            "充装系数",
+            "MAWP",
+            "填料信息",
+            "备注",
+            "0.77",
+            "137",
+            "RT 88% | 图纸一致性标记",
+            "PWHT-图面一致",
+            "氦检漏-图面一致",
+            "岩棉-图面一致",
+            "66",
+            "第一组介质",
+            "12年（不含衬里）",
+            "按压力容器设计制造但不属于压力容器-图面一致",
+            "陶瓷规整填料 250Y-图面一致",
+            "WPS-图面一致",
+            "焊材-图面一致",
+            "678",
+            "Ⅲ类",
+            "0.88",
+        ] {
+            assert!(zh.contains(expected), "中文图面缺少行文本: {expected}");
+        }
+
+        let en = utf8_dxf(&doc, DrawingLanguage::English)?;
+        for expected in [
+            "1. Design Parameters",
+            "2. Fabrication & Inspection",
+            "NDT Requirement",
+            "Leak Test",
+            "Welding Procedure",
+            "Welding Consumables",
+            "MAWP",
+        ] {
+            assert!(en.contains(expected), "英文图面缺少行文本: {expected}");
+        }
+
+        let bi = utf8_dxf(&doc, DrawingLanguage::Bilingual)?;
+        for expected in [
+            "一、设计参数区 / 1. Design Parameters",
+            "二、制造检验要求区 / 2. Fabrication & Inspection",
+            "无损检测 (NDT) / NDT Requirement",
+            "泄漏试验 / Leak Test",
+            "填料信息 / Filler Info",
+            "备注 / Remarks",
+        ] {
+            assert!(bi.contains(expected), "双语图面缺少行文本: {expected}");
+        }
+        Ok(())
+    }
+
+    /// 主体材质衬里后缀与容器类别写法符合湖阳在用图面惯例
+    #[test]
+    fn shell_material_and_vessel_category_writing_forms() -> Result<(), ExportError> {
+        assert_eq!(
+            shell_material_label("Q245R衬HRLL", LiningKind::Rubber, DrawingLanguage::Chinese),
+            "Q245R衬HRLL"
+        );
+        assert_eq!(
+            shell_material_label("16MnDR内衬PTFE", LiningKind::Ptfe, DrawingLanguage::Chinese),
+            "16MnDR内衬PTFE"
+        );
+        assert_eq!(
+            shell_material_label("16MnDR", LiningKind::Ptfe, DrawingLanguage::Chinese),
+            "16MnDR内衬PTFE"
+        );
+        assert_eq!(
+            shell_material_label("16MnDR", LiningKind::Ptfe, DrawingLanguage::English),
+            "16MnDR lined PTFE"
+        );
+        assert_eq!(
+            vessel_category_label("第 I 类压力容器", DrawingLanguage::Chinese),
+            "Ⅰ类"
+        );
+        assert_eq!(
+            vessel_category_label("第 II 类压力容器", DrawingLanguage::Chinese),
+            "Ⅱ类"
+        );
+        assert_eq!(
+            vessel_category_label(
+                "划类参考:Ⅰ组介质Ⅰ类 Ⅱ组介质Ⅱ类(图A-1/A-2)",
+                DrawingLanguage::Chinese
+            ),
+            "Ⅰ/Ⅱ类"
+        );
+        assert_eq!(
+            vessel_category_label("非监检范围（常压/微型）", DrawingLanguage::Chinese),
+            "常压(ATM)"
+        );
+
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                if mc.material.trim() == "Q345R" {
+                    mc.material = "16MnDR".to_string();
+                }
+            }
+        }
+        let dxf = utf8_dxf(&doc, DrawingLanguage::Chinese)?;
+        assert!(
+            dxf.contains("16MnDR内衬PTFE"),
+            "衬里设备主体材质应写出内衬后缀"
+        );
+        Ok(())
+    }
 }
