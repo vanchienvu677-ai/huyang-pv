@@ -585,6 +585,206 @@ pub(super) fn build_hook_ring_part_sheet(
     sheet
 }
 
+/// 浮头盖详图（GB/T 151-2014 浮头结构成套拆图）
+///
+/// 浮头盖为浮头换热器热端封头构件：碟形/椭圆形盖板 + 与浮头管板配合的
+/// 管板侧止口搭接带 + 与钩圈紧固的螺栓孔圈。本图按全剖截面（盖板拱高 +
+/// 止口搭接 + 垫片位）与螺栓孔俯视分布圆两视图出图。
+///
+/// 推导口径（纯参数化，不引入无官方依据数值）：
+/// - 盖板外径取钩圈内径滑配合口径（同钩圈环板外径 −2mm 配作间隙）；
+/// - 管板侧止口外径按浮头管板外径 −2mm 配作，止口搭接深度按
+///   max(12, 0.5×盖板厚)（结构与工艺常用搭接口径）；
+/// - 钩圈连接螺栓孔分布圆按盖板外径与止口外径的中带推导，孔数取 4 的
+///   倍数（跨中心线对称），孔径按 max(20, 0.06×PCD) 圆整 2mm；
+/// - 垫片位外/内径按止口外径 + 螺栓孔净带推导。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_floating_head_cover_sheet(
+    doc: &PvDocument,
+    part_no: &str,
+    part_name: &str,
+    material: &str,
+    quantity: u32,
+    od_mm: f64,
+    thickness_mm: f64,
+    spigot_od_mm: f64,
+    spigot_depth_mm: f64,
+    bolt_pcd_mm: f64,
+    bolt_count: u32,
+    gasket_od_mm: f64,
+    gasket_id_mm: f64,
+    over: &PartDrawOverrides,
+) -> DrawingSheet {
+    let cover_od = od_mm.max(300.0);
+    let cover_t = thickness_mm.max(16.0);
+    let spigot_od = spigot_od_mm.max(cover_od * 0.6);
+    let spigot_depth = spigot_depth_mm.max(12.0);
+    let pcd = bolt_pcd_mm.max((cover_od + spigot_od) * 0.5);
+    let r_o = cover_od * 0.5;
+    let r_pcd = pcd * 0.5;
+    let bolt_d = ((pcd * 0.06).max(20.0) / 2.0).round() * 2.0;
+    let bolt_r = (bolt_d * 0.5).min((r_o - r_pcd) * 0.42).max(8.0);
+
+    let auto_scale = (cover_od / 170.0).clamp(2.0, 20.0).ceil();
+    let paper = over.paper.unwrap_or(PaperSize::A2);
+    let scale = over.forced_scale.unwrap_or(auto_scale);
+    let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
+        paper,
+        scale,
+        doc,
+        part_no,
+        part_name,
+        material,
+        quantity,
+        "GB/T 151-2014",
+        over.lang,
+    );
+    let th = 3.0 * scale;
+    // 左：螺栓孔俯视分布
+    let cx = ix0 + (ix1 - ix0) * 0.28;
+    let cy = iy0 + (iy1 - iy0) * 0.58;
+    sheet.add_circle("PV_OUTLINE", cx, cy, r_o);
+    sheet.add_circle("PV_OUTLINE", cx, cy, spigot_od * 0.5);
+    sheet.add_circle("PV_CENTER", cx, cy, r_pcd);
+    sheet.add_line("PV_CENTER", cx - r_o * 1.12, cy, cx + r_o * 1.12, cy);
+    sheet.add_line("PV_CENTER", cx, cy - r_o * 1.12, cx, cy + r_o * 1.12);
+    let n_bolts = bolt_count.max(8);
+    for k in 0..n_bolts {
+        let ang = ((k as f64) + 0.5) * (std::f64::consts::TAU / f64::from(n_bolts));
+        sheet.add_circle(
+            "PV_HOLE",
+            cx + r_pcd * ang.cos(),
+            cy + r_pcd * ang.sin(),
+            bolt_r,
+        );
+    }
+    sheet.add_horizontal_dim(
+        cx - r_o,
+        cx + r_o,
+        cy + r_o,
+        cy + r_o + 14.0 * scale,
+        th,
+        format!("D=Φ{cover_od:.0}"),
+    );
+    sheet.add_horizontal_dim(
+        cx - r_pcd,
+        cx + r_pcd,
+        cy - r_o,
+        cy - r_o - 12.0 * scale,
+        th * 0.9,
+        format!("BCD=Φ{pcd:.0} ({n_bolts}×Φ{bolt_d:.0})"),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy - r_o - 24.0 * scale,
+        th,
+        0.0,
+        TextAlign::Center,
+        "浮头盖螺栓孔俯视图",
+    );
+
+    // 右：全剖截面（盖板拱形 + 管板侧止口搭接 + 垫片位）
+    let sx = ix0 + (ix1 - ix0) * 0.72;
+    let crown_h = (cover_od * 0.18).clamp(spigot_depth * 1.2, cover_od * 0.25);
+    // 盖板拱形轮廓（折线近似碟形盖：水平法兰带 → 拱肩 → 顶板）
+    let r_spigot = spigot_od * 0.5;
+    sheet.add_polyline(
+        "PV_OUTLINE",
+        vec![
+            (sx - spigot_depth, cy + r_spigot),
+            (sx - spigot_depth, cy + r_o * 0.96),
+            (sx + cover_t, cy + r_o * 0.96),
+            (sx + cover_t + crown_h * 0.5, cy + r_o * 0.72),
+            (sx + cover_t + crown_h, cy + r_spigot * 0.35),
+            (sx + cover_t + crown_h, cy - r_spigot * 0.35),
+            (sx + cover_t + crown_h * 0.5, cy - r_o * 0.72),
+            (sx + cover_t, cy - r_o * 0.96),
+            (sx - spigot_depth, cy - r_o * 0.96),
+            (sx - spigot_depth, cy - r_spigot),
+        ],
+        false,
+    );
+    // 管板侧止口搭接带（左侧内凹矩形）
+    sheet.add_rect(
+        "PV_OUTLINE",
+        sx - spigot_depth,
+        cy - r_spigot,
+        spigot_depth,
+        (r_o * 0.96 - r_spigot) * 2.0,
+    );
+    // 垫片位（法兰带外缘窄条，上下两段示意）
+    let gk_half_od = gasket_od_mm * 0.5;
+    let gk_band = ((gasket_od_mm - gasket_id_mm) * 0.5).max(2.0);
+    sheet.add_rect(
+        "PV_GASKET",
+        sx - spigot_depth - 3.0 * scale,
+        cy - gk_half_od,
+        3.0 * scale,
+        gk_band,
+    );
+    sheet.add_rect(
+        "PV_GASKET",
+        sx - spigot_depth - 3.0 * scale,
+        cy + gasket_id_mm * 0.5,
+        3.0 * scale,
+        gk_band,
+    );
+    sheet.add_line(
+        "PV_CENTER",
+        sx - spigot_depth - 14.0 * scale,
+        cy,
+        sx + cover_t + crown_h + 14.0 * scale,
+        cy,
+    );
+    sheet.add_horizontal_dim(
+        sx + cover_t,
+        sx + cover_t + crown_h,
+        cy - r_o,
+        cy - r_o - 12.0 * scale,
+        th,
+        format!("拱高 {crown_h:.0}"),
+    );
+    sheet.add_horizontal_dim(
+        sx,
+        sx + cover_t,
+        cy + r_o,
+        cy + r_o + 10.0 * scale,
+        th * 0.9,
+        format!("δ={cover_t:.0}"),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        sx + crown_h * 0.5,
+        cy - r_o - 24.0 * scale,
+        th,
+        0.0,
+        TextAlign::Center,
+        "浮头盖全剖视图",
+    );
+
+    let notes = vec![
+        format!(
+            "浮头盖盖板 Φ{cover_od:.0}×{cover_t:.0}mm，管板侧止口 Φ{spigot_od:.0}（配作）搭接深 {spigot_depth:.0}mm。"
+        ),
+        format!(
+            "钩圈连接螺栓孔 {n_bolts}×Φ{bolt_d:.0} 沿 Φ{pcd:.0} 分布圆均布、跨中心线对称，与钩圈卡爪位配钻。"
+        ),
+        format!(
+            "垫片位 Φ{gasket_od_mm:.0}/Φ{gasket_id_mm:.0}，密封面 Ra3.2；浮头盖与钩圈、浮头管板组装后整体水压试验。"
+        ),
+        "盖板锻件按 NB/T 47008-2017 II 级供货，拼接对接焊缝 100% RT 检测合格。".to_string(),
+    ];
+    draw_part_notes(
+        &mut sheet,
+        ix1 - 118.0 * scale,
+        iy1 - 10.0 * scale,
+        scale,
+        &notes,
+    );
+    sheet
+}
+
 /// 入口防冲板 / 出口破涡器零件图（GB/T 151-2014 / HG/T 20583 内件）
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_impingement_plate_part_sheet(

@@ -346,7 +346,7 @@ pub(super) fn build_machining_sheet(
     mode: MachiningDrawingMode,
     over: &PartDrawOverrides,
 ) -> DrawingSheet {
-    // 非标加工图按 A4 语义出图（基线暂映射 A2，见 PartPaperTarget 注释）
+    // 非标加工图按 A4 语义出图（基线暂映射相邻图幅 A3，见 PartPaperTarget 注释）
     let paper = over.paper.unwrap_or(PartPaperTarget::A4.to_paper_size());
     let (pw, ph) = paper.dimensions_mm();
     // 建图比例占位 1:5（图框与图面几何统一按 mm×比例换算）

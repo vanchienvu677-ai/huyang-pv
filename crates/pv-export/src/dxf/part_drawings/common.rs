@@ -180,6 +180,10 @@ pub(super) fn setup_part_sheet_frame(
 }
 
 /// 标题栏附加栏内容（归属总图绑定与重量/下料信息，T3-A2 任务书第 1 条）
+///
+/// 口径说明（评审 P2-4）：基线 `DrawingSheet` 标题栏为固定式零件标题栏，不存在
+/// `TitleBlockStyle` 可注入样式类型；本附加栏为「固定标题栏 + 附加栏」的扩展点，
+/// 后续票引入样式化标题栏时在此结构追加字段即可，调用方零改动。
 pub(super) struct TitleExtension<'a> {
     /// 所属总图号（设备位号 + 名称）
     pub master_drawing_no: &'a str,

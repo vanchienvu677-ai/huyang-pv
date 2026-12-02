@@ -58,8 +58,9 @@ use flange_manhole::{
     build_flange_part_sheet, build_gasket_ring_part_sheet, build_manhole_part_sheet,
 };
 use hx_parts::{
-    build_baffle_part_sheet, build_hook_ring_part_sheet, build_impingement_plate_part_sheet,
-    build_pass_partition_part_sheet, build_tubesheet_part_sheet,
+    build_baffle_part_sheet, build_floating_head_cover_sheet, build_hook_ring_part_sheet,
+    build_impingement_plate_part_sheet, build_pass_partition_part_sheet,
+    build_tubesheet_part_sheet,
 };
 use machining::{MachiningTarget, build_machining_sheet};
 use shell_head_cone::{
@@ -154,14 +155,15 @@ pub enum PartPaperTarget {
 }
 
 impl PartPaperTarget {
-    /// 映射到当前基线可用的 `PaperSize`（A4 暂映射 A3，见类型注释）
+    /// 映射到当前基线可用的 `PaperSize`（A4 暂映射相邻图幅 A3，见类型注释；
+    /// A2 保持 1:1 直映射不受影响）
     #[must_use]
     pub const fn to_paper_size(self) -> PaperSize {
         match self {
             Self::A0 => PaperSize::A0,
             Self::A1 => PaperSize::A1,
-            Self::A2 | Self::A4 => PaperSize::A2,
-            Self::A3 => PaperSize::A3,
+            Self::A2 => PaperSize::A2,
+            Self::A3 | Self::A4 => PaperSize::A3,
         }
     }
 }
@@ -190,7 +192,11 @@ pub(crate) struct PartDrawOverrides {
 }
 
 /// 部件图归集选项（语言 / 单张图幅与比例覆盖 / 加工图模式）
+///
+/// 容器级 `serde(default)`（评审 P3-12 预防项）：结构体反序列化允许整段缺省，
+/// 字段级 default 兜底逐字段缺省，与手动 `Default` 实现口径一致。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
 pub struct PartDrawingCollectOptions {
     /// 图面语言（中文 / English / 中英双语）
     #[serde(default)]
@@ -395,6 +401,17 @@ enum PartBuildSpec {
         od_mm: f64,
         thickness_mm: f64,
         kind_label: String,
+    },
+    /// 浮头盖详图（盖板 + 管板侧止口 + 钩圈连接螺栓孔位，GB/T 151 浮头结构）
+    FloatingHeadCover {
+        od_mm: f64,
+        thickness_mm: f64,
+        spigot_od_mm: f64,
+        spigot_depth_mm: f64,
+        bolt_pcd_mm: f64,
+        bolt_count: u32,
+        gasket_od_mm: f64,
+        gasket_id_mm: f64,
     },
     /// 入口防冲板 / 出口破涡器
     ImpingementPlate {
@@ -643,7 +660,8 @@ impl PartBuildSpec {
                 *outer_diameter_mm,
                 *height_mm,
                 facing,
-                "NB/T 47020-2014",
+                // 官方依据：容器法兰现行标准为 NB/T 47020-2012（pv-standards 目录溯源版本）
+                "NB/T 47020-2012",
                 over,
             ),
             Self::NozzleFlange {
@@ -705,6 +723,31 @@ impl PartBuildSpec {
                 *od_mm,
                 *thickness_mm,
                 kind_label,
+                over,
+            ),
+            Self::FloatingHeadCover {
+                od_mm,
+                thickness_mm,
+                spigot_od_mm,
+                spigot_depth_mm,
+                bolt_pcd_mm,
+                bolt_count,
+                gasket_od_mm,
+                gasket_id_mm,
+            } => build_floating_head_cover_sheet(
+                doc,
+                part_no,
+                part_name,
+                material,
+                quantity,
+                *od_mm,
+                *thickness_mm,
+                *spigot_od_mm,
+                *spigot_depth_mm,
+                *bolt_pcd_mm,
+                *bolt_count,
+                *gasket_od_mm,
+                *gasket_id_mm,
                 over,
             ),
             Self::ImpingementPlate {
@@ -948,6 +991,10 @@ fn build_master_item_no_map(doc: &PvDocument) -> BTreeMap<NodeId, u32> {
 pub fn collect_part_drawings(doc: &PvDocument, scene: &EvaluatedScene) -> Vec<PartDrawingEntry> {
     collect_part_drawings_with_options(doc, scene, &PartDrawingCollectOptions::default())
 }
+
+/// 手孔密封面显式回退口径：模型 `AttachmentKind::Handhole` 无密封面型式字段，
+/// 按 HG/T 21528/21535 常用 RF 突面默认绘制（经标题栏非标覆写可修正）
+const HANDHOLE_FALLBACK_FACING: &str = "RF";
 
 /// 按归集选项构建全部独立部件图（语言 / 单张图幅与比例覆盖 / 加工图模式）
 #[must_use]
@@ -1245,12 +1292,19 @@ pub fn collect_part_drawings_with_options(
                     ..
                 } => {
                     let flange_meta = doc.get_main_extra_meta(mc.id);
-                    let eff_facing = if facing.trim().is_empty() {
-                        flange_meta
-                            .flange_facing_d_mm
-                            .map_or("RF".to_string(), |_| "RF".to_string())
+                    // 密封面型式：直接读取主构件 facing 字段（RF/MFM/TG/RJ 等真实配置值）；
+                    // 模型未配置（空串）时显式回退 RF 突面并置 fallback 标记，图纸注明口径
+                    let facing_blank = facing.trim().is_empty();
+                    let eff_facing = if facing_blank {
+                        "RF".to_string()
                     } else {
                         facing.trim().to_string()
+                    };
+                    // 模型未配置密封面时按 RF 回退并在图题如实注明（评审 P1-3 口径）
+                    let flg_title = if facing_blank {
+                        format!("{}（设备法兰零件图·密封面未配置按RF回退）", mc.name)
+                    } else {
+                        format!("{}（设备法兰零件图）", mc.name)
                     };
                     let bcd = if flange_meta.flange_bcd_mm > 0.0 {
                         flange_meta.flange_bcd_mm
@@ -1272,11 +1326,12 @@ pub fn collect_part_drawings_with_options(
                         fp,
                         mc.id,
                         PartDrawingKind::FlangeOrManhole,
-                        format!("{}（设备法兰零件图）", mc.name),
+                        flg_title,
                         mc.material.clone(),
                         mc_wt,
                         format!("Φ{}×{}", fmt(*outer_diameter_mm), fmt(*height_mm)),
-                        "NB/T 47020-2014".to_string(),
+                        // 官方依据：容器法兰现行标准为 NB/T 47020-2012（pv-standards 目录溯源版本）
+                        "NB/T 47020-2012".to_string(),
                         1,
                         PartBuildSpec::EquipFlange {
                             inner_diameter_mm: *inner_diameter_mm,
@@ -2334,8 +2389,11 @@ pub fn collect_part_drawings_with_options(
                                 pn_mpa: *pn_mpa,
                                 has_repad: false,
                                 mh_std_hint: std_hint.to_string(),
-                                mh_face_hint: "RF".to_string(),
-                                flange_face_fallback: "RF".to_string(),
+                                // 模型 `AttachmentKind::Handhole` 无密封面型式字段（仅有 DN/PN/快开），
+                                // 显式回退 HG/T 21528/21535 常用 RF 突面并按 fallback 语义标注，
+                                // 设计确认的其它型式可经非标覆写修正——如实回退，非静默硬编码
+                                mh_face_hint: HANDHOLE_FALLBACK_FACING.to_string(),
+                                flange_face_fallback: HANDHOLE_FALLBACK_FACING.to_string(),
                                 open_dir: "水平转臂".to_string(),
                                 custom_h1_mm: 0.0,
                             },
@@ -2452,6 +2510,43 @@ pub fn collect_part_drawings_with_options(
                                 kind_label: "B型钩圈组件".to_string(),
                             },
                         );
+                        // 浮头盖与钩圈成对出图（GB/T 151 浮头结构：盖板+管板侧止口+钩圈螺栓孔位）
+                        let cover_od = (*size_mm).max(shell_di * 0.85) - 2.0;
+                        let spigot_od = (*size_mm).max(cover_od * 0.6) - 2.0;
+                        let spigot_depth = ((*thickness_mm) * 0.5).max(12.0);
+                        let cover_fp = format!(
+                            "FHCover|D{:.0}|t{}|{}",
+                            fmt(cover_od),
+                            fmt(*thickness_mm),
+                            att.material.trim()
+                        );
+                        push_group(
+                            &mut groups,
+                            cover_fp,
+                            att.id,
+                            PartDrawingKind::Tubesheet,
+                            format!("{}（浮头盖详图·管板侧止口+钩圈螺栓孔）", att.name),
+                            att.material.clone(),
+                            att_wt,
+                            format!(
+                                "Φ{}×{} 止口Φ{}",
+                                fmt(cover_od),
+                                fmt(*thickness_mm),
+                                fmt(spigot_od)
+                            ),
+                            "GB/T 151-2014".to_string(),
+                            1,
+                            PartBuildSpec::FloatingHeadCover {
+                                od_mm: cover_od,
+                                thickness_mm: (*thickness_mm).max(16.0),
+                                spigot_od_mm: spigot_od,
+                                spigot_depth_mm: spigot_depth,
+                                bolt_pcd_mm: (cover_od + spigot_od) * 0.5,
+                                bolt_count: 16,
+                                gasket_od_mm: spigot_od + 24.0,
+                                gasket_id_mm: spigot_od - 24.0,
+                            },
+                        );
                     }
                     // 入口防冲板 / 出口破涡器（GB/T 151 / HG/T 20583 内件）
                     AttachmentKind::InternalBaffleOrPipe {
@@ -2492,6 +2587,47 @@ pub fn collect_part_drawings_with_options(
                                 size_mm: *size_mm,
                                 thickness_mm: *thickness_mm,
                                 shell_dia_mm: shell_di,
+                            },
+                        );
+                    }
+                    // 其余内件（评审 P3-5：分布管/中心立管/螺旋导流叶片/壳程纵向隔板/
+                    // 溢流挡板/夹套螺旋导板/内部斜梯——通用内件零件图通道，
+                    // 内附件类别全覆盖；标准列溯源 pv-standards: HG/T 20583-2020 内件制造规定）
+                    AttachmentKind::InternalBaffleOrPipe {
+                        baffle_kind: b,
+                        size_mm,
+                        thickness_mm,
+                        ..
+                    } => {
+                        let kind_label = b.label();
+                        let fp = format!(
+                            "Int|{}|s{:.0}|t{}|{}",
+                            kind_label,
+                            fmt(*size_mm),
+                            fmt(*thickness_mm),
+                            att.material.trim()
+                        );
+                        push_group(
+                            &mut groups,
+                            fp,
+                            att.id,
+                            PartDrawingKind::LugRingInternals,
+                            format!("{}（{}零件图）", att.name, kind_label),
+                            att.material.clone(),
+                            att_wt,
+                            format!(
+                                "{}×{}×{}",
+                                fmt(*size_mm),
+                                fmt(*size_mm * 0.4),
+                                fmt(*thickness_mm)
+                            ),
+                            "HG/T 20583-2020".to_string(),
+                            1,
+                            PartBuildSpec::ImpingementPlate {
+                                kind_label: kind_label.to_string(),
+                                size_mm: *size_mm,
+                                thickness_mm: *thickness_mm,
+                                shell_dia_mm: mc.kind.end_diameter_mm().max(600.0),
                             },
                         );
                     }
@@ -2560,16 +2696,20 @@ pub fn collect_part_drawings_with_options(
     }
 
     // 聚合组 → 独立部件图（图号 = {设备位号}-{总图件号}；加工图追加 M 后缀、
-    // 衬里翻边图追加 L 后缀（避免与锚定法兰的普通零件图同号）；覆盖项按图号生效）
+    // 衬里翻边图追加 L 后缀、浮头盖追加 C 后缀（三者均与锚定件的普通零件图
+    // 共用总图件号，后缀避免同号冲突）；覆盖项按图号生效）
     let mut entries = Vec::with_capacity(groups.len());
     for g in groups {
         let is_machining = g.kind == PartDrawingKind::Machining;
         let is_lining = matches!(g.spec, PartBuildSpec::LiningFlange { .. });
+        let is_cover = matches!(g.spec, PartBuildSpec::FloatingHeadCover { .. });
         let part_no = if g.item_no > 0 {
             if is_machining {
                 format!("{tag}-{:02}M", g.item_no)
             } else if is_lining {
                 format!("{tag}-{:02}L", g.item_no)
+            } else if is_cover {
+                format!("{tag}-{:02}C", g.item_no)
             } else {
                 format!("{tag}-{:02}", g.item_no)
             }
@@ -2577,6 +2717,8 @@ pub fn collect_part_drawings_with_options(
             format!("{tag}-XXM")
         } else if is_lining {
             format!("{tag}-XXL")
+        } else if is_cover {
+            format!("{tag}-XXC")
         } else {
             format!("{tag}-XX")
         };
@@ -3479,6 +3621,13 @@ mod tests {
             PartPaperTarget::A4,
             "非标加工图应按 A4 语义图幅出图"
         );
+        // 2b) A4→A3 回归（评审 P2-1）：基线 PaperSize 无 A4 变体时，
+        // A4 语义目标映射相邻图幅 A3（与 to_paper_size 注释一致，非 A2）
+        assert_eq!(
+            mach.paper_target.to_paper_size(),
+            PaperSize::A3,
+            "PartPaperTarget::A4 应映射相邻图幅 A3，而非 A2"
+        );
         // 3) 非标标注与「非标(改自 …)」标准列
         assert!(mach.is_nonstandard, "加工图条目应标记非标");
         assert!(
@@ -3629,5 +3778,68 @@ mod tests {
                 "图号必须唯一，第 {i} 张 {no} 重复"
             );
         }
+    }
+
+    /// 修复轮 RED→GREEN：浮头钩圈附件应成对生成浮头盖独立详图
+    /// （浮头盖板 + 管板侧止口 + 钩圈连接螺栓孔位，GB/T 151-2014 浮头结构成套拆图）
+    #[test]
+    fn test_floating_head_cover_detail_sheet_generated() {
+        let mut doc = presets::preset_aes_floating_head_exchanger();
+        let hook_id = doc.alloc_id();
+        let ap = &mut doc.assemblies[0];
+        let shell = ap
+            .main_chain
+            .iter_mut()
+            .find(|m| m.name.contains("壳程主筒体"));
+        assert!(shell.is_some(), "preset 应含壳程主筒体");
+        let Some(shell) = shell else {
+            return;
+        };
+        shell.attachments.push(pv_model::Attachment {
+            id: hook_id,
+            name: "B型浮头钩圈".to_string(),
+            material: "16MnIII".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::InternalBaffleOrPipe {
+                baffle_kind: InternalBaffleKind::FloatingHeadHookRing,
+                axial_offset_mm: 4520.0,
+                angle_deg: 0.0,
+                size_mm: 1120.0,
+                thickness_mm: 40.0,
+            },
+            visual: pv_model::PartVisual::rgb(150, 120, 60),
+            mfg: pv_model::MfgStatus::default(),
+        });
+        let scene = evaluate_document(&doc);
+        let entries = collect_part_drawings_with_options(&doc, &scene, &default_collect_options());
+        let titles: Vec<String> = entries.iter().map(|e| e.title.clone()).collect();
+        let cover = entries.iter().find(|e| e.title.contains("浮头盖"));
+        assert!(
+            cover.is_some(),
+            "浮头钩圈附件应成对生成浮头盖详图（盖板+管板侧止口+钩圈螺栓孔位），实际标题: {titles:?}"
+        );
+        let Some(cover) = cover else {
+            return;
+        };
+        assert!(
+            cover.sheet.entities.len() >= 12,
+            "浮头盖详图应含盖板轮廓/止口/螺栓孔等真实图元，实际 {} 个",
+            cover.sheet.entities.len()
+        );
+        assert!(
+            cover.standard_ref.contains("GB/T 151"),
+            "浮头盖详图标准依据应为 GB/T 151，实际: {}",
+            cover.standard_ref
+        );
+        assert!(
+            cover.title.contains("止口") || cover.title.contains("浮头盖"),
+            "浮头盖标题应体现浮头结构语义，实际: {}",
+            cover.title
+        );
+        assert!(
+            cover.part_no.ends_with('C'),
+            "浮头盖与钩圈共用总图件号，图号应以 C 后缀防同号冲突，实际: {}",
+            cover.part_no
+        );
     }
 }

@@ -51,7 +51,10 @@ pub fn unfold_right_cone(r_large_mm: f64, r_small_mm: f64, height_mm: f64) -> Op
 
 /// 直偏心圆台三角线法素线族放样：
 /// 底圆与顶圆同相位 `n` 等分，第 `i` 条素线连接底圆点 `(R1cosφi, R1sinφi)`
-/// 与顶圆点 `(R2cosφi - e, R2sinφi)`（顶圆沿 X 向偏心 `e`），
+/// 与顶圆点 `(R2cosφi + e, R2sinφi)`（顶圆沿 X 向偏心 `+e`，物理口径）。
+/// 实现中 `dx` 取 `(R1-R2)·cosφi - e`，与解析式 `dx_解析 = (R2-R1)·cosφi + e`
+/// 互为取负镜像（平方后实长不变），等价于以 `-e` 偏心、相位镜像 `φ→φ+π`
+/// 的展开图——两镜像展开下料等价（评审 P3-2：注释符号与实现口径如实对应）。
 /// 实长 `ℓi = sqrt(dx² + dy² + h²)`；放样横向按底圆相邻等分点弦长
 /// `p = 2·R1·sin(π/n)` 逐段累计（三角线法拼合口径）。
 #[must_use]
@@ -113,7 +116,9 @@ pub fn unfold_mitered_cylinder(
 /// 主管半径 `R`、支管半径 `r`、偏心 `e`；交线上支管素线长由勾股定理
 /// `ℓ(φ) = sqrt(R² - (e + r·cosφ)²)`（主管横截面圆内的弦）给出；
 /// `|e + r·cosφ| ≥ R` 的相区间相贯线不存在（分支管超出主管投影），
-/// 该区间点被裁剪；横向坐标为支管弧长 `x = r·φ`。
+/// 该相区间将偏移量夹逼至主管投影边界 `±(R−1e-3)`——素线趋近 0 连续收敛，
+/// 不再跳点删除，保证放样曲线全周连续闭合（评审 P3-3：裁剪边界跳点修正）；
+/// 横向坐标为支管弧长 `x = r·φ`。
 #[must_use]
 pub fn unfold_eccentric_saddle_branch(
     main_radius_mm: f64,
@@ -122,14 +127,13 @@ pub fn unfold_eccentric_saddle_branch(
     sample_count: u32,
 ) -> Vec<UnfoldPoint> {
     let n = sample_count.max(16);
+    let bound = (main_radius_mm - 1e-3).max(1e-3);
     let mut pts = Vec::new();
     for i in 0..=n {
         let phi = std::f64::consts::TAU * (i % n) as f64 / f64::from(n);
-        let offset = eccentric_mm + branch_radius_mm * phi.cos();
+        // 偏移量夹逼至主管投影内沿（评审 P3-3）：边界素线趋近 0 而非跳接
+        let offset = (eccentric_mm + branch_radius_mm * phi.cos()).clamp(-bound, bound);
         let inner = main_radius_mm * main_radius_mm - offset * offset;
-        if inner <= 0.0 {
-            continue; // 相贯线不存在的相区间（支管超出主管投影），裁剪
-        }
         pts.push(UnfoldPoint {
             x_mm: branch_radius_mm * phi,
             y_mm: inner.sqrt(),
@@ -330,6 +334,26 @@ mod tests {
         for p in &saddle {
             assert!(p.y_mm.is_finite() && p.y_mm > 0.0, "马鞍素线应有限且为正");
         }
+
+        // 4b) 马鞍裁剪边界（评审 P3-3）：超出主管投影的相区间改为偏移量夹逼，
+        // 放样曲线全周连续——72+1 点全数保留、边界素线趋近 0 且恒为正
+        let clipped = unfold_eccentric_saddle_branch(300.0, 250.0, 100.0, 72);
+        assert_eq!(
+            clipped.len(),
+            73,
+            "裁剪边界应夹逼收敛而非跳点（全周 72+1 点连续）"
+        );
+        for p in &clipped {
+            assert!(
+                p.y_mm.is_finite() && p.y_mm > 0.0,
+                "夹逼后马鞍素线仍应有限且为正"
+            );
+        }
+        let min_clipped = clipped.iter().map(|p| p.y_mm).fold(f64::INFINITY, f64::min);
+        assert!(
+            min_clipped < 1.0,
+            "边界夹逼点素线应趋近 0（连续收敛），实际最小 {min_clipped}"
+        );
 
         // 5) 圆管斜交正锥台求交：沿轴向下打管轴应命中小端锥面
         let hit = intersect_line_cone(
