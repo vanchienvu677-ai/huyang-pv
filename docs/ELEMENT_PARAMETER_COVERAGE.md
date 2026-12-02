@@ -126,3 +126,35 @@
 | P2 附属件 | 接管/弯头 Nozzle | SCH 壁厚查表、A/B 管系列、补强圈外径/厚度显式覆写、弯头材料与执行标准 |
 | P2 附属件 | 鞍座 / 支腿 / 耳座 / 支承式支座 | 各构件分项尺寸与地脚螺栓细部（规格/数量/螺孔） |
 | P2 附属件 | 塔内件 TowerInternal | 支撑圈、降液板细部尺寸、填料材质与堆积密度 |
+
+## 7. 技术特性表键名对照（v2.4.0 票2 T0/T1）
+
+> 单一真源：`crates/pv-model/src/tech_spec_access.rs` 的 `TechSpecKey`（12 键）与 `ProjectMeta` typed 字段。
+> 写入统一走 typed setter（同步全部别名），读取按「类型化字段 → 标准中文键 → 兼容别名 → GHPV 英文键」回退；
+> 旧文档缺字段一律 `None`，不虚构数值。数值不可解析由 `try_tech_spec_number` / `validate_tech_spec_values` 显式报错。
+> `ProjectMeta` 结构级 `#[serde(default)]` + 新字段 `skip_serializing_if = "Option::is_none"`，旧 `.pvdoc` 可无损加载。
+
+| 逻辑键（`TechSpecKey::name()`） | 标准中文键（写入主入口） | 兼容中文别名 | GHPV 原生英文键 | 持久化位置 | typed accessor（读 / 写） |
+|---|---|---|---|---|---|
+| `working_pressure_mpa` | `工作压力(MPa)` | `最高工作压力(MPa)` | `WorkingPressureA` | `ProjectMeta.working_pressure_mpa: Option<f64>` | `working_pressure_mpa()` / `set_working_pressure_mpa()` |
+| `working_temp_c` | `工作温度(℃)` | `最高工作温度(℃)` | `WorkingTemperatureA` | `ProjectMeta.working_temp_c: Option<f64>` | `working_temp_c()` / `set_working_temp_c()` |
+| `ndt_requirement` | `无损检测要求` | `无损检测`（图纸原键） | 无单键；由 `NDEmethod1A` / `NDEpercent1A` / `NDEstd1A` / `NDEtechgrd1A` / `NDEaccecrit1A` 组合 | `extra_params`（两中文键同值） | `ndt_requirement()` / `set_ndt_requirement()` |
+| `pwht` | `焊后热处理` | — | `pwhtA` | `extra_params` | `pwht()` / `set_pwht()` |
+| `leak_test` | `泄漏试验` | `气密性试验` / `气密性/泄漏试验` | `LEAKAGETESTINGA` | `ProjectMeta.leak_test: Option<String>` | `leak_test()` / `set_leak_test()` |
+| `insulation_material` | `保温材料` | `保温层材料` | `insumaterialA` | `ProjectMeta.insulation_material: Option<String>` | `insulation_material()` / `set_insulation_material()` |
+| `insulation_thickness_mm` | `保温层厚度(mm)` | — | `insuthicknessA` | `extra_params` | `insulation_thickness_mm()` / `set_insulation_thickness_mm()` |
+| `medium_phase` | `介质相态` | `相态` | `MEDIUMPHASE` | `ProjectMeta.medium_phase: Option<TechSpecMediumPhase>` | `medium_phase()` / `set_medium_phase()` |
+| `tsg21_medium_group` | `TSG21介质分组` | `介质分组` | `MEDIUMGROUP` | `ProjectMeta.tsg21_medium_group: Option<TechSpecMediumGroup>` | `tsg21_medium_group()` / `set_tsg21_medium_group()` |
+| `design_life_note` | `设计年限备注` | `设计使用年限备注` | `DESIGNLIFENOTE` | `ProjectMeta.design_life_note: Option<String>` | `design_life_note()` / `set_design_life_note()` |
+| `supervision_note` | `监检说明` | `监督检验说明` | `SUPERVISIONNOTE` | `ProjectMeta.supervision_note: Option<String>` | `supervision_note()` / `set_supervision_note()` |
+| `filler_info` | `填料信息` | `填料` | `FILLERINFO` | `ProjectMeta.filler_info: Option<String>` | `filler_info()` / `set_filler_info()` |
+
+**桥接说明**：`pv-storage/src/ghpv/import.rs::bridge_ghpv_root_engineering_params` 把 GHPV 原生 NDE 多键合并为
+`无损检测要求` / `无损检测`（格式 `检测手段 比例 | 标准 技术等级 验收级别`）。GHPV 根 `contrast` 始终带
+schema 骨架默认 NDE 字段，故旧中文 NDT 键经 `.ghpv` 往返后回读为合并后的规范形式（信息不丢失，补充标准与验收级别）；
+该行为由 `tech_spec_ghpv_english_keys_roundtrip_via_accessor` 与 `legacy_chinese_tech_spec_keys_survive_ghpv_export` 回归覆盖。
+
+**回归测试**：`crates/pv-model/src/tech_spec_access.rs` 内 12 个 `roundtrip_*`（每键写入→读取+别名同步）、
+`legacy_chinese_and_ghpv_keys_are_read_without_typed_fields`、`missing_keys_return_none_and_invalid_values_are_explicit`、
+`legacy_project_meta_json_without_new_fields_still_loads`（旧文档兼容）、`new_fields_serde_round_trip_and_absent_when_none`；
+`crates/pv-storage/src/ghpv/tests.rs` 内 2 个 GHPV 导入导出全链路测试。
