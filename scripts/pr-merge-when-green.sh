@@ -9,7 +9,7 @@
 # --match-head-commit 做服务端原子校验，避免把旧 head 的 GREEN 用于新提交。
 #
 # 用法：
-#   ./scripts/pr-merge-when-green.sh <PR编号> [--expect "jobA|jobB"] [--timeout 秒] [--poll 秒] [--no-delete-branch]
+#   ./scripts/pr-merge-when-green.sh <PR编号> [--expect "jobA|jobB"] [--timeout 秒] [--poll 秒] [--method rebase|merge|squash] [--no-delete-branch]
 #   ./scripts/pr-merge-when-green.sh --check <PR编号>      # 只判定一次，不等待、不合并
 #
 # 退出码：
@@ -31,7 +31,7 @@ DEFAULT_EXPECT='编译 / 分层 / clippy|单元测试|Windows 编译 / 测试'
 usage() {
   cat <<EOF
 用法：
-  $(basename "$0") <PR编号> [--expect "jobA|jobB"] [--timeout 秒] [--poll 秒] [--no-delete-branch]
+  $(basename "$0") <PR编号> [--expect "jobA|jobB"] [--timeout 秒] [--poll 秒] [--method rebase|merge|squash] [--no-delete-branch]
       轮询等待 PR 的 CI 明确全部通过后，以 rebase 方式合并（保持线性历史），默认同时删除远端分支。
 
   $(basename "$0") --check <PR编号>
@@ -44,6 +44,9 @@ usage() {
              .github/workflows/ci.yml 的 job 改名时须同步修改）
   --timeout  最长等待秒数（默认 1800）
   --poll     轮询间隔秒数（默认 20）
+  --method   合并方式：rebase（默认，保持线性历史）/ merge（保留分支合并拓扑，含
+             merge 提交的集成分支只能用它）/ squash（压成单提交）。仅影响 GREEN 后
+             的合并调用，不影响 CI 判定
 EOF
 }
 
@@ -157,16 +160,27 @@ EOF
   cat > "$fake_tmp/gh" <<'EOF'
 #!/usr/bin/env bash
 set -eu
-if [ "$1" = "merge" ]; then
+if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
+  # gh CLI 以「pr merge …」子命令形态调用（$1=pr, $2=merge），原死分支 $1=merge 永不命中
   printf '%s\n' "$*" >> "$FAKE_GH_DIR/merge.log"
+  : > "$FAKE_GH_DIR/merged"
   exit 0
 fi
 [ "$1" = "pr" ] && [ "$2" = "view" ] || exit 1
+if [ -f "$FAKE_GH_DIR/merged" ]; then
+  # 模拟合并成功后的状态回读（--jq .state 只输出状态字面量）
+  echo "MERGED"
+  exit 0
+fi
 count=0
 [ ! -f "$FAKE_GH_DIR/count" ] || count="$(cat "$FAKE_GH_DIR/count")"
 count=$((count + 1))
 printf '%s\n' "$count" > "$FAKE_GH_DIR/count"
-if [ "$FAKE_GH_MODE" = "windows-missing" ]; then
+if [ "$FAKE_GH_MODE" = "green-stable" ]; then
+  cat <<JSON
+{"state":"OPEN","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","statusCheckRollup":[{"name":"编译 / 分层 / clippy","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"单元测试","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"Windows 编译 / 测试","status":"COMPLETED","conclusion":"SUCCESS"}]}
+JSON
+elif [ "$FAKE_GH_MODE" = "windows-missing" ]; then
   cat <<JSON
 {"state":"OPEN","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","statusCheckRollup":[{"name":"编译 / 分层 / clippy","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"单元测试","status":"COMPLETED","conclusion":"SUCCESS"}]}
 JSON
@@ -206,6 +220,21 @@ EOF
   else
     failed=$((failed + 1)); printf '  ✗ %-44s 退出码 %s\n%s\n' 'fake-gh Windows job 缺失' "$fake_rc" "$fake_output"
   fi
+  fake_rc=0
+  run_fake green-stable 1 --timeout 0 --method merge
+  if [ "$fake_rc" -eq 0 ] && grep -q -- '--merge' "$fake_tmp/merge.log" \
+      && grep -q -- '--match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$fake_tmp/merge.log"; then
+    passed=$((passed + 1)); printf '  ✓ %-44s -> GREEN 后以 merge 方式合并\n' 'fake-gh --method merge 转发'
+  else
+    failed=$((failed + 1)); printf '  ✗ %-44s 退出码 %s\n%s\n' 'fake-gh --method merge 转发' "$fake_rc" "$fake_output"
+  fi
+  fake_rc=0
+  run_fake green-stable 1 --timeout 0 --method bogus
+  if [ "$fake_rc" -eq 4 ]; then
+    passed=$((passed + 1)); printf '  ✓ %-44s -> 拒绝非法方式\n' 'fake-gh --method bogus'
+  else
+    failed=$((failed + 1)); printf '  ✗ %-44s 退出码 %s\n%s\n' 'fake-gh --method bogus' "$fake_rc" "$fake_output"
+  fi
   trap - EXIT
   rm -rf "$fake_tmp"
   echo "自测结果：全部 通过 ${passed}，失败 ${failed}（含 fake-gh 回放）"
@@ -216,6 +245,7 @@ num=""
 expect="$DEFAULT_EXPECT"
 timeout=1800
 poll=20
+method=rebase
 delete_branch=true
 check_only=false
 
@@ -226,6 +256,7 @@ while [ $# -gt 0 ]; do
     --expect) [ $# -ge 2 ] || { echo "错误：--expect 需要参数" >&2; exit 4; }; expect="$2"; shift ;;
     --timeout) [ $# -ge 2 ] || { echo "错误：--timeout 需要参数" >&2; exit 4; }; timeout="$2"; shift ;;
     --poll) [ $# -ge 2 ] || { echo "错误：--poll 需要参数" >&2; exit 4; }; poll="$2"; shift ;;
+    --method) [ $# -ge 2 ] || { echo "错误：--method 需要参数" >&2; exit 4; }; method="$2"; shift ;;
     --no-delete-branch) delete_branch=false ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "错误：未知参数 $1" >&2; usage >&2; exit 4 ;;
@@ -239,6 +270,10 @@ if ! [[ "$num" =~ ^[0-9]+$ ]]; then
   usage >&2
   exit 4
 fi
+case "$method" in
+  rebase|merge|squash) ;;
+  *) echo "错误：--method 仅支持 rebase / merge / squash" >&2; exit 4 ;;
+esac
 if ! [[ "$timeout" =~ ^[0-9]+$ ]] || ! [[ "$poll" =~ ^[0-9]+$ ]] || [ "$poll" -lt 1 ]; then
   echo "错误：--timeout / --poll 必须是正整数秒" >&2
   exit 4
@@ -408,9 +443,9 @@ fi
 
 delete_arg=""
 [ "$delete_branch" = true ] && delete_arg="--delete-branch"
-echo "🚀 head ${target_sha} 的 CI 已明确全部通过，执行 rebase 合并…"
+echo "🚀 head ${target_sha} 的 CI 已明确全部通过，执行 ${method} 合并…"
 merge_rc=0
-gh pr merge "$num" --repo "$repo" --rebase --match-head-commit "$target_sha" ${delete_arg:+"$delete_arg"} || merge_rc=$?
+gh pr merge "$num" --repo "$repo" "--$method" --match-head-commit "$target_sha" ${delete_arg:+"$delete_arg"} || merge_rc=$?
 
 # 合并调用可能因网络在“实际已成功”之后才报错，以回读为准。
 state=""
@@ -426,7 +461,7 @@ if [ "$state" = "MERGED" ]; then
   echo "✅ PR #$num 已合并。"
   exit 0
 elif [ "$merge_rc" -ne 0 ]; then
-  echo "❌ 合并调用失败（退出码 ${merge_rc}），回读状态：${state:-未知}。若提示 can't be rebased，请先 sync 工位到 origin/main 再重试。" >&2
+  echo "❌ 合并调用失败（退出码 ${merge_rc}），回读状态：${state:-未知}。若提示 can't be rebased，多半是分支含 merge 提交，请改用 --method merge 重试。" >&2
   exit 5
 else
   echo "⚠ 合并调用返回成功但回读仍为 ${state:-未知}，请人工确认。" >&2
