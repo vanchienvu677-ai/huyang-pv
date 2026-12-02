@@ -69,16 +69,6 @@ fn nonstandard_flag(row: &CatalogRow) -> &'static str {
     if row.is_nonstandard { "是" } else { "否" }
 }
 
-/// 图幅中文名（PaperSize 无自带标签，目录列固定口径）
-const fn paper_label_zh_cn(paper: crate::dxf::PaperSize) -> &'static str {
-    match paper {
-        crate::dxf::PaperSize::A0 => "A0",
-        crate::dxf::PaperSize::A1 => "A1",
-        crate::dxf::PaperSize::A2 => "A2",
-        crate::dxf::PaperSize::A3 => "A3",
-    }
-}
-
 /// 由清单快照行生成目录数据行（与表头列序一致）
 #[must_use]
 pub(super) fn build_catalog_rows(rows_in: &[CatalogRow]) -> Vec<Vec<String>> {
@@ -90,7 +80,8 @@ pub(super) fn build_catalog_rows(rows_in: &[CatalogRow]) -> Vec<Vec<String>> {
             r.title.clone(),
             r.material.clone(),
             format!("{}", r.quantity),
-            paper_label_zh_cn(r.paper_size).to_string(),
+            // 图幅短标签复用 PaperSize::label 统一口径（含基本幅与加长幅）
+            r.paper_size.label().to_string(),
             format!("1:{}", r.scale.round().max(1.0)),
             nonstandard_flag(r).to_string(),
             r.master_drawing_no.clone(),
