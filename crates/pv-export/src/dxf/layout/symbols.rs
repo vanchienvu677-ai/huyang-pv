@@ -54,7 +54,7 @@ pub fn draw_weld_symbol(
     basic: WeldBasicSymbol,
     tail_note: Option<&str>,
 ) {
-    // 引出线（箭头段 + 转折段）
+    // 引出线（箭头段 + 转折段 + 上基准线）
     let elbow_x = x + h * 2.4;
     let elbow_y = y + h * 1.8;
     let base_end_x = elbow_x + h * 7.0;
@@ -70,8 +70,7 @@ pub fn draw_weld_symbol(
         ],
         true,
     );
-    // 双基准线：上实线下虚线（GB/T 324 基准线间距 ≈ h）
-    sheet.add_line("PV_WELD", elbow_x, elbow_y, base_end_x, elbow_y);
+    // 双基准线：下基准线（GB/T 324 基准线间距 ≈ h）；上基准线已随转折段绘出（去重，评审 P3-9）
     sheet.add_line("PV_WELD", elbow_x, elbow_y - h, base_end_x, elbow_y - h);
     // 基本符号画在上基准线上方（箭头侧）；形心位于基准线段中部
     let cx0 = elbow_x + h * 2.0;
@@ -323,7 +322,7 @@ mod tests {
         draw_roughness_symbol(&mut sheet, 60.0, 120.0, 3.5, Some("Ra3.2"));
         draw_roughness_symbol(&mut sheet, 90.0, 120.0, 3.5, None);
         draw_elevation_symbol(&mut sheet, 120.0, 160.0, 3.0);
-        assert!(sheet.entity_count() > 40);
+        assert!(sheet.entity_count() > 30);
         let issues = sheet.validate_geometry();
         assert!(issues.is_empty(), "符号图元几何自检异常: {issues:?}");
     }
