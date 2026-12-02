@@ -888,3 +888,101 @@ fn bom_reflects_e2_gasket_expand_and_p2_attachment_details() -> Result<(), FabQu
     );
     Ok(())
 }
+
+#[test]
+fn test_standard_exact_flange_keeps_standard_code() -> Result<(), FabQuoteError> {
+    let doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+    let nozzle_id = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .flat_map(|m| m.attachments.iter())
+        .find(|a| {
+            matches!(
+                a.kind,
+                AttachmentKind::Nozzle {
+                    is_manhole: false,
+                    ..
+                }
+            )
+        })
+        .map(|a| a.id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少接管".to_string()))?;
+    let scene = evaluate_document(&doc);
+    let bom = BomBuilder::build(&doc, &scene, false)?;
+    let flange_row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == nozzle_id && it.name.contains("管法兰"))
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少管法兰 BOM 行".to_string()))?;
+    assert!(
+        flange_row.standard_status.is_exact(),
+        "未改尺寸的标准管法兰应判 StandardExact，实际：{:?}",
+        flange_row.standard_status
+    );
+    assert!(matches!(
+        flange_row.weight_source,
+        WeightSource::StandardTable { ref standard } if !standard.contains("非标")
+    ));
+    let csv = bom.to_gaohui_detail_csv(&doc.meta.equipment_tag, &doc.meta.equipment_name);
+    assert!(csv.contains("HG/T 20592-2009"));
+    Ok(())
+}
+
+#[test]
+fn test_flange_modified_od_marked_nonstandard_with_deviations_in_bom() -> Result<(), FabQuoteError>
+{
+    let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+    let nozzle_id = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .flat_map(|m| m.attachments.iter())
+        .find(|a| {
+            matches!(
+                a.kind,
+                AttachmentKind::Nozzle {
+                    is_manhole: false,
+                    ..
+                }
+            )
+        })
+        .map(|a| a.id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少接管".to_string()))?;
+
+    doc.set_standard_override(
+        nozzle_id,
+        Some(&pv_model::StandardDimOverride {
+            outer_diameter_mm: Some(230.0),
+            height_mm: Some(75.0),
+            custom_drawing_no: Some("HY-FL-2026".to_string()),
+            ..Default::default()
+        }),
+    );
+
+    let scene = evaluate_document(&doc);
+    let bom = BomBuilder::build(&doc, &scene, false)?;
+    let flange_row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == nozzle_id && it.name.contains("管法兰"))
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少管法兰 BOM 行".to_string()))?;
+
+    assert!(flange_row.standard_status.is_modified());
+    assert!(
+        flange_row
+            .standard_status
+            .format_standard_column()
+            .starts_with("非标(改自 "),
+        "标准号列应为 非标(改自 <标准号>)，实际：{}",
+        flange_row.standard_status.format_standard_column()
+    );
+    assert!(flange_row.remarks.contains("与标准不一致:"));
+    assert!(flange_row.remarks.contains("外径D=230≠标准"));
+    assert!(flange_row.remarks.contains("高度H=75≠标准"));
+    assert!(flange_row.remarks.contains("HY-FL-2026"));
+
+    let csv = bom.to_gaohui_detail_csv(&doc.meta.equipment_tag, &doc.meta.equipment_name);
+    assert!(csv.contains("非标(改自 "));
+    Ok(())
+}

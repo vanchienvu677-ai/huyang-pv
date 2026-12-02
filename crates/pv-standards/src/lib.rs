@@ -1,6 +1,7 @@
 pub mod accessories;
 pub mod catalog;
 pub mod component_tables;
+pub mod conformance;
 pub mod davit;
 pub mod elbow;
 pub mod fasteners;
@@ -45,6 +46,19 @@ pub use component_tables::{
     ManholeHandholeRecord, REINFORCING_PAD_STANDARDS, ReinforcingPadRecord, find_asme_class_flange,
     find_bracket_support, find_gasket_standard, find_manhole_handhole, find_manhole_handhole_exact,
     find_reinforcing_pad, oblong_manhole_short_axis_mm,
+};
+pub use conformance::{
+    DimDeviation, EarLugActual, ExpansionJointActual, HeadActual, LegSupportActual,
+    LiftingLugActual, ManholeHandholeActual, RigidRingActual, STANDARD_CONFORMANCE_TOLERANCE_MM,
+    SaddleActual, SightGlassActual, StandardConformance, StandardDimOverride, VesselFlangeActual,
+    VesselGasketActual, check_ear_lug_conformance, check_elbow_conformance,
+    check_elbow45_conformance, check_expansion_joint_conformance, check_head_conformance,
+    check_leg_support_conformance, check_lifting_lug_conformance,
+    check_manhole_handhole_conformance, check_pipe_flange_conformance,
+    check_pipe_gasket_conformance, check_rigid_ring_conformance, check_saddle_conformance,
+    check_sight_glass_conformance, check_stiffening_ring_conformance,
+    check_vessel_flange_conformance, check_vessel_gasket_conformance, compare_count, compare_dim,
+    compare_dim_nonneg, finalize_conformance,
 };
 pub use davit::{
     DAVIT_HG21639_2005, DAVIT_STANDARD, DAVIT_TRANSCRIPTION_REVIEWED, DavitRecord, DavitService,
