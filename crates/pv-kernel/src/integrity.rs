@@ -152,11 +152,16 @@ fn check_main_component_dimensions(mc: &MainComponent, warnings: &mut Vec<Modeli
             inner_diameter_mm,
             outer_diameter_mm,
             thickness_mm,
+            radial_expand_mm,
         } => {
+            let eff_inner_mm = inner_diameter_mm + radial_expand_mm;
+            let eff_outer_mm = outer_diameter_mm + radial_expand_mm;
             !inner_diameter_mm.is_finite()
                 || *inner_diameter_mm <= 0.0
                 || !outer_diameter_mm.is_finite()
-                || *outer_diameter_mm <= *inner_diameter_mm
+                || !radial_expand_mm.is_finite()
+                || eff_outer_mm <= eff_inner_mm
+                || eff_inner_mm <= 0.0
                 || !thickness_mm.is_finite()
                 || *thickness_mm <= 0.0
         }

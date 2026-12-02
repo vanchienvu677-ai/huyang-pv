@@ -936,6 +936,20 @@ pub(super) fn convert_extended_attachment_kind_full(
                     parent_radius.map(|r| r + l1)
                 })
                 .unwrap_or(1000.0);
+            let glass_material = extract_str_any(
+                props,
+                contrast,
+                &["pv_glass_material"],
+                &["视镜玻璃材质", "玻璃材质"],
+            )
+            .unwrap_or_default();
+            let flange_material = extract_str_any(
+                props,
+                contrast,
+                &["pv_flange_material"],
+                &["视镜法兰材质", "法兰材质"],
+            )
+            .unwrap_or_default();
             ExtendedAttachmentOutcome::plain(AttachmentKind::SightGlass {
                 glass_kind: SightGlassKind::Circular,
                 dn_mm,
@@ -944,6 +958,8 @@ pub(super) fn convert_extended_attachment_kind_full(
                 axial_offset_mm,
                 angle_deg,
                 pn_mpa,
+                glass_material,
+                flange_material,
             })
         }
         // 3640: 筒体隔板 (ShellOverflowBaffle)

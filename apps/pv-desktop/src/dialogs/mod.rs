@@ -22,10 +22,10 @@ use pv_engine::{
 };
 use pv_geom::formulas;
 use pv_model::{
-    Attachment, AttachmentKind, CladSpec, ComponentDesignCondition, InternalBaffleKind, JacketKind,
-    LegType, LiftingLugKind, MainComponent, MainComponentKind, NodeId, NozzleFlangeSpec,
-    Orientation, PartVisual, SaddleDetailSpec, SafetyReliefKind, SightGlassKind, SkirtChairSpec,
-    SphericalHeadKind, StiffeningRingSection, TankRoofKind, TowerInternalKind,
+    Attachment, AttachmentKind, AxialDatum, CladSpec, ComponentDesignCondition, InternalBaffleKind,
+    JacketKind, LegType, LiftingLugKind, MainComponent, MainComponentKind, NodeId,
+    NozzleFlangeSpec, Orientation, PartVisual, SaddleDetailSpec, SafetyReliefKind, SightGlassKind,
+    SkirtChairSpec, SphericalHeadKind, StiffeningRingSection, TankRoofKind, TowerInternalKind,
     spherical_head_dome_height_mm,
 };
 use pv_standards::{
@@ -190,6 +190,8 @@ pub enum ActiveDialog {
         axial_offset_mm: f64,
         angle_deg: f64,
         pn_mpa: f64,
+        glass_material: String,
+        flange_material: String,
     },
     /// 塔盘 / 填料层 / 丝网除沫器参数对话框
     TowerInternal {
@@ -204,6 +206,11 @@ pub enum ActiveDialog {
         diameter_mm: f64,
         tray_start_no: u32,
         tray_no_step: i32,
+        support_ring_width_mm: f64,
+        support_ring_thickness_mm: f64,
+        downcomer_thickness_mm: f64,
+        packing_material: String,
+        packing_bulk_density_kg_m3: f64,
     },
     /// 铭牌座与静电接地极参数对话框（TSG 21-2016）
     NameplateAndGround {
@@ -227,6 +234,9 @@ pub enum ActiveDialog {
         angle_deg: f64,
         pn_mpa: f64,
         is_magnetic: bool,
+        has_drain_valve: bool,
+        has_heat_tracing: bool,
+        has_remote_transmitter: bool,
     },
     /// 手孔 / 回转盖快开手孔参数对话框（HG/T 21528-2005）
     Handhole {
@@ -281,10 +291,12 @@ pub enum ActiveDialog {
         material: String,
         device_kind: SafetyReliefKind,
         dn_mm: f64,
+        outlet_dn_mm: f64,
         set_pressure_mpa: f64,
         projection_mm: f64,
         axial_offset_mm: f64,
         angle_deg: f64,
+        axial_datum: AxialDatum,
     },
     /// 整体夹套 / 外半管盘管 / 蜂窝夹套参数对话框
     ExternalJacketOrCoil {
@@ -316,10 +328,12 @@ pub enum ActiveDialog {
         name: String,
         material: String,
         dn_mm: f64,
+        outlet_dn_mm: f64,
         projection_mm: f64,
         axial_offset_mm: f64,
         angle_deg: f64,
         has_flame_arrestor: bool,
+        axial_datum: AxialDatum,
     },
     /// 牺牲阳极块组参数对话框（GB/T 4948-2002）
     CathodicAnode {
@@ -338,11 +352,15 @@ pub enum ActiveDialog {
         name: String,
         material: String,
         dn_mm: f64,
+        outlet_dn_mm: f64,
         projection_mm: f64,
         axial_offset_mm: f64,
         angle_deg: f64,
         pn_mpa: f64,
         has_siphon_or_elbow: bool,
+        elbow_drop_height_mm: f64,
+        has_skirt_sleeve: bool,
+        axial_datum: AxialDatum,
     },
     /// 企业非标自定义部件 / 外购件参数对话框（长方体/圆柱管/2D回转截面/外部STL网格，正式计重进BOM）
     CustomPart {

@@ -801,6 +801,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 inner_diameter_mm: g_id,
                                 outer_diameter_mm: g_od,
                                 thickness_mm: *gasket_thickness_mm,
+                                radial_expand_mm: 0.0,
                             },
                             visual: PartVisual::rgb(228, 76, 112),
                         });

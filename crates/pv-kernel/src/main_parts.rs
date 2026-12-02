@@ -379,29 +379,33 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
             inner_diameter_mm,
             outer_diameter_mm,
             thickness_mm,
+            radial_expand_mm,
         } => {
+            // E2：径向扩大随模型持久化，几何按扩径后内外径计算
+            let eff_inner_mm = inner_diameter_mm + radial_expand_mm;
+            let eff_outer_mm = outer_diameter_mm + radial_expand_mm;
             let mesh = make_hollow_frustum(
-                (*inner_diameter_mm * 0.5) as f32,
-                (*outer_diameter_mm * 0.5) as f32,
-                (*inner_diameter_mm * 0.5) as f32,
-                (*outer_diameter_mm * 0.5) as f32,
+                (eff_inner_mm * 0.5) as f32,
+                (eff_outer_mm * 0.5) as f32,
+                (eff_inner_mm * 0.5) as f32,
+                (eff_outer_mm * 0.5) as f32,
                 0.0,
                 *thickness_mm as f32,
                 40,
                 true,
             );
             let solid_vol = PI
-                * (((*outer_diameter_mm / 2000.0).powi(2) - (*inner_diameter_mm / 2000.0).powi(2))
+                * (((eff_outer_mm / 2000.0).powi(2) - (eff_inner_mm / 2000.0).powi(2))
                     * (*thickness_mm / 1000.0));
             let props = PhysicalProps {
                 weight_kg: solid_vol * rho,
                 solid_volume_m3: solid_vol,
                 internal_volume_m3: 0.0,
-                outer_area_m2: PI * (*outer_diameter_mm / 1000.0) * (*thickness_mm / 1000.0),
+                outer_area_m2: PI * (eff_outer_mm / 1000.0) * (*thickness_mm / 1000.0),
                 inner_area_m2: 0.0,
                 cg_offset_mm: *thickness_mm * 0.5,
                 cg_world_mm: [0.0; 3],
-                unfold_length_mm: *outer_diameter_mm,
+                unfold_length_mm: eff_outer_mm,
             };
             (mesh, props, false)
         }

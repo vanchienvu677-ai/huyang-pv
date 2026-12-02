@@ -233,6 +233,12 @@ pub enum AttachmentKind {
         angle_deg: f64,
         /// 公称压力（MPa）
         pn_mpa: f64,
+        /// 视镜玻璃材质（硼硅玻璃 / 钢化硼硅玻璃 / 石英玻璃）
+        #[serde(default)]
+        glass_material: String,
+        /// 视镜法兰 / 压紧环材质（留空表示沿用元件材料）
+        #[serde(default)]
+        flange_material: String,
     },
     /// 塔盘 / 填料层 / 丝网除沫器（高惠 4.4e-g）
     TowerInternal {
@@ -255,6 +261,21 @@ pub enum AttachmentKind {
         /// 塔盘编号增加值（高惠「编号增加值」，可为负表示自上而下递减编号）
         #[serde(default = "default_tray_no_step")]
         tray_no_step: i32,
+        /// 支撑圈宽度 W（mm，塔盘固定圈宽；0 表示未配置不单独建圈）
+        #[serde(default)]
+        support_ring_width_mm: f64,
+        /// 支撑圈厚度 T（mm）
+        #[serde(default)]
+        support_ring_thickness_mm: f64,
+        /// 降液板厚度 G（mm；0 表示按内置默认绘制）
+        #[serde(default)]
+        downcomer_thickness_mm: f64,
+        /// 填料材质 / 规格型号（规整填料牌号或散堆填料名称，仅填料层使用）
+        #[serde(default)]
+        packing_material: String,
+        /// 填料堆积密度（kg/m³；0 表示按内置默认估算重量）
+        #[serde(default)]
+        packing_bulk_density_kg_m3: f64,
     },
     /// 铭牌座与静电接地极（TSG 21-2016 强制标配）
     NameplateAndGround {
@@ -285,6 +306,15 @@ pub enum AttachmentKind {
         /// true=磁翻板液位计，false=玻璃板液位计
         #[serde(default = "default_true")]
         is_magnetic: bool,
+        /// 是否配排污阀（下引出管底部排净）
+        #[serde(default)]
+        has_drain_valve: bool,
+        /// 是否配蒸汽伴热 / 夹套（防冻防结晶）
+        #[serde(default)]
+        has_heat_tracing: bool,
+        /// 是否配远传变送器（磁翻板远传 / 液位变送输出）
+        #[serde(default)]
+        has_remote_transmitter: bool,
     },
     /// 手孔 / 回转盖快开手孔（HG/T 21514~21535）
     Handhole {
@@ -369,6 +399,9 @@ pub enum AttachmentKind {
         device_kind: SafetyReliefKind,
         /// 进口公称通径 DN（mm，常用 25 / 50 / 80）
         dn_mm: f64,
+        /// 出口公称通径 DN（mm；0 表示未配置，可按标准表推荐值回填）
+        #[serde(default)]
+        outlet_dn_mm: f64,
         /// 整定压力 / 爆破压力（MPa）
         set_pressure_mpa: f64,
         /// 外伸高度（mm，从容器中心轴算起）
@@ -377,6 +410,9 @@ pub enum AttachmentKind {
         axial_offset_mm: f64,
         /// 周向方位角（度）
         angle_deg: f64,
+        /// 轴向定位基准（父构件起点 / 封头切线）
+        #[serde(default)]
+        axial_datum: AxialDatum,
     },
     /// 整体夹套 / 外半管螺旋盘管 / 蜂窝夹套（NB/T 47003.1 / HG/T 20583）
     ExternalJacketOrCoil {
@@ -413,6 +449,9 @@ pub enum AttachmentKind {
     BreatherAndArrestor {
         /// 公称通径 DN（mm，常用 100 / 150 / 200）
         dn_mm: f64,
+        /// 出口（呼出侧）公称通径 DN（mm；0 表示与进口同径）
+        #[serde(default)]
+        outlet_dn_mm: f64,
         /// 外伸高度（mm，从容器中心轴算起）
         projection_mm: f64,
         /// 轴向偏移（mm）
@@ -422,6 +461,9 @@ pub enum AttachmentKind {
         /// 是否成套配阻火器
         #[serde(default = "default_true")]
         has_flame_arrestor: bool,
+        /// 轴向定位基准（父构件起点 / 封头切线）
+        #[serde(default)]
+        axial_datum: AxialDatum,
     },
     /// 牺牲阳极防腐块组（GB/T 4948-2002 / SY/T 0019）
     CathodicAnode {
@@ -440,6 +482,9 @@ pub enum AttachmentKind {
     DrainAndVentSet {
         /// 公称通径 DN（mm，常用 25 / 40 / 50）
         dn_mm: f64,
+        /// 出口侧公称通径 DN（mm；0 表示与进口同径）
+        #[serde(default)]
+        outlet_dn_mm: f64,
         /// 外伸高度（mm，从容器中心轴算起）
         projection_mm: f64,
         /// 轴向偏移（mm）
@@ -451,6 +496,15 @@ pub enum AttachmentKind {
         /// 是否带 90° 排净弯管 / 虹吸管
         #[serde(default = "default_true")]
         has_siphon_or_elbow: bool,
+        /// 90° 排净弯管下垂高度 H_drop（mm；0 表示按外伸参数默认绘制）
+        #[serde(default)]
+        elbow_drop_height_mm: f64,
+        /// 排净弯管穿裙座并配加强套管引出（裙座开孔套管）
+        #[serde(default)]
+        has_skirt_sleeve: bool,
+        /// 轴向定位基准（父构件起点 / 封头切线）
+        #[serde(default)]
+        axial_datum: AxialDatum,
     },
     /// 企业非标自定义部件 / 外购件（支持长方体、圆柱/管、2D回转截面与外部 STL/OBJ 网格，正式计重进 BOM/报价/DXF/STEP）
     CustomPart {
@@ -885,6 +939,30 @@ impl InternalBaffleKind {
         Self::JacketHelicalBaffle,
         Self::InternalSlopeLadder,
     ];
+}
+
+/// 附属件轴向定位基准（高惠「定位基准」：距起始位置 / 封头切线）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum AxialDatum {
+    /// 轴向偏移相对父主构件起点（默认）
+    #[default]
+    ComponentStart,
+    /// 轴向偏移相对所在封头切线（立式下封头切线 EL0）
+    HeadTangent,
+}
+
+impl AxialDatum {
+    /// 中文名称
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ComponentStart => "父构件起点",
+            Self::HeadTangent => "封头切线",
+        }
+    }
+
+    /// 全部选项
+    pub const ALL: [Self; 2] = [Self::ComponentStart, Self::HeadTangent];
 }
 
 /// 安全泄放装置型式（TSG 21-2016 / GB/T 12243 / GB/T 567）
@@ -1351,14 +1429,20 @@ impl AttachmentKind {
                 slot_length_mm,
                 pn_mpa,
                 angle_deg,
+                glass_material,
                 ..
             } => {
+                let glass_tag = if glass_material.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", glass_material.trim())
+                };
                 if *glass_kind == SightGlassKind::Oblong && *slot_length_mm > 0.0 {
                     format!(
-                        "长圆视镜 DN{dn_mm:.0}×L{slot_length_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°"
+                        "长圆视镜 DN{dn_mm:.0}×L{slot_length_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°{glass_tag}"
                     )
                 } else {
-                    format!("圆形视镜 DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°")
+                    format!("圆形视镜 DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°{glass_tag}")
                 }
             }
             Self::TowerInternal {
@@ -1367,11 +1451,37 @@ impl AttachmentKind {
                 tray_spacing_mm,
                 layer_thickness_mm,
                 diameter_mm,
+                support_ring_width_mm,
+                support_ring_thickness_mm,
+                downcomer_thickness_mm,
+                packing_material,
+                packing_bulk_density_kg_m3,
                 ..
-            } => format!(
-                "{} Φ{diameter_mm:.0} ×{layer_count}层 间距{tray_spacing_mm:.0} 厚{layer_thickness_mm:.0}",
-                internal_kind.label()
-            ),
+            } => {
+                let mut base = format!(
+                    "{} Φ{diameter_mm:.0} ×{layer_count}层 间距{tray_spacing_mm:.0} 厚{layer_thickness_mm:.0}",
+                    internal_kind.label()
+                );
+                if *support_ring_width_mm > 0.0 && *support_ring_thickness_mm > 0.0 {
+                    base.push_str(&format!(
+                        " 支撑圈{support_ring_width_mm:.0}×{support_ring_thickness_mm:.0}"
+                    ));
+                }
+                if *internal_kind == TowerInternalKind::SieveTray && *downcomer_thickness_mm > 0.0 {
+                    base.push_str(&format!(" 降液板G={downcomer_thickness_mm:.1}"));
+                }
+                if *internal_kind == TowerInternalKind::StructuredPacking
+                    && !packing_material.trim().is_empty()
+                {
+                    base.push_str(&format!(" 填料:{}", packing_material.trim()));
+                }
+                if *internal_kind == TowerInternalKind::StructuredPacking
+                    && *packing_bulk_density_kg_m3 > 0.0
+                {
+                    base.push_str(&format!(" 堆密度{packing_bulk_density_kg_m3:.0}kg/m³"));
+                }
+                base
+            }
             Self::NameplateAndGround {
                 insulation_thickness_mm,
                 has_ground_lug,
@@ -1387,15 +1497,30 @@ impl AttachmentKind {
                 pn_mpa,
                 angle_deg,
                 is_magnetic,
+                has_drain_valve,
+                has_heat_tracing,
+                has_remote_transmitter,
                 ..
-            } => format!(
-                "{} DN{dn_mm:.0} L={center_distance_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°",
-                if *is_magnetic {
-                    "磁翻板液位计"
-                } else {
-                    "玻璃板液位计"
+            } => {
+                let mut opts = String::new();
+                if *has_drain_valve {
+                    opts.push_str("+排污阀");
                 }
-            ),
+                if *has_heat_tracing {
+                    opts.push_str("+伴热");
+                }
+                if *has_remote_transmitter {
+                    opts.push_str("+远传");
+                }
+                format!(
+                    "{} DN{dn_mm:.0} L={center_distance_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°{opts}",
+                    if *is_magnetic {
+                        "磁翻板液位计"
+                    } else {
+                        "玻璃板液位计"
+                    }
+                )
+            }
             Self::Handhole {
                 dn_mm,
                 pn_mpa,
@@ -1452,13 +1577,21 @@ impl AttachmentKind {
             Self::SafetyReliefDevice {
                 device_kind,
                 dn_mm,
+                outlet_dn_mm,
                 set_pressure_mpa,
                 angle_deg,
                 ..
-            } => format!(
-                "{} DN{dn_mm:.0} Pset={set_pressure_mpa:.2}MPa @{angle_deg:.0}°",
-                device_kind.label()
-            ),
+            } => {
+                let outlet_tag = if *outlet_dn_mm > 0.0 {
+                    format!("/DN{outlet_dn_mm:.0}")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{} DN{dn_mm:.0}{outlet_tag} Pset={set_pressure_mpa:.2}MPa @{angle_deg:.0}°",
+                    device_kind.label()
+                )
+            }
             Self::ExternalJacketOrCoil {
                 jacket_kind,
                 jacket_length_mm,
@@ -1481,17 +1614,25 @@ impl AttachmentKind {
             ),
             Self::BreatherAndArrestor {
                 dn_mm,
+                outlet_dn_mm,
                 has_flame_arrestor,
                 angle_deg,
                 ..
-            } => format!(
-                "{} DN{dn_mm:.0} @{angle_deg:.0}°",
-                if *has_flame_arrestor {
-                    "呼吸阀+阻火器"
+            } => {
+                let outlet_tag = if *outlet_dn_mm > 0.0 {
+                    format!("/DN{outlet_dn_mm:.0}")
                 } else {
-                    "呼吸阀"
-                }
-            ),
+                    String::new()
+                };
+                format!(
+                    "{} DN{dn_mm:.0}{outlet_tag} @{angle_deg:.0}°",
+                    if *has_flame_arrestor {
+                        "呼吸阀+阻火器"
+                    } else {
+                        "呼吸阀"
+                    }
+                )
+            }
             Self::CathodicAnode {
                 count,
                 anode_length_mm,
@@ -1500,18 +1641,33 @@ impl AttachmentKind {
             } => format!("牺牲阳极块 L={anode_length_mm:.0} ×{count}块 ({unit_weight_kg:.1}kg/块)"),
             Self::DrainAndVentSet {
                 dn_mm,
+                outlet_dn_mm,
                 pn_mpa,
                 angle_deg,
                 has_siphon_or_elbow,
+                elbow_drop_height_mm,
+                has_skirt_sleeve,
                 ..
-            } => format!(
-                "{} DN{dn_mm:.0} PN{pn_mpa:.1} @{angle_deg:.0}°",
-                if *has_siphon_or_elbow {
-                    "排净弯管/虹吸口"
-                } else {
-                    "排净/放空口"
+            } => {
+                let mut extras = String::new();
+                if *outlet_dn_mm > 0.0 {
+                    extras.push_str(&format!("/DN{outlet_dn_mm:.0}"));
                 }
-            ),
+                if *has_siphon_or_elbow && *elbow_drop_height_mm > 0.0 {
+                    extras.push_str(&format!(" 下垂{elbow_drop_height_mm:.0}"));
+                }
+                if *has_skirt_sleeve {
+                    extras.push_str(" 穿裙套管");
+                }
+                format!(
+                    "{} DN{dn_mm:.0}{extras} PN{pn_mpa:.1} @{angle_deg:.0}°",
+                    if *has_siphon_or_elbow {
+                        "排净弯管/虹吸口"
+                    } else {
+                        "排净/放空口"
+                    }
+                )
+            }
             Self::CustomPart {
                 part_no,
                 shape,
@@ -1594,4 +1750,98 @@ pub fn ladder_landing_levels(start: f64, end: f64, levels: &[f64]) -> Vec<f64> {
     valid.sort_by(f64::total_cmp);
     valid.dedup();
     valid
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P2 旧文档兼容测试：缺少本次新增字段的旧版 JSON 仍可无损反序列化且默认回退合理
+    #[test]
+    fn p2_new_attachment_fields_deserialize_from_legacy_json() -> Result<(), String> {
+        let legacy_cases = [
+            // 1. 视镜（缺 glass_material / flange_material）
+            r#"{"SightGlass":{"glass_kind":"Circular","dn_mm":100.0,"slot_length_mm":0.0,"projection_mm":750.0,"axial_offset_mm":500.0,"angle_deg":90.0,"pn_mpa":1.6}}"#,
+            // 2. 塔内件（缺支撑圈/降液板/填料材质与堆密度）
+            r#"{"TowerInternal":{"internal_kind":"StructuredPacking","axial_start_mm":600.0,"layer_count":2,"tray_spacing_mm":1200.0,"layer_thickness_mm":1000.0,"diameter_mm":1400.0}}"#,
+            // 3. 液位计（缺排污阀/伴热/远传）
+            r#"{"LevelGauge":{"dn_mm":25.0,"center_distance_mm":800.0,"projection_mm":820.0,"axial_offset_mm":400.0,"angle_deg":90.0,"pn_mpa":1.6}}"#,
+            // 4. 安全泄放装置（缺 outlet_dn_mm / axial_datum）
+            r#"{"SafetyReliefDevice":{"device_kind":"SafetyValve","dn_mm":50.0,"set_pressure_mpa":1.6,"projection_mm":800.0,"axial_offset_mm":300.0,"angle_deg":0.0}}"#,
+            // 5. 呼吸阀/阻火器（缺 outlet_dn_mm / axial_datum）
+            r#"{"BreatherAndArrestor":{"dn_mm":150.0,"projection_mm":850.0,"axial_offset_mm":400.0,"angle_deg":0.0}}"#,
+            // 6. 排净/放空组件（缺 outlet_dn_mm / elbow_drop_height_mm / has_skirt_sleeve / axial_datum）
+            r#"{"DrainAndVentSet":{"dn_mm":40.0,"projection_mm":800.0,"axial_offset_mm":200.0,"angle_deg":180.0,"pn_mpa":1.6}}"#,
+        ];
+        for raw in legacy_cases {
+            let kind: AttachmentKind =
+                serde_json::from_str(raw).map_err(|e| format!("旧版 JSON 反序列化失败: {e}"))?;
+            match &kind {
+                AttachmentKind::SightGlass {
+                    glass_material,
+                    flange_material,
+                    ..
+                } => {
+                    assert!(glass_material.is_empty());
+                    assert!(flange_material.is_empty());
+                }
+                AttachmentKind::TowerInternal {
+                    support_ring_width_mm,
+                    support_ring_thickness_mm,
+                    downcomer_thickness_mm,
+                    packing_material,
+                    packing_bulk_density_kg_m3,
+                    ..
+                } => {
+                    assert!(support_ring_width_mm.abs() < 1e-9);
+                    assert!(support_ring_thickness_mm.abs() < 1e-9);
+                    assert!(downcomer_thickness_mm.abs() < 1e-9);
+                    assert!(packing_material.is_empty());
+                    assert!(packing_bulk_density_kg_m3.abs() < 1e-9);
+                }
+                AttachmentKind::LevelGauge {
+                    has_drain_valve,
+                    has_heat_tracing,
+                    has_remote_transmitter,
+                    ..
+                } => {
+                    assert!(!has_drain_valve);
+                    assert!(!has_heat_tracing);
+                    assert!(!has_remote_transmitter);
+                }
+                AttachmentKind::SafetyReliefDevice {
+                    outlet_dn_mm,
+                    axial_datum,
+                    ..
+                }
+                | AttachmentKind::BreatherAndArrestor {
+                    outlet_dn_mm,
+                    axial_datum,
+                    ..
+                } => {
+                    assert!(outlet_dn_mm.abs() < 1e-9);
+                    assert_eq!(*axial_datum, AxialDatum::ComponentStart);
+                }
+                AttachmentKind::DrainAndVentSet {
+                    outlet_dn_mm,
+                    elbow_drop_height_mm,
+                    has_skirt_sleeve,
+                    axial_datum,
+                    ..
+                } => {
+                    assert!(outlet_dn_mm.abs() < 1e-9);
+                    assert!(elbow_drop_height_mm.abs() < 1e-9);
+                    assert!(!has_skirt_sleeve);
+                    assert_eq!(*axial_datum, AxialDatum::ComponentStart);
+                }
+                other => return Err(format!("意外的附属件变体: {other:?}")),
+            }
+            // 新字段写入后再次往返不丢失
+            let serialized = serde_json::to_string(&kind).map_err(|e| e.to_string())?;
+            let roundtrip: AttachmentKind =
+                serde_json::from_str(&serialized).map_err(|e| e.to_string())?;
+            assert_eq!(roundtrip, kind);
+        }
+        Ok(())
+    }
 }

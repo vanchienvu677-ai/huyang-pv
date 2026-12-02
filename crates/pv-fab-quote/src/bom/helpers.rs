@@ -127,11 +127,11 @@ pub(super) fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_m
             height_mm,
             ..
         } => format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{height_mm:.0}"),
-        MainComponentKind::Gasket {
-            inner_diameter_mm,
-            outer_diameter_mm,
-            thickness_mm,
-        } => format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{thickness_mm:.1}"),
+        MainComponentKind::Gasket { thickness_mm, .. } => {
+            // E2：径扩持久化后 BOM 展示扩径后有效内外径
+            let (eff_in, eff_out) = kind.gasket_effective_diameters_mm().unwrap_or((0.0, 0.0));
+            format!("Φ{eff_out:.0}/Φ{eff_in:.0}×{thickness_mm:.1}")
+        }
         MainComponentKind::ExpansionJoint {
             inner_diameter_mm,
             length_mm,

@@ -753,6 +753,11 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 diameter_mm,
                 tray_start_no: 1,
                 tray_no_step: 1,
+                support_ring_width_mm: 0.0,
+                support_ring_thickness_mm: 0.0,
+                downcomer_thickness_mm: 0.0,
+                packing_material: String::new(),
+                packing_bulk_density_kg_m3: 0.0,
             }
         }
         // 3090: 塔顶吊柱 (TopDavitForTowers)
@@ -955,6 +960,11 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 diameter_mm,
                 tray_start_no: 1,
                 tray_no_step: 1,
+                support_ring_width_mm: 0.0,
+                support_ring_thickness_mm: 0.0,
+                downcomer_thickness_mm: 0.0,
+                packing_material: String::new(),
+                packing_bulk_density_kg_m3: 0.0,
             }
         }
         // 3200: 管箱分程隔板 (ChannelPassPartition)

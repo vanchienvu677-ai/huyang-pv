@@ -535,6 +535,8 @@ impl ActiveDialog {
             axial_offset_mm: 800.0,
             angle_deg: 90.0,
             pn_mpa: 1.6,
+            glass_material: "钢化硼硅玻璃".to_string(),
+            flange_material: String::new(),
         }
     }
 
@@ -568,6 +570,11 @@ impl ActiveDialog {
             diameter_mm: (di_mm - 20.0).max(300.0),
             tray_start_no: 1,
             tray_no_step: 1,
+            support_ring_width_mm: 50.0,
+            support_ring_thickness_mm: 10.0,
+            downcomer_thickness_mm: 6.0,
+            packing_material: String::new(),
+            packing_bulk_density_kg_m3: 0.0,
         }
     }
 
@@ -599,6 +606,9 @@ impl ActiveDialog {
             angle_deg: 90.0,
             pn_mpa: 1.6,
             is_magnetic: true,
+            has_drain_valve: true,
+            has_heat_tracing: false,
+            has_remote_transmitter: false,
         }
     }
 
@@ -673,10 +683,12 @@ impl ActiveDialog {
             material: "S30408".to_string(),
             device_kind: SafetyReliefKind::SafetyValve,
             dn_mm: 50.0,
+            outlet_dn_mm: 0.0,
             set_pressure_mpa: 1.65,
             projection_mm: (di_mm * 0.5 + 220.0).max(520.0),
             axial_offset_mm: 450.0,
             angle_deg: 0.0,
+            axial_datum: AxialDatum::default(),
         }
     }
 
@@ -720,10 +732,12 @@ impl ActiveDialog {
             name: "BV1".to_string(),
             material: "S30408".to_string(),
             dn_mm: 150.0,
+            outlet_dn_mm: 0.0,
             projection_mm: (di_mm * 0.5 + 220.0).max(520.0),
             axial_offset_mm: 650.0,
             angle_deg: 0.0,
             has_flame_arrestor: true,
+            axial_datum: AxialDatum::default(),
         }
     }
 
@@ -750,11 +764,15 @@ impl ActiveDialog {
             name: "DR1".to_string(),
             material: "S30408".to_string(),
             dn_mm: 40.0,
+            outlet_dn_mm: 0.0,
             projection_mm: (di_mm * 0.5 + 180.0).max(480.0),
             axial_offset_mm: 550.0,
             angle_deg: 180.0,
             pn_mpa: 1.6,
             has_siphon_or_elbow: true,
+            elbow_drop_height_mm: 0.0,
+            has_skirt_sleeve: false,
+            axial_datum: AxialDatum::default(),
         }
     }
 

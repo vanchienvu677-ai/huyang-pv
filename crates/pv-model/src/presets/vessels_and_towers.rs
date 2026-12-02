@@ -1,7 +1,7 @@
 //! 立卧式压力容器与塔器典型工程预置模板（V-1101 钢衬四氟、Y-101 喷淋塔、10m³ 压料罐）
 
 use crate::{
-    AssemblyPoint, Attachment, AttachmentKind, LiftingLugKind, LiningKind, LiningSpec,
+    AssemblyPoint, Attachment, AttachmentKind, AxialDatum, LiftingLugKind, LiningKind, LiningSpec,
     MainComponent, MainComponentKind, MfgStage, MfgStatus, Orientation, PartVisual, ProjectMeta,
     PvDocument, ReviewNote, WorkMode,
 };
@@ -468,11 +468,15 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 density_kg_m3: 7850.0,
                 kind: AttachmentKind::DrainAndVentSet {
                     dn_mm: 100.0,
+                    outlet_dn_mm: 0.0,
                     projection_mm: 1620.0,
                     axial_offset_mm: 0.0,
                     angle_deg: 0.0,
                     pn_mpa: 1.6,
                     has_siphon_or_elbow: true,
+                    elbow_drop_height_mm: 0.0,
+                    has_skirt_sleeve: true,
+                    axial_datum: AxialDatum::default(),
                 },
                 visual: PartVisual::rgb(68, 198, 214),
                 mfg: MfgStatus::default(),
@@ -1211,6 +1215,8 @@ pub fn preset_pressure_transfer_drum_10m3() -> PvDocument {
                         axial_offset_mm: 260.0,
                         angle_deg: 270.0,
                         pn_mpa: 1.6,
+                        glass_material: "钢化硼硅玻璃".to_string(),
+                        flange_material: String::new(),
                     },
                     visual: PartVisual::rgb(118, 178, 218),
                     mfg: MfgStatus::default(),
@@ -1228,6 +1234,8 @@ pub fn preset_pressure_transfer_drum_10m3() -> PvDocument {
                         axial_offset_mm: 260.0,
                         angle_deg: 90.0,
                         pn_mpa: 1.6,
+                        glass_material: "钢化硼硅玻璃".to_string(),
+                        flange_material: String::new(),
                     },
                     visual: PartVisual::rgb(118, 178, 218),
                     mfg: MfgStatus::default(),

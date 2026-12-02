@@ -532,6 +532,7 @@ fn render_main_inline_fields(
             inner_diameter_mm,
             outer_diameter_mm,
             thickness_mm,
+            radial_expand_mm,
         } => {
             drag_f64_row(
                 ui,
@@ -545,6 +546,13 @@ fn render_main_inline_fields(
                 "垫片外径(mm)",
                 outer_diameter_mm,
                 DragRange::new(60.0, 11_000.0, 5.0, 1),
+                ctx,
+            );
+            drag_f64_row(
+                ui,
+                "径向扩大 ΔD(mm)",
+                radial_expand_mm,
+                DragRange::new(-200.0, 500.0, 1.0, 1),
                 ctx,
             );
             drag_f64_row(

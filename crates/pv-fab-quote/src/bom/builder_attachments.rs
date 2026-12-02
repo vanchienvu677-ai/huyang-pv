@@ -5,8 +5,8 @@ use crate::material::{MaterialGroup, parse_material};
 use pv_kernel::EvaluatedScene;
 use pv_lining::compute_extended_bolt_length;
 use pv_model::{
-    Attachment, AttachmentKind, LegType, LiftingLugKind, NodeId, PvDocument, SafetyReliefKind,
-    SightGlassKind, TowerInternalKind,
+    Attachment, AttachmentKind, AxialDatum, LegType, LiftingLugKind, NodeId, PvDocument,
+    SafetyReliefKind, SightGlassKind, TowerInternalKind,
 };
 use pv_standards::{EAR_LUG_SUPPORT_STANDARDS, FlangeStandard, FlangeType, StandardsCatalog};
 use std::collections::BTreeSet;
@@ -802,6 +802,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             glass_kind,
             dn_mm,
             pn_mpa,
+            glass_material,
+            flange_material,
             ..
         } => {
             // 视镜属独立标准件分类，不与管法兰混列
@@ -826,6 +828,13 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 } else {
                     (att_props.weight_kg, WeightSource::GeometricFallback, None)
                 };
+            let mut sg_notes = Vec::new();
+            if !glass_material.trim().is_empty() {
+                sg_notes.push(format!("玻璃:{}", glass_material.trim()));
+            }
+            if !flange_material.trim().is_empty() {
+                sg_notes.push(format!("法兰:{}", flange_material.trim()));
+            }
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -847,13 +856,18 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 is_standard_purchased: true,
                 bolt_count: n_bolts,
                 extended_bolt_length_mm: None,
-                remarks: String::new(),
+                remarks: sg_notes.join(" "),
             });
         }
         AttachmentKind::TowerInternal {
             internal_kind,
             diameter_mm,
             layer_count,
+            support_ring_width_mm,
+            support_ring_thickness_mm,
+            downcomer_thickness_mm,
+            packing_material,
+            packing_bulk_density_kg_m3,
             ..
         } => {
             ctx.internal_node_ids.insert(att.id);
@@ -869,6 +883,23 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             } else {
                 WeightSource::GeometricFallback
             };
+            let mut ti_notes = Vec::new();
+            if *support_ring_width_mm > 0.0 && *support_ring_thickness_mm > 0.0 {
+                ti_notes.push(format!(
+                    "支撑圈W{support_ring_width_mm:.0}×T{support_ring_thickness_mm:.0}"
+                ));
+            }
+            if *internal_kind == TowerInternalKind::SieveTray && *downcomer_thickness_mm > 0.0 {
+                ti_notes.push(format!("降液板厚{downcomer_thickness_mm:.1}mm"));
+            }
+            if *internal_kind == TowerInternalKind::StructuredPacking {
+                if !packing_material.trim().is_empty() {
+                    ti_notes.push(format!("填料:{}", packing_material.trim()));
+                }
+                if *packing_bulk_density_kg_m3 > 0.0 {
+                    ti_notes.push(format!("堆密度{packing_bulk_density_kg_m3:.0}kg/m³"));
+                }
+            }
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -890,7 +921,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 is_standard_purchased: *internal_kind == TowerInternalKind::MeshDemister,
                 bolt_count: None,
                 extended_bolt_length_mm: None,
-                remarks: String::new(),
+                remarks: ti_notes.join(" "),
             });
         }
         AttachmentKind::Platform {
@@ -898,6 +929,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             sweep_angle_deg,
             ..
         } => {
+            let plat_spec = doc.get_platform_spec(att.id);
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -922,7 +954,13 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 is_standard_purchased: false,
                 bolt_count: None,
                 extended_bolt_length_mm: None,
-                remarks: String::new(),
+                remarks: format!(
+                    "{} 活载荷{:.1}kN/m² 梁{} 垫板{}",
+                    plat_spec.deck_type.trim(),
+                    plat_spec.load_kn_m2,
+                    plat_spec.beam_material.trim(),
+                    plat_spec.pad_material.trim()
+                ),
             });
         }
         AttachmentKind::Ladder {
@@ -1032,6 +1070,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             center_distance_mm,
             pn_mpa,
             is_magnetic,
+            has_drain_valve,
+            has_heat_tracing,
+            has_remote_transmitter,
             ..
         } => {
             let n_bolts = 8_u32;
@@ -1071,6 +1112,16 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     },
                 )
             };
+            let mut lg_opts = Vec::new();
+            if *has_drain_valve {
+                lg_opts.push("排污阀");
+            }
+            if *has_heat_tracing {
+                lg_opts.push("蒸汽伴热");
+            }
+            if *has_remote_transmitter {
+                lg_opts.push("远传变送器");
+            }
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -1094,7 +1145,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 is_standard_purchased: true,
                 bolt_count: Some(n_bolts),
                 extended_bolt_length_mm: None,
-                remarks: String::new(),
+                remarks: if lg_opts.is_empty() {
+                    String::new()
+                } else {
+                    format!("配套:{}", lg_opts.join("/"))
+                },
             });
         }
         AttachmentKind::Handhole {
@@ -1294,7 +1349,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
         AttachmentKind::SafetyReliefDevice {
             device_kind,
             dn_mm,
+            outlet_dn_mm,
             set_pressure_mpa,
+            axial_datum,
             ..
         } => {
             let n_bolts = if *dn_mm >= 100.0 { 8_u32 } else { 4_u32 };
@@ -1377,6 +1434,16 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     }
                 }
             };
+            let outlet_tag = if *outlet_dn_mm > 0.0 {
+                format!("/DN{outlet_dn_mm:.0}")
+            } else {
+                String::new()
+            };
+            let datum_note = if *axial_datum == AxialDatum::HeadTangent {
+                "定位基准:封头切线".to_string()
+            } else {
+                String::new()
+            };
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -1385,7 +1452,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
                 cutting_size: format!(
-                    "{} DN{dn_mm:.0} Pset={set_pressure_mpa:.2}MPa 外购成套",
+                    "{} DN{dn_mm:.0}{outlet_tag} Pset={set_pressure_mpa:.2}MPa 外购成套",
                     device_kind.label()
                 ),
                 quantity: 1,
@@ -1401,7 +1468,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 is_standard_purchased: true,
                 bolt_count: Some(n_bolts),
                 extended_bolt_length_mm: None,
-                remarks: String::new(),
+                remarks: datum_note,
             });
         }
         AttachmentKind::ExternalJacketOrCoil {
@@ -1477,7 +1544,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
         }
         AttachmentKind::BreatherAndArrestor {
             dn_mm,
+            outlet_dn_mm,
             has_flame_arrestor,
+            axial_datum,
             ..
         } => {
             let n_bolts = 8_u32;
@@ -1506,6 +1575,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     },
                 )
             };
+            let outlet_tag = if *outlet_dn_mm > 0.0 {
+                format!("/DN{outlet_dn_mm:.0}")
+            } else {
+                String::new()
+            };
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -1514,7 +1588,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
                 cutting_size: format!(
-                    "DN{dn_mm:.0} {} 外购成套",
+                    "DN{dn_mm:.0}{outlet_tag} {} 外购成套",
                     if *has_flame_arrestor {
                         "呼吸阀+阻火器"
                     } else {
@@ -1534,7 +1608,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 is_standard_purchased: true,
                 bolt_count: Some(n_bolts),
                 extended_bolt_length_mm: None,
-                remarks: String::new(),
+                remarks: if *axial_datum == AxialDatum::HeadTangent {
+                    "定位基准:封头切线".to_string()
+                } else {
+                    String::new()
+                },
             });
         }
         AttachmentKind::CathodicAnode {
@@ -1571,12 +1649,31 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
         }
         AttachmentKind::DrainAndVentSet {
             dn_mm,
+            outlet_dn_mm,
             pn_mpa,
             has_siphon_or_elbow,
+            elbow_drop_height_mm,
+            has_skirt_sleeve,
+            axial_datum,
             ..
         } => {
             let n_bolts = 4_u32;
             *ctx.total_bolts = ctx.total_bolts.saturating_add(n_bolts);
+            let outlet_tag = if *outlet_dn_mm > 0.0 {
+                format!("/DN{outlet_dn_mm:.0}")
+            } else {
+                String::new()
+            };
+            let mut dv_notes = Vec::new();
+            if *has_siphon_or_elbow && *elbow_drop_height_mm > 0.0 {
+                dv_notes.push(format!("弯管下垂H_drop={elbow_drop_height_mm:.0}mm"));
+            }
+            if *has_skirt_sleeve {
+                dv_notes.push("配穿裙座加强套管".to_string());
+            }
+            if *axial_datum == AxialDatum::HeadTangent {
+                dv_notes.push("定位基准:封头切线".to_string());
+            }
             ctx.items.push(BomItem {
                 node_id: att.id,
                 name: att.name.clone(),
@@ -1585,7 +1682,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
                 cutting_size: format!(
-                    "DN{dn_mm:.0} PN{pn_mpa:.1}{}",
+                    "DN{dn_mm:.0}{outlet_tag} PN{pn_mpa:.1}{}",
                     if *has_siphon_or_elbow {
                         " 含90°弯管"
                     } else {
@@ -1608,7 +1705,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 is_standard_purchased: false,
                 bolt_count: Some(n_bolts),
                 extended_bolt_length_mm: None,
-                remarks: String::new(),
+                remarks: dv_notes.join(" "),
             });
         }
         AttachmentKind::CustomPart {
