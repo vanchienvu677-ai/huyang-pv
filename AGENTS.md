@@ -8,7 +8,7 @@
 3. **共享编译缓存**：多 worktree 共享 Rust 编译缓存可在本地执行 `brew install sccache`，再取消 `.cargo/config.toml` 中 `rustc-wrapper = "sccache"` 的注释（互不抢 `target/` 锁）。
 4. **门禁与禁止 `--no-verify`**：pre-commit 钩子强制跑 `cargo check --workspace` + `cargo xtask layers` + `cargo clippy --workspace --all-targets -- -D warnings`。**禁止 `--no-verify` 绕过**（除非用户明确要求）。提交前自跑四件套：
    `cargo check --workspace --all-targets && cargo xtask layers && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
-5. **合并必须经 CI 门禁脚本**：合并 PR 一律使用 `./scripts/pr-merge-when-green.sh <PR编号>`——仅当 CI 的两个 job（`编译 / 分层 / clippy`、`单元测试`）都明确 `SUCCESS`、且不存在任何失败或未完成的 check 时才合并；CI 未触发、查询失败、结果不明确一律不合并。**禁止手写等待逻辑或直接 `gh pr merge`**（私有仓库无服务端分支保护，该脚本是合并前 CI 门禁的唯一把关；改判定逻辑后先跑 `--self-test`）。
+5. **合并必须经 CI 门禁脚本**：合并 PR 一律使用 `./scripts/pr-merge-when-green.sh <PR编号>`——仅当 CI 的三个 job（`编译 / 分层 / clippy`、`单元测试`、`Windows 编译 / 测试`）都明确 `SUCCESS`、且不存在任何失败或未完成的 check 时才合并；GREEN 必须绑定查询返回的 `headRefOid`，合并前重取 head/checks，head 变化则重新等待，并用 `--match-head-commit <SHA>` 原子校验；CI 未触发、查询失败、结果不明确一律不合并。**禁止手写等待逻辑或直接 `gh pr merge`**（私有仓库无服务端分支保护，该脚本是合并前 CI 门禁的唯一把关；改判定逻辑后先跑 `--self-test`）。
 6. **沙盒如实声明与禁止静默推送**：无法运行 `cargo` 的沙盒 AI 必须如实标注“待本地验证”，严禁在回复或提交说明中声称编译/测试已通过；未经用户明确确认，严禁执行 `git push`。
 7. **中文 Conventional Commits**：`type(scope): 动宾短语≤50字`（`feat`/`fix`/`docs`/`refactor`/`perf`/`test`/`chore`），body 写清原因、改法与影响范围。
 
