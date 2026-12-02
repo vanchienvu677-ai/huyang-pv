@@ -537,7 +537,8 @@ pub enum ActiveDialog {
     EquipmentWizard(EquipmentWizardSpec),
     /// 1:1 复刻高惠说明书 4.6 节：批量管口表编辑与 CSV 一键导入弹窗
     BatchNozzles {
-        rows: Vec<BatchNozzleSpec>,
+        /// 行数据 = 规格 + 解析标注（票4 X2：默认/推断单元格在预览中逐格标出）
+        rows: Vec<pv_engine::BatchNozzleRowParsed>,
         csv_paste: String,
         csv_file_path: String,
     },
