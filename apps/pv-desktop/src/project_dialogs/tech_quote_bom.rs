@@ -549,7 +549,7 @@ pub(super) fn try_show_tech_quote_bom(
                             let get_extra = |k: &str| {
                                 meta.extra_params.get(k).map(String::as_str).unwrap_or("")
                             };
-                            // 统一键名覆盖的字段一律经 accessor 读取，避免直接读旧中文键/GHPV 英文键
+                            // 统一键名覆盖的字段一律经 accessor 读取，避免直接读旧中文键/旧英文键
                             let number_text = |v: Option<f64>| {
                                 v.map(|x| x.to_string()).unwrap_or_default()
                             };
@@ -2042,7 +2042,7 @@ fn cols_extra_ui(
         .clicked()
     {
         meta.apply_ghpv_industry_defaults();
-        // 该方法只写标准中文键，补一次 accessor 回写以同步 GHPV 英文别名
+        // 该方法只写标准中文键，补一次 accessor 回写以同步标准英文别名
         let ndt = meta.ndt_requirement().map(str::to_string);
         meta.set_ndt_requirement(ndt.as_deref());
         meta.set_insulation_thickness_mm(meta.insulation_thickness_mm());
@@ -2050,7 +2050,7 @@ fn cols_extra_ui(
     ui.add_space(4.0);
 
     ui.label(
-        RichText::new("统一键名字段（写入同步中文键与 GHPV 英文键）")
+        RichText::new("统一键名字段（写入同步中文键与标准英文键）")
             .size(10.5)
             .color(theme::TEXT_MUTED),
     );

@@ -118,7 +118,7 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     }
 
     if lining != orig {
-        app.engine.dispatch(EngineCommand::UpdateLining { lining });
+        app.dispatch_core_command(EngineCommand::UpdateLining { lining });
     }
 
     let cached_quote = app.engine.current().and_then(|t| t.quote_cache.clone());
@@ -215,13 +215,13 @@ pub(super) fn render_lining_quote_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     });
 
     if trigger_quote {
-        app.engine.dispatch(EngineCommand::ComputeQuote {
+        app.dispatch_core_command(EngineCommand::ComputeQuote {
             profile_override: None,
         });
     }
 }
 
-/// GHPV View 智能车间制造报工面板
+/// 智能车间制造报工面板
 pub(super) fn render_workshop_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut stage_cmd: Option<(u64, MfgStage)> = None;
     let mut mfg_update: Option<(u64, pv_model::MfgStatus)> = None;
@@ -373,17 +373,15 @@ pub(super) fn render_workshop_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     }
 
     if toggle_mode {
-        app.engine.dispatch(EngineCommand::SetWorkMode {
+        app.dispatch_core_command(EngineCommand::SetWorkMode {
             mode: WorkMode::Workshop,
         });
     }
     if let Some((id, stage)) = stage_cmd {
-        app.engine
-            .dispatch(EngineCommand::SetMfgStage { node_id: id, stage });
+        app.dispatch_core_command(EngineCommand::SetMfgStage { node_id: id, stage });
     }
     if let Some((id, mfg)) = mfg_update {
-        app.engine
-            .dispatch(EngineCommand::UpdateMfgStatus { node_id: id, mfg });
+        app.dispatch_core_command(EngineCommand::UpdateMfgStatus { node_id: id, mfg });
     }
 }
 
@@ -401,7 +399,8 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             egui::TextEdit::singleline(&mut app.review.checkpoint_draft)
                 .desired_width(ui.available_width() - 78.0),
         );
-        if ui.button("保存快照").clicked() && !app.review.checkpoint_draft.trim().is_empty() {
+        if ui.button("保存方案快照").clicked() && !app.review.checkpoint_draft.trim().is_empty()
+        {
             cmds.push(EngineCommand::SaveCheckpoint {
                 label: app.review.checkpoint_draft.trim().to_string(),
             });
@@ -527,7 +526,7 @@ pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         app.engine.fit_selected_node();
     }
     for c in cmds {
-        app.engine.dispatch(c);
+        app.dispatch_core_command(c);
     }
     if let Some((nid, tid, content)) = trial_req {
         app.begin_ai_trial_for_note(Some(nid), tid, content);

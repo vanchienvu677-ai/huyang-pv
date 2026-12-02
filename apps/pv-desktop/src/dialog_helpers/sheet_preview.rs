@@ -85,7 +85,7 @@ pub fn dialog_sheet_toggle_ui(ui: &mut Ui, ctx: &Context, cache_id: Id) -> bool 
         &mut state.show_std_sheet,
         RichText::new("国标图纸").size(10.5),
     )
-    .on_hover_text("切换为 pv-export 纯参数国标工程图纸（支持滚轮缩放、拖拽与双击复位）");
+    .on_hover_text("切换为纯参数国标工程图纸（支持滚轮缩放、拖拽与双击复位）");
     if state.show_std_sheet
         && ui
             .small_button(if state.show_enlarged {

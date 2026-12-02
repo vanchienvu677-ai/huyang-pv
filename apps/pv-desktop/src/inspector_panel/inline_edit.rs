@@ -282,7 +282,7 @@ pub(super) fn render_inline_node_editors(
                     };
                     if norm_name != mc.name || norm_mat != mc.material || *kind != mc.kind {
                         if app.can_mutate_geometry("原地修改主构件参数") {
-                            app.engine.dispatch(EngineCommand::UpdateMainComponent {
+                            app.dispatch_core_command(EngineCommand::UpdateMainComponent {
                                 node_id: sel_id,
                                 name: norm_name,
                                 material: norm_mat,
@@ -315,7 +315,7 @@ pub(super) fn render_inline_node_editors(
                     };
                     if norm_name != att.name || norm_mat != att.material || **kind != att.kind {
                         if app.can_mutate_geometry("原地修改附属件参数") {
-                            app.engine.dispatch(EngineCommand::UpdateAttachment {
+                            app.dispatch_core_command(EngineCommand::UpdateAttachment {
                                 node_id: sel_id,
                                 name: norm_name,
                                 material: norm_mat,
@@ -1889,12 +1889,11 @@ fn render_design_cond_section(
 
     if *ctx.commit && dstate.cond != live_cond {
         if app.can_mutate_geometry("修改单构件设计条件") {
-            app.engine
-                .dispatch(EngineCommand::SetNodeCladAndDesignCond {
-                    node_id: mc.id,
-                    clad: dstate.clad.clone(),
-                    design_cond: dstate.cond,
-                });
+            app.dispatch_core_command(EngineCommand::SetNodeCladAndDesignCond {
+                node_id: mc.id,
+                clad: dstate.clad.clone(),
+                design_cond: dstate.cond,
+            });
             ui.ctx().data_mut(|d| d.remove::<DesignCondDraft>(dc_id));
         }
     } else {
@@ -2008,11 +2007,10 @@ fn render_main_placement_section(
 
     if *ctx.commit && pstate.placement != live_placement {
         if app.can_mutate_geometry("设置三维偏心定位覆写") {
-            app.engine
-                .dispatch(EngineCommand::SetMainPlacementOverride {
-                    node_id: mc.id,
-                    placement: pstate.placement,
-                });
+            app.dispatch_core_command(EngineCommand::SetMainPlacementOverride {
+                node_id: mc.id,
+                placement: pstate.placement,
+            });
             ui.ctx().data_mut(|d| d.remove::<PlacementDraft>(p_id));
         }
     } else {

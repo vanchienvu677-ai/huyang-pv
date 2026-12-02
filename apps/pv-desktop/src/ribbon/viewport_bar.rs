@@ -451,12 +451,12 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             if toolbar_icon_btn(ui, CadIcon::EyeAll, "显示全部隐藏构件", false)
                                 .clicked()
                             {
-                                app.engine.dispatch(EngineCommand::ShowAllParts);
+                                app.dispatch_core_command(EngineCommand::ShowAllParts);
                             }
                             if toolbar_icon_btn(ui, CadIcon::AutoColor, "一键自动配色", false)
                                 .clicked()
                             {
-                                app.engine.dispatch(EngineCommand::AutoAssignColors);
+                                app.dispatch_core_command(EngineCommand::AutoAssignColors);
                             }
                             if toolbar_icon_btn(ui, CadIcon::Settings, "视口与显示设置", false)
                                 .clicked()

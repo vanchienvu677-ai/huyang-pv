@@ -189,7 +189,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .button(format!("新建空白文档 ({})", shortcut_label("N")))
             .clicked()
         {
-            app.engine.dispatch(EngineCommand::NewEmptyDocument);
+            app.dispatch_core_command(EngineCommand::NewEmptyDocument);
             ui.close();
         }
         if ui
@@ -228,7 +228,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         ui.menu_button("打开内置示例", |ui| {
             for (key, lbl) in super::DEMO_EQUIPMENT_PRESETS {
                 if ui.button(lbl).clicked() {
-                    app.engine.dispatch(EngineCommand::OpenPreset {
+                    app.dispatch_core_command(EngineCommand::OpenPreset {
                         key: key.to_string(),
                     });
                     ui.close();
@@ -317,7 +317,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .add_enabled(undo_depth > 0, egui::Button::new(undo_lbl))
             .clicked()
         {
-            app.engine.dispatch(EngineCommand::Undo);
+            app.dispatch_core_command(EngineCommand::Undo);
             ui.close();
         }
         let redo_lbl = if redo_depth > 0 {
@@ -329,7 +329,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .add_enabled(redo_depth > 0, egui::Button::new(redo_lbl))
             .clicked()
         {
-            app.engine.dispatch(EngineCommand::Redo);
+            app.dispatch_core_command(EngineCommand::Redo);
             ui.close();
         }
         ui.separator();
@@ -348,8 +348,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .clicked()
         {
             if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
-                app.engine
-                    .dispatch(EngineCommand::DuplicateNode { node_id: id });
+                app.dispatch_core_command(EngineCommand::DuplicateNode { node_id: id });
             }
             ui.close();
         }
@@ -365,7 +364,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         ui.separator();
         if ui.button("立式 / 卧式姿态转换").clicked() {
             let ap_idx = crate::dialogs::resolve_active_assembly_index(app);
-            app.engine.dispatch(EngineCommand::ToggleOrientation {
+            app.dispatch_core_command(EngineCommand::ToggleOrientation {
                 assembly_index: ap_idx,
             });
             ui.close();
@@ -471,7 +470,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui.button("恢复全部显示 (Shift+H)").clicked() {
-            app.engine.dispatch(EngineCommand::ShowAllParts);
+            app.dispatch_core_command(EngineCommand::ShowAllParts);
             ui.close();
         }
         ui.separator();
@@ -536,7 +535,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 .add_enabled(ref_cnt > 0, egui::Button::new("清空全部参考底模"))
                 .clicked()
             {
-                app.engine.dispatch(EngineCommand::ClearReferenceMeshes);
+                app.dispatch_core_command(EngineCommand::ClearReferenceMeshes);
                 ui.close();
             }
         });
@@ -649,7 +648,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
 
         ui.separator();
         if ui.button("新增装配点").clicked() {
-            app.engine.dispatch(EngineCommand::AddAssemblyPoint {
+            app.dispatch_core_command(EngineCommand::AddAssemblyPoint {
                 orientation: pv_model::Orientation::Vertical,
                 origin_mm: [0.0, 0.0, 0.0],
             });
@@ -766,7 +765,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui.button("一键随机区分配色").clicked() {
-            app.engine.dispatch(EngineCommand::AutoAssignColors);
+            app.dispatch_core_command(EngineCommand::AutoAssignColors);
             ui.close();
         }
         ui.separator();

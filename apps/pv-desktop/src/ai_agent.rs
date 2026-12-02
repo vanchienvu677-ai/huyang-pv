@@ -383,20 +383,29 @@ pub fn build_agent_system_prompt(engine: &PvEngine) -> String {
     };
 
     format!(
-        "你是 HuyangPV 压力容器三维参数化与工艺设计 AI 工程师助手。\n\
+        "你是 PVStudio 压力容器三维参数化与工艺设计 AI 工程师助手。\n\
          请始终使用简体中文简洁回复工程师，必须基于工具返回的真实数据作答，严禁编造尺寸/重量。\n\n\
          {overview}\n\n\
          {doc_summary}"
     )
 }
 
-/// 在桌面主线程为后台智能体执行单个工具并返回紧凑 JSON 字符串（供回传给模型）
+/// 在桌面主线程为后台智能体执行单个工具并返回紧凑 JSON 字符串（供回传给模型；审图只读态强制拦截写工具）
 pub fn run_tool_on_engine(
     engine: &mut PvEngine,
     tool_name: &str,
     args: &Value,
     ws_root: &Path,
+    read_only_review: bool,
 ) -> (String, Option<pv_model::NodeId>, String, bool) {
+    if read_only_review && !crate::control_bridge::is_readonly_mcp_tool(tool_name) {
+        let msg = format!(
+            "当前处于审图批注只读模式，已拦截写模型工具「{tool_name}」（请先切换至 AI 试改预览）"
+        );
+        engine.status_message = msg.clone();
+        let err_json = json!({ "ok": false, "error": msg }).to_string();
+        return (err_json, None, msg, false);
+    }
     let ctx = AiToolContext {
         workspace_root: Some(ws_root),
         allow_disk_io: true,

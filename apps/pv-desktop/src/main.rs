@@ -194,7 +194,7 @@ impl PvStudioApp {
                 .dispatch_export(ExportCommand::LoadDocument { path: p });
         }
         for mp in cli_refs.into_iter().take(6) {
-            self.engine.dispatch(EngineCommand::LoadReferenceMesh {
+            self.dispatch_core_command(EngineCommand::LoadReferenceMesh {
                 path: mp,
                 scale: 1.0,
             });
@@ -547,8 +547,11 @@ impl PvStudioApp {
         }) {
             return Some(dir);
         }
-        if std::path::Path::new("projects").is_dir() {
-            return Some("projects".to_string());
+        let projects_dir = pv_storage::app_paths::AppPaths::resolve()
+            .data_dir
+            .join("projects");
+        if projects_dir.is_dir() {
+            return Some(projects_dir.to_string_lossy().into_owned());
         }
         let exp = std::path::Path::new(self.io.export_prefs.output_dir.trim());
         exp.is_dir().then(|| exp.to_string_lossy().into_owned())
@@ -769,8 +772,7 @@ impl PvStudioApp {
                             1.0
                         };
                     let outcome = self
-                        .engine
-                        .try_dispatch(EngineCommand::LoadReferenceMesh {
+                        .try_dispatch_core_command(EngineCommand::LoadReferenceMesh {
                             path: chosen.clone(),
                             scale,
                         })
@@ -884,9 +886,12 @@ impl PvStudioApp {
 
     pub fn open_project_file_io_dialog(&mut self) {
         let scanned = project_dialogs::scan_local_pvdoc_files();
+        let projects_dir = pv_storage::app_paths::AppPaths::resolve()
+            .data_dir
+            .join("projects");
         self.dialogs.project_dialog = Some(ProjectDialog::ProjectFileIo {
             scanned_files: scanned,
-            folder_path: "projects".to_string(),
+            folder_path: projects_dir.to_string_lossy().into_owned(),
             folder_scanned_files: Vec::new(),
             folder_ref_meshes: Vec::new(),
             ref_mesh_scale: 1.0,
@@ -1014,7 +1019,7 @@ impl PvStudioApp {
         }
         let mut loaded_refs = 0_usize;
         for mp in ref_mesh_paths.into_iter().take(MAX_REF) {
-            self.engine.dispatch(EngineCommand::LoadReferenceMesh {
+            self.dispatch_core_command(EngineCommand::LoadReferenceMesh {
                 path: mp,
                 scale: 1.0,
             });
@@ -1083,12 +1088,13 @@ impl PvStudioApp {
             plugins::PluginKind::PricingProfile => {
                 match plugins::load_pricing_profile_plugin(&plugin) {
                     Ok(profile) => {
-                        self.engine.dispatch(EngineCommand::UpdatePricingProfile {
+                        if self.dispatch_core_command(EngineCommand::UpdatePricingProfile {
                             profile: profile.clone(),
-                        });
-                        self.engine.dispatch(EngineCommand::ComputeQuote {
-                            profile_override: Some(profile),
-                        });
+                        }) {
+                            self.dispatch_core_command(EngineCommand::ComputeQuote {
+                                profile_override: Some(profile),
+                            });
+                        }
                     }
                     Err(err) => {
                         self.engine.status_message = err;
@@ -1139,6 +1145,54 @@ impl PvStudioApp {
             .join(filename)
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// 判定引擎命令在审图只读模式下是否应被拦截（直接复用 `EngineCommand::is_document_mutating` 唯一真源，
+    /// 并叠加审图模式特例：放行批注记录、模式切换与新建/预设切换，拦截检查点写入）
+    pub(crate) fn is_document_mutating(cmd: &EngineCommand) -> bool {
+        match cmd {
+            EngineCommand::BatchTransaction { commands, .. } => {
+                commands.iter().any(Self::is_document_mutating)
+            }
+            EngineCommand::AddReviewNote { .. }
+            | EngineCommand::ToggleNoteResolved { .. }
+            | EngineCommand::SetWorkMode { .. }
+            | EngineCommand::NewEmptyDocument
+            | EngineCommand::OpenPreset { .. } => false,
+            EngineCommand::SaveCheckpoint { .. } => true,
+            other => other.is_document_mutating(),
+        }
+    }
+
+    /// 桌面端核心引擎命令统一派发闸口：审图只读模式下（且非 AI 试改预览态）拦截全部写模型命令
+    pub fn dispatch_core_command(&mut self, cmd: EngineCommand) -> bool {
+        if self.review.review_mode_active
+            && self.review.ai_trial_preview.is_none()
+            && Self::is_document_mutating(&cmd)
+        {
+            self.engine.status_message =
+                "当前处于审图批注只读模式，已拦截修改模型命令；如需试改请点击「AI 试改」或切换至三维建模设计"
+                    .to_string();
+            return false;
+        }
+        self.engine.dispatch(cmd);
+        true
+    }
+
+    /// 桌面端核心引擎命令统一派发闸口（带结果返回，供需要读取 `CommandOutcome` 的调用方使用）
+    pub fn try_dispatch_core_command(
+        &mut self,
+        cmd: EngineCommand,
+    ) -> Result<pv_engine::CommandOutcome, String> {
+        if self.review.review_mode_active
+            && self.review.ai_trial_preview.is_none()
+            && Self::is_document_mutating(&cmd)
+        {
+            let msg = "当前处于审图批注只读模式，已拦截修改模型命令；如需试改请点击「AI 试改」或切换至三维建模设计".to_string();
+            self.engine.status_message = msg.clone();
+            return Err(msg);
+        }
+        self.engine.try_dispatch(cmd).map_err(|e| e.to_string())
     }
 
     /// 统一导出拦截入口：导出与文档文件 I/O 命令先弹窗确认路径
@@ -1260,8 +1314,11 @@ impl PvStudioApp {
         if let Some(action) = confirm {
             self.dialogs.pending_delete_action = Some(action);
         } else {
-            self.engine.dispatch(EngineCommand::DeleteNode { node_id });
-            if !self.engine.status_message.contains("Ctrl+Z") {
+            self.dispatch_core_command(EngineCommand::DeleteNode { node_id });
+            if self.engine.status_message
+                != "当前处于审图批注只读模式，已拦截修改模型命令；如需试改请点击「AI 试改」或切换至三维建模设计"
+                && !self.engine.status_message.contains("Ctrl+Z")
+            {
                 self.engine.status_message.push_str("（Ctrl+Z 可撤销）");
             }
         }
@@ -1284,7 +1341,7 @@ impl PvStudioApp {
         if let Some(action) = confirm {
             self.dialogs.pending_delete_action = Some(action);
         } else {
-            self.engine.dispatch(EngineCommand::DeleteAssemblyPoint {
+            self.dispatch_core_command(EngineCommand::DeleteAssemblyPoint {
                 assembly_index: index,
             });
         }
@@ -1335,24 +1392,28 @@ impl PvStudioApp {
         match result {
             Ok(out) => {
                 let cmd_count = out.commands.len();
-                if cmd_count > 1 {
-                    self.engine.dispatch(EngineCommand::BatchTransaction {
+                let allowed = if cmd_count > 1 {
+                    self.dispatch_core_command(EngineCommand::BatchTransaction {
                         label: format!("插件「{plugin_name}」批量操作"),
                         commands: out.commands,
-                    });
+                    })
                 } else if let Some(cmd) = out.commands.into_iter().next() {
-                    self.engine.dispatch(cmd);
-                }
-                if let Some(msg) = out.status_message {
-                    self.engine.status_message = msg;
-                } else if !out.exported_files.is_empty() {
-                    self.engine.status_message = format!(
-                        "插件「{plugin_name}」已导出：{}",
-                        out.exported_files.join(", ")
-                    );
+                    self.dispatch_core_command(cmd)
                 } else {
-                    self.engine.status_message =
-                        format!("插件「{plugin_name}」执行完成（已派发 {cmd_count} 条命令）");
+                    true
+                };
+                if allowed {
+                    if let Some(msg) = out.status_message {
+                        self.engine.status_message = msg;
+                    } else if !out.exported_files.is_empty() {
+                        self.engine.status_message = format!(
+                            "插件「{plugin_name}」已导出：{}",
+                            out.exported_files.join(", ")
+                        );
+                    } else {
+                        self.engine.status_message =
+                            format!("插件「{plugin_name}」执行完成（已派发 {cmd_count} 条命令）");
+                    }
                 }
             }
             Err(err) => {
@@ -1428,7 +1489,7 @@ impl PvStudioApp {
                 }
                 UiAction::RequestCloseTab(i) => self.request_close_tab(i),
                 UiAction::NewEmptyDocument => {
-                    self.engine.dispatch(EngineCommand::NewEmptyDocument);
+                    self.dispatch_core_command(EngineCommand::NewEmptyDocument);
                 }
                 UiAction::OpenEditSelected => self.open_edit_dialog_for_selected(),
                 UiAction::ClearSelection => {
@@ -1472,10 +1533,10 @@ impl PvStudioApp {
                 UiAction::FitView => self.engine.fit_current_view(),
                 UiAction::ApplyStandardView(sv) => self.engine.apply_standard_view(sv),
                 UiAction::ShowAllParts => {
-                    self.engine.dispatch(EngineCommand::ShowAllParts);
+                    self.dispatch_core_command(EngineCommand::ShowAllParts);
                 }
                 UiAction::ComputeQuote => {
-                    self.engine.dispatch(EngineCommand::ComputeQuote {
+                    self.dispatch_core_command(EngineCommand::ComputeQuote {
                         profile_override: None,
                     });
                 }
@@ -1489,12 +1550,13 @@ impl PvStudioApp {
                     self.engine.status_message = msg;
                 }
                 UiAction::UndoAgentActivity => {
-                    self.engine.dispatch(EngineCommand::Undo);
-                    self.agent.agent_activity.record_activity(
-                        "undo",
-                        "已通过视口徽标撤销最近改动",
-                        None,
-                    );
+                    if self.dispatch_core_command(EngineCommand::Undo) {
+                        self.agent.agent_activity.record_activity(
+                            "undo",
+                            "已通过视口徽标撤销最近改动",
+                            None,
+                        );
+                    }
                 }
                 UiAction::HideAgentBadge => {
                     self.agent.agent_activity.cursor_visible = false;
@@ -1562,11 +1624,14 @@ impl eframe::App for PvStudioApp {
         self.poll_background_pipeline(&ctx);
         self.poll_pending_plugin(&ctx);
         self.poll_native_picker(&ctx);
+        let read_only_review =
+            self.review.review_mode_active && self.review.ai_trial_preview.is_none();
         if let Some(bridge) = &self.agent.control_bridge
             && bridge.drain_and_execute(
                 &mut self.engine,
                 &mut self.agent.agent_activity,
                 Some(&self.agent.workspace_root),
+                read_only_review,
             )
         {
             ctx.request_repaint();
@@ -1677,6 +1742,9 @@ impl eframe::App for PvStudioApp {
         let top_modal_open = self.dialogs.pending_export_action.is_some()
             || self.dialogs.pending_delete_action.is_some()
             || self.dialogs.pending_close_action.is_some()
+            || self.dialogs.confirm_discard_active_dialog
+            || self.dialogs.confirm_discard_project_dialog
+            || self.dialogs.confirm_review_quote_apply
             || self.dialogs.show_about_dialog
             || self.dialogs.show_palette
             || self.ui.viewport_context_menu.is_some();
@@ -1836,5 +1904,432 @@ fn migrate_legacy_user_data(paths: &pv_storage::app_paths::AppPaths) {
             }
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_review_mode_blocks_ctrl_z_ai_tree_inspector_and_bridge() {
+        let mut app = PvStudioApp::new_for_test();
+        assert!(app.dispatch_core_command(EngineCommand::OpenPreset {
+            key: "v1101".to_string(),
+        }));
+        assert!(app.dispatch_core_command(EngineCommand::SaveCheckpoint {
+            label: "基线".to_string(),
+        }));
+
+        // 进入审图只读模式
+        app.set_ui_work_mode(review_mode::UiWorkMode::Review);
+        assert!(app.review.review_mode_active);
+        assert!(app.review.ai_trial_preview.is_none());
+
+        // 1. Ctrl+Z / QAT / 元件树 Undo/Redo 必须拦截
+        assert!(!app.dispatch_core_command(EngineCommand::Undo));
+        assert!(!app.dispatch_core_command(EngineCommand::Redo));
+
+        // 2. 属性栏写模型命令（UpdateLining / SetMfgStage / RestoreCheckpoint / SetComponentStandard / DeleteNode）必须拦截
+        assert!(!app.dispatch_core_command(EngineCommand::UpdateLining {
+            lining: pv_model::LiningSpec::default(),
+        }));
+        assert!(!app.dispatch_core_command(EngineCommand::SetMfgStage {
+            node_id: 1,
+            stage: pv_model::MfgStage::Completed,
+        }));
+        assert!(!app.dispatch_core_command(EngineCommand::RestoreCheckpoint { index: 0 }));
+        assert!(
+            !app.dispatch_core_command(EngineCommand::SetComponentStandard {
+                node_id: 1,
+                standard: "GB/T 150.3-2024".to_string(),
+            })
+        );
+        assert!(!app.dispatch_core_command(EngineCommand::DeleteNode { node_id: 1 }));
+        assert!(
+            !app.dispatch_core_command(EngineCommand::UpdatePricingProfile {
+                profile: pv_engine::PricingProfile::default(),
+            })
+        );
+        assert!(!app.dispatch_core_command(EngineCommand::BatchTransaction {
+            label: "混合事务".to_string(),
+            commands: vec![EngineCommand::ShowAllParts, EngineCommand::Undo],
+        }));
+        assert!(!app.dispatch_core_command(EngineCommand::ToggleStressTubeBundle));
+        assert!(!app.dispatch_core_command(EngineCommand::DuplicateNode { node_id: 1 }));
+        assert!(!app.dispatch_core_command(EngineCommand::AutoAssignColors));
+        assert!(!app.dispatch_core_command(EngineCommand::ToggleOrientation { assembly_index: 0 }));
+
+        // ApiAgent 底层工具执行入口在审图只读模式下同样强制拦截写工具
+        let (tool_reply, _, _, tool_mut) = ai_agent::run_tool_on_engine(
+            &mut app.engine,
+            "undo",
+            &json!({}),
+            &app.agent.workspace_root,
+            true,
+        );
+        assert!(!tool_mut);
+        assert!(tool_reply.contains("\"ok\":false"));
+
+        // 3. 只读/批注/临时报价测算命令放行
+        assert!(app.dispatch_core_command(EngineCommand::ShowAllParts));
+        assert!(app.dispatch_core_command(EngineCommand::AddReviewNote {
+            target_node: None,
+            author: "审图员".to_string(),
+            content: "核查壁厚".to_string(),
+        }));
+        assert!(app.dispatch_core_command(EngineCommand::ComputeQuote {
+            profile_override: None,
+        }));
+
+        // 4. ControlBridge 在审图只读态拦截写模型工具，放行只读工具
+        let blocked_req = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "undo", "arguments": {} }
+        });
+        let blocked_resp = control_bridge::execute_rpc_on_desktop(
+            &mut app.engine,
+            &mut app.agent.agent_activity,
+            &blocked_req,
+            None,
+            true,
+        );
+        assert_eq!(
+            blocked_resp
+                .as_ref()
+                .and_then(|v| v.get("error"))
+                .and_then(|e| e.get("code"))
+                .and_then(|c| c.as_i64()),
+            Some(-32000)
+        );
+        let readonly_req = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "inspect_tree", "arguments": {} }
+        });
+        let readonly_resp = control_bridge::execute_rpc_on_desktop(
+            &mut app.engine,
+            &mut app.agent.agent_activity,
+            &readonly_req,
+            None,
+            true,
+        );
+        assert!(
+            readonly_resp
+                .as_ref()
+                .and_then(|v| v.get("result"))
+                .is_some()
+        );
+
+        // 5. AI 面板执行修改指令强制切入「AI 试改预览态」并允许在试改事务内修改
+        ai_modeling_panel::execute_natural_language_prompt(&mut app, "把筒体壁厚改为 20");
+        assert!(
+            app.review.ai_trial_preview.is_some(),
+            "审图模式下 AI 面板改模必须自动切入试改预览态"
+        );
+    }
+
+    #[test]
+    fn test_dialog_confirm_clears_dirty_and_x_triggers_confirm() {
+        let mut app = PvStudioApp::new_for_test();
+        let ctx = egui::Context::default();
+        let raw = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+
+        // 场景 A：编辑后点击确定提交，应清除 dirty，不触发放弃确认
+        app.dialogs.active_dialog_dirty = true;
+        app.dialogs.confirm_discard_active_dialog = false;
+        app.dialogs.confirm_discard_project_dialog = false;
+        let mut submit_state = dialogs::DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: true,
+            close_clicked: true,
+            submit_cmd: Some(EngineCommand::ShowAllParts),
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        };
+        let mut out_a = ctx.run_ui(raw(), |ui| {
+            dialogs::finalize_active_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                ActiveDialog::new_cylinder(1200.0),
+                &mut submit_state,
+            );
+        });
+        out_a.textures_delta.clear();
+        assert!(!app.dialogs.active_dialog_dirty);
+        assert!(!app.dialogs.confirm_discard_active_dialog);
+        assert!(app.dialogs.active_dialog.is_none());
+
+        // 场景 B：编辑后点击右上角 ×（keep_open = false），应触发放弃确认并复位 keep_open
+        app.dialogs.active_dialog_dirty = true;
+        app.dialogs.confirm_discard_active_dialog = false;
+        let mut x_state = dialogs::DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: false,
+            close_clicked: false,
+            submit_cmd: None,
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        };
+        let mut out_b = ctx.run_ui(raw(), |ui| {
+            dialogs::finalize_active_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                ActiveDialog::new_cylinder(1200.0),
+                &mut x_state,
+            );
+        });
+        out_b.textures_delta.clear();
+        assert!(app.dialogs.confirm_discard_active_dialog);
+        assert!(!app.dialogs.confirm_discard_project_dialog);
+        assert!(x_state.keep_open);
+        assert!(app.dialogs.active_dialog.is_some());
+
+        // 场景 C：确认框已打开期间，即使再次发生底层关闭请求（close_clicked=true, keep_open=false），
+        // 也不得绕过确认静默丢弃编辑
+        let mut second_close = dialogs::DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: false,
+            close_clicked: true,
+            submit_cmd: None,
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        };
+        let mut out_c = ctx.run_ui(raw(), |ui| {
+            dialogs::finalize_active_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                ActiveDialog::new_cylinder(1200.0),
+                &mut second_close,
+            );
+        });
+        out_c.textures_delta.clear();
+        assert!(app.dialogs.confirm_discard_active_dialog);
+        assert!(app.dialogs.active_dialog_dirty);
+        assert!(second_close.keep_open);
+        assert!(!second_close.close_clicked);
+        assert!(app.dialogs.active_dialog.is_some());
+
+        // 场景 D：确认框打开期间按 Esc，应取消确认框并留在编辑状态而不丢失修改
+        let esc_raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut after_esc = dialogs::DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: true,
+            close_clicked: false,
+            submit_cmd: None,
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        };
+        let mut out_d = ctx.run_ui(esc_raw.clone(), |ui| {
+            dialogs::finalize_active_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                ActiveDialog::new_cylinder(1200.0),
+                &mut after_esc,
+            );
+        });
+        out_d.textures_delta.clear();
+        assert!(!app.dialogs.confirm_discard_active_dialog);
+        assert!(app.dialogs.active_dialog_dirty);
+        assert!(app.dialogs.active_dialog.is_some());
+
+        // 场景 E：项目弹窗（Quote14）脏状态下点关闭触发确认框；确认框期间再次关闭/按 Esc 不得丢弃
+        app.dialogs.project_dialog_dirty = true;
+        app.dialogs.confirm_discard_project_dialog = false;
+        let quote_dlg = ProjectDialog::Quote14 {
+            profile: pv_engine::PricingProfile::default(),
+            show_profile_editor: false,
+            cache: None,
+        };
+        let mut p_frame1 = project_dialogs::ProjectDialogFrameState {
+            keep_open: false,
+            close_clicked: true,
+            ..Default::default()
+        };
+        let mut pout1 = ctx.run_ui(raw(), |ui| {
+            project_dialogs::finalize_project_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                quote_dlg.clone(),
+                &mut p_frame1,
+            );
+        });
+        pout1.textures_delta.clear();
+        assert!(app.dialogs.confirm_discard_project_dialog);
+        assert!(app.dialogs.project_dialog_dirty);
+        assert!(app.dialogs.project_dialog.is_some());
+
+        let mut p_frame2 = project_dialogs::ProjectDialogFrameState {
+            keep_open: false,
+            close_clicked: true,
+            ..Default::default()
+        };
+        let mut pout2 = ctx.run_ui(raw(), |ui| {
+            project_dialogs::finalize_project_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                quote_dlg.clone(),
+                &mut p_frame2,
+            );
+        });
+        pout2.textures_delta.clear();
+        assert!(app.dialogs.confirm_discard_project_dialog);
+        assert!(app.dialogs.project_dialog_dirty);
+        assert!(p_frame2.keep_open);
+        assert!(!p_frame2.close_clicked);
+
+        let mut p_frame3 = project_dialogs::ProjectDialogFrameState {
+            keep_open: true,
+            close_clicked: false,
+            ..Default::default()
+        };
+        let mut pout3 = ctx.run_ui(esc_raw, |ui| {
+            project_dialogs::finalize_project_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                quote_dlg.clone(),
+                &mut p_frame3,
+            );
+        });
+        pout3.textures_delta.clear();
+        assert!(!app.dialogs.confirm_discard_project_dialog);
+        assert!(app.dialogs.project_dialog_dirty);
+        assert!(app.dialogs.project_dialog.is_some());
+    }
+
+    #[test]
+    fn test_no_forbidden_brand_terms_in_desktop_ui() {
+        fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        collect_rs_files(&path, out);
+                    } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
+                        out.push(path);
+                    }
+                }
+            }
+        }
+
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_rs_files(&src_dir, &mut files);
+        files.sort();
+        assert!(files.len() >= 20, "应覆盖全部桌面端源码文件");
+
+        for path in files {
+            let rel = path
+                .strip_prefix(&src_dir)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let Ok(src) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let is_acp_client = rel == "acp_client.rs";
+            for (idx, line) in src.lines().enumerate() {
+                let trimmed = line.trim();
+                // 测试区块开始即止（只审计非 #[cfg(test)] 生产代码）
+                if trimmed == "#[cfg(test)]" {
+                    break;
+                }
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                assert!(
+                    !trimmed.contains("pv-fab-quote"),
+                    "{rel}:{} 不得暴露内部 crate 名 pv-fab-quote",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("pv-export"),
+                    "{rel}:{} 不得暴露内部 crate 名 pv-export",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("HuyangPV"),
+                    "{rel}:{} 不得保留内部品牌名 HuyangPV",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("vcad_tables"),
+                    "{rel}:{} 不得保留内部表模块名 vcad_tables",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("高惠"),
+                    "{rel}:{} 非注释生产代码不得含品牌词高惠",
+                    idx + 1
+                );
+                if trimmed.contains("GHPV") {
+                    // 仅允许解析兼容旧文件字段键 `[GHPV:` / `GHPV.` / `.ghpv`
+                    let is_compat_key = trimmed.contains("\"[GHPV:") || trimmed.contains("\"GHPV.");
+                    assert!(
+                        is_compat_key,
+                        "{rel}:{} 非兼容解析路径不得保留 GHPV: {trimmed}",
+                        idx + 1
+                    );
+                }
+                if !is_acp_client {
+                    assert!(
+                        !trimmed.contains("huyang-pv"),
+                        "{rel}:{} 不得暴露内部代号 huyang-pv: {trimmed}",
+                        idx + 1
+                    );
+                }
+            }
+        }
+        assert!(
+            !include_str!("ribbon/tabs.rs").contains("\"保存快照\""),
+            "ribbon/tabs.rs 应改为 保存方案快照"
+        );
+        assert!(
+            !include_str!("inspector_panel/tabs.rs").contains("\"保存快照\""),
+            "inspector_panel/tabs.rs 应改为 保存方案快照"
+        );
     }
 }

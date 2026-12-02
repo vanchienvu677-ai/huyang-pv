@@ -116,7 +116,7 @@ pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
                 app.trigger_registered_command(ui.ctx(), "calc.custom_formula");
             }
         });
-        if ribbon_large_btn(ui, CadIcon::Checkpoint, "保存快照", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::Checkpoint, "保存方案快照", false, None).clicked() {
             app.trigger_registered_command(ui.ctx(), "edit.checkpoint");
         }
         if ribbon_large_btn(ui, CadIcon::WorkshopMode, "车间报工", is_workshop, None)
@@ -173,7 +173,7 @@ pub(super) fn render_tab_main_parts(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ribbon_large_btn(ui, CadIcon::OrientationFlip, "立/卧转换", false, None).clicked() {
             let ap_idx = crate::dialogs::resolve_active_assembly_index(app);
-            app.engine.dispatch(EngineCommand::ToggleOrientation {
+            app.dispatch_core_command(EngineCommand::ToggleOrientation {
                 assembly_index: ap_idx,
             });
         }
@@ -388,7 +388,7 @@ pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
             });
         }
         if ribbon_large_btn(ui, CadIcon::TubeStress20k, "2 万管压测", false, None).clicked() {
-            app.engine.dispatch(EngineCommand::ToggleStressTubeBundle);
+            app.dispatch_core_command(EngineCommand::ToggleStressTubeBundle);
         }
         if ribbon_large_btn(ui, CadIcon::Explode, "抽芯爆炸", false, None).clicked()
             && let Some(tab) = app.engine.current_mut()
@@ -618,7 +618,7 @@ pub(super) fn render_tab_spherical_tank(app: &mut PvStudioApp, ui: &mut Ui) {
                     visual: pv_model::PartVisual::rgb(228, 134, 52),
                 })
                 .collect();
-            app.engine.dispatch(EngineCommand::BatchTransaction {
+            app.dispatch_core_command(EngineCommand::BatchTransaction {
                 label: "批量挂载上下温带预焊件".to_string(),
                 commands: cmds,
             });

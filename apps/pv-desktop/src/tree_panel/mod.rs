@@ -395,7 +395,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                     "当前有 {hidden_cnt} 个构件处于隐藏状态，点击一键全显"
                                 ));
                             if badge.clicked() {
-                                app.engine.dispatch(EngineCommand::ShowAllParts);
+                                app.dispatch_core_command(EngineCommand::ShowAllParts);
                             }
                         }
                         if ui.available_width() >= 66.0 {
@@ -478,7 +478,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                         .current()
                         .map(|t| t.doc.assemblies.len())
                         .unwrap_or(0);
-                    app.engine.dispatch(EngineCommand::AddAssemblyPoint {
+                    app.dispatch_core_command(EngineCommand::AddAssemblyPoint {
                         origin_mm: [0.0, (count as f64) * 2600.0, 0.0],
                         orientation: Orientation::Horizontal,
                     });
@@ -533,7 +533,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                 })
                                 .unwrap_or_default();
                             if !cmds.is_empty() {
-                                app.engine.dispatch(EngineCommand::BatchTransaction {
+                                app.dispatch_core_command(EngineCommand::BatchTransaction {
                                     label: "自动排布多装配点".to_string(),
                                     commands: cmds,
                                 });
@@ -555,7 +555,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                             )
                             .on_hover_text("撤销上一步建模/重排操作 (Ctrl+Z)");
                         if undo_resp.clicked() {
-                            app.engine.dispatch(EngineCommand::Undo);
+                            app.dispatch_core_command(EngineCommand::Undo);
                         }
                     });
                 }
@@ -1280,7 +1280,9 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
             EngineCommand::DeleteAssemblyPoint { assembly_index } => {
                 app.request_delete_assembly(assembly_index);
             }
-            other => app.engine.dispatch(other),
+            other => {
+                app.dispatch_core_command(other);
+            }
         }
     }
     if let Some((parent_id, dlg)) = open_attach_dialog {

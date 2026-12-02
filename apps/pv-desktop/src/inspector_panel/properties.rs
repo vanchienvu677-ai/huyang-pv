@@ -2892,7 +2892,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     }
     if let Some(cmd) = ap_update_cmd {
         if app.can_mutate_geometry("修改装配点属性") {
-            app.engine.dispatch(cmd);
+            app.dispatch_core_command(cmd);
         }
         app.ui.inspector_assembly_draft = None;
     } else if ap_draft_touched {
@@ -2903,7 +2903,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     if let Some((node_id, name, material, kind)) = quick_att_update
         && app.can_mutate_geometry("修改换热管壁厚")
     {
-        app.engine.dispatch(EngineCommand::UpdateAttachment {
+        app.dispatch_core_command(EngineCommand::UpdateAttachment {
             node_id,
             name,
             material,
@@ -3212,8 +3212,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     }
     if let Some(meta) = meta_to_dispatch {
         if app.can_mutate_geometry("修改整机工程参数") {
-            app.engine
-                .dispatch(EngineCommand::UpdateProjectMeta { meta });
+            app.dispatch_core_command(EngineCommand::UpdateProjectMeta { meta });
         }
         app.ui.inspector_meta_draft = None;
     } else if meta_draft_touched {
@@ -3332,7 +3331,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         app.engine.fit_selected_node();
     }
     if let Some(cmd) = fix_drc_cmd {
-        app.engine.dispatch(cmd);
+        app.dispatch_core_command(cmd);
     }
 
     if open_edit {

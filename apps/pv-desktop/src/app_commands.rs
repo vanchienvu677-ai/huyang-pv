@@ -13,7 +13,9 @@ impl PvStudioApp {
     pub fn trigger_registered_command(&mut self, ctx: &egui::Context, id: &str) {
         let di = self.suggested_diameter_mm();
         match id {
-            "file.new" => self.engine.dispatch(EngineCommand::NewEmptyDocument),
+            "file.new" => {
+                self.dispatch_core_command(EngineCommand::NewEmptyDocument);
+            }
             "model.add_cylinder" => {
                 self.open_new_dialog(ActiveDialog::new_cylinder(di));
             }
@@ -33,7 +35,9 @@ impl PvStudioApp {
             "attach.add_saddle" => {
                 self.open_new_dialog(ActiveDialog::new_saddle(di));
             }
-            "hx.stress_20k_tubes" => self.engine.dispatch(EngineCommand::ToggleStressTubeBundle),
+            "hx.stress_20k_tubes" => {
+                self.dispatch_core_command(EngineCommand::ToggleStressTubeBundle);
+            }
             "lining.configure" => {
                 self.ui.show_inspector_panel = true;
                 self.ui.inspector_tab = InspectorTab::LiningQuote;
@@ -71,19 +75,23 @@ impl PvStudioApp {
                     .current()
                     .map(|t| t.doc.checkpoints.len() + 1)
                     .unwrap_or(1);
-                self.engine.dispatch(EngineCommand::SaveCheckpoint {
+                self.dispatch_core_command(EngineCommand::SaveCheckpoint {
                     label: format!("方案快照 #{count}"),
                 });
             }
-            "edit.undo" => self.engine.dispatch(EngineCommand::Undo),
-            "edit.redo" => self.engine.dispatch(EngineCommand::Redo),
+            "edit.undo" => {
+                self.dispatch_core_command(EngineCommand::Undo);
+            }
+            "edit.redo" => {
+                self.dispatch_core_command(EngineCommand::Redo);
+            }
             "edit.edit_selected" => self.open_edit_dialog_for_selected(),
             // 干涉检查与 Ribbon「干涉净距」按钮共用同一入口，行为保持一致
             "inspect.clash" => self.open_clash_check_dialog(),
             "quote.compute" => {
                 self.ui.show_inspector_panel = true;
                 self.ui.inspector_tab = InspectorTab::LiningQuote;
-                self.engine.dispatch(EngineCommand::ComputeQuote {
+                self.dispatch_core_command(EngineCommand::ComputeQuote {
                     profile_override: None,
                 });
             }
@@ -94,7 +102,7 @@ impl PvStudioApp {
                     "请在报价配置中注入厂内单价与焊材定额后执行「快速报价」".to_string();
             }
             "quote.inspect_welds" => {
-                self.engine.dispatch(EngineCommand::InspectWeldSummary);
+                self.dispatch_core_command(EngineCommand::InspectWeldSummary);
             }
             "export.step" => {
                 let tag = self
@@ -278,7 +286,7 @@ impl PvStudioApp {
                 self.open_new_dialog(ActiveDialog::new_batch_nozzles(di));
             }
             "assembly.duplicate" => {
-                self.engine.dispatch(EngineCommand::DuplicateAssemblyPoint {
+                self.dispatch_core_command(EngineCommand::DuplicateAssemblyPoint {
                     assembly_index: 0,
                     offset_mm: [0.0, 0.0, 2600.0],
                 });
@@ -311,9 +319,11 @@ impl PvStudioApp {
                 self.trigger_native_save_pvdoc(ctx);
             }
             "file.open" => self.trigger_native_open_project(ctx),
-            "hx.floating_head" => self.engine.dispatch(EngineCommand::OpenPreset {
-                key: "aes".to_string(),
-            }),
+            "hx.floating_head" => {
+                self.dispatch_core_command(EngineCommand::OpenPreset {
+                    key: "aes".to_string(),
+                });
+            }
             "hx.tube_layout" => {
                 self.open_new_dialog(ActiveDialog::new_tube_layout(di));
             }
@@ -546,14 +556,14 @@ impl PvStudioApp {
                 Some((id, v))
             }) {
                 vis.visible = false;
-                self.engine.dispatch(EngineCommand::SetPartVisual {
+                self.dispatch_core_command(EngineCommand::SetPartVisual {
                     node_id: sel_id,
                     visual: vis,
                 });
             }
         }
         if press_shift_h {
-            self.engine.dispatch(EngineCommand::ShowAllParts);
+            self.dispatch_core_command(EngineCommand::ShowAllParts);
         }
         if press_w {
             let next = self
@@ -568,13 +578,13 @@ impl PvStudioApp {
                 .dispatch(EngineCommand::SetWorkMode { mode: next });
         }
         if press_undo {
-            self.engine.dispatch(EngineCommand::Undo);
+            self.dispatch_core_command(EngineCommand::Undo);
         }
         if press_redo {
-            self.engine.dispatch(EngineCommand::Redo);
+            self.dispatch_core_command(EngineCommand::Redo);
         }
         if press_new {
-            self.engine.dispatch(EngineCommand::NewEmptyDocument);
+            self.dispatch_core_command(EngineCommand::NewEmptyDocument);
         }
         if press_save {
             let _ = self.quick_save_current_document(ctx);
