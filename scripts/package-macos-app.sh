@@ -77,18 +77,34 @@ version="$(awk '
 [ -n "$app_name" ] || app_name="PVStudio-v${version}.app"
 
 # ---- 生产安装位红线 --------------------------------------------------------
+# app_name 消毒（评审 F5.1）：只允许字母/数字/点/下划线/连字符，禁止路径分隔符
+# 与「..」片段，必须以 .app 结尾且以字母或数字开头——杜绝「--name ../PVStudio.app」
+# 这类经中间目录解析穿越进生产安装位的写法。
+case "$app_name" in
+  *.app) ;;
+  "") die "拒绝：--name 不能为空" ;;
+  *) die "拒绝：--name 必须以 .app 结尾（当前：${app_name}）" ;;
+esac
+case "$app_name" in
+  *..*) die "拒绝：--name 不得包含「..」片段（当前：${app_name}）" ;;
+esac
+case "$app_name" in
+  */*) die "拒绝：--name 不得包含路径分隔符（当前：${app_name}）" ;;
+esac
+case "$app_name" in
+  [A-Za-z0-9]*) ;;
+  *) die "拒绝：--name 须以字母或数字开头（当前：${app_name}）" ;;
+esac
+
 mkdir -p "$out_dir"
 resolved_out="$(cd "$out_dir" && pwd -P)"
 if [ "$resolved_out" = "/Applications" ]; then
   die "拒绝：--out 指向 /Applications（生产安装位红线，试用包一律旁装）"
 fi
+case "$resolved_out" in
+  /Applications/*) die "拒绝：--out 落在 /Applications 子树（生产安装位红线，试用包一律旁装）" ;;
+esac
 app_dir="$out_dir/$app_name"
-if [ -L "$app_dir" ]; then
-  die "拒绝：$app_dir 是符号链接，疑似指向安装位"
-fi
-if [ -e "$app_dir" ] && [ "$(cd "$app_dir" && pwd -P)" = "/Applications/PVStudio.app" ]; then
-  die "拒绝：产物路径解析为 /Applications/PVStudio.app（生产安装位红线）"
-fi
 
 # ---- 构建 ------------------------------------------------------------------
 if [ "$skip_build" = true ]; then
@@ -109,8 +125,39 @@ fi
 
 # ---- 组装 .app -------------------------------------------------------------
 log "组装 ${app_dir}"
-rm -rf "$app_dir"
+# 评审 F5.2/F5.3/F5.4：删除与重建前的三重校验——
+# ① 符号链接与非目录一律拒绝；② 已存在目录必须解析回安装目录之内且不得落在
+# /Applications 子树；③ 整目录删除前必须具备 bundle 特征（Contents/Info.plist），
+# 防止把用户普通目录当重建目标整删。
+if [ -L "$app_dir" ]; then
+  die "拒绝：${app_dir} 是符号链接，疑似指向安装位"
+fi
+if [ -e "$app_dir" ]; then
+  if [ ! -d "$app_dir" ]; then
+    die "拒绝：${app_dir} 已存在且不是目录"
+  fi
+  real_target="$(cd "$app_dir" && pwd -P)"
+  case "$real_target" in
+    "$resolved_out"|"$resolved_out"/*) ;;
+    *) die "拒绝：已存在目录解析后越出安装目录（${real_target}）" ;;
+  esac
+  case "$real_target" in
+    /Applications|/Applications/*) die "拒绝：目标解析后落在 /Applications 子树（生产安装位红线）" ;;
+  esac
+  if [ ! -f "$app_dir/Contents/Info.plist" ]; then
+    die "拒绝：${app_dir} 已存在但缺少 Contents/Info.plist（不像本脚本产出的 bundle），不执行整目录删除"
+  fi
+  rm -rf "$app_dir"
+fi
 mkdir -p "$app_dir/Contents/MacOS"
+final_dir="$(cd "$app_dir" && pwd -P)"
+case "$final_dir" in
+  "$resolved_out"|"$resolved_out"/*) ;;
+  *) die "拒绝：产物目录解析后越出安装目录（${final_dir}）" ;;
+esac
+case "$final_dir" in
+  /Applications|/Applications/*) die "拒绝：产物目录解析后落在 /Applications 子树（生产安装位红线）" ;;
+esac
 cp "$bin" "$app_dir/Contents/MacOS/$APP_EXECUTABLE"
 chmod 755 "$app_dir/Contents/MacOS/$APP_EXECUTABLE"
 
