@@ -284,6 +284,261 @@ pub fn wizard_clamp_warnings(spec: &EquipmentWizardSpec) -> Vec<String> {
     out
 }
 
+/// 批量管口导入单行标注（票4 X2）：标记哪些单元格为默认值/推断值，供导入预览逐格提示
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BatchNozzleRowAnnotations {
+    /// CSV 原始行号（1 起始，按文本行计，含表头与注释行）
+    pub line_no: usize,
+    /// 外伸 H 缺列或无法解析，按默认外伸补齐
+    pub projection_mm_is_default: bool,
+    /// 壁厚缺列或无法解析，按 DN 分档推断
+    pub wall_thickness_mm_is_inferred: bool,
+    /// 轴向距缺列或无法解析，按默认 500 mm 补齐
+    pub axial_offset_mm_is_default: bool,
+    /// 方位角缺列或无法解析，按默认 0° 补齐
+    pub angle_deg_is_default: bool,
+    /// PN 缺列或无法解析，按默认 1.6 MPa 补齐
+    pub pn_mpa_is_default: bool,
+    /// 材料缺列或为空，回退默认材料
+    pub material_is_default: bool,
+    /// 人孔判定为自动推断（非 CSV 显式给出）
+    pub manhole_is_inferred: bool,
+    /// 人孔推断依据（`DN≥450` / `位号以 M 开头` / `位号含「人孔」`）
+    pub manhole_reason: &'static str,
+    /// 补强圈因人孔推断被强制置真（逐行取消人孔时应一并回退）
+    pub repad_forced_by_manhole: bool,
+}
+
+/// 批量管口导入解析结果行：规格 + 标注（票4 X2）
+#[derive(Debug, Clone, PartialEq)]
+pub struct BatchNozzleRowParsed {
+    /// 管口规格（与旧接口字段一致）
+    pub spec: BatchNozzleSpec,
+    /// 本行默认值/推断值标注
+    pub annotations: BatchNozzleRowAnnotations,
+}
+
+impl BatchNozzleRowParsed {
+    /// CSV 原始行号（1 起始）
+    #[must_use]
+    pub const fn line_no(&self) -> usize {
+        self.annotations.line_no
+    }
+}
+
+/// 批量管口导入被跳过的文本行及原因（票4 X2：不再静默丢弃）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchNozzleSkippedLine {
+    /// CSV 原始行号（1 起始）
+    pub line_no: usize,
+    /// 跳过原因（如「DN 列无法解析为数字」「位号为空」）
+    pub reason: String,
+}
+
+/// 批量管口导入预检结果：成功行 + 跳过行（票4 X2）
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BatchNozzleParseOutcome {
+    /// 解析成功的行（含默认值/推断值标注）
+    pub rows: Vec<BatchNozzleRowParsed>,
+    /// 被跳过的行（带行号与原因）
+    pub skipped: Vec<BatchNozzleSkippedLine>,
+}
+
+/// 壁厚按 DN 分档推断（与高惠 4.6 节惯例一致：DN≥450 → 12，DN≥200 → 10，其余 → 6）
+#[must_use]
+pub fn infer_nozzle_wall_thickness_mm(dn_mm: f64) -> f64 {
+    if dn_mm >= 450.0 {
+        12.0
+    } else if dn_mm >= 200.0 {
+        10.0
+    } else {
+        6.0
+    }
+}
+
+/// 智能解析管口表 CSV / Excel 制表符粘贴文本（自动跳过表头、支持中英文列、兼容 6~13 列）
+///
+/// 列顺序：`位号, DN, 外伸H, 壁厚, 轴向距, 方位角[, 补强1/0[, PN[, 材料[, 法兰标准[, 型式[, 密封面[, Class]]]]]]]`
+///
+/// 票4 X2：本函数为兼容旧调用方的薄包装；需要默认值/推断值标注与跳过行原因时，
+/// 请使用 [`parse_nozzle_csv_text_outcome`]。
+#[must_use]
+pub fn parse_nozzle_csv_text(
+    text: &str,
+    default_material: &str,
+    default_proj_mm: f64,
+) -> Vec<BatchNozzleSpec> {
+    parse_nozzle_csv_text_outcome(text, default_material, default_proj_mm)
+        .rows
+        .into_iter()
+        .map(|row| row.spec)
+        .collect()
+}
+
+/// 智能解析管口表 CSV / Excel 制表符粘贴文本，并返回逐行默认值/推断值标注与跳过行原因（票4 X2 导入预检）
+///
+/// 缺列单元格仍按原有规则补默认值（外伸按调用方默认、壁厚按 DN 分档、轴向 500、
+/// 方位 0、PN 1.6、材料回退），但每个补值单元格都会在返回标注中显式标出；
+/// 位号以 M 开头或 DN≥450 自动判人孔同样标注为「推断」，供预览界面逐行取消。
+#[must_use]
+pub fn parse_nozzle_csv_text_outcome(
+    text: &str,
+    default_material: &str,
+    default_proj_mm: f64,
+) -> BatchNozzleParseOutcome {
+    let mut out = BatchNozzleParseOutcome::default();
+    let fallback_mat = if default_material.trim().is_empty() {
+        "20#"
+    } else {
+        default_material.trim()
+    };
+    for (line_idx, raw_line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let line_no = line_idx + 1;
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line.split([',', '\t', ';']).map(str::trim).collect();
+        if parts.len() < 2 {
+            out.skipped.push(BatchNozzleSkippedLine {
+                line_no,
+                reason: "列数不足（至少需要 位号, DN 两列）".to_string(),
+            });
+            continue;
+        }
+        if parts[0].is_empty() {
+            out.skipped.push(BatchNozzleSkippedLine {
+                line_no,
+                reason: "位号为空".to_string(),
+            });
+            continue;
+        }
+        // 自动跳过表头行（第 2 列无法解析为数字，如 "DN" / "公称直径"）
+        let dn_raw = parts[1];
+        let dn_clean = if dn_raw
+            .get(..2)
+            .is_some_and(|p| p.eq_ignore_ascii_case("dn"))
+        {
+            dn_raw[2..].trim()
+        } else {
+            dn_raw
+        };
+        let Ok(dn) = dn_clean.parse::<f64>() else {
+            out.skipped.push(BatchNozzleSkippedLine {
+                line_no,
+                reason: format!("DN 列「{dn_raw}」无法解析为数字（可能为表头行）"),
+            });
+            continue;
+        };
+        let mut ann = BatchNozzleRowAnnotations {
+            line_no,
+            ..BatchNozzleRowAnnotations::default()
+        };
+        let proj = match parts.get(2).and_then(|v| v.parse::<f64>().ok()) {
+            Some(v) => v,
+            None => {
+                ann.projection_mm_is_default = true;
+                default_proj_mm
+            }
+        };
+        let wt = match parts.get(3).and_then(|v| v.parse::<f64>().ok()) {
+            Some(v) => v,
+            None => {
+                ann.wall_thickness_mm_is_inferred = true;
+                infer_nozzle_wall_thickness_mm(dn)
+            }
+        };
+        let ax = match parts.get(4).and_then(|v| v.parse::<f64>().ok()) {
+            Some(v) => v,
+            None => {
+                ann.axial_offset_mm_is_default = true;
+                500.0
+            }
+        };
+        let ang = match parts.get(5).and_then(|v| v.parse::<f64>().ok()) {
+            Some(v) => v,
+            None => {
+                ann.angle_deg_is_default = true;
+                0.0
+            }
+        };
+        let repad = parts.get(6).is_some_and(|v| {
+            *v == "1" || *v == "是" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("y")
+        });
+        let pn = match parts.get(7).and_then(|v| {
+            let cleaned = if v.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("pn")) {
+                v[2..].trim()
+            } else {
+                *v
+            };
+            cleaned.parse::<f64>().ok()
+        }) {
+            Some(v) => v,
+            None => {
+                ann.pn_mpa_is_default = true;
+                1.6
+            }
+        };
+        let mat = match parts.get(8).filter(|s| !s.is_empty()) {
+            Some(s) => (*s).to_string(),
+            None => {
+                ann.material_is_default = true;
+                fallback_mat.to_string()
+            }
+        };
+        let mut flange_spec = pv_model::NozzleFlangeSpec::default();
+        if let Some(std) = parts.get(9).filter(|s| !s.is_empty()) {
+            flange_spec.standard = (*std).to_string();
+        }
+        if let Some(ft) = parts.get(10).filter(|s| !s.is_empty()) {
+            flange_spec.flange_type = (*ft).to_string();
+        }
+        if let Some(fc) = parts.get(11).filter(|s| !s.is_empty()) {
+            flange_spec.facing = (*fc).to_string();
+        }
+        if let Some(cl_raw) = parts.get(12).filter(|s| !s.is_empty()) {
+            let cl_clean = cl_raw
+                .trim_start_matches(|c: char| !c.is_ascii_digit())
+                .trim();
+            flange_spec.class_rating = cl_clean.parse::<u32>().ok();
+        }
+        let tag = parts[0].to_string();
+        let (is_mh, mh_reason) = if dn >= 450.0 {
+            (true, "DN≥450")
+        } else if tag.starts_with('M') || tag.starts_with('m') {
+            (true, "位号以 M 开头")
+        } else if tag.contains("人孔") {
+            (true, "位号含「人孔」")
+        } else {
+            (false, "")
+        };
+        if is_mh {
+            ann.manhole_is_inferred = true;
+            ann.manhole_reason = mh_reason;
+        }
+        if is_mh && !repad {
+            ann.repad_forced_by_manhole = true;
+        }
+        out.rows.push(BatchNozzleRowParsed {
+            spec: BatchNozzleSpec {
+                name: tag,
+                dn_mm: dn,
+                projection_mm: proj,
+                wall_thickness_mm: wt,
+                axial_offset_mm: ax,
+                angle_deg: ang,
+                has_repad: repad || is_mh,
+                pn_mpa: pn,
+                is_manhole: is_mh,
+                material: mat,
+                flange_spec,
+            },
+            annotations: ann,
+        });
+    }
+    out
+}
+
 /// 批量管口导入单行规格（对齐高惠说明书 4.6 节表格一次生成多个管口）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BatchNozzleSpec {
@@ -310,120 +565,6 @@ pub struct BatchNozzleSpec {
     /// 管法兰选型规格（标准/型式/密封面/Class等级）
     #[serde(default)]
     pub flange_spec: pv_model::NozzleFlangeSpec,
-}
-
-/// 智能解析管口表 CSV / Excel 制表符粘贴文本（自动跳过表头、支持中英文列、兼容 6~13 列）
-///
-/// 列顺序：`位号, DN, 外伸H, 壁厚, 轴向距, 方位角[, 补强1/0[, PN[, 材料[, 法兰标准[, 型式[, 密封面[, Class]]]]]]]`
-#[must_use]
-pub fn parse_nozzle_csv_text(
-    text: &str,
-    default_material: &str,
-    default_proj_mm: f64,
-) -> Vec<BatchNozzleSpec> {
-    let mut out = Vec::new();
-    let fallback_mat = if default_material.trim().is_empty() {
-        "20#"
-    } else {
-        default_material.trim()
-    };
-    for raw_line in text.trim_start_matches('\u{feff}').lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let parts: Vec<&str> = line.split([',', '\t', ';']).map(str::trim).collect();
-        if parts.len() < 2 || parts[0].is_empty() {
-            continue;
-        }
-        // 自动跳过表头行（第 2 列无法解析为数字，如 "DN" / "公称直径"）
-        let dn_raw = parts[1];
-        let dn_clean = if dn_raw
-            .get(..2)
-            .is_some_and(|p| p.eq_ignore_ascii_case("dn"))
-        {
-            dn_raw[2..].trim()
-        } else {
-            dn_raw
-        };
-        let Ok(dn) = dn_clean.parse::<f64>() else {
-            continue;
-        };
-        let proj = parts
-            .get(2)
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(default_proj_mm);
-        let wt = parts
-            .get(3)
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(if dn >= 450.0 {
-                12.0
-            } else if dn >= 200.0 {
-                10.0
-            } else {
-                6.0
-            });
-        let ax = parts
-            .get(4)
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(500.0);
-        let ang = parts
-            .get(5)
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(0.0);
-        let repad = parts.get(6).is_some_and(|v| {
-            *v == "1" || *v == "是" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("y")
-        });
-        let pn = parts
-            .get(7)
-            .and_then(|v| {
-                let cleaned = if v.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("pn")) {
-                    v[2..].trim()
-                } else {
-                    *v
-                };
-                cleaned.parse::<f64>().ok()
-            })
-            .unwrap_or(1.6);
-        let mat = parts
-            .get(8)
-            .filter(|s| !s.is_empty())
-            .map(|s| (*s).to_string())
-            .unwrap_or_else(|| fallback_mat.to_string());
-        let mut flange_spec = pv_model::NozzleFlangeSpec::default();
-        if let Some(std) = parts.get(9).filter(|s| !s.is_empty()) {
-            flange_spec.standard = (*std).to_string();
-        }
-        if let Some(ft) = parts.get(10).filter(|s| !s.is_empty()) {
-            flange_spec.flange_type = (*ft).to_string();
-        }
-        if let Some(fc) = parts.get(11).filter(|s| !s.is_empty()) {
-            flange_spec.facing = (*fc).to_string();
-        }
-        if let Some(cl_raw) = parts.get(12).filter(|s| !s.is_empty()) {
-            let cl_clean = cl_raw
-                .trim_start_matches(|c: char| !c.is_ascii_digit())
-                .trim();
-            flange_spec.class_rating = cl_clean.parse::<u32>().ok();
-        }
-        let tag = parts[0].to_string();
-        let is_mh =
-            dn >= 450.0 || tag.starts_with('M') || tag.starts_with('m') || tag.contains("人孔");
-        out.push(BatchNozzleSpec {
-            name: tag,
-            dn_mm: dn,
-            projection_mm: proj,
-            wall_thickness_mm: wt,
-            axial_offset_mm: ax,
-            angle_deg: ang,
-            has_repad: repad || is_mh,
-            pn_mpa: pn,
-            is_manhole: is_mh,
-            material: mat,
-            flange_spec,
-        });
-    }
-    out
 }
 
 /// 根据向导参数构建完整参数化设备文档（支持立/卧容器、塔器、固定管板/U形管换热器）

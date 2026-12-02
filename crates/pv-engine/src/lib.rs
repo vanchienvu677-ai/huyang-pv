@@ -33,8 +33,11 @@ pub use export_commands::{
 };
 pub use registry::RegisteredCommand;
 pub use wizard::{
-    BatchNozzleSpec, EquipmentWizardSpec, WIZARD_FIELD_LIMITS, WizardEquipmentType, WizardTechSpec,
-    effective_wizard_dimensions, parse_nozzle_csv_text, wizard_clamp_warnings,
+    BatchNozzleParseOutcome, BatchNozzleRowAnnotations, BatchNozzleRowParsed,
+    BatchNozzleSkippedLine, BatchNozzleSpec, EquipmentWizardSpec, WIZARD_FIELD_LIMITS,
+    WizardEquipmentType, WizardTechSpec, effective_wizard_dimensions,
+    infer_nozzle_wall_thickness_mm, parse_nozzle_csv_text, parse_nozzle_csv_text_outcome,
+    wizard_clamp_warnings,
 };
 
 pub use pv_calc::{

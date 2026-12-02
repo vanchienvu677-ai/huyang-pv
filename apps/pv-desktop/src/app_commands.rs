@@ -183,18 +183,7 @@ impl PvStudioApp {
                     options: pv_engine::FeaExportOptions::default(),
                 });
             }
-            "sphere.calc" => {
-                let p = self
-                    .engine
-                    .current()
-                    .map(|t| t.doc.meta.design_pressure_a_mpa.max(1.0))
-                    .unwrap_or(2.16);
-                self.engine.dispatch(EngineCommand::RunSphereTankCalc {
-                    inner_diameter_mm: di.max(4000.0),
-                    design_pressure_mpa: p,
-                    band_count: 3,
-                });
-            }
+            "sphere.calc" => self.open_sphere_quick_calc_dialog(1),
             "silo.calc" => {
                 let mut inp = pv_engine::SiloDetailedInput::default();
                 inp.base.diameter_mm = di.max(3000.0);
@@ -269,9 +258,15 @@ impl PvStudioApp {
                 });
             }
             "hx.wound_calc" => {
-                self.engine.dispatch(EngineCommand::RunWoundTubeCalc {
-                    shell_inner_diameter_mm: di.max(1200.0),
-                    bundle_height_mm: 6500.0,
+                let ((di_shell, di_src), (h, h_src)) =
+                    crate::quick_calc_prefill::wound_calc_prefill(
+                        self.engine.current().map(|t| &t.doc),
+                    );
+                self.open_new_dialog(ActiveDialog::QuickWoundCalc {
+                    shell_inner_diameter_mm: di_shell,
+                    bundle_height_mm: h,
+                    di_from_model: di_src.is_from_model(),
+                    height_from_model: h_src.is_from_model(),
                 });
             }
             "model.wizard" => {
@@ -387,6 +382,30 @@ impl PvStudioApp {
             }
             _ => {}
         }
+    }
+
+    /// 打开球罐快捷计算预填弹窗（票4 X1：`mode` 0=瓜瓣尺寸计算 1=球罐强度计算）
+    ///
+    /// 预填来源：模型实测值或明确标注的默认假设，用户在弹窗确认/修改后才计算。
+    pub fn open_sphere_quick_calc_dialog(&mut self, mode: u8) {
+        let has_doc = self.engine.current().is_some();
+        let (di, di_src) = crate::quick_calc_prefill::sphere_diameter_prefill(
+            self.suggested_diameter_mm(),
+            has_doc,
+        );
+        let (p, p_src) = crate::quick_calc_prefill::sphere_pressure_prefill(
+            self.engine
+                .current()
+                .map(|t| t.doc.meta.design_pressure_a_mpa),
+        );
+        self.open_new_dialog(ActiveDialog::QuickSphereCalc {
+            mode,
+            inner_diameter_mm: di,
+            design_pressure_mpa: p,
+            band_count: if mode == 0 { 5 } else { 3 },
+            di_from_model: di_src.is_from_model(),
+            pressure_from_model: p_src.is_from_model(),
+        });
     }
 
     pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {

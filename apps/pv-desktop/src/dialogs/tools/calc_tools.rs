@@ -3,6 +3,25 @@
 use super::super::*;
 use super::expr_eval::{eval_custom_expr, substitute_identifier_tokens};
 
+/// 预填输入项来源徽标（票4 X1）：模型实测=绿，默认假设=橙，供快捷计算弹窗逐项标注
+fn prefill_source_badge(ui: &mut egui::Ui, from_model: bool) {
+    let src = if from_model {
+        crate::quick_calc_prefill::PrefillSource::FromModel
+    } else {
+        crate::quick_calc_prefill::PrefillSource::DefaultAssumption
+    };
+    let color = if from_model {
+        theme::WORKSHOP_GREEN
+    } else {
+        Color32::from_rgb(200, 92, 0)
+    };
+    ui.label(
+        RichText::new(format!("〔{}〕", src.label()))
+            .size(10.5)
+            .color(color),
+    );
+}
+
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_calc_tool_dialog(
     dlg: &mut ActiveDialog,
@@ -22,6 +41,14 @@ pub(super) fn try_show_calc_tool_dialog(
     let mut apply_bg: Option<BackgroundConfig> = None;
     let mut apply_scheme: Option<ViewportColorScheme> = None;
     let mut handled = true;
+
+    /// 快捷计算预填弹窗的统一底部动作
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum QuickCalcAct {
+        None,
+        Cancel,
+        Run,
+    }
 
     match dlg {
         ActiveDialog::SiloCalc {
@@ -1296,6 +1323,359 @@ pub(super) fn try_show_calc_tool_dialog(
                 };
                 keep_open = true;
                 close_clicked = false;
+            }
+        }
+        ActiveDialog::QuickSphereCalc {
+            mode,
+            inner_diameter_mm,
+            design_pressure_mpa,
+            band_count,
+            di_from_model,
+            pressure_from_model,
+        } => {
+            let title = if *mode == 0 {
+                "瓜瓣尺寸计算预填 · GB/T 12337"
+            } else {
+                "球罐强度计算预填 · GB/T 12337"
+            };
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_calc_tools_sphere",
+                title,
+                [560.0, 320.0],
+                &mut keep_open,
+                |ui| {
+                    gh_group_box(ui, "计算输入（逐项标注来源，确认后才计算）", |ui| {
+                        Grid::new("quick_sphere_grid")
+                            .num_columns(3)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("球壳内径 Di (mm):");
+                                ui.add(
+                                    egui::DragValue::new(inner_diameter_mm)
+                                        .range(1000.0..=40000.0)
+                                        .speed(100.0),
+                                );
+                                prefill_source_badge(ui, *di_from_model);
+                                ui.end_row();
+                                ui.label("设计压力 P (MPa):");
+                                ui.add(
+                                    egui::DragValue::new(design_pressure_mpa)
+                                        .range(0.01..=10.0)
+                                        .speed(0.1),
+                                );
+                                prefill_source_badge(ui, *pressure_from_model);
+                                ui.end_row();
+                                ui.label("瓜瓣分带数:");
+                                ui.add(egui::DragValue::new(band_count).range(3..=5));
+                                ui.label(
+                                    RichText::new("常用 3 带 / 5 带")
+                                        .size(10.5)
+                                        .color(theme::TEXT_MUTED),
+                                );
+                                ui.end_row();
+                            });
+                    });
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(
+                            "〔模型实测〕取自当前文档参数；〔默认假设〕无模型依据，请核对修改后再计算。",
+                        )
+                        .size(10.8)
+                        .color(theme::TEXT_MUTED),
+                    );
+                },
+                |ui| {
+                    let mut out = QuickCalcAct::None;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            out = QuickCalcAct::Cancel;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("确定计算").color(Color32::WHITE),
+                                )
+                                .fill(theme::ACCENT_BLUE),
+                            )
+                            .clicked()
+                        {
+                            out = QuickCalcAct::Run;
+                        }
+                    });
+                    out
+                },
+            )
+            .unwrap_or(QuickCalcAct::None);
+            match act {
+                QuickCalcAct::None => {}
+                QuickCalcAct::Cancel => close_clicked = true,
+                QuickCalcAct::Run => {
+                    submit_cmd = Some(EngineCommand::RunSphereTankCalc {
+                        inner_diameter_mm: *inner_diameter_mm,
+                        design_pressure_mpa: *design_pressure_mpa,
+                        band_count: *band_count,
+                    });
+                    close_clicked = true;
+                }
+            }
+        }
+        ActiveDialog::QuickWoundCalc {
+            shell_inner_diameter_mm,
+            bundle_height_mm,
+            di_from_model,
+            height_from_model,
+        } => {
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_calc_tools_wound",
+                "绕管换热器缠绕计算预填",
+                [560.0, 300.0],
+                &mut keep_open,
+                |ui| {
+                    gh_group_box(ui, "缠绕计算输入（逐项标注来源，确认后才计算）", |ui| {
+                        Grid::new("quick_wound_grid")
+                            .num_columns(3)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("壳体内径 Di (mm):");
+                                ui.add(
+                                    egui::DragValue::new(shell_inner_diameter_mm)
+                                        .range(800.0..=6000.0)
+                                        .speed(50.0),
+                                );
+                                prefill_source_badge(ui, *di_from_model);
+                                ui.end_row();
+                                ui.label("有效缠绕高度 H (mm):");
+                                ui.add(
+                                    egui::DragValue::new(bundle_height_mm)
+                                        .range(500.0..=20000.0)
+                                        .speed(100.0),
+                                );
+                                prefill_source_badge(ui, *height_from_model);
+                                ui.end_row();
+                            });
+                    });
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(
+                            "〔模型实测〕取自当前绕管模型筒体/绕管束尺寸；〔默认假设〕无模型依据，请核对修改后再计算。",
+                        )
+                        .size(10.8)
+                        .color(theme::TEXT_MUTED),
+                    );
+                },
+                |ui| {
+                    let mut out = QuickCalcAct::None;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            out = QuickCalcAct::Cancel;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("确定计算").color(Color32::WHITE),
+                                )
+                                .fill(theme::ACCENT_BLUE),
+                            )
+                            .clicked()
+                        {
+                            out = QuickCalcAct::Run;
+                        }
+                    });
+                    out
+                },
+            )
+            .unwrap_or(QuickCalcAct::None);
+            match act {
+                QuickCalcAct::None => {}
+                QuickCalcAct::Cancel => close_clicked = true,
+                QuickCalcAct::Run => {
+                    submit_cmd = Some(EngineCommand::RunWoundTubeCalc {
+                        shell_inner_diameter_mm: *shell_inner_diameter_mm,
+                        bundle_height_mm: *bundle_height_mm,
+                    });
+                    close_clicked = true;
+                }
+            }
+        }
+        ActiveDialog::QuickStorageTankCalc {
+            diameter_mm,
+            total_height_mm,
+            di_from_model,
+            height_from_model,
+        } => {
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_calc_tools_tank",
+                "GB 50341 常压储罐计算预填",
+                [560.0, 300.0],
+                &mut keep_open,
+                |ui| {
+                    gh_group_box(ui, "储罐核算输入（逐项标注来源，确认后才计算）", |ui| {
+                        Grid::new("quick_tank_grid")
+                            .num_columns(3)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("储罐内径 D (mm):");
+                                ui.add(
+                                    egui::DragValue::new(diameter_mm)
+                                        .range(3000.0..=100_000.0)
+                                        .speed(100.0),
+                                );
+                                prefill_source_badge(ui, *di_from_model);
+                                ui.end_row();
+                                ui.label("罐壁总高 H (mm):");
+                                ui.add(
+                                    egui::DragValue::new(total_height_mm)
+                                        .range(3000.0..=60_000.0)
+                                        .speed(100.0),
+                                );
+                                prefill_source_badge(ui, *height_from_model);
+                                ui.end_row();
+                            });
+                    });
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(
+                            "〔模型实测〕取自当前罐壁圈板实测尺寸；〔默认假设〕无模型依据，请核对修改后再计算。",
+                        )
+                        .size(10.8)
+                        .color(theme::TEXT_MUTED),
+                    );
+                },
+                |ui| {
+                    let mut out = QuickCalcAct::None;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            out = QuickCalcAct::Cancel;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("确定计算").color(Color32::WHITE),
+                                )
+                                .fill(theme::ACCENT_BLUE),
+                            )
+                            .clicked()
+                        {
+                            out = QuickCalcAct::Run;
+                        }
+                    });
+                    out
+                },
+            )
+            .unwrap_or(QuickCalcAct::None);
+            match act {
+                QuickCalcAct::None => {}
+                QuickCalcAct::Cancel => close_clicked = true,
+                QuickCalcAct::Run => {
+                    submit_cmd = Some(EngineCommand::RunStorageTankCalc {
+                        diameter_mm: *diameter_mm,
+                        total_height_mm: *total_height_mm,
+                    });
+                    close_clicked = true;
+                }
+            }
+        }
+        ActiveDialog::BatchPlatformQuick {
+            parent_main_id,
+            levels,
+            start_elevation_mm,
+            spacing_mm,
+            width_mm,
+            standard_code,
+        } => {
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_calc_tools_bplatform",
+                "塔器批量平台 · 层数与参数确认 (HG/T 21543)",
+                [560.0, 380.0],
+                &mut keep_open,
+                |ui| {
+                    gh_group_box(ui, "批量平台参数（确认/修改后才执行挂载）", |ui| {
+                        Grid::new("batch_platform_grid")
+                            .num_columns(3)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("平台层数:");
+                                ui.add(egui::DragValue::new(levels).range(1..=40));
+                                prefill_source_badge(ui, false);
+                                ui.end_row();
+                                ui.label("首层起始标高 (mm):");
+                                ui.add(
+                                    egui::DragValue::new(start_elevation_mm)
+                                        .range(2000.0..=80_000.0)
+                                        .speed(500.0),
+                                );
+                                prefill_source_badge(ui, false);
+                                ui.end_row();
+                                ui.label("层间距 (mm):");
+                                ui.add(
+                                    egui::DragValue::new(spacing_mm)
+                                        .range(2000.0..=20_000.0)
+                                        .speed(250.0),
+                                );
+                                prefill_source_badge(ui, false);
+                                ui.end_row();
+                                ui.label("平台走道宽度 (mm):");
+                                ui.add(
+                                    egui::DragValue::new(width_mm)
+                                        .range(500.0..=3000.0)
+                                        .speed(50.0),
+                                );
+                                prefill_source_badge(ui, false);
+                                ui.end_row();
+                            });
+                        ui.label(
+                            RichText::new(format!("执行标准代号：{standard_code}"))
+                                .size(10.8)
+                                .color(theme::TEXT_MUTED),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("〔默认假设〕取自批量平台统一默认配置，非当前模型实测值；请核对修改后再执行。")
+                            .size(10.8)
+                            .color(theme::TEXT_MUTED),
+                    );
+                },
+                |ui| {
+                    let mut out = QuickCalcAct::None;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            out = QuickCalcAct::Cancel;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("确定批量挂载").color(Color32::WHITE),
+                                )
+                                .fill(theme::ACCENT_BLUE),
+                            )
+                            .clicked()
+                        {
+                            out = QuickCalcAct::Run;
+                        }
+                    });
+                    out
+                },
+            )
+            .unwrap_or(QuickCalcAct::None);
+            match act {
+                QuickCalcAct::None => {}
+                QuickCalcAct::Cancel => close_clicked = true,
+                QuickCalcAct::Run => {
+                    submit_cmd = Some(EngineCommand::BatchAddTowerPlatforms {
+                        parent_main_id: *parent_main_id,
+                        levels: *levels,
+                        start_elevation_mm: *start_elevation_mm,
+                        spacing_mm: *spacing_mm,
+                        width_mm: *width_mm,
+                        standard_code: standard_code.clone(),
+                    });
+                    close_clicked = true;
+                }
             }
         }
         _ => {

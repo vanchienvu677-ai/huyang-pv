@@ -1210,10 +1210,17 @@ impl ActiveDialog {
     /// 新建批量管口表导入/编辑弹窗
     #[must_use]
     pub fn new_batch_nozzles(di_mm: f64) -> Self {
+        /// 预置行包装为解析行（标注全默认 = 全部显式值，不标默认/推断）
+        fn preset_row(spec: BatchNozzleSpec) -> pv_engine::BatchNozzleRowParsed {
+            pv_engine::BatchNozzleRowParsed {
+                spec,
+                annotations: pv_engine::BatchNozzleRowAnnotations::default(),
+            }
+        }
         let proj = (di_mm * 0.5 + 320.0).max(650.0);
         Self::BatchNozzles {
             rows: vec![
-                BatchNozzleSpec {
+                preset_row(BatchNozzleSpec {
                     name: "N1(进料)".to_string(),
                     dn_mm: 150.0,
                     projection_mm: proj,
@@ -1225,8 +1232,8 @@ impl ActiveDialog {
                     is_manhole: false,
                     material: "Q345R".to_string(),
                     flange_spec: NozzleFlangeSpec::default(),
-                },
-                BatchNozzleSpec {
+                }),
+                preset_row(BatchNozzleSpec {
                     name: "N2(出料)".to_string(),
                     dn_mm: 150.0,
                     projection_mm: proj,
@@ -1238,8 +1245,8 @@ impl ActiveDialog {
                     is_manhole: false,
                     material: "Q345R".to_string(),
                     flange_spec: NozzleFlangeSpec::default(),
-                },
-                BatchNozzleSpec {
+                }),
+                preset_row(BatchNozzleSpec {
                     name: "L1(液位)".to_string(),
                     dn_mm: 80.0,
                     projection_mm: proj - 40.0,
@@ -1251,7 +1258,7 @@ impl ActiveDialog {
                     is_manhole: false,
                     material: "20#".to_string(),
                     flange_spec: NozzleFlangeSpec::default(),
-                },
+                }),
             ],
             csv_paste: "位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料,法兰标准,型式,密封面\nV1,80,950,6,300,0,0,1.6,20#,HG/T 20592-2009,WN,RF\nD1,100,950,8,1700,180,0,1.6,20#,HG/T 20592-2009,SO,RF".to_string(),
             csv_file_path: "output/nozzles.csv".to_string(),
@@ -1578,7 +1585,7 @@ impl ActiveDialog {
             }
             Self::BatchNozzles { rows, .. } if !preset.nozzle_pipe.trim().is_empty() => {
                 for r in rows.iter_mut() {
-                    r.material = preset.nozzle_pipe.clone();
+                    r.spec.material = preset.nozzle_pipe.clone();
                 }
             }
             _ => {}
