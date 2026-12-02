@@ -257,8 +257,17 @@ pub struct DialogManager {
     pub active_dialog_dirty: bool,
     /// 上一帧是否有参数弹窗（用于忽略打开弹窗的那次点击）
     pub active_dialog_was_open: bool,
-    /// 是否正在显示「放弃未保存修改」确认框
+    /// 是否正在显示「放弃未保存修改」确认框（参数弹窗与技术特性表弹窗共用）
     pub confirm_discard_dialog: bool,
+    /// 技术特性表弹窗是否发生过文本编辑（用于关闭前丢弃确认）
+    pub project_dialog_dirty: bool,
+    /// 上一帧是否有项目级弹窗（忽略打开弹窗的首次点击）
+    pub project_dialog_was_open: bool,
+    /// 技术特性表派生字段只读回显（打开弹窗时由引擎一次性计算）
+    pub tech_spec_derived: Option<crate::project_dialogs::tech_spec_dialog::TechSpecDerived>,
+    /// 技术特性表自定义扩展行的待新增键/值输入
+    pub tech_spec_custom_key: String,
+    pub tech_spec_custom_value: String,
     /// 待消费的「初始页签」种子（票1 E6①：双击构造子件打开父构件弹窗时跳到对应页签，
     /// 首帧渲染后由对应页签弹窗一次性取走）
     pub active_dialog_initial_tab: Option<usize>,
