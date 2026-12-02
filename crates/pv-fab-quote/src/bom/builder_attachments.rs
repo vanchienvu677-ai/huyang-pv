@@ -750,6 +750,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             count,
             rated_load_ton,
             projection_mm,
+            sling_angle_deg,
+            device_dn_mm,
+            pin_shaft_dia_mm,
             ..
         } => {
             let code = match lug_kind {
@@ -758,6 +761,17 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 LiftingLugKind::TopPlate => "TP",
                 LiftingLugKind::TailLug => "TL",
             };
+            // 吊装细部随 BOM 明细透出：吊索角（影响单耳载荷）、设备 DN（L₂/C 计算输入）与销轴径（挤压校核输入）
+            let mut lifting_detail = String::new();
+            if *sling_angle_deg > 0.0 {
+                lifting_detail.push_str(&format!(" θ{sling_angle_deg:.0}°"));
+            }
+            if *device_dn_mm > 0.0 {
+                lifting_detail.push_str(&format!(" DN{device_dn_mm:.0}"));
+            }
+            if *pin_shaft_dia_mm > 0.0 {
+                lifting_detail.push_str(&format!(" 销轴Φ{pin_shaft_dia_mm:.0}"));
+            }
             let (wt, src) =
                 if let Some(rec) = StandardsCatalog::find_lifting_lug(code, *rated_load_ton) {
                     (
@@ -781,7 +795,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 material: att_cls.normalized_grade,
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
-                cutting_size: format!("{code}-{rated_load_ton:.0}t 外伸{projection_mm:.0}"),
+                cutting_size: format!(
+                    "{code}-{rated_load_ton:.0}t 外伸{projection_mm:.0}{lifting_detail}"
+                ),
                 quantity: *count,
                 spare_quantity: 0,
                 unit_weight_kg: wt / f64::from((*count).max(1)),

@@ -725,6 +725,11 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 axial_offset_mm,
                 start_angle_deg,
                 projection_mm,
+                sling_angle_deg: 0.0,
+                device_dn_mm: 0.0,
+                head_thk_mm: 16.0,
+                pin_shaft_dia_mm: 0.0,
+                head_kind_idx: 0,
             }
         }
         // 3040: 填料层 (TowerInternal StructuredPacking)
@@ -790,6 +795,11 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 axial_offset_mm,
                 start_angle_deg,
                 projection_mm,
+                sling_angle_deg: 0.0,
+                device_dn_mm: 0.0,
+                head_thk_mm: 16.0,
+                pin_shaft_dia_mm: 0.0,
+                head_kind_idx: 0,
             }
         }
         // 3120: 防涡流挡板 (InternalBaffleOrPipe VortexBreaker)

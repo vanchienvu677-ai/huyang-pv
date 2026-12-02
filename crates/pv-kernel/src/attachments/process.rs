@@ -192,6 +192,7 @@ pub(super) fn build_process_attachment(
             axial_offset_mm,
             start_angle_deg,
             projection_mm,
+            ..
         } => {
             let r_in = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
                 as f32;

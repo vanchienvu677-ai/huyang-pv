@@ -215,6 +215,21 @@ pub enum AttachmentKind {
         start_angle_deg: f64,
         /// 外伸长度（mm）
         projection_mm: f64,
+        /// 吊索与铅垂线夹角 θ（度，0 表示垂直起吊；HG/T 21574 校核载荷 F_d = K₁K₂Qg / cos(θ)）
+        #[serde(default)]
+        sling_angle_deg: f64,
+        /// 吊装设备公称直径 DN（mm，0 表示未填写；表 9.0.2 注 L₂/C 计算输入）
+        #[serde(default)]
+        device_dn_mm: f64,
+        /// 吊耳安装处封头名义厚度 δ（mm，缺省 16 与弹窗新建默认一致）
+        #[serde(default = "default_lug_head_thk_mm")]
+        head_thk_mm: f64,
+        /// 吊孔配合销轴直径 d₁（mm，0 表示未填写；A.1.3-6 挤压校核输入）
+        #[serde(default)]
+        pin_shaft_dia_mm: f64,
+        /// 吊耳安装封头型式索引（0=标准椭圆 1=半球 2=其他，与弹窗选项一致）
+        #[serde(default)]
+        head_kind_idx: usize,
     },
     /// 视镜（圆形带颈 / 长圆形液位视镜，HG/T 21619~21620）
     SightGlass {
@@ -714,6 +729,11 @@ pub(crate) const fn default_true() -> bool {
     true
 }
 
+/// 吊耳安装处封头名义厚度缺省值（mm，与弹窗新建默认 16 一致，旧版文档反序列化回退值）
+const fn default_lug_head_thk_mm() -> f64 {
+    16.0
+}
+
 /// 支腿结构型式（NB/T 47065.2）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub enum LegType {
@@ -1202,8 +1222,20 @@ impl AttachmentKind {
                         flange_spec.flange_type, flange_spec.facing
                     )
                 };
+                if !flange_spec.pipe_series.trim().is_empty() {
+                    base.push_str(&format!(" {}系列", flange_spec.pipe_series.trim()));
+                }
+                if !flange_spec.pipe_schedule.trim().is_empty() {
+                    base.push_str(&format!(" {}", flange_spec.pipe_schedule.trim()));
+                }
                 if !flange_spec.flange_material.trim().is_empty() {
                     base.push_str(&format!(" [法兰:{}]", flange_spec.flange_material.trim()));
+                }
+                if flange_spec.repad_od_mm > 0.5 || flange_spec.repad_thickness_mm > 0.5 {
+                    base.push_str(&format!(
+                        " 补强圈D2={:.0}×{:.0}",
+                        flange_spec.repad_od_mm, flange_spec.repad_thickness_mm
+                    ));
                 }
                 if flange_spec.internal_projection_mm > 1.0 {
                     base.push_str(&format!(
@@ -1219,6 +1251,9 @@ impl AttachmentKind {
                 }
                 if flange_spec.has_elbow {
                     base.push_str(" +90°弯头");
+                    if !flange_spec.elbow_material.trim().is_empty() {
+                        base.push_str(&format!("({})", flange_spec.elbow_material.trim()));
+                    }
                 }
                 base
             }

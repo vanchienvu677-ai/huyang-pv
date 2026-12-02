@@ -1556,4 +1556,49 @@ mod tests {
             assert!((spec.angle_deg - 180.0).abs() < 1e-9);
         }
     }
+
+    /// E2 吊装细部：新字段序列化往返不丢值，旧版 JSON（无 5 字段）反序列化回退默认
+    #[test]
+    fn lifting_lug_detail_fields_round_trip_and_legacy_defaults() {
+        let kind = AttachmentKind::LiftingLug {
+            lug_kind: LiftingLugKind::PlateSide,
+            count: 2,
+            rated_load_ton: 10.0,
+            axial_offset_mm: 1000.0,
+            start_angle_deg: 45.0,
+            projection_mm: 220.0,
+            sling_angle_deg: 30.0,
+            device_dn_mm: 2000.0,
+            head_thk_mm: 18.0,
+            pin_shaft_dia_mm: 72.0,
+            head_kind_idx: 1,
+        };
+        let json = serde_json::to_string(&kind).unwrap_or_default();
+        assert!(!json.is_empty(), "序列化不应失败");
+        let back: Result<AttachmentKind, _> = serde_json::from_str(&json);
+        assert!(
+            back.as_ref().is_ok_and(|v| *v == kind),
+            "吊装细部字段往返应保持一致"
+        );
+
+        // 旧版文档：5 字段缺失 → 反序列化回退（吊索角 0 / DN 0 / 封头厚 16 / 销轴 0 / 椭圆封头）
+        let legacy_json = r#"{"LiftingLug":{"lug_kind":"PlateSide","count":2,"rated_load_ton":10.0,"axial_offset_mm":1000.0,"start_angle_deg":45.0,"projection_mm":220.0}}"#;
+        let parsed: Result<AttachmentKind, _> = serde_json::from_str(legacy_json);
+        assert!(parsed.is_ok(), "旧版吊耳 JSON 应可反序列化");
+        if let Ok(AttachmentKind::LiftingLug {
+            sling_angle_deg,
+            device_dn_mm,
+            head_thk_mm,
+            pin_shaft_dia_mm,
+            head_kind_idx,
+            ..
+        }) = parsed
+        {
+            assert!((sling_angle_deg - 0.0).abs() < 1e-9);
+            assert!((device_dn_mm - 0.0).abs() < 1e-9);
+            assert!((head_thk_mm - 16.0).abs() < 1e-9, "封头厚度旧档回退 16");
+            assert!((pin_shaft_dia_mm - 0.0).abs() < 1e-9);
+            assert_eq!(head_kind_idx, 0);
+        }
+    }
 }

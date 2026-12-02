@@ -471,6 +471,78 @@ fn update_attachment_and_wizard_sync_material_density() -> Result<(), &'static s
     Ok(())
 }
 
+/// E1 回归：UpdateAttachment 材质未变必须保留原密度（保护人工调定值），
+/// 材质变更时按项目设计温度查表更新（密度为牌号常量，厚度/温度仅影响许用应力分组）
+#[test]
+fn update_attachment_preserves_density_when_material_unchanged() -> Result<(), &'static str> {
+    let mut engine = PvEngine::new();
+    let spec = EquipmentWizardSpec {
+        material: "S30408".to_string(),
+        ..Default::default()
+    };
+    engine.dispatch(EngineCommand::GenerateFromWizard { spec });
+
+    let tab = engine.current().ok_or("wizard tab")?;
+    let saddle = tab.doc.assemblies[0].main_chain[1]
+        .attachments
+        .first()
+        .ok_or("expected wizard saddle")?;
+    let saddle_id = saddle.id;
+    let saddle_name = saddle.name.clone();
+    let saddle_kind = saddle.kind.clone();
+
+    // 人工将鞍座密度调定为库表之外的 7900（模拟材料库手动选密度）
+    engine.dispatch(EngineCommand::ApplyMaterialToNode {
+        node_id: saddle_id,
+        material: "Q235B".to_string(),
+        density_kg_m3: 7900.0,
+    });
+
+    // 材质未变的参数更新（仅改名称）：密度必须保留 7900，不得被查表值覆写
+    engine.dispatch(EngineCommand::UpdateAttachment {
+        node_id: saddle_id,
+        name: format!("{saddle_name}·改名"),
+        material: "Q235B".to_string(),
+        kind: saddle_kind.clone(),
+    });
+    let tab = engine.current().ok_or("tab after same-material update")?;
+    let updated = tab
+        .doc
+        .find_attachment(saddle_id)
+        .ok_or("saddle not found")?;
+    assert!(
+        (updated.density_kg_m3 - 7900.0).abs() < 1e-9,
+        "材质未变应保留原密度 7900，实际 {}",
+        updated.density_kg_m3
+    );
+
+    // 材质变更：按设计温度查表更新为牌号常量密度（鞍座无壁厚字段，厚度回退 12）
+    let design_temp = tab.doc.meta.design_temp_a_c;
+    let s316_rho = lookup_gb150_material("S31603", 12.0, design_temp).density_kg_m3;
+    engine.dispatch(EngineCommand::UpdateAttachment {
+        node_id: saddle_id,
+        name: saddle_name,
+        material: "S31603".to_string(),
+        kind: saddle_kind,
+    });
+    let tab = engine.current().ok_or("tab after material change")?;
+    let updated = tab
+        .doc
+        .find_attachment(saddle_id)
+        .ok_or("saddle not found")?;
+    assert!(
+        (updated.density_kg_m3 - s316_rho).abs() < 1e-9,
+        "材质变更应按设计温度查表更新密度，实际 {} 期望 {s316_rho}",
+        updated.density_kg_m3
+    );
+    // 密度为牌号常量：与旧查询点 (12, 20) 结果一致，保证行为向后兼容
+    assert!(
+        (s316_rho - lookup_gb150_material("S31603", 12.0, 20.0).density_kg_m3).abs() < 1e-9,
+        "GB/T 150.2 密度应与温度/厚度无关"
+    );
+    Ok(())
+}
+
 #[test]
 fn infer_hazard_group_uses_ghpv_medium_property_from_extra_params() -> Result<(), &'static str> {
     let mut engine = PvEngine::new();

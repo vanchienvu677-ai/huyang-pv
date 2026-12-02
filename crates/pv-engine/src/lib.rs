@@ -123,6 +123,23 @@ fn persist_custom_part_step(mut kind: AttachmentKind) -> Result<AttachmentKind, 
 fn persist_custom_part_step(kind: AttachmentKind) -> Result<AttachmentKind, String> {
     Ok(kind)
 }
+
+/// 附属件实际名义厚度（mm，用于材质变更时按 GB/T 150.2 厚度分组查表）
+///
+/// 仅对模型带明确壁厚字段的型别给出真值（接管壁厚、换热管壁厚、管束管壁），
+/// 其余型别返回 `None`，由调用方回退缺省查表厚度。
+fn attachment_nominal_thickness_mm(kind: &AttachmentKind) -> Option<f64> {
+    match kind {
+        AttachmentKind::Nozzle {
+            wall_thickness_mm, ..
+        } if *wall_thickness_mm > 0.0 => Some(*wall_thickness_mm),
+        AttachmentKind::TubeBundle {
+            tube_wall_thickness_mm,
+            ..
+        } if *tube_wall_thickness_mm > 0.0 => Some(*tube_wall_thickness_mm),
+        _ => None,
+    }
+}
 use pv_viewport::{DisplayMode, StandardView};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1192,12 +1209,20 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
-                let mat_density = lookup_gb150_material(&material, 12.0, 20.0).density_kg_m3;
-                if tab.doc.find_attachment(node_id).is_none() {
+                let Some(existing) = tab.doc.find_attachment(node_id) else {
                     return Err(EngineError::NotFound {
                         message: format!("未找到附属件节点 {node_id}，附属件参数未更新"),
                     });
-                }
+                };
+                // 材质未变：保留原密度（保护人工调定的密度与库外牌号不被查表覆写）；
+                // 材质变更：按新附属件实际名义厚度（接管取壁厚，其余缺省 12）与项目设计温度查 GB/T 150.2 表
+                let mat_density = if existing.material.trim() == material.trim() {
+                    existing.density_kg_m3
+                } else {
+                    let thk = attachment_nominal_thickness_mm(&kind).unwrap_or(12.0);
+                    let temp = tab.doc.meta.design_temp_a_c;
+                    lookup_gb150_material(&material, thk, temp).density_kg_m3
+                };
                 tab.push_undo();
                 let Some(att) = tab.doc.find_attachment_mut(node_id) else {
                     return Err(EngineError::NotFound {

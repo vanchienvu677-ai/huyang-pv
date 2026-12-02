@@ -605,6 +605,11 @@ pub(super) fn try_show_process_attachment_dialog(
                     axial_offset_mm: *axial_offset_mm,
                     start_angle_deg: *start_angle_deg,
                     projection_mm: *projection_mm,
+                    sling_angle_deg: *sling_angle_deg,
+                    device_dn_mm: *device_dn_mm,
+                    head_thk_mm: *head_thk_mm,
+                    pin_shaft_dia_mm: *pin_shaft_dia_mm,
+                    head_kind_idx: *head_kind_idx,
                 };
                 if let Some(id) = *edit_id {
                     submit_cmd = Some(EngineCommand::UpdateAttachment {
