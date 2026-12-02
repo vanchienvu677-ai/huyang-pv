@@ -13,6 +13,15 @@ fn resolve_flange_standard_from_code(raw: &str) -> (String, FlangeStandard, bool
     {
         return ((*code).to_string(), *std_enum, *is_cls);
     }
+    if trimmed.contains("3406") {
+        let want_cls = trimmed.to_ascii_lowercase().contains("class");
+        if let Some((code, _, std_enum, is_cls)) = PIPE_FLANGE_STANDARD_OPTIONS
+            .iter()
+            .find(|(c, _, _, is_c)| c.contains("3406") && *is_c == want_cls)
+        {
+            return ((*code).to_string(), *std_enum, *is_cls);
+        }
+    }
     if trimmed.contains("20615") || trimmed.to_ascii_uppercase().contains("B16.5") {
         let code = if trimmed.is_empty() {
             "HG/T 20615-2009".to_string()
@@ -30,6 +39,21 @@ fn resolve_flange_standard_from_code(raw: &str) -> (String, FlangeStandard, bool
         FlangeStandard::Hgt20592_2009,
         false,
     )
+}
+
+/// 按项目默认等效 PN (MPa) 匹配最接近的 ASME / HG/T 20615 Class 等级
+fn nearest_class_rating_for_pn(pn_mpa: f64) -> u32 {
+    const RATINGS: [u32; 5] = [150, 300, 600, 900, 1500];
+    let mut best = 150;
+    let mut best_diff = f64::INFINITY;
+    for r in RATINGS {
+        let diff = (class_to_pn_mpa(r) - pn_mpa).abs();
+        if diff < best_diff {
+            best_diff = diff;
+            best = r;
+        }
+    }
+    best
 }
 
 impl ActiveDialog {
@@ -1055,6 +1079,11 @@ impl ActiveDialog {
             .map(|m| m.default_pn_mpa)
             .filter(|p| *p > 0.0)
             .unwrap_or(if is_cls { 2.0 } else { 1.6 });
+        let class_rating = if is_cls {
+            nearest_class_rating_for_pn(pn_mpa)
+        } else {
+            150
+        };
         let tag = suggest_next_nozzle_tag(app, is_manhole);
         let proj = (di * 0.5 + 260.0).max(500.0);
         Self::Nozzle {
@@ -1073,7 +1102,7 @@ impl ActiveDialog {
             flange_standard: std_enum,
             flange_standard_code: std_code,
             flange_type: FlangeType::WeldNeck,
-            class_rating: 150,
+            class_rating,
             facing: "RF".to_string(),
             flange_material: meta_opt
                 .map(|m| m.material_preset.flange_forging.clone())
@@ -1407,7 +1436,7 @@ impl ActiveDialog {
     /// 仅新建态自动继承当前项目级默认法兰标准、公称压力与 7 部位主材预设（编辑已有构件时不覆盖）
     pub fn apply_project_defaults(&mut self, meta: &pv_model::ProjectMeta) {
         self.apply_material_preset(&meta.material_preset);
-        let (std_code, std_enum, _is_cls) =
+        let (std_code, std_enum, is_cls) =
             resolve_flange_standard_from_code(&meta.default_flange_standard);
         match self {
             Self::Nozzle {
@@ -1415,6 +1444,7 @@ impl ActiveDialog {
                 flange_standard,
                 flange_standard_code,
                 flange_type,
+                class_rating,
                 pn_mpa,
                 ..
             } => {
@@ -1426,6 +1456,9 @@ impl ActiveDialog {
                 }
                 if meta.default_pn_mpa > 0.0 {
                     *pn_mpa = meta.default_pn_mpa;
+                }
+                if is_cls && *pn_mpa > 0.0 {
+                    *class_rating = nearest_class_rating_for_pn(*pn_mpa);
                 }
             }
             Self::EquipmentFlange {
@@ -1698,7 +1731,7 @@ mod t2a_defaults_tests {
     fn test_new_nozzle_and_saddle_inherit_project_defaults() {
         let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
         doc.meta.default_flange_standard = "HG/T 20615-2009".to_string();
-        doc.meta.default_pn_mpa = 2.0;
+        doc.meta.default_pn_mpa = 5.0;
         doc.meta.material_preset = pv_model::MaterialPreset {
             shell_plate: "S31603".to_string(),
             nozzle_pipe: "S31603".to_string(),
@@ -1719,6 +1752,7 @@ mod t2a_defaults_tests {
             repad_material,
             flange_standard,
             flange_standard_code,
+            class_rating,
             pn_mpa,
             ..
         } = nozzle
@@ -1728,8 +1762,14 @@ mod t2a_defaults_tests {
             assert_eq!(repad_material, "S31603");
             assert_eq!(flange_standard, FlangeStandard::Hgt20615_2009);
             assert_eq!(flange_standard_code, "HG/T 20615-2009");
-            assert!((pn_mpa - 2.0).abs() < 1e-9);
+            assert_eq!(class_rating, 300, "5.0MPa 美标应自动匹配 CL300");
+            assert!((pn_mpa - 5.0).abs() < 1e-9);
         }
+
+        // SH/T 3406-2022 必须归一化匹配下拉可选列表代码 "SH/T 3406-2022 (PN)"
+        let (sh_code, _, sh_cls) = resolve_flange_standard_from_code("SH/T 3406-2022");
+        assert_eq!(sh_code, "SH/T 3406-2022 (PN)");
+        assert!(!sh_cls);
 
         let mut manhole = ActiveDialog::new_nozzle(true);
         manhole.hydrate_from_doc(&doc);
@@ -1759,7 +1799,7 @@ mod t2a_defaults_tests {
         } = flange
         {
             assert_eq!(material, "S31603(锻)");
-            assert!((pn_mpa - 2.0).abs() < 1e-9);
+            assert!((pn_mpa - 5.0).abs() < 1e-9);
         }
 
         let mut gasket = ActiveDialog::new_gasket(1600.0);

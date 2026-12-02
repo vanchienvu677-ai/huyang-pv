@@ -96,8 +96,11 @@ fn hash_wizard_preview_key(spec: &EquipmentWizardSpec) -> u64 {
         .working_pressure_mpa
         .map(f64::to_bits)
         .hash(&mut h);
-    spec.tech_spec.medium_phase.is_some().hash(&mut h);
-    spec.tech_spec.tsg21_medium_group.is_some().hash(&mut h);
+    spec.tech_spec.medium_phase.map(|v| v.label()).hash(&mut h);
+    spec.tech_spec
+        .tsg21_medium_group
+        .map(|v| v.label())
+        .hash(&mut h);
     h.finish()
 }
 
@@ -841,6 +844,25 @@ pub(super) fn try_show_tool_dialog(
                                                     ui.checkbox(&mut spec.include_supports, "附带支座");
                                                 });
                                                 ui.end_row();
+                                                ui.label("寿命(年) / B腔C2:");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(
+                                                        egui::DragValue::new(&mut spec.design_life_years)
+                                                            .range(1..=50)
+                                                            .speed(1.0)
+                                                            .suffix(" 年"),
+                                                    );
+                                                    if is_hx {
+                                                        ui.add(
+                                                            egui::DragValue::new(&mut spec.corr_allow_b_mm)
+                                                                .range(0.0..=12.0)
+                                                                .speed(0.5)
+                                                                .prefix("B腔C2 ")
+                                                                .suffix(" mm"),
+                                                        );
+                                                    }
+                                                });
+                                                ui.end_row();
                                             });
                                     });
                                 }
@@ -919,12 +941,7 @@ pub(super) fn try_show_tool_dialog(
                                             });
                                     });
                                     ui.add_space(4.0);
-                                    let ws_title = if show_wind_seismic {
-                                        "检验、PWHT 与场地风震/MDMT（塔/立式重点）"
-                                    } else {
-                                        "检验、PWHT 与场地环境参数"
-                                    };
-                                    gh_group_box(ui, ws_title, |ui| {
+                                    gh_group_box(ui, "无损检测、PWHT 与泄漏试验", |ui| {
                                         Grid::new("wiz_tab2_ndt")
                                             .num_columns(2)
                                             .spacing([8.0, 4.0])
@@ -937,7 +954,26 @@ pub(super) fn try_show_tool_dialog(
                                                     ui.add(egui::TextEdit::singleline(pwht).desired_width(95.0));
                                                 });
                                                 ui.end_row();
-                                                ui.label("基本风压 / 烈度:");
+                                                ui.label("泄漏 / 气密试验:");
+                                                ui.horizontal(|ui| {
+                                                    let leak_default = if spec.design_pressure_mpa < 0.0 {
+                                                        "按设计图执行真空氦质谱检漏或0.1MPa气密性试验"
+                                                    } else {
+                                                        "按GB/T 150.1水压试验；按需气密试验"
+                                                    };
+                                                    let leak = spec.tech_spec.leak_test.get_or_insert_with(|| leak_default.to_string());
+                                                    ui.add(egui::TextEdit::singleline(leak).desired_width(268.0));
+                                                });
+                                                ui.end_row();
+                                            });
+                                    });
+                                    ui.add_space(4.0);
+                                    let render_wind_seismic = |ui: &mut egui::Ui, spec: &mut EquipmentWizardSpec| {
+                                        Grid::new("wiz_tab2_wind")
+                                            .num_columns(2)
+                                            .spacing([8.0, 4.0])
+                                            .show(ui, |ui| {
+                                                ui.label("风压 / 烈度 / 场地:");
                                                 ui.horizontal(|ui| {
                                                     let mut wind = spec.site_wind_pressure_kpa.unwrap_or(0.55);
                                                     if ui.add(egui::DragValue::new(&mut wind).range(0.1..=2.0).speed(0.05).suffix(" kPa")).changed() {
@@ -947,6 +983,15 @@ pub(super) fn try_show_tool_dialog(
                                                     if ui.add(egui::DragValue::new(&mut seis).range(6..=9).suffix(" 度")).changed() {
                                                         spec.seismic_intensity = Some(seis);
                                                     }
+                                                    let cur_sc = spec.site_soil_class.get_or_insert_with(|| "II".to_string());
+                                                    egui::ComboBox::from_id_salt("wiz_soil_cb")
+                                                        .selected_text(format!("{cur_sc}类"))
+                                                        .width(64.0)
+                                                        .show_ui(ui, |ui| {
+                                                            for sc in ["I", "II", "III", "IV"] {
+                                                                ui.selectable_value(cur_sc, sc.to_string(), format!("{sc}类"));
+                                                            }
+                                                        });
                                                     let mut mdmt = spec.mdmt_c.unwrap_or(-20.0);
                                                     if ui.add(egui::DragValue::new(&mut mdmt).range(-196.0..=50.0).prefix("MDMT ").suffix("℃")).changed() {
                                                         spec.mdmt_c = Some(mdmt);
@@ -954,7 +999,18 @@ pub(super) fn try_show_tool_dialog(
                                                 });
                                                 ui.end_row();
                                             });
-                                    });
+                                    };
+                                    if show_wind_seismic {
+                                        gh_group_box(ui, "场地风震与 MDMT（塔/立式容器自动展开）", |ui| {
+                                            render_wind_seismic(ui, spec);
+                                        });
+                                    } else {
+                                        egui::CollapsingHeader::new("场地风震与 MDMT（按需展开）")
+                                            .default_open(false)
+                                            .show(ui, |ui| {
+                                                render_wind_seismic(ui, spec);
+                                            });
+                                    }
                                 }
                             }
                         });
@@ -1065,6 +1121,7 @@ pub(super) fn try_show_tool_dialog(
                     Ok(loaded) => {
                         *spec = loaded;
                         wiz_ui.template_name = tname.clone();
+                        wiz_ui.preview_hash = 0;
                         wiz_ui.tpl_notice = Some(format!("已载入模板：{tname}"));
                     }
                     Err(e) => {

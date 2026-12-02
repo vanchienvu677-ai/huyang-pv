@@ -401,7 +401,7 @@ impl EquipmentWizardSpec {
             self.default_flange_standard = "HG/T 20615-2009".to_string();
             self.default_pipe_standard = "SH/T 3405-2017".to_string();
         } else if suite.contains("3406") {
-            self.default_flange_standard = "SH/T 3406-2022".to_string();
+            self.default_flange_standard = "SH/T 3406-2022 (PN)".to_string();
             self.default_pipe_standard = "SH/T 3405-2017".to_string();
         } else {
             self.default_flange_standard = "HG/T 20592-2009".to_string();
