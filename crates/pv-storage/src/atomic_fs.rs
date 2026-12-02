@@ -65,28 +65,52 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
         f.sync_all()
             .map_err(|e| format!("刷盘 {} 失败: {e}", tmp.display()))?;
     }
-    commit_via_rename(&tmp, target);
-    Ok(())
+    commit_via_rename(&tmp, target)
 }
 
-fn commit_via_rename(tmp: &Path, target: &Path) {
+fn commit_via_rename(tmp: &Path, target: &Path) -> Result<(), String> {
     // Windows：目标被占用（杀软扫描/索引器）是瞬时冲突，退避重试后清理临时文件
     let attempts: u32 = if cfg!(windows) { 6 } else { 1 };
+    rename_with_retry(tmp, target, attempts, |tmp, target| {
+        std::fs::rename(tmp, target)
+    })
+}
+
+fn rename_with_retry(
+    tmp: &Path,
+    target: &Path,
+    attempts: u32,
+    mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
     for round in 0..attempts {
-        match std::fs::rename(tmp, target) {
-            Ok(()) => return,
+        match rename(tmp, target) {
+            Ok(()) => return Ok(()),
             Err(_) if round + 1 < attempts => {
                 std::thread::sleep(std::time::Duration::from_millis(
                     50_u64.saturating_mul(1 << round),
                 ));
             }
             Err(e) => {
-                let _ = std::fs::remove_file(tmp);
-                let _ = e;
-                return;
+                let message = format!(
+                    "提交临时文件 {} 到 {} 失败: {e}",
+                    tmp.display(),
+                    target.display()
+                );
+                // 清理失败只作补充，不能覆盖调用方真正需要处理的 rename 错误。
+                return match std::fs::remove_file(tmp) {
+                    Ok(()) => Err(message),
+                    Err(cleanup_error) => {
+                        Err(format!("{message}；清理临时文件失败: {cleanup_error}"))
+                    }
+                };
             }
         }
     }
+    Err(format!(
+        "提交临时文件 {} 到 {} 失败：未执行 rename",
+        tmp.display(),
+        target.display()
+    ))
 }
 
 #[cfg(test)]
@@ -117,6 +141,107 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "临时文件不得残留：{leftovers:?}");
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    fn test_dir(label: &str) -> Result<PathBuf, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "pv_atomic_{}_{}_{}",
+            label,
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(dir)
+    }
+
+    /// 非空目录目标使 rename 稳定失败：必须返回 Err，且目录内容保持不变。
+    #[test]
+    fn write_atomic_rejects_nonempty_directory_target() -> Result<(), String> {
+        let dir = test_dir("directory_target")?;
+        let target = dir.join("target");
+        let old_file = target.join("old.txt");
+        std::fs::create_dir(&target).map_err(|e| e.to_string())?;
+        std::fs::write(&old_file, b"old-content").map_err(|e| e.to_string())?;
+
+        let error = write_atomic(&target, b"new-content")
+            .err()
+            .ok_or_else(|| "目标为非空目录时 write_atomic 不得返回成功".to_owned())?;
+        assert!(error.contains("失败"), "错误缺少 rename 上下文: {error}");
+        assert_eq!(
+            std::fs::read(&old_file).map_err(|e| e.to_string())?,
+            b"old-content"
+        );
+        assert!(!target.join("new-content").exists());
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .map_err(|e| e.to_string())?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "临时文件不得残留：{leftovers:?}");
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// 注入最终 rename 失败：返回底层错误，旧内容保留，临时文件清理。
+    #[test]
+    fn simulated_rename_failure_preserves_old_content() -> Result<(), String> {
+        let dir = test_dir("rename_failure")?;
+        let target = dir.join("db.pvedb");
+        let tmp = dir.join("db.pvedb.tmp");
+        std::fs::write(&target, b"old-content").map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, b"new-content").map_err(|e| e.to_string())?;
+
+        let error = rename_with_retry(&tmp, &target, 1, |_, _| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "simulated rename failure",
+            ))
+        })
+        .err()
+        .ok_or_else(|| "rename 失败时不得返回成功".to_owned())?;
+        assert!(
+            error.contains("simulated rename failure"),
+            "底层错误丢失: {error}"
+        );
+        assert_eq!(
+            std::fs::read(&target).map_err(|e| e.to_string())?,
+            b"old-content"
+        );
+        assert!(!tmp.exists(), "失败后应清理临时文件");
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// 清理也失败时，错误文本仍须保留原始 rename 错误。
+    #[test]
+    fn cleanup_failure_does_not_mask_rename_error() -> Result<(), String> {
+        let dir = test_dir("cleanup_failure")?;
+        let target = dir.join("db.pvedb");
+        let tmp = dir.join("db.pvedb.tmp");
+        std::fs::write(&target, b"old-content").map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, b"new-content").map_err(|e| e.to_string())?;
+
+        let error = rename_with_retry(&tmp, &target, 1, |tmp, _| {
+            std::fs::remove_file(tmp)?;
+            Err(std::io::Error::other("original rename failure"))
+        })
+        .err()
+        .ok_or_else(|| "rename 失败时不得返回成功".to_owned())?;
+        assert!(
+            error.contains("original rename failure"),
+            "原始 rename 错误被清理错误覆盖: {error}"
+        );
+        assert!(
+            error.contains("清理临时文件失败"),
+            "缺少清理错误上下文: {error}"
+        );
+        assert_eq!(
+            std::fs::read(&target).map_err(|e| e.to_string())?,
+            b"old-content"
+        );
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
     }
 
