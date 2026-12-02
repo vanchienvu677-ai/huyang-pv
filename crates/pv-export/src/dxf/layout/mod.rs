@@ -626,7 +626,8 @@ fn draw_title_block(
     sheet.add_text(
         "PV_TEXT",
         split_x + (w - 70.0 * scale) * 0.5,
-        row2_y + if bilingual { 11.5 } else { 7.0 } * scale,
+        // 设备名行恒高于单位名行（+11.5·scale），双语/非双语共用基准，避免与单位名行同位叠印
+        row2_y + 11.5 * scale,
         title_h,
         0.0,
         TextAlign::Center,
@@ -2254,6 +2255,70 @@ mod tests {
         Ok(())
     }
 
+    /// 评审 P2-2 补强：arrow_len_mm / leader_len_mm 必须真实影响出图几何
+    /// （leader_len_mm 决定引线外推落点、arrow_len_mm 决定实心箭头长度）
+    #[test]
+    fn dim_style_arrow_and_leader_lengths_affect_output() -> Result<(), ExportError> {
+        use pv_geom::drafting::Entity2D;
+        let doc = tower_with_many_nozzles();
+        let scene = evaluate_document(&doc);
+        let bom = ExportBomTable::from_document_and_scene(&doc, &scene);
+        let dump = |style: crate::dxf::DimAndBalloonStyle| -> Result<Vec<String>, ExportError> {
+            let build = build_engineering_sheet_with_meta(
+                &doc,
+                &scene,
+                &bom,
+                None,
+                &DxfExportOptions {
+                    encoding: DxfTextEncoding::Utf8,
+                    dim_style: style,
+                    ..Default::default()
+                },
+            )?;
+            Ok(build
+                .sheet
+                .entities
+                .iter()
+                .map(|e| match e {
+                    Entity2D::Line {
+                        layer,
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        ..
+                    } => format!("L {layer} {x1:.3},{y1:.3}-{x2:.3},{y2:.3}"),
+                    Entity2D::Text {
+                        layer,
+                        x,
+                        y,
+                        content,
+                        ..
+                    } => format!("T {layer} {x:.3},{y:.3} {content}"),
+                    other => format!("{other:?}"),
+                })
+                .collect())
+        };
+        let base = dump(crate::dxf::DimAndBalloonStyle::default())?;
+        let big_leader = dump(crate::dxf::DimAndBalloonStyle {
+            leader_len_mm: 120.0,
+            ..Default::default()
+        })?;
+        let big_arrow = dump(crate::dxf::DimAndBalloonStyle {
+            arrow_len_mm: 40.0,
+            ..Default::default()
+        })?;
+        assert_ne!(
+            base, big_leader,
+            "leader_len_mm 变化必须改变出图几何（引线外推落点）"
+        );
+        assert_ne!(
+            base, big_arrow,
+            "arrow_len_mm 变化必须改变出图几何（实心箭头长度）"
+        );
+        Ok(())
+    }
+
     /// 评审 P2-3：双语出口图框与化工双签署图框的端到端渲染差异
     #[test]
     fn title_block_styles_render_bilingual_and_dual_sign_content() -> Result<(), ExportError> {
@@ -2299,6 +2364,51 @@ mod tests {
             "化工双签署图框应含制造单位二级签署行"
         );
         assert!(!plain.contains("制造审核"), "默认图框不应出现二级签署行");
+        Ok(())
+    }
+
+    /// 评审复核 NF-1 回归：非双语默认图框的单位名行与设备名行不得同位叠印
+    #[test]
+    fn default_title_block_company_and_equipment_lines_do_not_overlap() -> Result<(), ExportError> {
+        use pv_geom::drafting::Entity2D;
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let bom = ExportBomTable::from_document_and_scene(&doc, &scene);
+        let build = build_engineering_sheet_with_meta(
+            &doc,
+            &scene,
+            &bom,
+            None,
+            &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
+                ..Default::default()
+            },
+        )?;
+        let company = doc.meta.company_name.trim().to_string();
+        let equip_line = format!("{} {}", doc.meta.equipment_tag, doc.meta.equipment_name)
+            .trim()
+            .to_string();
+        let mut company_y = None;
+        let mut equip_y = None;
+        for e in &build.sheet.entities {
+            if let Entity2D::Text { y, content, .. } = e {
+                let c = content.trim();
+                if c == company.as_str() {
+                    company_y = Some(*y);
+                }
+                if c == equip_line.as_str() {
+                    equip_y = Some(*y);
+                }
+            }
+        }
+        assert!(company_y.is_some(), "标题栏应渲染单位名行「{company}」");
+        assert!(equip_y.is_some(), "标题栏应渲染设备名行「{equip_line}」");
+        let cy = company_y.unwrap_or(f64::NAN);
+        let ey = equip_y.unwrap_or(f64::NAN);
+        assert!(
+            (cy - ey).abs() > 1.0,
+            "非双语默认图框单位名与设备名不得同位叠印（y: {cy:.2} vs {ey:.2}）"
+        );
         Ok(())
     }
 
