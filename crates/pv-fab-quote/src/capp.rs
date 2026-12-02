@@ -9,10 +9,15 @@ use crate::error::FabQuoteError;
 use crate::material::MaterialGroup;
 use crate::ndt_pwht::NdtPwhtEngine;
 use crate::pricing::PricingProfile;
-use crate::weld_extractor::{WeldClass, WeldExtractionConfig, WeldExtractor};
-use pv_calc::Tsg21Classifier;
+use crate::weld_extractor::{
+    WeldClass, WeldExtractionConfig, WeldExtractor, resolved_tubesheet_kind,
+};
+use pv_calc::{
+    PressureTestBasis, PressureTestEngine, Tsg21Classifier, document_max_level_mm,
+    evaluate_document_lining_area, lookup_gb150_material,
+};
 use pv_kernel::EvaluatedScene;
-use pv_model::{LiningKind, MainComponentKind, PvDocument};
+use pv_model::{AttachmentKind, LiningKind, MainComponentKind, PvDocument, TubeBundleKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -104,23 +109,80 @@ impl CappEngine {
         let seams = WeldExtractor::extract(doc, scene, &WeldExtractionConfig::default())?;
         let welds = ConsumableCalculator::calculate(&seams, profile)?;
         let tsg21 = Tsg21Classifier::classify_document_from_meta(doc);
+        let lining_summary = evaluate_document_lining_area(doc);
+        let lining_net_area_m2 = if doc.lining.kind == LiningKind::None {
+            0.0
+        } else {
+            lining_summary.total_net_area_m2
+        };
+        let lining_gross_area_m2 = if doc.lining.kind == LiningKind::None {
+            0.0
+        } else {
+            lining_summary.total_gross_area_m2
+        };
         let ndt = NdtPwhtEngine::evaluate(
             doc,
             &tsg21,
             &seams,
             scene.summary.dry_weight_kg,
-            scene.summary.total_inner_area_m2,
+            lining_net_area_m2,
             profile,
         );
 
         let has_stainless = welds.seams.iter().any(|s| {
             s.material_group == MaterialGroup::StainlessSteel || s.material_group.is_clad()
         });
-        let has_tubesheet = doc.assemblies.iter().any(|ap| {
-            ap.main_chain
-                .iter()
-                .any(|m| matches!(m.kind, MainComponentKind::Tubesheet { .. }))
-        });
+        let mut has_tubesheet = false;
+        let mut has_floating_head = false;
+        let mut tubesheet_kind_labels: Vec<&'static str> = Vec::new();
+        let mut tube_leg_count = 0_usize;
+        let mut u_tube_legs = 0_usize;
+        let mut representative_shell: Option<(&str, f64)> = None;
+
+        for ap in &doc.assemblies {
+            for mc in &ap.main_chain {
+                if representative_shell.is_none()
+                    && matches!(
+                        mc.kind,
+                        MainComponentKind::Cylinder { .. }
+                            | MainComponentKind::SphereShell { .. }
+                            | MainComponentKind::Cone { .. }
+                    )
+                {
+                    let thk = match mc.kind {
+                        MainComponentKind::Cylinder { thickness_mm, .. }
+                        | MainComponentKind::SphereShell { thickness_mm, .. }
+                        | MainComponentKind::Cone { thickness_mm, .. } => thickness_mm,
+                        _ => 12.0,
+                    };
+                    representative_shell = Some((mc.material.as_str(), thk));
+                }
+                if matches!(mc.kind, MainComponentKind::Tubesheet { .. }) {
+                    has_tubesheet = true;
+                    let extra = doc.get_main_extra_meta(mc.id);
+                    let kind_lbl = resolved_tubesheet_kind(&extra, &mc.name);
+                    if kind_lbl == "浮头式" {
+                        has_floating_head = true;
+                    }
+                    if !tubesheet_kind_labels.contains(&kind_lbl) {
+                        tubesheet_kind_labels.push(kind_lbl);
+                    }
+                }
+                for att in &mc.attachments {
+                    if let AttachmentKind::TubeBundle { bundle_kind, .. } = att.kind {
+                        let batch_legs = scene
+                            .instanced_batches
+                            .iter()
+                            .find(|b| b.node_id == att.id)
+                            .map_or(0, |b| b.instances.len());
+                        tube_leg_count += batch_legs;
+                        if bundle_kind == TubeBundleKind::UTube {
+                            u_tube_legs += batch_legs;
+                        }
+                    }
+                }
+            }
+        }
         let has_lining = doc.lining.kind != LiningKind::None;
         let is_glass_flake = doc.lining.kind == LiningKind::GlassFlake;
 
@@ -195,14 +257,28 @@ impl CappEngine {
         );
 
         if has_tubesheet {
+            let tube_desc = if tube_leg_count > 0 && u_tube_legs == tube_leg_count {
+                format!(
+                    "共 {tube_leg_count} 管腿（折算 {} 根 U 形管）",
+                    tube_leg_count / 2
+                )
+            } else if tube_leg_count > 0 {
+                format!("共 {tube_leg_count} 根真实直管腿")
+            } else {
+                "管束真实根数待管束实例求值后确认 (TBD)".to_string()
+            };
+            let ts_note = if tubesheet_kind_labels.is_empty() {
+                "固定管板".to_string()
+            } else {
+                tubesheet_kind_labels.join("/")
+            };
             push_step(
                 "管板数控钻孔与管束穿管胀焊",
                 "换热器车间",
                 QcPointLevel::HoldPoint,
                 "GB/T 151-2014 《热交换器》",
                 format!(
-                    "管板钻孔检查孔径/桥宽/垂直度；管束共 {} 根换热管腿，按顺序穿管并完成强度焊/贴胀",
-                    scene.summary.instance_count
+                    "管板型式[{ts_note}]，钻孔检查孔径/桥宽/垂直度；管束{tube_desc}，按顺序穿管并完成强度焊/贴胀",
                 ),
             );
         }
@@ -261,27 +337,134 @@ impl CappEngine {
             );
         }
 
-        push_step(
-            "耐压试验（水压/气密性试验）",
-            "试压站",
-            QcPointLevel::HoldPoint,
-            "TSG 21-2016 《固定式压力容器安全技术监察规程》 / GB/T 150.4-2024 《压力容器 第4部分：制造、检验和验收》",
+        // 耐压试验接入 PressureTestEngine（支持 A/B 双腔独立核算及液柱静压，缺材质许用应力则标 TBD）
+        let pressure_test_desc = {
+            let col_h = document_max_level_mm(doc).max(0.0);
+            let mat_res_a = representative_shell.map(|(m, t)| {
+                (
+                    lookup_gb150_material(m, t, doc.meta.design_temp_a_c),
+                    lookup_gb150_material(m, t, doc.meta.design_temp_b_c),
+                )
+            });
+            let (sigma_a_20, sigma_a_t, sig_a_ok) =
+                mat_res_a.as_ref().map_or((0.0, 0.0, false), |(qa, _)| {
+                    let ok = qa.exact_match && qa.range_violation.is_none() && qa.sigma_t_mpa > 0.0;
+                    (qa.sigma_20_mpa, qa.sigma_t_mpa, ok)
+                });
+            let (sigma_b_20, sigma_b_t, sig_b_ok) =
+                mat_res_a.as_ref().map_or((0.0, 0.0, false), |(_, qb)| {
+                    let ok = qb.exact_match && qb.range_violation.is_none() && qb.sigma_t_mpa > 0.0;
+                    (qb.sigma_20_mpa, qb.sigma_t_mpa, ok)
+                });
+            let b_opt = (doc.meta.design_pressure_b_mpa.abs() > 1e-6)
+                .then_some(doc.meta.design_pressure_b_mpa);
+
+            let (ra, rb_opt) = if sig_a_ok {
+                let b_basis = if has_tubesheet {
+                    PressureTestBasis::GbT150Vessel
+                } else {
+                    PressureTestBasis::HgT2650JacketedHeatExchanger
+                };
+                PressureTestEngine::evaluate_multichamber_pressure_tests(
+                    doc.meta.design_pressure_a_mpa,
+                    sigma_a_t,
+                    sigma_a_20,
+                    PressureTestBasis::GbT150Vessel,
+                    col_h,
+                    b_opt.filter(|_| sig_b_ok),
+                    sigma_b_t.max(1.0),
+                    sigma_b_20.max(1.0),
+                    b_basis,
+                    0.0,
+                )
+            } else {
+                (
+                    PressureTestEngine::calculate_with_static_head(
+                        doc.meta.design_pressure_a_mpa,
+                        1.0,
+                        1.0,
+                        PressureTestBasis::GbT150Vessel,
+                        col_h,
+                        1000.0,
+                    ),
+                    None,
+                )
+            };
+
+            let a_pt_str = if !sig_a_ok {
+                "TBD（主材温度/牌号未完成许用应力比核定）".to_string()
+            } else if ra.is_atmospheric {
+                format!(
+                    "0.000 MPa (常压满水静压试验，液柱净重 {:.0} kg)",
+                    scene.summary.hydro_test_weight_kg
+                )
+            } else {
+                format!(
+                    "{:.3} MPa（含液柱静压 {:.3} MPa）",
+                    ra.hydraulic_mpa, ra.liquid_static_head_mpa
+                )
+            };
+            let b_pt_str = match (b_opt, rb_opt) {
+                (Some(_), Some(rb)) if sig_b_ok => {
+                    format!("；B 腔(壳程/夹套)水压试验 {:.3} MPa", rb.hydraulic_mpa)
+                }
+                (Some(pb), _) => format!("；B 腔设计压力 {pb:.3} MPa，试验压力 TBD"),
+                (None, _) => String::new(),
+            };
             format!(
-                "设计压力 {:.3} MPa，真实工作压力 {}，充水试压总重 {:.0} kg；双表校验保压 ≥30 min 无渗漏无异常变形",
+                "A 腔设计压力 {:.3} MPa → 液压试验压力 {}{b_pt_str}；真实工作压力 {}，充水试压总重 {:.0} kg；双表校验保压 ≥30 min",
                 doc.meta.design_pressure_a_mpa,
+                a_pt_str,
                 doc.meta
                     .working_pressure_mpa()
                     .map_or_else(|| "TBD".to_string(), |p| format!("{p:.3} MPa")),
                 scene.summary.hydro_test_weight_kg
-            ),
+            )
+        };
+
+        if has_floating_head {
+            push_step(
+                "浮头换热器抽芯检验与专用试压环装配试压",
+                "换热器车间/试压站",
+                QcPointLevel::HoldPoint,
+                "GB/T 151-2014 《热交换器》",
+                "装配浮头专用试验环压紧小管板后先试压壳程，检漏合格后松开试压环完成管束抽芯全检、清理再复位装配外头盖并试压管程".to_string(),
+            );
+        }
+
+        push_step(
+            "耐压试验（分腔水压/耐压试验）",
+            "试压站",
+            QcPointLevel::HoldPoint,
+            "TSG 21-2016 《固定式压力容器安全技术监察规程》 / GB/T 150.4-2024 《压力容器 第4部分：制造、检验和验收》",
+            pressure_test_desc,
         );
+
+        if let Some(leak_spec) = doc
+            .meta
+            .leak_test()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("NONE") && *s != "无")
+        {
+            push_step(
+                "致密性及泄漏试验 (气密/检漏)",
+                "试压站/检验部",
+                QcPointLevel::HoldPoint,
+                "TSG 21-2016 《固定式压力容器安全技术监察规程》 / NB/T 47013.8-2012 《承压设备无损检测 第8部分：泄漏检测》",
+                format!(
+                    "耐压试验合格后执行技术特性表指定泄漏试验：{leak_spec}；检查法兰密封面、管头与焊缝无任何气泡渗漏"
+                ),
+            );
+        }
 
         if has_lining {
             let lining_req = if is_glass_flake {
                 format!(
-                    "内壁喷砂至 Sa2.5 级，涂覆 {} {:.1}mm；【工艺红线】玻璃鳞片严禁开设通气检漏孔、免负压试验；电火花检测 {:.1}kV 无击穿",
+                    "内壁喷砂至 Sa2.5 级，涂覆 {} {:.1}mm（净面积 {:.2} m² / 备料毛面积 {:.2} m²）；【工艺红线】玻璃鳞片严禁开设通气检漏孔、免负压试验；电火花检测 {:.1}kV 无击穿",
                     doc.lining.kind.label(),
                     doc.lining.thickness_mm,
+                    lining_net_area_m2,
+                    lining_gross_area_m2,
                     doc.lining.spark_test_kv
                 )
             } else {
@@ -291,10 +474,12 @@ impl CappEngine {
                     ""
                 };
                 format!(
-                    "内壁喷砂除锈至 Sa2.5 级，施工 {} {:.1}mm（内表面积 {:.2} m²）；翻边法兰配置加长螺栓{vent_note}，完成 {:.1}kV 高压电火花全检",
+                    "内壁喷砂除锈至 Sa2.5 级，施工 {} {:.1}mm（与报价同源净面积 {:.2} m² / 工艺毛面积 {:.2} m²，损耗系数 {:.2}）；翻边法兰配置加长螺栓{vent_note}，完成 {:.1}kV 高压电火花全检",
                     doc.lining.kind.label(),
                     doc.lining.thickness_mm,
-                    scene.summary.total_inner_area_m2,
+                    lining_net_area_m2,
+                    lining_gross_area_m2,
+                    lining_summary.wastage_factor,
                     doc.lining.spark_test_kv
                 )
             };
@@ -307,6 +492,11 @@ impl CappEngine {
             );
         }
 
+        let insulation_mat = doc
+            .meta
+            .insulation_material()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("NONE") && *s != "无");
         if has_stainless {
             push_step(
                 "不锈钢酸洗钝化与蓝点检验",
@@ -322,7 +512,24 @@ impl CappEngine {
                 QcPointLevel::ReviewPoint,
                 "GB/T 8923.1-2011 《涂覆涂料前钢材表面处理 表面清洁度的目视评定 第1部分》 / HG/T 20679-2014 《化工设备、管道外防腐设计规范》",
                 format!(
-                    "外表面积 {:.2} m²，喷砂至 Sa2.5 级后涂装环氧富锌底漆 + 中间漆 + 面漆，测干膜厚度",
+                    "外表面积 {:.2} m²，喷砂至 Sa2.5 级后涂装防锈底漆 + 面漆，测干膜厚度",
+                    scene.summary.total_outer_area_m2
+                ),
+            );
+        }
+
+        if let Some(insul) = insulation_mat {
+            let thk_str = doc
+                .meta
+                .insulation_thickness_mm()
+                .map_or_else(|| "按图厚度".to_string(), |t| format!("{t:.0} mm"));
+            push_step(
+                "外保温材料敷设与外护层施工",
+                "保温施工班组",
+                QcPointLevel::ReviewPoint,
+                "GB/T 8175-2008 《设备及管道绝热设计导则》 / HG/T 20679-2014 《化工设备、管道外防腐设计规范》",
+                format!(
+                    "按外防锈漆验收合格后包敷「{insul}」保温层（厚度 {thk_str}，外表面积 {:.2} m²），外包镀锌铁皮/铝板护壳并严密接缝防潮",
                     scene.summary.total_outer_area_m2
                 ),
             );

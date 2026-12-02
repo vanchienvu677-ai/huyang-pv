@@ -98,6 +98,32 @@ pub(super) fn main_component_extra_note_and_route(
                 notes.push(format!("螺柱{bolt}×{stud_l:.0}"));
             }
         }
+        MainComponentKind::Tubesheet { hole_count, .. } => {
+            if !meta.tubesheet_kind.trim().is_empty() {
+                notes.push(meta.tubesheet_kind.trim().to_string());
+                if meta.tubesheet_kind.contains("浮头") {
+                    extra_steps.push("浮头精密车削止口");
+                } else if meta.tubesheet_kind.contains("兼作") {
+                    extra_steps.push("法兰螺栓孔与密封面车削");
+                }
+            }
+            if !meta.tubesheet_facing.trim().is_empty() {
+                notes.push(format!("管程密封面{}", meta.tubesheet_facing.trim()));
+            }
+            if !meta.tubesheet_grade.trim().is_empty() {
+                notes.push(format!("GB/T 151 {}级管孔", meta.tubesheet_grade.trim()));
+            }
+            if meta.tubesheet_shell_hub_height_mm > 0.0 {
+                notes.push(format!(
+                    "壳程焊颈h={:.0}",
+                    meta.tubesheet_shell_hub_height_mm
+                ));
+                extra_steps.push("对接缩颈机加工");
+            }
+            if *hole_count > 0 {
+                extra_steps.push("数控管孔钻铰");
+            }
+        }
         _ => {}
     }
     (notes.join(" "), extra_steps)

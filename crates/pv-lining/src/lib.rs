@@ -14,9 +14,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use layout::{
-    LiningJointParams, LiningJointType, LiningLayoutEngine, LiningSheetWidth, LiningStripBlank,
-    NozzleLiningFlaringBlank, NozzleLiningInput, SeamClearanceIssue, ShellCourseLiningInput,
-    ShellLiningLayout, TwoLayerLiningLayout, VesselLiningAreaInput, VesselLiningAreaSummary,
+    DishedHeadLiningInput, LiningJointParams, LiningJointType, LiningLayoutEngine,
+    LiningSheetWidth, LiningStripBlank, NozzleLiningFlaringBlank, NozzleLiningInput,
+    SeamClearanceIssue, ShellCourseLiningInput, ShellLiningLayout, TwoLayerLiningLayout,
+    VesselLiningAreaInput, VesselLiningAreaSummary,
 };
 pub use process::{
     ItpStep, LiningCuringThermalSpec, LiningFabricationCard, LiningInspectionCriteria,

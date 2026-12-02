@@ -93,6 +93,90 @@ pub struct WeldSeamRecord {
     pub uses_gtaw_root: bool,
     /// 是否需要背面充氩保护（不锈钢单面焊打底）
     pub requires_back_purge: bool,
+    /// 复合板过渡层焊材推荐牌号（仅 `CladPlate` 激活时填充）
+    #[serde(default)]
+    pub clad_transition_consumable_tag: Option<String>,
+    /// 复合板复层盖面焊材推荐牌号（仅 `CladPlate` 激活时填充）
+    #[serde(default)]
+    pub clad_overlay_consumable_tag: Option<String>,
+    /// 复层 100% PT 渗透检测触发标志（复合板或复层接管强制 true）
+    #[serde(default)]
+    pub requires_100pct_clad_pt: bool,
+    /// 结构/工艺附加说明（如浮头管板、兼作法兰管板、缩颈对接等）
+    #[serde(default)]
+    pub seam_process_note: String,
+}
+
+/// 判定换热器管板有效结构型式（优先消费侧表 `tubesheet_kind`，为空时从构件名称安全推断）
+#[must_use]
+pub(crate) fn resolved_tubesheet_kind(
+    meta: &pv_model::MainPartExtraMeta,
+    mc_name: &str,
+) -> &'static str {
+    let raw = meta.tubesheet_kind.trim();
+    if raw.contains("浮头") || (raw.is_empty() && mc_name.contains("浮头")) {
+        "浮头式"
+    } else if raw.contains("夹持") || (raw.is_empty() && mc_name.contains("夹持")) {
+        "夹持式"
+    } else if raw.contains("兼作") || raw.contains("法兰") {
+        "兼作法兰"
+    } else if raw.contains("焊接") {
+        "焊接式"
+    } else {
+        "固定管板"
+    }
+}
+
+/// 根据复层不锈钢牌号推导过渡层与复层盖面推荐焊材
+fn clad_consumable_tags(clad_grade: &str) -> (String, String) {
+    let up = clad_grade.to_ascii_uppercase();
+    if up.contains("316") || up.contains("022CR17") || up.contains("S316") {
+        (
+            "E309MoL-16 / ER309MoL".to_string(),
+            "E316L-16 / ER316L".to_string(),
+        )
+    } else if up.contains("304") || up.contains("06CR19") || up.contains("S304") {
+        (
+            "E309L-16 / ER309L".to_string(),
+            "E308L-16 / ER308L".to_string(),
+        )
+    } else {
+        (
+            "高合金过渡层焊材 (NB/T 47015)".to_string(),
+            format!("{clad_grade} 匹配耐蚀复层焊材"),
+        )
+    }
+}
+
+/// 解析主构件有效焊接材料与复合板扩展属性（消费 `doc.get_clad(mc.id)`）
+fn resolve_component_weld_material(
+    doc: &PvDocument,
+    mc: &pv_model::MainComponent,
+    base_cls: &MaterialClassification,
+) -> (String, MaterialGroup, Option<String>, Option<String>, bool) {
+    let clad = doc.get_clad(mc.id);
+    if clad.is_active() {
+        let (trans_tag, over_tag) = clad_consumable_tags(&clad.clad_material);
+        (
+            clad.combined_material(&base_cls.normalized_grade),
+            MaterialGroup::CladPlate {
+                base_grade: base_cls.normalized_grade.clone(),
+                clad_grade: clad.clad_material,
+                clad_thickness_mm: clad.clad_thickness_mm,
+            },
+            Some(trans_tag),
+            Some(over_tag),
+            true,
+        )
+    } else {
+        (
+            base_cls.normalized_grade.clone(),
+            base_cls.group.clone(),
+            None,
+            None,
+            false,
+        )
+    }
 }
 
 /// 焊缝提取配置参数（钢板定尺宽度/长度，用于推导筒节分段与 A/B 类焊缝条数）
@@ -135,6 +219,17 @@ impl WeldExtractor {
         let mut seams = Vec::new();
         let mut seq = 1_u32;
 
+        let has_floating_head = doc.assemblies.iter().any(|ap| {
+            ap.main_chain.iter().any(|m| {
+                matches!(m.kind, MainComponentKind::Tubesheet { .. })
+                    && (doc
+                        .get_main_extra_meta(m.id)
+                        .tubesheet_kind
+                        .contains("浮头")
+                        || m.name.contains("浮头"))
+            })
+        });
+
         for ap in &doc.assemblies {
             let chain = &ap.main_chain;
             for (idx, mc) in chain.iter().enumerate() {
@@ -142,6 +237,13 @@ impl WeldExtractor {
                 if mat_cls.group == MaterialGroup::NonWeldable {
                     continue;
                 }
+                let (eff_material, eff_group, clad_trans, clad_over, is_clad_mc) =
+                    resolve_component_weld_material(doc, mc, &mat_cls);
+                let mc_clad_note = if is_clad_mc {
+                    "复合板复层100%PT"
+                } else {
+                    ""
+                };
 
                 // 1. 构件本体 A 类纵缝与分段 B 类环缝
                 match &mc.kind {
@@ -157,30 +259,38 @@ impl WeldExtractor {
                             ((unfold_len / config.plate_max_length_mm).ceil() as u32).max(1);
                         let total_long_len = (*length_mm) * f64::from(long_seams_per_course);
 
-                        seams.push(make_butt_seam(
+                        seams.push(make_butt_seam_ex(
                             &mut seq,
                             format!(
                                 "{} A类纵缝({}节×{}纵)",
                                 mc.name, courses, long_seams_per_course
                             ),
                             WeldClass::ClassA,
-                            &mat_cls.normalized_grade,
-                            mat_cls.group.clone(),
+                            &eff_material,
+                            eff_group.clone(),
                             *thickness_mm,
                             total_long_len,
+                            clad_trans.clone(),
+                            clad_over.clone(),
+                            is_clad_mc,
+                            mc_clad_note.to_string(),
                         ));
 
                         // 筒节内部分段 B 类环缝
                         if courses > 1 {
                             let internal_circ_len = unfold_len * f64::from(courses - 1);
-                            seams.push(make_butt_seam(
+                            seams.push(make_butt_seam_ex(
                                 &mut seq,
                                 format!("{} 分段B类环缝({}条)", mc.name, courses - 1),
                                 WeldClass::ClassB,
-                                &mat_cls.normalized_grade,
-                                mat_cls.group.clone(),
+                                &eff_material,
+                                eff_group.clone(),
                                 *thickness_mm,
                                 internal_circ_len,
+                                clad_trans.clone(),
+                                clad_over.clone(),
+                                is_clad_mc,
+                                mc_clad_note.to_string(),
                             ));
                         }
                     }
@@ -192,14 +302,18 @@ impl WeldExtractor {
                     } => {
                         let r_diff = (*d1_mm - *d2_mm).abs() * 0.5;
                         let slant = (length_mm * length_mm + r_diff * r_diff).sqrt();
-                        seams.push(make_butt_seam(
+                        seams.push(make_butt_seam_ex(
                             &mut seq,
                             format!("{} A类母线纵缝", mc.name),
                             WeldClass::ClassA,
-                            &mat_cls.normalized_grade,
-                            mat_cls.group.clone(),
+                            &eff_material,
+                            eff_group.clone(),
                             *thickness_mm,
                             slant,
+                            clad_trans.clone(),
+                            clad_over.clone(),
+                            is_clad_mc,
+                            mc_clad_note.to_string(),
                         ));
                     }
                     MainComponentKind::EllipticalHead {
@@ -214,14 +328,18 @@ impl WeldExtractor {
                     } => {
                         if *inner_diameter_mm > config.head_single_plate_max_di_mm {
                             // 拼板封头 A 类拼缝近似为 1.15 * Di
-                            seams.push(make_butt_seam(
+                            seams.push(make_butt_seam_ex(
                                 &mut seq,
                                 format!("{} A类拼板焊缝", mc.name),
                                 WeldClass::ClassA,
-                                &mat_cls.normalized_grade,
-                                mat_cls.group.clone(),
+                                &eff_material,
+                                eff_group.clone(),
                                 *thickness_mm,
                                 *inner_diameter_mm * 1.15,
+                                clad_trans.clone(),
+                                clad_over.clone(),
+                                is_clad_mc,
+                                mc_clad_note.to_string(),
                             ));
                         }
                     }
@@ -234,14 +352,18 @@ impl WeldExtractor {
                         let circ = PI * (*inner_diameter_mm + *thickness_mm);
                         // 近似瓜瓣纬缝 + 经缝总长
                         let total_len = circ * f64::from(bands) + circ * 2.0;
-                        seams.push(make_butt_seam(
+                        seams.push(make_butt_seam_ex(
                             &mut seq,
                             format!("{} 球壳瓜瓣A类拼缝({}带)", mc.name, bands),
                             WeldClass::ClassA,
-                            &mat_cls.normalized_grade,
-                            mat_cls.group.clone(),
+                            &eff_material,
+                            eff_group.clone(),
                             *thickness_mm,
                             total_len,
+                            clad_trans.clone(),
+                            clad_over.clone(),
+                            is_clad_mc,
+                            mc_clad_note.to_string(),
                         ));
                     }
                     MainComponentKind::Skirt {
@@ -263,28 +385,36 @@ impl WeldExtractor {
                             height_mm.hypot((*bottom_diameter_mm - *top_diameter_mm).abs() * 0.5);
                         let total_long_len = slant * f64::from(long_seams_per_course);
 
-                        seams.push(make_butt_seam(
+                        seams.push(make_butt_seam_ex(
                             &mut seq,
                             format!(
                                 "{} 裙座A类纵缝({}节×{}纵)",
                                 mc.name, courses, long_seams_per_course
                             ),
                             WeldClass::ClassA,
-                            &mat_cls.normalized_grade,
-                            mat_cls.group.clone(),
+                            &eff_material,
+                            eff_group.clone(),
                             *thickness_mm,
                             total_long_len,
+                            clad_trans.clone(),
+                            clad_over.clone(),
+                            is_clad_mc,
+                            mc_clad_note.to_string(),
                         ));
 
                         if courses > 1 {
-                            seams.push(make_butt_seam(
+                            seams.push(make_butt_seam_ex(
                                 &mut seq,
                                 format!("{} 裙座分段B类环缝({}条)", mc.name, courses - 1),
                                 WeldClass::ClassB,
-                                &mat_cls.normalized_grade,
-                                mat_cls.group.clone(),
+                                &eff_material,
+                                eff_group.clone(),
                                 *thickness_mm,
                                 unfold_len * f64::from(courses - 1),
+                                clad_trans.clone(),
+                                clad_over.clone(),
+                                is_clad_mc,
+                                mc_clad_note.to_string(),
                             ));
                         }
 
@@ -304,6 +434,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -329,6 +463,10 @@ impl WeldExtractor {
                             primary_process: WeldProcess::Smaw,
                             uses_gtaw_root: false,
                             requires_back_purge: false,
+                            clad_transition_consumable_tag: None,
+                            clad_overlay_consumable_tag: None,
+                            requires_100pct_clad_pt: false,
+                            seam_process_note: String::new(),
                         });
                         seq += 1;
                     }
@@ -352,6 +490,10 @@ impl WeldExtractor {
                             primary_process: WeldProcess::Smaw,
                             uses_gtaw_root: false,
                             requires_back_purge: false,
+                            clad_transition_consumable_tag: None,
+                            clad_overlay_consumable_tag: None,
+                            requires_100pct_clad_pt: false,
+                            seam_process_note: String::new(),
                         });
                         seq += 1;
                     }
@@ -360,14 +502,18 @@ impl WeldExtractor {
                         length_mm,
                         ..
                     } => {
-                        seams.push(make_butt_seam(
+                        seams.push(make_butt_seam_ex(
                             &mut seq,
                             format!("{} 短接管A类纵缝", mc.name),
                             WeldClass::ClassA,
-                            &mat_cls.normalized_grade,
-                            mat_cls.group.clone(),
+                            &eff_material,
+                            eff_group.clone(),
                             (*thickness_mm).max(4.0),
                             (*length_mm * 0.35).max(80.0),
+                            clad_trans.clone(),
+                            clad_over.clone(),
+                            is_clad_mc,
+                            mc_clad_note.to_string(),
                         ));
                     }
                     _ => {}
@@ -381,18 +527,61 @@ impl WeldExtractor {
                         .as_ref()
                         .is_none_or(|c| c.group != MaterialGroup::NonWeldable);
 
-                    // 两个法兰或法兰与平盖之间为螺栓紧固界面（非焊接接头）
-                    let is_bolted_interface = matches!(
-                        mc.kind,
-                        MainComponentKind::EquipmentFlange { .. }
-                            | MainComponentKind::FlatCover { .. }
-                    ) && matches!(
-                        next.kind,
-                        MainComponentKind::EquipmentFlange { .. }
-                            | MainComponentKind::FlatCover { .. }
-                    );
+                    let mc_extra = doc.get_main_extra_meta(mc.id);
+                    let next_extra = doc.get_main_extra_meta(next.id);
+                    let ts_kind_mc = resolved_tubesheet_kind(&mc_extra, &mc.name);
+                    let ts_kind_next = resolved_tubesheet_kind(&next_extra, &next.name);
+
+                    let is_bolted_component = |kind: &MainComponentKind, ts_kind: &str| -> bool {
+                        matches!(
+                            kind,
+                            MainComponentKind::EquipmentFlange { .. }
+                                | MainComponentKind::FlatCover { .. }
+                        ) || (matches!(kind, MainComponentKind::Tubesheet { .. })
+                            && matches!(ts_kind, "夹持式" | "兼作法兰"))
+                    };
+
+                    // 法兰/平盖/夹持式管板/兼作法兰管板 与 相邻法兰/平盖/夹持式管板 之间均为螺栓连接界面（非焊接接头）
+                    let is_bolted_interface = (is_bolted_component(&mc.kind, ts_kind_mc)
+                        && is_bolted_component(&next.kind, ts_kind_next))
+                        || (matches!(mc.kind, MainComponentKind::Tubesheet { .. })
+                            && ts_kind_mc == "夹持式"
+                            && matches!(
+                                next.kind,
+                                MainComponentKind::EquipmentFlange { .. }
+                                    | MainComponentKind::FlatCover { .. }
+                                    | MainComponentKind::Gasket { .. }
+                            ))
+                        || (matches!(next.kind, MainComponentKind::Tubesheet { .. })
+                            && ts_kind_next == "夹持式"
+                            && matches!(
+                                mc.kind,
+                                MainComponentKind::EquipmentFlange { .. }
+                                    | MainComponentKind::FlatCover { .. }
+                                    | MainComponentKind::Gasket { .. }
+                            ));
 
                     if next_weldable && !is_bolted_interface {
+                        let (next_eff_mat, next_eff_grp, next_trans, next_over, next_clad) =
+                            next_cls.as_ref().map_or_else(
+                                || (next.material.clone(), eff_group.clone(), None, None, false),
+                                |c| resolve_component_weld_material(doc, next, c),
+                            );
+                        let (joint_mat, joint_grp, joint_trans, joint_over, joint_clad) =
+                            if is_clad_mc {
+                                (
+                                    eff_material.clone(),
+                                    eff_group.clone(),
+                                    clad_trans.clone(),
+                                    clad_over.clone(),
+                                    true,
+                                )
+                            } else if next_clad {
+                                (next_eff_mat, next_eff_grp, next_trans, next_over, true)
+                            } else {
+                                (eff_material.clone(), eff_group.clone(), None, None, false)
+                            };
+
                         let dia = mc.kind.end_diameter_mm().min(next.kind.end_diameter_mm());
                         let thk = main_wall_thickness_mm(&mc.kind)
                             .min(main_wall_thickness_mm(&next.kind))
@@ -406,14 +595,18 @@ impl WeldExtractor {
                                     id: format!("W-{seq:03}"),
                                     name: format!("{}-{} 裙座搭接E类角焊缝", mc.name, next.name),
                                     weld_class: WeldClass::ClassE,
-                                    material: mat_cls.normalized_grade.clone(),
-                                    material_group: mat_cls.group.clone(),
+                                    material: joint_mat,
+                                    material_group: joint_grp,
                                     thickness_mm: thk,
                                     length_mm: circ,
                                     groove_type: GrooveType::FilletDouble,
                                     primary_process: WeldProcess::Smaw,
                                     uses_gtaw_root: false,
                                     requires_back_purge: false,
+                                    clad_transition_consumable_tag: joint_trans,
+                                    clad_overlay_consumable_tag: joint_over,
+                                    requires_100pct_clad_pt: joint_clad,
+                                    seam_process_note: String::new(),
                                 });
                                 seq += 1;
                             } else {
@@ -433,14 +626,29 @@ impl WeldExtractor {
                                 } else {
                                     WeldClass::ClassB
                                 };
-                                seams.push(make_butt_seam(
+                                let mut note = if joint_clad {
+                                    "复合板复层100%PT".to_string()
+                                } else {
+                                    String::new()
+                                };
+                                if matches!(mc.kind, MainComponentKind::Tubesheet { .. }) {
+                                    note.push_str(&format!(" {}管板接头", ts_kind_mc));
+                                }
+                                if matches!(next.kind, MainComponentKind::Tubesheet { .. }) {
+                                    note.push_str(&format!(" {}管板接头", ts_kind_next));
+                                }
+                                seams.push(make_butt_seam_ex(
                                     &mut seq,
                                     format!("{}-{} 环缝", mc.name, next.name),
                                     wclass,
-                                    &mat_cls.normalized_grade,
-                                    mat_cls.group.clone(),
+                                    &joint_mat,
+                                    joint_grp,
                                     thk,
                                     circ,
+                                    joint_trans,
+                                    joint_over,
+                                    joint_clad,
+                                    note.trim().to_string(),
                                 ));
                             }
                         }
@@ -479,6 +687,14 @@ impl WeldExtractor {
                                 },
                                 uses_gtaw_root: true,
                                 requires_back_purge: is_ss,
+                                clad_transition_consumable_tag: clad_trans.clone(),
+                                clad_overlay_consumable_tag: clad_over.clone(),
+                                requires_100pct_clad_pt: is_ss || is_clad_mc,
+                                seam_process_note: if is_clad_mc {
+                                    "复合板壳体开孔接管100%PT".to_string()
+                                } else {
+                                    String::new()
+                                },
                             });
                             seq += 1;
 
@@ -497,6 +713,10 @@ impl WeldExtractor {
                                     primary_process: WeldProcess::Smaw,
                                     uses_gtaw_root: false,
                                     requires_back_purge: false,
+                                    clad_transition_consumable_tag: None,
+                                    clad_overlay_consumable_tag: None,
+                                    requires_100pct_clad_pt: false,
+                                    seam_process_note: String::new(),
                                 });
                                 seq += 1;
                             }
@@ -521,6 +741,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -539,6 +763,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -556,6 +784,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -594,6 +826,14 @@ impl WeldExtractor {
                                     primary_process: WeldProcess::Gtaw,
                                     uses_gtaw_root: true,
                                     requires_back_purge: false,
+                                    clad_transition_consumable_tag: None,
+                                    clad_overlay_consumable_tag: None,
+                                    requires_100pct_clad_pt: false,
+                                    seam_process_note: if has_floating_head {
+                                        "浮头可抽芯换热管头焊缝(需试压环试压)".to_string()
+                                    } else {
+                                        String::new()
+                                    },
                                 });
                                 seq += 1;
                             }
@@ -616,6 +856,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -637,6 +881,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -660,6 +908,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -683,6 +935,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -704,6 +960,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -725,6 +985,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: true,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -742,6 +1006,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Gtaw,
                                 uses_gtaw_root: true,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -764,6 +1032,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -781,6 +1053,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -801,6 +1077,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Gtaw,
                                 uses_gtaw_root: true,
                                 requires_back_purge: is_ss,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -824,6 +1104,10 @@ impl WeldExtractor {
                                 },
                                 uses_gtaw_root: true,
                                 requires_back_purge: is_ss,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -847,6 +1131,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -873,6 +1161,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -894,6 +1186,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -915,6 +1211,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -940,6 +1240,10 @@ impl WeldExtractor {
                                 },
                                 uses_gtaw_root: true,
                                 requires_back_purge: is_ss,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -965,6 +1269,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Gmaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -985,6 +1293,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: true,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -1008,6 +1320,10 @@ impl WeldExtractor {
                                     primary_process: WeldProcess::Smaw,
                                     uses_gtaw_root: false,
                                     requires_back_purge: false,
+                                    clad_transition_consumable_tag: None,
+                                    clad_overlay_consumable_tag: None,
+                                    requires_100pct_clad_pt: false,
+                                    seam_process_note: String::new(),
                                 });
                                 seq += 1;
                             }
@@ -1027,6 +1343,10 @@ impl WeldExtractor {
                                 primary_process: WeldProcess::Smaw,
                                 uses_gtaw_root: false,
                                 requires_back_purge: false,
+                                clad_transition_consumable_tag: None,
+                                clad_overlay_consumable_tag: None,
+                                requires_100pct_clad_pt: false,
+                                seam_process_note: String::new(),
                             });
                             seq += 1;
                         }
@@ -1051,7 +1371,8 @@ fn parse_material_or_unknown(raw: &str, density_kg_m3: f64) -> MaterialClassific
     })
 }
 
-fn make_butt_seam(
+#[allow(clippy::too_many_arguments)]
+fn make_butt_seam_ex(
     seq: &mut u32,
     name: String,
     weld_class: WeldClass,
@@ -1059,6 +1380,10 @@ fn make_butt_seam(
     material_group: MaterialGroup,
     thickness_mm: f64,
     length_mm: f64,
+    clad_transition_consumable_tag: Option<String>,
+    clad_overlay_consumable_tag: Option<String>,
+    requires_100pct_clad_pt: bool,
+    seam_process_note: String,
 ) -> WeldSeamRecord {
     let id = format!("W-{:03}", *seq);
     *seq += 1;
@@ -1091,6 +1416,10 @@ fn make_butt_seam(
         primary_process,
         uses_gtaw_root: is_ss_or_clad || thickness_mm >= 12.0,
         requires_back_purge,
+        clad_transition_consumable_tag,
+        clad_overlay_consumable_tag,
+        requires_100pct_clad_pt,
+        seam_process_note,
     }
 }
 
