@@ -1019,7 +1019,7 @@ pub(super) fn try_show_tool_dialog(
                             )
                             .fill(theme::ACCENT_BLUE);
                             if ui.add(btn).clicked() {
-                                app.engine.dispatch(EngineCommand::ApplyNozzleSchedule {
+                                app.dispatch_core_command(EngineCommand::ApplyNozzleSchedule {
                                     rows: rows.clone(),
                                 });
                                 // 回写完成后再从模型重新提取，确保弹窗同步显示最新状态与回写结果

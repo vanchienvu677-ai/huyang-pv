@@ -43,11 +43,11 @@ mod attachments_special;
 mod command_palette;
 mod constructors;
 mod constructors_from_model;
+pub mod lug_standard_tables;
 mod main_parts;
 mod main_parts_ext;
 mod main_parts_flange_cone;
 mod tools;
-pub mod vcad_tables;
 
 #[cfg(test)]
 #[path = "roundtrip_tests.rs"]
@@ -666,20 +666,20 @@ pub enum ActiveDialog {
         decimals: usize,
         export_hint: String,
     },
-    /// 对标 GHPV 2.1「开始」批量操作：按构件类别一键批量修改材料弹窗
+    /// 批量操作：按构件类别一键批量修改材料弹窗
     BatchMaterialEdit {
         /// 0=全部构件, 1=仅主壳体(筒体/封头/锥壳/球壳), 2=仅接管/人孔, 3=仅法兰/管板, 4=仅支座/梯台
         scope: u8,
         target_material: String,
         last_result: String,
     },
-    /// 对标 GHPV 2.1「开始」批量液体与批量保温：实时 3D 液位充液核算 + 保温涂装估算弹窗
+    /// 批量液体与批量保温：实时 3D 液位充液核算 + 保温涂装估算弹窗
     BatchLiquidInsulation {
         liquid_ratio: f32,
         insulation_thk_mm: f64,
         insulation_density_kg_m3: f64,
     },
-    /// 对标 GHPV 1.9/2.1「开始」自定义计算：自定义变量表达式求值并一键生成 FormulaReport
+    /// 自定义计算：自定义变量表达式求值并一键生成 FormulaReport
     CustomCalc {
         title: String,
         formula_expr: String,
@@ -820,7 +820,7 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: boo
     let Some(mut dlg) = app.dialogs.active_dialog.take() else {
         app.dialogs.active_dialog_dirty = false;
         app.dialogs.active_dialog_was_open = false;
-        app.dialogs.confirm_discard_dialog = false;
+        app.dialogs.confirm_discard_active_dialog = false;
         return;
     };
     // 只把「文本输入/删除」计为脏，避免点页签、拖标题也触发丢弃确认；
@@ -845,7 +845,7 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: boo
         }
     } else {
         app.dialogs.active_dialog_dirty = false;
-        app.dialogs.confirm_discard_dialog = false;
+        app.dialogs.confirm_discard_active_dialog = false;
     }
     app.dialogs.active_dialog_was_open = true;
     let shell_mat = primary_shell_material(app);
@@ -885,7 +885,17 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: boo
         let _ = tools::try_show_tool_dialog(&mut dlg, app, ctx, &mut state);
     }
 
-    if let Some(scheme) = state.apply_scheme {
+    finalize_active_dialog_frame(app, ctx, dlg, &mut state);
+}
+
+/// 结算单帧参数弹窗提交、关闭与脏状态丢弃确认（供主渲染循环与无头单测共用）
+pub(crate) fn finalize_active_dialog_frame(
+    app: &mut PvStudioApp,
+    ctx: &Context,
+    dlg: ActiveDialog,
+    state: &mut DialogFrameState,
+) {
+    if let Some(scheme) = state.apply_scheme.take() {
         let precision_changed = pv_engine::set_mesh_precision(scheme.display_precision);
         for tab in &mut app.engine.tabs {
             let tab_prec_changed = tab.viewport.display_precision != scheme.display_precision;
@@ -894,28 +904,34 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: boo
                 tab.rebuild_scene();
             }
         }
+        app.dialogs.active_dialog_dirty = false;
     } else if matches!(dlg, ActiveDialog::ViewportConfig { .. })
         && (!state.keep_open || state.close_clicked)
     {
         rollback_mesh_precision(app);
-    } else if let Some(bg) = state.apply_bg
+    } else if let Some(bg) = state.apply_bg.take()
         && let Some(tab) = app.engine.current_mut()
     {
         tab.viewport.background = bg;
+        app.dialogs.active_dialog_dirty = false;
     }
-    if let Some(cmd) = state.submit_cmd {
-        app.engine.dispatch(cmd);
+    if let Some(cmd) = state.submit_cmd.take() {
+        app.dispatch_core_command(cmd);
+        app.dialogs.active_dialog_dirty = false;
     }
-    for cmd in state.extra_cmds {
-        app.engine.dispatch(cmd);
+    for cmd in state.extra_cmds.drain(..) {
+        app.dispatch_core_command(cmd);
     }
     // Esc / × / 取消 遇到已编辑内容时先确认，避免整表单输入被静默丢弃。
-    if state.close_clicked && app.dialogs.active_dialog_dirty && !app.dialogs.confirm_discard_dialog
+    if (state.close_clicked || !state.keep_open)
+        && app.dialogs.active_dialog_dirty
+        && !app.dialogs.confirm_discard_active_dialog
     {
         state.close_clicked = false;
-        app.dialogs.confirm_discard_dialog = true;
+        state.keep_open = true;
+        app.dialogs.confirm_discard_active_dialog = true;
     }
-    if app.dialogs.confirm_discard_dialog {
+    if app.dialogs.confirm_discard_active_dialog {
         let mut confirm_open = true;
         let act = crate::dialog_helpers::cad_modal_dialog(
             ctx,
@@ -932,15 +948,16 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: boo
         );
         if !confirm_open {
             // 点确认框右上角 × 等同于取消放弃，回到编辑弹窗。
-            app.dialogs.confirm_discard_dialog = false;
+            app.dialogs.confirm_discard_active_dialog = false;
         } else {
             match act {
                 Some(DialogAction::ConfirmClose) => {
                     state.close_clicked = true;
-                    app.dialogs.confirm_discard_dialog = false;
+                    app.dialogs.active_dialog_dirty = false;
+                    app.dialogs.confirm_discard_active_dialog = false;
                 }
                 Some(DialogAction::Cancel) => {
-                    app.dialogs.confirm_discard_dialog = false;
+                    app.dialogs.confirm_discard_active_dialog = false;
                 }
                 _ => {}
             }
@@ -951,7 +968,7 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: boo
     } else {
         app.dialogs.active_dialog_dirty = false;
         app.dialogs.active_dialog_was_open = false;
-        app.dialogs.confirm_discard_dialog = false;
+        app.dialogs.confirm_discard_active_dialog = false;
     }
 }
 

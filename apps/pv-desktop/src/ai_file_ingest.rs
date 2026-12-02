@@ -119,7 +119,7 @@ fn ingest_json_file(app: &mut PvStudioApp, path: &str) {
         run_spec_build_and_report(app, &spec, "DesignSpec JSON");
         return;
     }
-    let outcome = match app.engine.try_dispatch(EngineCommand::CrossCheckSw6 {
+    let outcome = match app.try_dispatch_core_command(EngineCommand::CrossCheckSw6 {
         sw6_json_path: path.to_string(),
     }) {
         Ok(outcome) => outcome,
@@ -218,7 +218,7 @@ fn ingest_csv_or_spec_csv(app: &mut PvStudioApp, path: &str) {
         });
         return;
     };
-    app.engine.dispatch(EngineCommand::BatchAttachNozzles {
+    app.dispatch_core_command(EngineCommand::BatchAttachNozzles {
         parent_main_id: pid,
         nozzles: specs,
     });
@@ -383,7 +383,7 @@ fn ingest_xlsx_condition_file(app: &mut PvStudioApp, path: &str) {
                     });
                     return;
                 };
-                app.engine.dispatch(EngineCommand::BatchAttachNozzles {
+                app.dispatch_core_command(EngineCommand::BatchAttachNozzles {
                     parent_main_id: pid,
                     nozzles: specs,
                 });

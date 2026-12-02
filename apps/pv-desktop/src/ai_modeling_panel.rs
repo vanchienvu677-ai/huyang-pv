@@ -153,7 +153,7 @@ impl Default for AiModelingState {
     }
 }
 
-/// 渲染独立悬浮「AI 工艺建模」窗口（对标 GHPV 2.1「独立窗口」按钮）
+/// 渲染独立悬浮「AI 工艺建模」窗口
 pub fn show_detached_ai_window(app: &mut PvStudioApp, ctx: &egui::Context) {
     if !app.agent.ai_modeling.detached_window {
         return;
@@ -286,7 +286,7 @@ impl AiBottomStackProbe {
 fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool) {
     // 非敏感偏好会话内持久化：首帧加载、此后每帧比对快照变更即原子写盘
     crate::ai_prefs::sync_ai_prefs(&mut app.agent.ai_modeling);
-    // 顶部会话栏（对标 GHPV 2.1：AI 建模 + 运行模式徽标 / 报告 / 独立窗口 / 新建对话 / 设置）
+    // 顶部会话栏（AI 建模 + 运行模式徽标 / 报告 / 独立窗口 / 新建对话 / 设置）
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(
@@ -937,11 +937,14 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                     .is_some_and(|t| t.tab_uid == bound_uid && t.scene.revision == bound_rev)
             });
         if still_matches {
-            app.engine.dispatch(EngineCommand::Undo);
-            app.agent.ai_modeling.undoable_msg_revisions.remove(&idx);
-            app.agent
-                .agent_activity
-                .record_activity("undo", "已通过对话卡片撤销 AI 修改", None);
+            if app.dispatch_core_command(EngineCommand::Undo) {
+                app.agent.ai_modeling.undoable_msg_revisions.remove(&idx);
+                app.agent.agent_activity.record_activity(
+                    "undo",
+                    "已通过对话卡片撤销 AI 修改",
+                    None,
+                );
+            }
         } else {
             app.agent.ai_modeling.undoable_msg_revisions.remove(&idx);
             app.engine.status_message =
@@ -1223,13 +1226,36 @@ fn export_ai_report_markdown(app: &mut PvStudioApp) {
 }
 
 /// 本地确定性自然语言工程指令解析与事务执行引擎（整段多行指令合并为单次 Ctrl+Z 撤销）
-fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
+pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
     app.agent.ai_modeling.messages.push(AiChatMessage {
         is_user: true,
         summary: prompt.trim().to_string(),
         executed_steps: Vec::new(),
         review_items: Vec::new(),
     });
+
+    // 审图只读模式下若收到非纯只读/非直接撤销的 AI 修改指令，强制先切入「AI 试改预览态」并打改前基线快照
+    let trimmed_prompt = prompt.trim();
+    let lower_prompt = trimmed_prompt.to_ascii_lowercase();
+    let is_pure_undo_redo = matches!(
+        lower_prompt.as_str(),
+        "撤销" | "上一步" | "undo" | "重做" | "下一步" | "redo"
+    );
+    let is_pure_readonly_check = trimmed_prompt
+        .split(['\n', ';', '；'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .all(|line| line.contains("检查") || line.contains("校核") || line.contains("校验"));
+    if app.review.review_mode_active
+        && app.review.ai_trial_preview.is_none()
+        && !is_pure_undo_redo
+        && !is_pure_readonly_check
+    {
+        let target_node = app.engine.current().and_then(|t| t.selected_node);
+        let saved_draft = app.agent.ai_modeling.input_draft.clone();
+        app.begin_ai_trial_for_note(None, target_node, trimmed_prompt.to_string());
+        app.agent.ai_modeling.input_draft = saved_draft;
+    }
 
     let mut undo_tx = app.engine.begin_undo_transaction();
     let mut mutated_model = false;
@@ -1251,16 +1277,23 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
-            let tctx = AiToolContext {
-                workspace_root: Some(&ws_root),
-                allow_disk_io: false,
-            };
-            match dispatch_ai_tool(&mut app.engine, "undo", &json!({}), &tctx) {
-                Ok(r) => {
-                    executed.push(r.summary_line);
-                    any_mutated = false;
+            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+                let _ = app.dispatch_core_command(EngineCommand::Undo);
+                review.push(
+                    "审图只读模式下已拦截直接撤销，请使用「AI 试改」或切换至设计模式".to_string(),
+                );
+            } else {
+                let tctx = AiToolContext {
+                    workspace_root: Some(&ws_root),
+                    allow_disk_io: false,
+                };
+                match dispatch_ai_tool(&mut app.engine, "undo", &json!({}), &tctx) {
+                    Ok(r) => {
+                        executed.push(r.summary_line);
+                        any_mutated = false;
+                    }
+                    Err((_c, e)) => review.push(format!("撤销失败：{e}")),
                 }
-                Err((_c, e)) => review.push(format!("撤销失败：{e}")),
             }
             undo_tx = app.engine.begin_undo_transaction();
             continue;
@@ -1271,16 +1304,23 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
-            let tctx = AiToolContext {
-                workspace_root: Some(&ws_root),
-                allow_disk_io: false,
-            };
-            match dispatch_ai_tool(&mut app.engine, "redo", &json!({}), &tctx) {
-                Ok(r) => {
-                    executed.push(r.summary_line);
-                    any_mutated = true;
+            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+                let _ = app.dispatch_core_command(EngineCommand::Redo);
+                review.push(
+                    "审图只读模式下已拦截直接重做，请使用「AI 试改」或切换至设计模式".to_string(),
+                );
+            } else {
+                let tctx = AiToolContext {
+                    workspace_root: Some(&ws_root),
+                    allow_disk_io: false,
+                };
+                match dispatch_ai_tool(&mut app.engine, "redo", &json!({}), &tctx) {
+                    Ok(r) => {
+                        executed.push(r.summary_line);
+                        any_mutated = true;
+                    }
+                    Err((_c, e)) => review.push(format!("重做失败：{e}")),
                 }
-                Err((_c, e)) => review.push(format!("重做失败：{e}")),
             }
             undo_tx = app.engine.begin_undo_transaction();
             continue;
@@ -1474,8 +1514,7 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 dispatch_atomic_batch(app, "AI 批量删除附属件", cmds);
                 mutated_model = true;
             } else if let Some(sel_id) = app.engine.current().and_then(|t| t.selected_node) {
-                app.engine
-                    .dispatch(EngineCommand::DeleteNode { node_id: sel_id });
+                app.dispatch_core_command(EngineCommand::DeleteNode { node_id: sel_id });
                 executed.push(format!("已删除当前选中构件 #{sel_id}（可 Ctrl+Z 撤销）"));
                 deleted += 1;
                 mutated_model = true;
@@ -1590,7 +1629,7 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
             {
                 let new_off = (base_offset + offset_delta).max(100.0);
                 let name = format!("鞍座(AI+{offset_delta:.0})");
-                app.engine.dispatch(EngineCommand::AttachToMain {
+                app.dispatch_core_command(EngineCommand::AttachToMain {
                     parent_main_id: pid,
                     name: name.clone(),
                     material: "Q235B".to_string(),
@@ -1632,7 +1671,7 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 let di = app.suggested_diameter_mm();
                 let rec_proj =
                     (di * 0.5 + pv_engine::recommend_nozzle_projection_mm(dn, 1.6, 0.0)).max(400.0);
-                app.engine.dispatch(EngineCommand::AttachToMain {
+                app.dispatch_core_command(EngineCommand::AttachToMain {
                     parent_main_id: pid,
                     name: tag.clone(),
                     material: crate::dialog_helpers::primary_shell_material(app)
@@ -1972,8 +2011,8 @@ fn send_acp_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Context) {
         app.agent.ai_modeling.acp_first_turn = false;
         let sys_ctx = build_agent_system_prompt(&app.engine);
         format!(
-            "[HuyangPV 桌面端实时协作上下文]\n\
-             你正在通过 MCP 工具（huyang-pv）直接操控 HuyangPV 桌面端 3D 视口。\n\
+            "[PVStudio 桌面端实时协作上下文]\n\
+             你正在通过 MCP 工具（pvstudio）直接操控 PVStudio 桌面端 3D 视口。\n\
              请优先直接调用 `huyang-pv` MCP 工具（如 `skill_reference`、`inspect_design`、`list_commands`、`describe_command`、`measure`、`batch`、`check_parameters`、`screenshot`）完成查阅、建模、测距与自检，无需遍历无关代码仓库文件。\n\
              {sys_ctx}\n\n\
              [工程师当前指令]\n{trimmed}"
@@ -2422,11 +2461,11 @@ fn dispatch_atomic_batch(app: &mut PvStudioApp, label: &str, commands: Vec<Engin
         0 => {}
         1 => {
             if let Some(cmd) = commands.into_iter().next() {
-                app.engine.dispatch(cmd);
+                app.dispatch_core_command(cmd);
             }
         }
         _ => {
-            app.engine.dispatch(EngineCommand::BatchTransaction {
+            app.dispatch_core_command(EngineCommand::BatchTransaction {
                 label: label.to_string(),
                 commands,
             });
@@ -2846,7 +2885,7 @@ mod tests {
     fn undoable_ai_card_stays_bound_by_tab_uid_when_earlier_tab_closes() {
         let mut app = PvStudioApp::new_for_test();
         let before_len = app.engine.tabs.len();
-        app.engine.dispatch(EngineCommand::OpenPreset {
+        app.dispatch_core_command(EngineCommand::OpenPreset {
             key: "v1101".to_string(),
         });
         assert_eq!(app.engine.tabs.len(), before_len + 1);
@@ -2874,7 +2913,7 @@ mod tests {
         assert!(app.engine.current().is_some_and(|t| {
             bound.is_some_and(|(uid, rev)| t.tab_uid == uid && t.scene.revision == rev)
         }));
-        app.engine.dispatch(EngineCommand::Undo);
+        app.dispatch_core_command(EngineCommand::Undo);
         let rev_undone = app.engine.current().map_or(0, |t| t.scene.revision);
         assert_ne!(rev_undone, rev_after);
     }

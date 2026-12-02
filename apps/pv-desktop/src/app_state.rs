@@ -257,8 +257,10 @@ pub struct DialogManager {
     pub active_dialog_dirty: bool,
     /// 上一帧是否有参数弹窗（用于忽略打开弹窗的那次点击）
     pub active_dialog_was_open: bool,
-    /// 是否正在显示「放弃未保存修改」确认框（参数弹窗与技术特性表弹窗共用）
-    pub confirm_discard_dialog: bool,
+    /// 参数弹窗是否正在显示「放弃未保存修改」确认框
+    pub confirm_discard_active_dialog: bool,
+    /// 项目级弹窗是否正在显示「放弃未保存修改」确认框
+    pub confirm_discard_project_dialog: bool,
     /// 技术特性表弹窗是否发生过文本编辑（用于关闭前丢弃确认）
     pub project_dialog_dirty: bool,
     /// 上一帧是否有项目级弹窗（忽略打开弹窗的首次点击）

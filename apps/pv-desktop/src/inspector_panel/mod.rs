@@ -1259,26 +1259,25 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
     if let Some(id) = paste_req
         && let Some(vis) = app.engine.copied_visual
     {
-        app.engine.dispatch(EngineCommand::SetPartVisual {
+        app.dispatch_core_command(EngineCommand::SetPartVisual {
             node_id: id,
             visual: vis,
         });
     }
     if let Some(id) = isolate_req {
-        app.engine
-            .dispatch(EngineCommand::IsolatePart { node_id: id });
+        app.dispatch_core_command(EngineCommand::IsolatePart { node_id: id });
     }
     if show_all_req {
-        app.engine.dispatch(EngineCommand::ShowAllParts);
+        app.dispatch_core_command(EngineCommand::ShowAllParts);
     }
     if let Some((id, std_code)) = std_update {
-        app.engine.dispatch(EngineCommand::SetComponentStandard {
+        app.dispatch_core_command(EngineCommand::SetComponentStandard {
             node_id: id,
             standard: std_code,
         });
     }
     if let Some((id, vis)) = visual_update {
-        app.engine.dispatch(EngineCommand::SetPartVisual {
+        app.dispatch_core_command(EngineCommand::SetPartVisual {
             node_id: id,
             visual: vis,
         });
@@ -1384,7 +1383,7 @@ mod tests {
     #[test]
     fn tree_panel_renders_cleanly_at_narrow_width_with_hidden_and_multi_assemblies() {
         let mut app = PvStudioApp::new_for_test();
-        app.engine.dispatch(EngineCommand::AddAssemblyPoint {
+        app.dispatch_core_command(EngineCommand::AddAssemblyPoint {
             origin_mm: [0.0, 2600.0, 0.0],
             orientation: Orientation::Horizontal,
         });
@@ -1395,8 +1394,7 @@ mod tests {
             .and_then(|a| a.main_chain.first())
             .map(|m| m.id)
         {
-            app.engine
-                .dispatch(EngineCommand::IsolatePart { node_id: id });
+            app.dispatch_core_command(EngineCommand::IsolatePart { node_id: id });
         }
 
         let ctx = egui::Context::default();
@@ -1426,7 +1424,7 @@ mod tests {
     fn selection_reconcile_and_resolve_active_assembly_work_across_mutations() -> Result<(), String>
     {
         let mut app = PvStudioApp::new_for_test();
-        app.engine.dispatch(EngineCommand::AddAssemblyPoint {
+        app.dispatch_core_command(EngineCommand::AddAssemblyPoint {
             origin_mm: [0.0, 2600.0, 0.0],
             orientation: Orientation::Horizontal,
         });
@@ -1448,8 +1446,7 @@ mod tests {
         assert_eq!(crate::dialogs::resolve_active_assembly_index(&app), 1);
 
         // 删除第 2 个装配点后，reconcile 自动清理越界索引与失效草稿
-        app.engine
-            .dispatch(EngineCommand::DeleteAssemblyPoint { assembly_index: 1 });
+        app.dispatch_core_command(EngineCommand::DeleteAssemblyPoint { assembly_index: 1 });
         app.reconcile_ui_selection_state();
         assert_eq!(app.ui.selected_assembly_idx, None);
         assert!(app.ui.inspector_assembly_draft.is_none());
@@ -1478,7 +1475,7 @@ mod tests {
 
         // 打开新标签页，在 Tab 0 留存草稿后关闭 Tab 0（使后序标签全部前移一格），验证 tab_uid 能识别并清理脏状态
         let before_len = app.engine.tabs.len();
-        app.engine.dispatch(EngineCommand::NewEmptyDocument);
+        app.dispatch_core_command(EngineCommand::NewEmptyDocument);
         assert_eq!(app.engine.tabs.len(), before_len + 1);
         app.engine.active_tab = 0;
         app.reconcile_ui_selection_state();

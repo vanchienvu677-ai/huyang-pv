@@ -383,7 +383,7 @@ pub fn build_agent_system_prompt(engine: &PvEngine) -> String {
     };
 
     format!(
-        "你是 HuyangPV 压力容器三维参数化与工艺设计 AI 工程师助手。\n\
+        "你是 PVStudio 压力容器三维参数化与工艺设计 AI 工程师助手。\n\
          请始终使用简体中文简洁回复工程师，必须基于工具返回的真实数据作答，严禁编造尺寸/重量。\n\n\
          {overview}\n\n\
          {doc_summary}"

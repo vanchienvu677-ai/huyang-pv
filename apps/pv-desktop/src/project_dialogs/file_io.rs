@@ -1186,8 +1186,7 @@ pub(super) fn try_show_export_and_file_io(
                                     .color(theme::ACCENT_DARK),
                                 );
                                 if ui.small_button("清空").clicked() {
-                                    app.io.recent_files.clear();
-                                    let _ = std::fs::remove_file(recent_files_path());
+                                    clear_recent_files(&mut app.io.recent_files);
                                 }
                             });
                             let recents = app.io.recent_files.clone();
@@ -1552,6 +1551,33 @@ pub fn ensure_ghpv_extension(raw: &str) -> String {
     derive_ghpv_path(raw)
 }
 
+/// Windows 下统一通过 `-Sta` + 无窗口标志 + 强制 UTF-8 编码执行 WinForms 对话框脚本，
+/// 防止中文 Windows（CP936/GBK）输出中文目录与文件名时出现乱码或黑框闪烁。
+#[cfg(target_os = "windows")]
+fn run_windows_winforms_dialog(body_script: &str) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let full_script = format!(
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+         $OutputEncoding = [System.Text.Encoding]::UTF8; \
+         Add-Type -AssemblyName System.Windows.Forms; \
+         {body_script}"
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-Sta", "-Command", &full_script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&out.stdout)
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .to_string();
+    (!path.is_empty()).then_some(path)
+}
+
 /// 调用系统原生文件选择对话框选择 AI 工艺条件或参考模型文件
 pub fn pick_ai_condition_file_native() -> Option<String> {
     #[cfg(target_os = "macos")]
@@ -1569,16 +1595,11 @@ pub fn pick_ai_condition_file_native() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '工程条件/模型 (*.xlsx;*.docx;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv)|*.xlsx;*.docx;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", script])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!path.is_empty()).then_some(path)
+        run_windows_winforms_dialog(
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; \
+             $d.Filter = '工程条件/模型 (*.xlsx;*.docx;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv)|*.xlsx;*.docx;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv|所有文件 (*.*)|*.*'; \
+             if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }",
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -1615,16 +1636,11 @@ pub fn pick_model_file_native() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '压力容器模型 (*.pvdoc;*.ghpv;*.sc)|*.pvdoc;*.ghpv;*.sc|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", script])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!path.is_empty()).then_some(path)
+        run_windows_winforms_dialog(
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; \
+             $d.Filter = '压力容器模型 (*.pvdoc;*.ghpv;*.sc)|*.pvdoc;*.ghpv;*.sc|所有文件 (*.*)|*.*'; \
+             if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }",
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -1661,16 +1677,11 @@ pub fn pick_reference_mesh_native() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '三维参考底模 (*.stl;*.obj)|*.stl;*.obj|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", script])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!path.is_empty()).then_some(path)
+        run_windows_winforms_dialog(
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; \
+             $d.Filter = '三维参考底模 (*.stl;*.obj)|*.stl;*.obj|所有文件 (*.*)|*.*'; \
+             if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }",
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -1706,16 +1717,10 @@ pub fn pick_folder_native() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.SelectedPath }";
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", script])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!path.is_empty()).then_some(path)
+        run_windows_winforms_dialog(
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+             if($d.ShowDialog() -eq 'OK'){ Write-Output $d.SelectedPath }",
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -1816,20 +1821,12 @@ fn save_file_native_impl(
             .map(|d| format!("$d.InitialDirectory = '{}'; ", d.replace('\'', "''")))
             .unwrap_or_default();
         let script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = '{}'; $d.Filter = '{}'; $d.FileName = '{}'; {dir_clause}if($d.ShowDialog() -eq 'OK'){{ Write-Output $d.FileName }}",
+            "$d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = '{}'; $d.Filter = '{}'; $d.FileName = '{}'; {dir_clause}if($d.ShowDialog() -eq 'OK'){{ Write-Output $d.FileName }}",
             prompt_title.replace('\'', "''"),
             win_filter.replace('\'', "''"),
             default_name.replace('\'', "''")
         );
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &script])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!path.is_empty()).then_some(path)
+        run_windows_winforms_dialog(&script)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -2110,7 +2107,7 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         return false;
     }
     if is_reference_mesh_file(p) {
-        let outcome = match app.engine.try_dispatch(EngineCommand::LoadReferenceMesh {
+        let outcome = match app.try_dispatch_core_command(EngineCommand::LoadReferenceMesh {
             path: trimmed.to_string(),
             scale: 1.0,
         }) {
@@ -2151,11 +2148,16 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
     outcome.ok
 }
 
-/// 扫描本地 `projects/`、`output/` 与 `backups/` 目录下的 `.pvdoc` 与 `.ghpv` 项目文件
+/// 扫描 `AppPaths::resolve()` 标准目录下的 `.pvdoc` 与 `.ghpv` 项目文件
 pub fn scan_local_pvdoc_files() -> Vec<String> {
+    let paths = pv_storage::app_paths::AppPaths::resolve();
     let mut found = Vec::new();
-    for dir in ["projects", "output", "backups"] {
-        found.extend(scan_model_files_in_dir(std::path::Path::new(dir), 3));
+    for dir in [
+        paths.data_dir.join("projects"),
+        paths.export_dir,
+        paths.backup_dir,
+    ] {
+        found.extend(scan_model_files_in_dir(&dir, 3));
     }
     found.sort();
     found.dedup();

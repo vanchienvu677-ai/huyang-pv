@@ -187,7 +187,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                         *leg_height_mm = l.default_height_mm;
                                     }
                                 });
-                                if let Some(vl) = vcad_tables::find_vcad_leg_detail(
+                                if let Some(vl) = lug_standard_tables::find_vcad_leg_detail(
                                     grp,
                                     pctx.as_ref().map(|p| p.parent_di_mm.round() as u32).unwrap_or(1000),
                                 ) {
@@ -484,7 +484,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                     }
                                 });
                                 if matches!(lug_kind, LiftingLugKind::PlateSide | LiftingLugKind::TailLug)
-                                    && let Some(sp) = vcad_tables::find_vcad_sp_lug(*rated_load_ton)
+                                    && let Some(sp) = lug_standard_tables::find_vcad_sp_lug(*rated_load_ton)
                                 {
                                     ui.label(
                                         RichText::new(format!(

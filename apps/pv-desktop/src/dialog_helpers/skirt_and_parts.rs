@@ -236,7 +236,7 @@ pub fn show_skirt_dialog(
                             });
                         }
                         1 => {
-                            let vcad_chair = crate::dialogs::vcad_tables::find_skirt_bolt_chair(anchor_bolt_size);
+                            let vcad_chair = crate::dialogs::lug_standard_tables::find_skirt_bolt_chair(anchor_bolt_size);
                             gh_group_box(ui, "螺栓座型式与 NB/T 47041 查表选型", |ui| {
                                 ui.horizontal_wrapped(|ui| {
                                     for (code, lbl) in [("圈座", "圈座(双环)"), ("单环板", "单环板"), ("加筋座", "加筋座")] {
@@ -252,7 +252,7 @@ pub fn show_skirt_dialog(
                                         )
                                         .width(142.0)
                                         .show_ui(ui, |ui| {
-                                            for c in crate::dialogs::vcad_tables::SKIRT_BOLT_CHAIR_SPECS {
+                                            for c in crate::dialogs::lug_standard_tables::SKIRT_BOLT_CHAIR_SPECS {
                                                 let lbl = format!(
                                                     "{} — A={:.0} B={:.0} C={:.0} δg={:.0} δc={:.0} δz={:.0}",
                                                     c.spec, c.a_height_mm, c.b_outer_mm, c.c_inner_mm, c.detg_rib_thk_mm, c.detc_cap_thk_mm, c.detz_pad_thk_mm
@@ -287,7 +287,7 @@ pub fn show_skirt_dialog(
                                         } else {
                                             8
                                         };
-                                        if let Some(c) = crate::dialogs::vcad_tables::find_skirt_bolt_chair(rec_sz) {
+                                        if let Some(c) = crate::dialogs::lug_standard_tables::find_skirt_bolt_chair(rec_sz) {
                                             *anchor_bolt_circle_mm = (*bottom_diameter_mm + 2.0 * c.c_inner_mm).ceil();
                                             *base_ring_od_mm = (*bottom_diameter_mm + 2.0 * (c.c_inner_mm + c.b_outer_mm)).ceil();
                                             *base_ring_thickness_mm = ((*bottom_diameter_mm / 80.0).clamp(c.detb_min_base_mm, 44.0)).ceil();
@@ -391,7 +391,7 @@ pub fn show_skirt_dialog(
                                         .clicked()
                                     {
                                         let (rec_n, rec_dn, rec_h) =
-                                            crate::dialogs::vcad_tables::recommend_skirt_inspection_hole(*bottom_diameter_mm);
+                                            crate::dialogs::lug_standard_tables::recommend_skirt_inspection_hole(*bottom_diameter_mm);
                                         ui_st.inspect_count = rec_n;
                                         ui_st.inspect_dn_mm = rec_dn;
                                         ui_st.inspect_el_mm = rec_h;

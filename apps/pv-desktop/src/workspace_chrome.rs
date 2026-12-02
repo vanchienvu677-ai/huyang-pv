@@ -117,7 +117,7 @@ pub fn show_status_bar_panel(
                     ui.separator();
                     if ui
                         .small_button(egui::RichText::new("核算报价").size(theme::FONT_LABEL))
-                        .on_hover_text("运行 pv-fab-quote 14列报价与焊材定额核算")
+                        .on_hover_text("运行 14列报价与焊材定额核算")
                         .clicked()
                     {
                         actions.push(UiAction::ComputeQuote);

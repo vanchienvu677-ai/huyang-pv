@@ -116,7 +116,7 @@ pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
                 app.trigger_registered_command(ui.ctx(), "calc.custom_formula");
             }
         });
-        if ribbon_large_btn(ui, CadIcon::Checkpoint, "保存快照", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::Checkpoint, "保存方案快照", false, None).clicked() {
             app.trigger_registered_command(ui.ctx(), "edit.checkpoint");
         }
         if ribbon_large_btn(ui, CadIcon::WorkshopMode, "车间报工", is_workshop, None)

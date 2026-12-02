@@ -510,7 +510,7 @@ fn run_acp_worker(
     emit_event(
         &event_tx,
         &repaint_ctx,
-        AcpEvent::Progress("正在创建 ACP 会话并挂载 HuyangPV 实时控制服务...".to_string()),
+        AcpEvent::Progress("正在创建 ACP 会话并挂载 PVStudio 实时控制服务...".to_string()),
     );
     let (session_id, mcp_attached) = match create_new_session(
         &mut next_id,

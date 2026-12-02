@@ -155,7 +155,7 @@ pub(super) fn clamp_dialog_size(ctx: &Context, w: f32, h: f32) -> [f32; 2] {
 pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bool) {
     // 项目级弹窗的脏数据跟踪：只把文本输入/删除计为编辑（主材预设一键套用等
     // 非文本编辑路径由弹窗内自行置位），打开首帧不计；复用
-    // DialogManager.confirm_discard_dialog 与参数弹窗共用同一确认状态机。
+    // 使用独立的 confirm_discard_project_dialog，避免与参数弹窗确认状态机互相干扰。
     if app.dialogs.project_dialog.is_some() {
         if app.dialogs.project_dialog_was_open {
             let typed = ctx.input(|i| {
@@ -258,7 +258,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
         match c {
             pv_engine::AppCommand::Export(export_cmd) => app.dispatch_or_confirm_export(export_cmd),
             pv_engine::AppCommand::Core(core_cmd) => {
-                app.engine.dispatch(core_cmd);
+                app.dispatch_core_command(core_cmd);
             }
             pv_engine::AppCommand::Ai(ai_cmd) => match ai_cmd {},
         }
@@ -286,14 +286,15 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
     // （覆盖：技术特性表、14 列报价单、设备主材预设——票4 X5 补齐后两个弹窗）。
     let needs_discard_confirm = project_dialog_needs_discard_confirm(&dlg);
     if needs_discard_confirm
-        && frame.close_clicked
+        && (frame.close_clicked || !frame.keep_open)
         && app.dialogs.project_dialog_dirty
-        && !app.dialogs.confirm_discard_dialog
+        && !app.dialogs.confirm_discard_project_dialog
     {
         frame.close_clicked = false;
-        app.dialogs.confirm_discard_dialog = true;
+        frame.keep_open = true;
+        app.dialogs.confirm_discard_project_dialog = true;
     }
-    if needs_discard_confirm && app.dialogs.confirm_discard_dialog {
+    if needs_discard_confirm && app.dialogs.confirm_discard_project_dialog {
         let mut confirm_open = true;
         let action = cad_modal_dialog(
             ctx,
@@ -309,37 +310,37 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
             |ui| dialog_footer_buttons_ui(ui, false, false, "放弃修改"),
         );
         if !confirm_open {
-            app.dialogs.confirm_discard_dialog = false;
+            app.dialogs.confirm_discard_project_dialog = false;
         } else {
             match action {
                 Some(DialogAction::ConfirmClose) => {
                     frame.close_clicked = true;
                     app.dialogs.project_dialog_dirty = false;
-                    app.dialogs.confirm_discard_dialog = false;
+                    app.dialogs.confirm_discard_project_dialog = false;
                 }
                 Some(DialogAction::Cancel) => {
-                    app.dialogs.confirm_discard_dialog = false;
+                    app.dialogs.confirm_discard_project_dialog = false;
                 }
                 _ => {}
             }
         }
     }
-    // 审图模式下报价单价「可改但需确认并在横幅注明」（最终口径待用户裁决）：
-    // 「应用单价并重算」先弹确认；确认后写入文档、重算报价并置顶部横幅。
+    // 审图模式下报价单价「只读临时草稿测算」：
+    // 「应用单价并重算」先弹确认；确认后仅使用临时草稿重算 14 列报价（不写入文档持久化配置）并置顶部横幅。
     if app.dialogs.confirm_review_quote_apply {
         let mut confirm_open = true;
         let action = cad_modal_dialog(
             ctx,
             "pv_overlay_confirm_review_quote_apply",
-            "确认修改报价单价？",
+            "确认临时草稿报价测算？",
             [470.0, 190.0],
             &mut confirm_open,
             |ui| {
                 ui.label(RichText::new(
-                    "当前处于审图批注只读模式：报价单价修改将重算 14 列报价并写入文档，顶部将常驻横幅注明。是否继续？",
+                    "当前处于审图批注只读模式：将以临时草稿单价重算 14 列报价（不写入文档），顶部将常驻横幅注明。是否继续？",
                 ).size(11.8));
             },
-            |ui| dialog_footer_buttons_ui(ui, false, false, "确认修改"),
+            |ui| dialog_footer_buttons_ui(ui, false, false, "确认重算"),
         );
         if !confirm_open {
             app.dialogs.confirm_review_quote_apply = false;
@@ -348,18 +349,14 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
                 Some(DialogAction::ConfirmClose) => {
                     app.dialogs.confirm_review_quote_apply = false;
                     if let ProjectDialog::Quote14 { profile, .. } = &dlg {
-                        app.engine
-                            .dispatch(pv_engine::EngineCommand::UpdatePricingProfile {
-                                profile: profile.clone(),
-                            });
-                        app.engine.dispatch(pv_engine::EngineCommand::ComputeQuote {
+                        app.dispatch_core_command(pv_engine::EngineCommand::ComputeQuote {
                             profile_override: Some(profile.clone()),
                         });
                     }
                     app.dialogs.project_dialog_dirty = false;
                     app.review.quote_price_modified_in_review = true;
                     app.engine.status_message =
-                        "审图模式下已修改报价单价：14 列报价已按新单价重算".to_string();
+                        "审图模式下已按临时草稿单价重算 14 列报价（未写入文档）".to_string();
                 }
                 Some(DialogAction::Cancel) => {
                     app.dialogs.confirm_review_quote_apply = false;
@@ -374,7 +371,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
     } else {
         app.dialogs.project_dialog_was_open = false;
         app.dialogs.project_dialog_dirty = false;
-        app.dialogs.confirm_discard_dialog = false;
+        app.dialogs.confirm_discard_project_dialog = false;
         app.dialogs.confirm_review_quote_apply = false;
         if matches!(dlg, ProjectDialog::ProjectFileIo { .. }) {
             app.dialogs.pending_after_save_close = None;

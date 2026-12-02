@@ -118,7 +118,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
 
                 // 高频 QAT 快捷图标内联至首行（新建/打开/保存/撤销/重做/命令面板），省去整行独立 QAT
                 if toolbar_icon_btn(ui, CadIcon::NewDoc, "新建空白文档 (Ctrl+N)", false).clicked() {
-                    app.engine.dispatch(EngineCommand::NewEmptyDocument);
+                    app.dispatch_core_command(EngineCommand::NewEmptyDocument);
                 }
                 if toolbar_icon_btn(ui, CadIcon::OpenDoc, "打开本地项目 (.pvdoc / .ghpv, Ctrl+O)", false)
                     .clicked()
@@ -143,7 +143,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 if toolbar_icon_btn_enabled(ui, CadIcon::Undo, &undo_tip, false, undo_depth > 0)
                     .clicked()
                 {
-                    app.engine.dispatch(EngineCommand::Undo);
+                    app.dispatch_core_command(EngineCommand::Undo);
                 }
                 let redo_tip = if redo_depth > 0 {
                     format!("重做 (Ctrl+Y，可重做 {redo_depth} 步)")
@@ -153,7 +153,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 if toolbar_icon_btn_enabled(ui, CadIcon::Redo, &redo_tip, false, redo_depth > 0)
                     .clicked()
                 {
-                    app.engine.dispatch(EngineCommand::Redo);
+                    app.dispatch_core_command(EngineCommand::Redo);
                 }
                 if toolbar_icon_btn(
                     ui,

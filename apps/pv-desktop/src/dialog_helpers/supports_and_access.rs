@@ -332,9 +332,9 @@ pub fn show_stiffening_ring_dialog(
                                     });
                                 } else {
                                     let list = match section.profile_kind.as_str() {
-                                        "等边角钢" => crate::dialogs::vcad_tables::ANGLE_STEEL_SPECS,
-                                        "槽钢" => crate::dialogs::vcad_tables::CHANNEL_STEEL_SPECS,
-                                        _ => crate::dialogs::vcad_tables::I_BEAM_STEEL_SPECS,
+                                        "等边角钢" => crate::dialogs::lug_standard_tables::ANGLE_STEEL_SPECS,
+                                        "槽钢" => crate::dialogs::lug_standard_tables::CHANNEL_STEEL_SPECS,
+                                        _ => crate::dialogs::lug_standard_tables::I_BEAM_STEEL_SPECS,
                                     };
                                     let cur_spec = list
                                         .iter()
