@@ -18,6 +18,13 @@ struct OrientationBand {
     elev_hi: f64,
 }
 
+/// 方位角归一化到 `[0°, 360°)`（恢复基线 `rem_euclid` 口径：负角 / 超 360° / 跨 0°
+/// 方位统一折算，保证 2° 容差合并与升序排序不回归，评审 P3-3）
+#[must_use]
+pub fn normalize_angle_deg(angle_deg: f64) -> f64 {
+    angle_deg.rem_euclid(360.0)
+}
+
 /// 按标高把管口清单分为 2~3 段（≤24 个分 2 段，>24 个分 3 段）
 fn split_orientation_bands(items: &[(f64, f64, String, f64)]) -> Vec<OrientationBand> {
     let n_bands = if items.len() > 24 { 3 } else { 2 };
@@ -119,7 +126,12 @@ pub fn project_nozzle_orientation_view(
                     _ => None,
                 };
                 if let Some((angle_deg, dn_mm, elev)) = radial_item {
-                    items.push((*angle_deg, *dn_mm, att.name.clone(), elev));
+                    items.push((
+                        normalize_angle_deg(*angle_deg),
+                        *dn_mm,
+                        att.name.clone(),
+                        elev,
+                    ));
                 }
             }
         }
@@ -614,5 +626,24 @@ pub fn project_unfold_plate_layout(
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 评审 P3-3 回归：方位角归一化恢复基线 rem_euclid 口径（负角 / 超 360° / 跨 0° 合并）
+    #[test]
+    fn normalize_angle_deg_folds_negative_and_over360_angles() {
+        assert!((normalize_angle_deg(-90.0) - 270.0).abs() < 1e-9);
+        assert!((normalize_angle_deg(-10.0) - 350.0).abs() < 1e-9);
+        assert!((normalize_angle_deg(450.0) - 90.0).abs() < 1e-9);
+        assert!((normalize_angle_deg(720.0)).abs() < 1e-9);
+        // 跨 0° 邻近角（358° 与 -2°）归一后落入 2° 容差合并窗
+        let a = normalize_angle_deg(358.0);
+        let b = normalize_angle_deg(-2.0);
+        assert!((a - b).abs() <= 2.0, "跨 0° 方位应可合并: {a} vs {b}");
+        assert!((0.0..360.0).contains(&normalize_angle_deg(-1234.5)));
     }
 }
