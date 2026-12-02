@@ -36,7 +36,7 @@ use diagnostics::{DiagnosticDocSummary, DiagnosticsRuntime};
 use dialogs::{ActiveDialog, show_active_dialog, show_command_palette};
 use eframe::egui;
 use inspector_panel::{InspectorTab, show_inspector_panel};
-use project_dialogs::{ProjectDialog, show_project_dialog};
+use project_dialogs::{ProjectDialog, show_project_dialog, tech_spec_dialog};
 use pv_engine::{EngineCommand, ExportCommand, PvEngine};
 use pv_ui_kit::theme;
 use pv_viewport_gpu::GpuCadResources;
@@ -415,7 +415,13 @@ impl PvStudioApp {
 
     /// 打开可编辑技术特性表 & GB/T 150 材料库弹窗
     pub fn open_tech_spec_dialog(&mut self) {
+        // T3 审图只读门禁：与几何编辑共用同一闸口
+        if !self.can_mutate_geometry("编辑技术特性表") {
+            return;
+        }
         if let Some(tab) = self.engine.current() {
+            // 派生字段在打开时一次性核算，弹窗内只读回显并标注来源
+            self.dialogs.tech_spec_derived = Some(tech_spec_dialog::TechSpecDerived::from_tab(tab));
             self.dialogs.project_dialog = Some(ProjectDialog::TechSpecAndMaterial {
                 meta: tab.doc.meta.clone(),
                 mat_query: String::new(),
