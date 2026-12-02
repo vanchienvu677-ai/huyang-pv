@@ -1136,11 +1136,7 @@ pub fn show_ladder_dialog(
                         });
                         ui.end_row();
                         ui.label("名称:");
-                        ui.add_enabled(
-                            !std_hdr.lock_to_standard,
-                            egui::TextEdit::singleline(name),
-                        )
-                        .on_disabled_hover_text("已按 NB/T 47065.3 锁定标准耳座型号；取消顶部「按标准锁定尺寸」可自定义非标名称");
+                        ui.text_edit_singleline(name);
                         ui.end_row();
                         ui.label("材料:");
                         material_picker_ui(ui, "lad_mat", material, shell_mat, 120.0);
