@@ -7,8 +7,9 @@
 //! 口径说明：
 //! - 表 4 的判据是**焊缝厚度 δ_PWHT**；调用方传入构件最大名义壁厚属于保守近似
 //!   （对接接头焊缝厚度取较薄侧母材厚度，名义壁厚不小于焊缝厚度，只会更早触发）；
-//! - 本模块为**不焊前预热**口径（门槛最低、最保守）；焊前预热 100℃ 以上的放宽值
-//!   以表 4 原文为准，暂未建模；
+//! - 默认入口 `gb150_pwht_rule` / `gb150_pwht_required` 采用**不焊前预热**最保守口径；
+//!   `gb150_pwht_rule_for(..., Preheated100C)` 提供焊前预热 ≥100℃ 碳钢/普低合金 38mm 放宽骨架，
+//!   其中 `38mm` 具体适用前提尚带 `TODO(溯源)`，待对照 GB/T 150.4-2024 表 4 原刊印件签名核定；
 //! - 本机 GB/T 150.4-2024 原件为扫描件（无可靠文本层），表 4 全表数值暂无法逐行
 //!   签核录入：仅收录此前已人工核对的牌号档位；未收录牌号一律返回
 //!   [`PwhtRule::Unknown`]，由调用方标注"待人工核定"，**严禁回退默认阈值**
@@ -33,22 +34,84 @@ pub enum PwhtRule {
     Unknown,
 }
 
-/// 依据 GB/T 150.4-2024 表 4 判定材料牌号的 PWHT 规则（非应力腐蚀、不预热口径）。
+/// 依据 GB/T 150.4-2024 表 4 判定材料牌号的 PWHT 预热状态
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PwhtPreheatCondition {
+    /// 不预热或预热温度低于表 4 放宽门槛（最保守口径）
+    #[default]
+    NoPreheat,
+    /// 按表 4 规定焊前预热 ≥100℃（适用碳钢/普低合金厚度放宽档）
+    Preheated100C,
+}
+
+/// 词法边界：非 ASCII 字母数字均可视作牌号分隔（防止 `12Cr13`、`304080` 等子串误吞）
+fn is_pwht_grade_boundary(c: Option<char>) -> bool {
+    c.is_none_or(|ch| !ch.is_ascii_alphanumeric())
+}
+
+/// 判断字符串是否按独立词法 token 包含目标牌号片段（或前缀后紧跟非数字变种标记）
+fn has_pwht_token_prefix(haystack: &str, token: &str) -> bool {
+    haystack.match_indices(token).any(|(idx, _)| {
+        let prev_ok = is_pwht_grade_boundary(haystack[..idx].chars().next_back());
+        let next_ch = haystack[idx + token.len()..].chars().next();
+        let next_ok =
+            is_pwht_grade_boundary(next_ch) || next_ch.is_some_and(|c| !c.is_ascii_digit());
+        prev_ok && next_ok
+    })
+}
+
+/// 起始边界词法匹配（左侧为分隔边界；适用于带 MO 的铬钼牌号根，允许右侧接 `1R`/`VG` 等序号变种）
+fn has_pwht_lead_boundary(haystack: &str, token: &str) -> bool {
+    haystack
+        .match_indices(token)
+        .any(|(idx, _)| is_pwht_grade_boundary(haystack[..idx].chars().next_back()))
+}
+
+/// 精确整字匹配（两端均为非字母数字边界）
+fn has_pwht_exact_token(haystack: &str, token: &str) -> bool {
+    haystack.match_indices(token).any(|(idx, _)| {
+        is_pwht_grade_boundary(haystack[..idx].chars().next_back())
+            && is_pwht_grade_boundary(haystack[idx + token.len()..].chars().next())
+    })
+}
+
+/// 依据 GB/T 150.4-2024 表 4 判定材料牌号的 PWHT 规则（支持区分不预热 / 焊前预热 ≥100℃ 口径）。
 ///
 /// - 复合板（如 `Q345R+S30408`）先取基层判断；
 /// - 免除/禁止档：纯奥氏体不锈钢（S30408 / S31603 / 06Cr19Ni10 / 022Cr17Ni12Mo2 /
 ///   S32168 等）、双相钢（S22053 / S25073）、超级奥氏体 904L 与镍基 C-276；
+/// - 铁素体/马氏体不锈钢（`12Cr13` / `1Cr13` / `06Cr13` / `S11306` / `S41008`）：精确词法拦截，
+///   不误判为珠光体耐热铬钼钢，仍返回 `Unknown` 待表 4 原件核定；
 /// - 强制档：珠光体耐热铬钼钢（15CrMoR / 14Cr1MoR / 12Cr2Mo1R 等）无论厚度必须 PWHT；
 /// - 25mm 档：高屈服强度板（Q370R / Q420R）与低温容器钢（09MnNiDR / 08Ni3DR）；
-/// - 32mm 档（显式白名单）：普通碳素钢（Q235B / 20# / 20R / 20G）与普通低合金高强钢
-///   （Q345R / 16MnDR / 16MnR）；
-/// - 其余牌号（含 Q245R 等未收录者）一律 [`PwhtRule::Unknown`]，待人工按表 4 原文核定。
+/// - 32mm 档（预热 ≥100℃ 放宽至 38mm）：普通碳素钢（Q235B / Q245R / 20# / 20R / 20G / 20锻件）
+///   与普通低合金高强钢（Q345R / 16MnDR / 16MnR / 16MnII / 16MnIII）；
+/// - 其余未收录牌号（如 N08904、N10276、马氏体不锈钢等）一律返回 [`PwhtRule::Unknown`]。
 #[must_use]
-pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
+pub fn gb150_pwht_rule_for(material: &str, preheat: PwhtPreheatCondition) -> PwhtRule {
     let m = material.trim().to_uppercase();
+    if m.is_empty() {
+        return PwhtRule::Unknown;
+    }
     // 复合板（如 Q345R+S30408）：先取基层材料进行判断
     if let Some((base, _)) = m.split_once('+') {
-        return gb150_pwht_rule(base);
+        return gb150_pwht_rule_for(base, preheat);
+    }
+
+    // 显式排除铁素体/马氏体不锈钢（如 12Cr13 / 2Cr13 / 3Cr13 / 20Cr13 / 1Cr13 / 06Cr13 / S11306 / S41008），
+    // 防止误入 12Cr 铬钼钢；待原扫描件逐行签核后再录入对应 Cr13 档位阈值 (TODO(溯源))
+    if has_pwht_exact_token(&m, "12CR13")
+        || has_pwht_exact_token(&m, "1CR13")
+        || has_pwht_exact_token(&m, "2CR13")
+        || has_pwht_exact_token(&m, "3CR13")
+        || has_pwht_exact_token(&m, "20CR13")
+        || has_pwht_exact_token(&m, "06CR13")
+        || has_pwht_exact_token(&m, "S11306")
+        || has_pwht_exact_token(&m, "S41008")
+        || has_pwht_exact_token(&m, "12CR13AL")
+        || has_pwht_token_prefix(&m, "12CR13")
+    {
+        return PwhtRule::Unknown;
     }
 
     // 免除/禁止档（奥氏体不锈钢、双相钢、超级奥氏体与镍基耐蚀合金——防敏化/相脆化）
@@ -69,8 +132,14 @@ pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
         return PwhtRule::AvoidOrProhibited;
     }
 
-    // 珠光体耐热铬钼钢（15CrMoR, 14Cr1MoR, 12Cr2Mo1R 等）：无论厚度必须 PWHT
-    if m.contains("CRMO") || m.contains("15CR") || m.contains("14CR") || m.contains("12CR") {
+    // 珠光体耐热铬钼钢（15CrMoR, 14Cr1MoR, 12Cr2Mo1R, 12Cr1MoVG 等）：精确前词法边界匹配，防误伤 Cr13 变种
+    if has_pwht_lead_boundary(&m, "15CRMO")
+        || has_pwht_lead_boundary(&m, "14CR1MO")
+        || has_pwht_lead_boundary(&m, "12CR1MO")
+        || has_pwht_lead_boundary(&m, "12CR2MO")
+        || has_pwht_lead_boundary(&m, "12CR5MO")
+        || has_pwht_lead_boundary(&m, "08CR2ALMO")
+    {
         return PwhtRule::MandatoryAnyThickness;
     }
 
@@ -79,22 +148,39 @@ pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
         return PwhtRule::RequiredByThickness(25.0);
     }
 
-    // 普通碳钢与普低合金显式白名单（Q235B/20#/20R/20G 与 Q345R/16MnDR/16MnR）：
-    // 焊缝厚度 > 32mm 必须 PWHT——审核 P0-2：白名单外的牌号不得再静默落入本档
-    if m.contains("Q235")
-        || m.contains("Q345")
-        || m.contains("16MND")
-        || m.contains("16MNR")
-        || m.contains("20R")
-        || m.contains("20G")
-        || m.contains("20#")
-    {
-        return PwhtRule::RequiredByThickness(32.0);
+    // 常规碳素容器钢与普低合金显式白名单（含 Q245R / 20锻件 / 16MnII / 16MnIII）：
+    // GB/T 150.4-2024 表 4 不预热门槛 32mm，焊前预热 ≥100℃ 放宽至 38mm（TODO(溯源): 38mm 放宽门槛待对照原版纸质扫描件复核签名）
+    let carbon_low_alloy_hit = has_pwht_token_prefix(&m, "Q235")
+        || has_pwht_token_prefix(&m, "Q245")
+        || has_pwht_token_prefix(&m, "Q345")
+        || has_pwht_token_prefix(&m, "16MND")
+        || has_pwht_token_prefix(&m, "16MNR")
+        || has_pwht_exact_token(&m, "16MNII")
+        || has_pwht_exact_token(&m, "16MNIII")
+        || has_pwht_exact_token(&m, "16MN")
+        || has_pwht_exact_token(&m, "20R")
+        || has_pwht_exact_token(&m, "20G")
+        || has_pwht_exact_token(&m, "20II")
+        || has_pwht_exact_token(&m, "20III")
+        || has_pwht_exact_token(&m, "20")
+        || has_pwht_token_prefix(&m, "20#")
+        || has_pwht_token_prefix(&m, "20锻");
+    if carbon_low_alloy_hit {
+        let thk_limit = match preheat {
+            PwhtPreheatCondition::NoPreheat => 32.0,
+            PwhtPreheatCondition::Preheated100C => 38.0,
+        };
+        return PwhtRule::RequiredByThickness(thk_limit);
     }
 
-    // 未知 / 未收录牌号（铁素体/马氏体不锈钢 06Cr13、S11306、S41008，N 系镍基
-    // N08904、N10276 写法，以及一切未收录或拼错牌号）：待人工核定，禁止回退
+    // 未知 / 未收录牌号：待人工核定，禁止回退
     PwhtRule::Unknown
+}
+
+/// 依据 GB/T 150.4-2024 表 4 判定材料牌号的 PWHT 规则（默认不焊前预热保守口径）。
+#[must_use]
+pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
+    gb150_pwht_rule_for(material, PwhtPreheatCondition::NoPreheat)
 }
 
 /// 按表 4 判定给定牌号在给定厚度（mm）下是否需要焊后消除应力热处理。
@@ -176,7 +262,7 @@ mod tests {
         assert_eq!(gb150_pwht_rule("N08904"), PwhtRule::Unknown);
         assert_eq!(gb150_pwht_rule("N10276"), PwhtRule::Unknown);
         // 白名单外常见牌号与拼错牌号
-        assert_eq!(gb150_pwht_rule("Q245R"), PwhtRule::Unknown);
+        assert_eq!(gb150_pwht_rule("12Cr13"), PwhtRule::Unknown);
         assert_eq!(gb150_pwht_rule("拼错牌号XX"), PwhtRule::Unknown);
         // 判定入口对 Unknown 返回 None（待人工核定），不得当作"不需要"
         assert_eq!(gb150_pwht_required("06Cr13", 10.0), None);
@@ -185,6 +271,50 @@ mod tests {
         // 但已有白名单牌号行为不变
         assert_eq!(gb150_pwht_required("Q345R", 32.1), Some(true));
         assert_eq!(gb150_pwht_required("S30408", 60.0), Some(false));
+    }
+
+    #[test]
+    fn test_pwht_q245r_and_no_martensitic_false_match() {
+        // 1) 补齐 Q245R、20锻件、16MnII/16MnIII 与 100℃ 预热放宽档
+        assert_eq!(
+            gb150_pwht_rule("Q245R"),
+            PwhtRule::RequiredByThickness(32.0)
+        );
+        assert_eq!(gb150_pwht_rule("20"), PwhtRule::RequiredByThickness(32.0));
+        assert_eq!(gb150_pwht_rule("20II"), PwhtRule::RequiredByThickness(32.0));
+        assert_eq!(
+            gb150_pwht_rule("16MnII"),
+            PwhtRule::RequiredByThickness(32.0)
+        );
+        assert_eq!(
+            gb150_pwht_rule("16MnIII"),
+            PwhtRule::RequiredByThickness(32.0)
+        );
+        assert_eq!(
+            gb150_pwht_rule_for("Q245R", PwhtPreheatCondition::Preheated100C),
+            PwhtRule::RequiredByThickness(38.0)
+        );
+        assert_eq!(
+            gb150_pwht_rule_for("Q345R", PwhtPreheatCondition::Preheated100C),
+            PwhtRule::RequiredByThickness(38.0)
+        );
+
+        // 2) 马氏体/铁素体 Cr13 不锈钢及非规范子串不得误判成珠光体铬钼钢或碳钢 20#
+        for martensitic in [
+            "12Cr13", "2Cr13", "3Cr13", "20Cr13", "1Cr13", "06Cr13", "S41008", "S11306",
+            "12Cr13Mo", "A20#",
+        ] {
+            assert_eq!(
+                gb150_pwht_rule(martensitic),
+                PwhtRule::Unknown,
+                "{martensitic} 不得误匹配为 MandatoryAnyThickness 或 carbon 20#"
+            );
+        }
+        // 真正的 12Cr 铬钼耐热钢继续走 MandatoryAnyThickness
+        assert_eq!(
+            gb150_pwht_rule("12Cr2Mo1R"),
+            PwhtRule::MandatoryAnyThickness
+        );
     }
 
     #[test]
