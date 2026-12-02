@@ -440,6 +440,18 @@ impl PvStudioApp {
         }
     }
 
+    /// 干涉检查统一入口：开启 3D 干涉与净距高亮并打开干涉检查报告弹窗
+    ///
+    /// Ribbon「干涉净距」按钮与 `inspect.clash` 注册命令两个入口必须共用本函数，
+    /// 保证「弹窗 / 提示 / 高亮参数」行为完全一致（重复触发只保持高亮，不翻转关闭；
+    /// 显隐开关仍由视图菜单「高亮干涉与安全净距告警构件」复选项单独控制）。
+    pub fn open_clash_check_dialog(&mut self) {
+        if let Some(tab) = self.engine.current_mut() {
+            tab.viewport.highlight_clashes = true;
+        }
+        self.dialogs.active_dialog = Some(ActiveDialog::ClashReport);
+    }
+
     /// 打开高惠风格 BOM 零部件明细弹窗
     pub fn open_bom_dialog(&mut self) {
         self.dialogs.project_dialog = Some(ProjectDialog::BomTable {

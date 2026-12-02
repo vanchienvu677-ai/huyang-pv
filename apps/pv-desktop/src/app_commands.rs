@@ -78,12 +78,8 @@ impl PvStudioApp {
             "edit.undo" => self.engine.dispatch(EngineCommand::Undo),
             "edit.redo" => self.engine.dispatch(EngineCommand::Redo),
             "edit.edit_selected" => self.open_edit_dialog_for_selected(),
-            "inspect.clash" => {
-                if let Some(tab) = self.engine.current_mut() {
-                    tab.viewport.highlight_clashes = !tab.viewport.highlight_clashes;
-                }
-                self.dialogs.active_dialog = Some(ActiveDialog::ClashReport);
-            }
+            // 干涉检查与 Ribbon「干涉净距」按钮共用同一入口，行为保持一致
+            "inspect.clash" => self.open_clash_check_dialog(),
             "quote.compute" => {
                 self.ui.show_inspector_panel = true;
                 self.ui.inspector_tab = InspectorTab::LiningQuote;
@@ -586,5 +582,58 @@ impl PvStudioApp {
         {
             self.request_delete_node(sel_id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 干涉检查统一入口：开启 3D 干涉高亮并打开报告弹窗（票4 杂项：两入口行为一致）
+    #[test]
+    fn clash_check_entry_enables_highlight_and_opens_report() {
+        let mut app = PvStudioApp::new_for_test();
+        app.open_clash_check_dialog();
+        assert!(
+            app.engine
+                .current()
+                .is_some_and(|t| t.viewport.highlight_clashes),
+            "打开干涉检查应开启 3D 干涉与净距高亮"
+        );
+        assert!(
+            matches!(app.dialogs.active_dialog, Some(ActiveDialog::ClashReport)),
+            "打开干涉检查应弹出干涉检查报告"
+        );
+
+        // 重复触发（Ribbon 按钮连点 / 命令重复执行）不得把高亮翻转关闭
+        app.open_clash_check_dialog();
+        assert!(
+            app.engine
+                .current()
+                .is_some_and(|t| t.viewport.highlight_clashes),
+            "重复触发干涉检查入口只保持高亮开启，不翻转关闭"
+        );
+        assert!(matches!(
+            app.dialogs.active_dialog,
+            Some(ActiveDialog::ClashReport)
+        ));
+    }
+
+    /// `inspect.clash` 注册命令走同一统一入口（行为与 Ribbon 按钮一致）
+    #[test]
+    fn inspect_clash_command_routes_to_shared_entry() {
+        let mut app = PvStudioApp::new_for_test();
+        let ctx = egui::Context::default();
+        app.trigger_registered_command(&ctx, "inspect.clash");
+        assert!(
+            app.engine
+                .current()
+                .is_some_and(|t| t.viewport.highlight_clashes),
+            "inspect.clash 命令应开启干涉高亮"
+        );
+        assert!(
+            matches!(app.dialogs.active_dialog, Some(ActiveDialog::ClashReport)),
+            "inspect.clash 命令应弹出干涉检查报告"
+        );
     }
 }
