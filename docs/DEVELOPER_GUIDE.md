@@ -27,7 +27,8 @@
 # 1. 创建隔离工作区（同级目录 + feat/<name> 分支）
 ./scripts/ai-worktree.sh create <task-name>
 
-# 2. 提交前运行完整四联检（任一项失败均不可提交）
+# 2. 提交前运行完整四联检（任一项失败均不可提交）；最前补 fmt 与 pre-commit 首步对齐
+cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo run -p xtask -- layers
 cargo clippy --workspace --all-targets -- -D warnings
@@ -48,7 +49,7 @@ cargo run -p xtask -- ci --base origin/main --dry-run  # 按变更路径剪枝 C
 
 ## 三、架构红线速查
 
-- **L0 → L5 严格单向分层**：`L0 (pv-geom, pv-standards)` → `L1 (pv-model, pv-lining)` → `L2 (pv-kernel, pv-calc)` → `L3 (pv-viewport, pv-storage, pv-fab-quote, pv-export)` → `L4 (pv-engine)` → `L5 (pv-ui-kit, pv-viewport-gpu, pv-viewport-egui, pv-desktop, pv-server, pv-cli)`。
+- **L0 → L5 严格单向分层**：`L0 (pv-geom, pv-standards, pv-text)` → `L1 (pv-model, pv-lining)` → `L2 (pv-kernel, pv-calc)` → `L3 (pv-viewport, pv-storage, pv-fab-quote, pv-export)` → `L4 (pv-engine)` → `L5 (pv-ui-kit, pv-viewport-gpu, pv-viewport-egui, pv-desktop, pv-server, pv-cli, pv-ai, pv-ext)`（`pv-ai` / `pv-ext` 为 L5 无头成员，与 `pv-server` / `pv-cli` 同列无头纯净名单）。
 - **无头纯净**：`L0~L4` 及 `pv-server`、`pv-cli` 严禁引入 `egui`/`eframe`/`wgpu`/`winit`/`rfd` 等 GUI/GPU 依赖；`L3` 四个 crate 严禁同层互依。
 - **零违禁项**：全仓强制 `unsafe_code = "forbid"`，生产代码禁止 `unwrap()`、`expect()`、`panic!()`、`todo!()`、`unimplemented!()`、`dbg!()`。
 - **标准件数据可溯源**：国标/行标原表参数必须核对官方标准原文，禁止拍脑袋编造数值。
