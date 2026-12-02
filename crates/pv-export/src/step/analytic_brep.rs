@@ -250,11 +250,6 @@ pub fn try_write_main_component_brep(
         | MainComponentKind::FlatCover {
             outer_diameter_mm,
             thickness_mm,
-        }
-        | MainComponentKind::Gasket {
-            outer_diameter_mm,
-            thickness_mm,
-            ..
         } => Some(write_analytic_solid_cylinder(
             writer,
             name,
@@ -262,6 +257,19 @@ pub fn try_write_main_component_brep(
             *thickness_mm,
             transform,
         )),
+        MainComponentKind::Gasket { thickness_mm, .. } => {
+            // E2：STEP 解析体按径扩后有效外径输出
+            let ro = kind
+                .gasket_effective_diameters_mm()
+                .map_or(0.0, |(_, eff_out)| eff_out * 0.5);
+            Some(write_analytic_solid_cylinder(
+                writer,
+                name,
+                ro,
+                *thickness_mm,
+                transform,
+            ))
+        }
         MainComponentKind::EquipmentFlange {
             outer_diameter_mm,
             height_mm,

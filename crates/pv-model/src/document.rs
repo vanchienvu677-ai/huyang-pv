@@ -181,6 +181,80 @@ impl AssemblyPoint {
             (z, [-y[0], -y[1], -y[2]])
         }
     }
+
+    /// 将附属件轴向偏移按指定的定位基准（父构件起点 / 封头切线）换算为相对父构件局部起点的偏移（mm）
+    #[must_use]
+    pub fn resolve_attachment_axial_mm(
+        &self,
+        parent_id: NodeId,
+        axial_offset_mm: f64,
+        datum: crate::AxialDatum,
+    ) -> f64 {
+        if datum == crate::AxialDatum::ComponentStart {
+            return axial_offset_mm;
+        }
+        let mut cursor = 0.0_f64;
+        let mut last_head_tl: Option<f64> = None;
+        for (idx, mc) in self.main_chain.iter().enumerate() {
+            let prev = idx.checked_sub(1).and_then(|i| self.main_chain.get(i));
+            let nested = is_skirt_nested_bottom_head(prev, mc);
+            let adv = mc.kind.axial_advance_mm();
+            let seg_cursor = if nested { cursor - adv } else { cursor };
+            let self_tl_local = match &mc.kind {
+                MainComponentKind::EllipticalHead {
+                    inner_diameter_mm,
+                    straight_flange_mm,
+                    flipped,
+                    ..
+                } => {
+                    let dome_h = inner_diameter_mm * 0.25;
+                    Some(if *flipped {
+                        dome_h
+                    } else {
+                        *straight_flange_mm
+                    })
+                }
+                MainComponentKind::SphericalDishedHead {
+                    head_kind,
+                    inner_diameter_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                    straight_flange_mm,
+                    flipped,
+                    ..
+                } => {
+                    let dome_h = crate::spherical_head_dome_height_mm(
+                        *head_kind,
+                        *inner_diameter_mm,
+                        *crown_radius_mm,
+                        *knuckle_radius_mm,
+                    );
+                    Some(if *flipped {
+                        dome_h
+                    } else {
+                        *straight_flange_mm
+                    })
+                }
+                _ => None,
+            };
+            if let Some(tl_local) = self_tl_local {
+                last_head_tl = Some(seg_cursor + tl_local);
+            }
+            if mc.id == parent_id {
+                if let Some(tl_local) = self_tl_local {
+                    return tl_local + axial_offset_mm;
+                }
+                if let Some(prev_tl) = last_head_tl {
+                    return prev_tl + axial_offset_mm - seg_cursor;
+                }
+                return axial_offset_mm;
+            }
+            if !nested {
+                cursor += adv;
+            }
+        }
+        axial_offset_mm
+    }
 }
 
 /// 三维审图批注便签（借鉴 SolidCraft `note.*` 与 GHPV View 元件记录）
@@ -1018,12 +1092,30 @@ mod hidden_count_tests {
             cone_kind: "双折边".to_string(),
             cone_r1_mm: 80.0,
             cone_r2_mm: 120.0,
-            cone_h1_mm: 40.0,
-            cone_h2_mm: 45.0,
+            cone_h1_mm: Some(40.0),
+            cone_h2_mm: Some(45.0),
+            cone_eccentric_azimuth_deg: Some(90.0),
+            cone_flipped: Some(true),
             flange_type_label: "NB/T 47023 长颈对焊 (WN)".to_string(),
             flange_bcd_mm: 1180.0,
             flange_bolt_spec: "M30".to_string(),
             flange_standard: "NB/T 47023-2012".to_string(),
+            flange_paired_with_gasket: Some(true),
+            flange_gasket_thickness_mm: Some(4.5),
+            flange_bolt_dia_mm: Some(30.0),
+            flange_ring_thickness_mm: Some(58.0),
+            flange_neck_height_h2_mm: Some(62.0),
+            flange_straight_height_h1_mm: Some(14.0),
+            flange_fillet_r_mm: Some(8.0),
+            flange_facing_d_mm: Some(1120.0),
+            flange_facing_f1_mm: Some(2.0),
+            flange_facing_f2_mm: Some(6.0),
+            flange_facing_f3_mm: Some(5.0),
+            flange_stud_length_mm: Some(210.0),
+            cyl_trim_start_len_mm: Some(45.0),
+            cyl_trim_start_thk_mm: Some(12.0),
+            cyl_trim_end_len_mm: Some(60.0),
+            cyl_trim_end_thk_mm: Some(10.0),
         };
         doc.set_main_extra_meta(node_id, &meta);
         assert!(
@@ -1045,5 +1137,90 @@ mod hidden_count_tests {
         );
         assert!(doc.get_main_extra_meta(node_id).is_empty());
         Ok(())
+    }
+
+    /// E7 回归：锥壳直边高度 0 值（无直边）与「未设置」必须可区分——
+    /// ① 新格式 `Some(0.0)` 经文档序列化往返不得丢失；
+    /// ② v2.3 旧格式（数值型 cone_h1_mm）须兼容解析为 `Some`；
+    /// ③ 缺省字段经 `#[serde(default)]` 解析为 `None`（沿用弹窗默认 25 mm）。
+    #[test]
+    fn cone_straight_flange_zero_survives_doc_roundtrip_and_legacy_json() -> Result<(), String> {
+        let mut doc = crate::presets::preset_3e_128_kettle_exchanger();
+        let node_id = doc
+            .assemblies
+            .first()
+            .and_then(|a| a.main_chain.first())
+            .map(|m| m.id)
+            .ok_or_else(|| "preset should have first main component".to_string())?;
+
+        let zero_edge = crate::MainPartExtraMeta {
+            cone_kind: "正锥".to_string(),
+            cone_h1_mm: Some(0.0),
+            cone_h2_mm: Some(0.0),
+            ..Default::default()
+        };
+        assert!(!zero_edge.is_empty(), "锥壳型式非空时侧表键不得被清理");
+        doc.set_main_extra_meta(node_id, &zero_edge);
+        let json = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
+        let restored: crate::PvDocument = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        let meta = restored.get_main_extra_meta(node_id);
+        assert_eq!(
+            meta.cone_h1_mm,
+            Some(0.0),
+            "显式无直边 h1=0 经 .pvdoc 往返不得漂移为 None/默认值"
+        );
+        assert_eq!(meta.cone_h2_mm, Some(0.0));
+
+        // v2.3 旧格式：cone_h1_mm/cone_h2_mm 为数值，不含其余新增字段
+        let legacy_json = r#"{"head_type":"","forming_method":"","thinning_pct":0.0,"shell_kind":"","cone_kind":"双折边","cone_r1_mm":80.0,"cone_r2_mm":120.0,"cone_h1_mm":25.0,"cone_h2_mm":25.0,"flange_type_label":"","flange_bcd_mm":0.0,"flange_bolt_spec":"","flange_standard":""}"#.to_string();
+        let legacy: crate::MainPartExtraMeta =
+            serde_json::from_str(&legacy_json).map_err(|e| e.to_string())?;
+        assert_eq!(
+            legacy.cone_h1_mm,
+            Some(25.0),
+            "旧 .pvdoc 数值型折边字段须兼容解析为 Some"
+        );
+        assert_eq!(legacy.cone_h2_mm, Some(25.0));
+
+        let unset: crate::MainPartExtraMeta =
+            serde_json::from_str("{}").map_err(|e| e.to_string())?;
+        assert_eq!(
+            unset.cone_h1_mm, None,
+            "缺省字段应解析为 None（沿用弹窗默认）"
+        );
+        assert_eq!(unset.cyl_trim_start_len_mm, None);
+        assert_eq!(unset.cyl_trim_end_thk_mm, None);
+        assert_eq!(unset.cone_eccentric_azimuth_deg, None);
+        assert_eq!(unset.cone_flipped, None);
+        assert_eq!(unset.flange_ring_thickness_mm, None);
+        assert_eq!(unset.flange_stud_length_mm, None);
+        assert_eq!(legacy.cyl_trim_start_len_mm, None);
+        assert_eq!(legacy.cyl_trim_end_len_mm, None);
+        assert_eq!(legacy.cone_eccentric_azimuth_deg, None);
+        assert_eq!(legacy.cone_flipped, None);
+        assert_eq!(legacy.flange_ring_thickness_mm, None);
+        assert_eq!(legacy.flange_stud_length_mm, None);
+        Ok(())
+    }
+    #[test]
+    fn resolve_attachment_axial_handles_head_tangent_datum() {
+        let doc = crate::presets::preset_y101_spray_tower();
+        let ap = &doc.assemblies[0];
+        // 找到筒体主构件，校验从封头切线算起的偏移换算与父构件起点不同
+        if let Some(cyl) = ap
+            .main_chain
+            .iter()
+            .find(|m| matches!(m.kind, crate::MainComponentKind::Cylinder { .. }))
+        {
+            let from_start =
+                ap.resolve_attachment_axial_mm(cyl.id, 500.0, crate::AxialDatum::ComponentStart);
+            let from_tl =
+                ap.resolve_attachment_axial_mm(cyl.id, 500.0, crate::AxialDatum::HeadTangent);
+            assert!((from_start - 500.0).abs() < 1e-6);
+            assert!(
+                from_tl < from_start,
+                "紧接下封头的筒体以切线为基准时，相对筒体起点的局部偏移应减去直边高度: start={from_start}, tl={from_tl}"
+            );
+        }
     }
 }

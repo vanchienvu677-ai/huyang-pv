@@ -30,6 +30,11 @@ fn tower_internals_can_be_excluded_from_bom_weight() -> Result<(), FabQuoteError
             diameter_mm: 900.0,
             tray_start_no: 1,
             tray_no_step: 1,
+            support_ring_width_mm: 50.0,
+            support_ring_thickness_mm: 10.0,
+            downcomer_thickness_mm: 6.0,
+            packing_material: String::new(),
+            packing_bulk_density_kg_m3: 0.0,
         },
         visual: pv_model::PartVisual::default(),
         mfg: Default::default(),
@@ -555,5 +560,142 @@ fn bom_manhole_uses_standard_table_including_atmospheric() -> Result<(), FabQuot
         &tg_item.weight_source,
         WeightSource::StandardTable { standard } if standard.contains("HG/T 21517-2014") && standard.contains("TG")
     ));
+    Ok(())
+}
+
+/// P1①：筒体不等厚对焊削边侧表参数消费——BOM 备注含削边明细、
+/// 工艺路线追加削边工序；未配置削边的其他构件不受影响。
+#[test]
+fn cylinder_trim_spec_flows_into_bom_remarks_and_route() -> Result<(), FabQuoteError> {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    let cyl_id = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+        .map(|m| m.id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要筒体".to_string()))?;
+    doc.set_main_extra_meta(
+        cyl_id,
+        &pv_model::MainPartExtraMeta {
+            shell_kind: "卷制筒体".to_string(),
+            cyl_trim_start_len_mm: Some(45.0),
+            cyl_trim_start_thk_mm: Some(12.0),
+            cyl_trim_end_len_mm: Some(60.0),
+            cyl_trim_end_thk_mm: Some(10.0),
+            ..Default::default()
+        },
+    );
+    let scene = evaluate_document(&doc);
+    let bom = BomBuilder::build(&doc, &scene, false)?;
+    let row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == cyl_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少筒体 BOM 行".to_string()))?;
+    assert!(
+        row.remarks.contains("始端削边L45/δ12") && row.remarks.contains("末端削边L60/δ10"),
+        "BOM 备注应包含削边明细，实际：{}",
+        row.remarks
+    );
+    assert!(
+        row.process_route.ends_with("→削边"),
+        "工艺路线应追加削边工序，实际：{}",
+        row.process_route
+    );
+    // 未配置削边的构件路线不含削边工序
+    assert!(
+        bom.items
+            .iter()
+            .filter(|it| it.node_id != cyl_id)
+            .all(|it| !it.process_route.ends_with("→削边")),
+        "未配置削边不得追加削边工序"
+    );
+    Ok(())
+}
+
+/// P1②：锥壳偏心方位与上下翻转流向 BOM 备注与压制折边工序
+#[test]
+fn cone_eccentric_azimuth_and_flip_flow_into_bom() -> Result<(), FabQuoteError> {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    let cone_id = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .find(|m| matches!(m.kind, MainComponentKind::Cone { .. }))
+        .map(|m| m.id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要锥壳".to_string()))?;
+    doc.set_main_extra_meta(
+        cone_id,
+        &pv_model::MainPartExtraMeta {
+            cone_kind: "偏心带折边".to_string(),
+            cone_r1_mm: 60.0,
+            cone_r2_mm: 100.0,
+            cone_eccentric_azimuth_deg: Some(90.0),
+            cone_flipped: Some(true),
+            ..Default::default()
+        },
+    );
+    let scene = evaluate_document(&doc);
+    let bom = BomBuilder::build(&doc, &scene, false)?;
+    let row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == cone_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少锥壳 BOM 行".to_string()))?;
+    assert!(
+        row.remarks.contains("偏心方位90°") && row.remarks.contains("上下翻转"),
+        "锥壳 BOM 备注应含偏心方位与翻转标记，实际：{}",
+        row.remarks
+    );
+    assert!(
+        row.process_route.ends_with("→压制折边"),
+        "折边锥壳应追加压制折边工序，实际：{}",
+        row.process_route
+    );
+    Ok(())
+}
+
+/// P1③：设备法兰细部 δ/h1/h2/R/密封面/螺柱标准长度流入 BOM 备注
+#[test]
+fn equipment_flange_details_flow_into_bom_remarks() -> Result<(), FabQuoteError> {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    let fl_id = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .find(|m| matches!(m.kind, MainComponentKind::EquipmentFlange { .. }))
+        .map(|m| m.id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要设备法兰".to_string()))?;
+    doc.set_main_extra_meta(
+        fl_id,
+        &pv_model::MainPartExtraMeta {
+            flange_type_label: "NB/T 47022 乙型平焊 (B)".to_string(),
+            flange_standard: "NB/T 47022-2012".to_string(),
+            flange_bolt_spec: "M27".to_string(),
+            flange_ring_thickness_mm: Some(46.0),
+            flange_straight_height_h1_mm: Some(10.0),
+            flange_neck_height_h2_mm: Some(44.0),
+            flange_fillet_r_mm: Some(6.0),
+            flange_facing_d_mm: Some(1080.0),
+            flange_facing_f1_mm: Some(2.0),
+            flange_stud_length_mm: Some(190.0),
+            ..Default::default()
+        },
+    );
+    let scene = evaluate_document(&doc);
+    let bom = BomBuilder::build(&doc, &scene, false)?;
+    let row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == fl_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少设备法兰 BOM 行".to_string()))?;
+    for token in ["δ=46", "h1=10", "h2=44", "R=6", "d=1080", "螺柱M27×190"] {
+        assert!(
+            row.remarks.contains(token),
+            "设备法兰 BOM 备注应包含 {token}，实际：{}",
+            row.remarks
+        );
+    }
     Ok(())
 }

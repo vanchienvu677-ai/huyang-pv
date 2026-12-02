@@ -590,7 +590,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut pending_select_sub: Option<(NodeId, String, String)> = None;
     let mut pending_select_ap: Option<usize> = None;
     let mut pending_fit_node = false;
-    let mut open_edit_node: Option<NodeId> = None;
+    let mut open_edit_node: Option<(NodeId, Option<String>)> = None;
     let mut open_insert_before: Option<(usize, usize, f64)> = None;
     let mut open_attach_dialog: Option<(NodeId, crate::dialogs::ActiveDialog)> = None;
     let mut open_ap_editor: Option<usize> = None;
@@ -780,12 +780,12 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                             }
                             if mc_row.label_resp.double_clicked() {
                                 pending_select = Some(mc.id);
-                                open_edit_node = Some(mc.id);
+                                open_edit_node = Some((mc.id, None));
                             }
                             mc_row.label_resp.context_menu(|ui| {
                                 if ui.button("编辑详细参数...").clicked() {
                                     pending_select = Some(mc.id);
-                                    open_edit_node = Some(mc.id);
+                                    open_edit_node = Some((mc.id, None));
                                     ui.close();
                                 }
                                 if ui.button("缩放到选中构件").clicked() {
@@ -955,12 +955,12 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                 }
                                 if att_row.label_resp.double_clicked() {
                                     pending_select = Some(att.id);
-                                    open_edit_node = Some(att.id);
+                                    open_edit_node = Some((att.id, None));
                                 }
                                 att_row.label_resp.context_menu(|ui| {
                                     if ui.button("编辑详细参数...").clicked() {
                                         pending_select = Some(att.id);
-                                        open_edit_node = Some(att.id);
+                                        open_edit_node = Some((att.id, None));
                                         ui.close();
                                     }
                                     if ui.button("复制附属件").clicked() {
@@ -1075,7 +1075,9 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                                 (*sub_name).to_string(),
                                                 sub_spec.clone(),
                                             ));
-                                            open_edit_node = Some(att.id);
+                                            // 票1 E6①：双击构造子件打开父构件弹窗时携带子件名，用于播种初始页签
+                                            open_edit_node =
+                                                Some((att.id, Some((*sub_name).to_string())));
                                         }
                                         if has_3d_subpart {
                                             sub_row.label_resp.context_menu(|ui| {
@@ -1189,7 +1191,9 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                             (*sub_name).to_string(),
                                             sub_spec.clone(),
                                         ));
-                                        open_edit_node = Some(mc.id);
+                                        // 票1 E6①：双击构造子件打开父构件弹窗时携带子件名，用于播种初始页签
+                                        open_edit_node =
+                                            Some((mc.id, Some((*sub_name).to_string())));
                                     }
                                     if has_3d_subpart {
                                         sub_row.label_resp.context_menu(|ui| {
@@ -1294,16 +1298,20 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
             .current()
             .and_then(|t| t.doc.assemblies.get(ap_idx))
         {
+            let (orientation_mode, yaw_deg, pitch_deg) =
+                crate::dialogs::ApOrientationMode::from_orientation(ap.orientation);
             app.dialogs.active_dialog = Some(crate::dialogs::ActiveDialog::AssemblyPointEditor {
                 assembly_index: ap_idx,
                 name: ap.name.clone(),
                 origin_mm: ap.origin_mm,
-                is_vertical: matches!(ap.orientation, Orientation::Vertical),
+                orientation_mode,
+                yaw_deg,
+                pitch_deg,
                 dup_offset_mm: [0.0, 0.0, 2600.0],
             });
         }
-    } else if open_edit_node.is_some() {
-        app.open_edit_dialog_for_selected();
+    } else if let Some((_id, sub_hint)) = open_edit_node {
+        app.open_edit_dialog_for_selected_with_sub_hint(sub_hint.as_deref());
     }
 }
 

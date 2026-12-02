@@ -33,7 +33,8 @@ pub use export_commands::{
 };
 pub use registry::RegisteredCommand;
 pub use wizard::{
-    BatchNozzleSpec, EquipmentWizardSpec, WizardEquipmentType, parse_nozzle_csv_text,
+    BatchNozzleSpec, EquipmentWizardSpec, WIZARD_FIELD_LIMITS, WizardEquipmentType,
+    effective_wizard_dimensions, parse_nozzle_csv_text, wizard_clamp_warnings,
 };
 
 pub use pv_calc::{
@@ -121,6 +122,23 @@ fn persist_custom_part_step(mut kind: AttachmentKind) -> Result<AttachmentKind, 
 #[cfg(not(feature = "solidcore-brep"))]
 fn persist_custom_part_step(kind: AttachmentKind) -> Result<AttachmentKind, String> {
     Ok(kind)
+}
+
+/// 附属件实际名义厚度（mm，用于材质变更时按 GB/T 150.2 厚度分组查表）
+///
+/// 仅对模型带明确壁厚字段的型别给出真值（接管壁厚、换热管壁厚、管束管壁），
+/// 其余型别返回 `None`，由调用方回退缺省查表厚度。
+fn attachment_nominal_thickness_mm(kind: &AttachmentKind) -> Option<f64> {
+    match kind {
+        AttachmentKind::Nozzle {
+            wall_thickness_mm, ..
+        } if *wall_thickness_mm > 0.0 => Some(*wall_thickness_mm),
+        AttachmentKind::TubeBundle {
+            tube_wall_thickness_mm,
+            ..
+        } if *tube_wall_thickness_mm > 0.0 => Some(*tube_wall_thickness_mm),
+        _ => None,
+    }
 }
 use pv_viewport::{DisplayMode, StandardView};
 use schemars::JsonSchema;
@@ -521,7 +539,28 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
-                let mat_density = lookup_gb150_material(&material, 16.0, 20.0).density_kg_m3;
+                // E1：材质未变时保留既有密度（用户可能经 ApplyMaterialToNode 设过自定义密度）；
+                // 材质变更时按该构件实际壁厚与项目设计温度查 GB/T 150.2，不再写死 16mm/20℃
+                let (prev_material, prev_density, prev_thickness, design_temp) = {
+                    let doc = &tab.doc;
+                    match doc.find_main(node_id) {
+                        Some(mc) => (
+                            Some(mc.material.clone()),
+                            Some(mc.density_kg_m3),
+                            mc.kind.nominal_thickness_mm(),
+                            doc.meta.design_temp_a_c,
+                        ),
+                        None => (None, None, None, doc.meta.design_temp_a_c),
+                    }
+                };
+                let mat_density = if prev_material.as_deref() == Some(material.as_str()) {
+                    prev_density.unwrap_or_else(|| {
+                        lookup_gb150_material(&material, 16.0, 20.0).density_kg_m3
+                    })
+                } else {
+                    let thk = prev_thickness.unwrap_or(16.0);
+                    lookup_gb150_material(&material, thk, design_temp).density_kg_m3
+                };
                 if tab.doc.find_main(node_id).is_none() {
                     return Err(EngineError::NotFound {
                         message: format!("未找到主构件节点 {node_id}，主构件参数未更新"),
@@ -635,14 +674,19 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
-                if tab.doc.set_visual(node_id, visual) {
-                    tab.sync_visuals_in_place();
-                    Ok(self.ok_outcome(format!("已更新构件 {node_id} 显隐/配色")))
-                } else {
-                    Err(EngineError::NotFound {
+                if tab.doc.find_main(node_id).is_none()
+                    && tab.doc.find_attachment(node_id).is_none()
+                {
+                    return Err(EngineError::NotFound {
                         message: format!("未找到可更新外观的节点 {node_id}"),
-                    })
+                    });
                 }
+                // 票1 E3：改色/显隐同样入撤销栈；滑杆高频派发由撤销合并（Coalescing）
+                // 窗口收敛，窗口期内连续 push_undo 并入既有撤销步（拖动一次 Ctrl+Z 还原）
+                tab.push_undo();
+                let _ = tab.doc.set_visual(node_id, visual);
+                tab.sync_visuals_in_place();
+                Ok(self.ok_outcome(format!("已更新构件 {node_id} 显隐/配色")))
             }
             EngineCommand::SetMfgStage { node_id, stage } => {
                 let Some(tab) = self.current_mut() else {
@@ -1165,12 +1209,20 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
-                let mat_density = lookup_gb150_material(&material, 12.0, 20.0).density_kg_m3;
-                if tab.doc.find_attachment(node_id).is_none() {
+                let Some(existing) = tab.doc.find_attachment(node_id) else {
                     return Err(EngineError::NotFound {
                         message: format!("未找到附属件节点 {node_id}，附属件参数未更新"),
                     });
-                }
+                };
+                // 材质未变：保留原密度（保护人工调定的密度与库外牌号不被查表覆写）；
+                // 材质变更：按新附属件实际名义厚度（接管取壁厚，其余缺省 12）与项目设计温度查 GB/T 150.2 表
+                let mat_density = if existing.material.trim() == material.trim() {
+                    existing.density_kg_m3
+                } else {
+                    let thk = attachment_nominal_thickness_mm(&kind).unwrap_or(12.0);
+                    let temp = tab.doc.meta.design_temp_a_c;
+                    lookup_gb150_material(&material, thk, temp).density_kg_m3
+                };
                 tab.push_undo();
                 let Some(att) = tab.doc.find_attachment_mut(node_id) else {
                     return Err(EngineError::NotFound {
@@ -1287,12 +1339,17 @@ impl PvEngine {
                 let title = doc.title.clone();
                 self.tabs.push(DocumentTab::from_document(doc));
                 self.active_tab = self.tabs.len().saturating_sub(1);
-                let msg = format!(
-                    "向导式建模完成：已生成「{title}」（{}，DN{:.0}×L{:.0}）",
+                // 票1 P4：完成提示按实际生成值（收敛后的 Di/L/δn），超限参数显式提示不再静默
+                let (di, len, _thk) = effective_wizard_dimensions(&spec);
+                let mut msg = format!(
+                    "向导式建模完成：已生成「{title}」（{}，DN{di:.0}×L{len:.0}）",
                     spec.equipment_type.label(),
-                    spec.inner_diameter_mm,
-                    spec.shell_length_mm
                 );
+                let warnings = wizard_clamp_warnings(&spec);
+                if !warnings.is_empty() {
+                    msg.push_str("；超限参数已按限值收敛：");
+                    msg.push_str(&warnings.join("；"));
+                }
                 self.status_message = msg.clone();
                 Ok(self.ok_outcome(msg))
             }
@@ -1379,6 +1436,42 @@ impl PvEngine {
                 tab.push_undo();
                 tab.doc.set_main_extra_meta(nid, &meta);
                 let msg = "已保存主构件工艺扩展参数".to_string();
+                self.status_message = msg.clone();
+                Ok(self.ok_outcome(msg))
+            }
+            EngineCommand::SetMainPlacementOverride { node_id, placement } => {
+                let Some(tab) = self.current_mut() else {
+                    return Err(EngineError::NoActiveDocument);
+                };
+                let target_id = if node_id == 0 {
+                    tab.selected_node
+                } else {
+                    Some(node_id)
+                };
+                let Some(nid) = target_id else {
+                    return Err(EngineError::ValidationFailed {
+                        message: "请先选中一个主构件再设置三维偏心定位覆写".to_string(),
+                    });
+                };
+                if tab.doc.find_main(nid).is_none() {
+                    return Err(EngineError::NotFound {
+                        message: format!("节点 {nid} 不是主构件，无法设置三维偏心定位覆写"),
+                    });
+                }
+                tab.push_undo();
+                tab.doc.set_main_placement(nid, &placement);
+                // 偏心/跳变参与内核装配链定位，须整机重建场景
+                tab.rebuild_scene();
+                let msg = if placement.is_empty() {
+                    "已清除主构件三维偏心定位覆写".to_string()
+                } else {
+                    format!(
+                        "已设置主构件三维偏心覆写：径向 ({:.1}, {:.1}) mm，轴向间隙 {:.1} mm",
+                        placement.radial_offset_mm[0],
+                        placement.radial_offset_mm[1],
+                        placement.axial_gap_mm
+                    )
+                };
                 self.status_message = msg.clone();
                 Ok(self.ok_outcome(msg))
             }
@@ -1484,6 +1577,38 @@ impl PvEngine {
                     self.status_message = msg.clone();
                     Ok(self.ok_outcome(msg))
                 }
+            }
+            EngineCommand::UpdateReferenceMeshPose {
+                index,
+                offset_mm,
+                scale,
+            } => {
+                let Some(tab) = self.current_mut() else {
+                    return Err(EngineError::NoActiveDocument);
+                };
+                // 票1 E4②：参考底模是引擎侧 tab.reference_meshes 图层（非 PvDocument 节点），
+                // 不进撤销栈；位姿调整仅影响比对显示层，不影响设备重量/BOM/强度计算
+                let (name, applied_scale) = {
+                    let Some(layer) = tab.reference_meshes.get_mut(index) else {
+                        return Err(EngineError::NotFound {
+                            message: format!("未找到索引 {index} 对应的参考底模图层"),
+                        });
+                    };
+                    layer.offset_mm = offset_mm;
+                    layer.scale = if scale.is_finite() && scale > 0.0 {
+                        scale
+                    } else {
+                        1.0
+                    };
+                    (layer.name.clone(), layer.scale)
+                };
+                tab.rebuild_scene();
+                let msg = format!(
+                    "已调整参考底模「{name}」位姿：偏移 ({:.0}, {:.0}, {:.0}) mm，缩放 {:.2}×",
+                    offset_mm[0], offset_mm[1], offset_mm[2], applied_scale
+                );
+                self.status_message = msg.clone();
+                Ok(self.ok_outcome(msg))
             }
             EngineCommand::ClearReferenceMeshes => {
                 let Some(tab) = self.current_mut() else {

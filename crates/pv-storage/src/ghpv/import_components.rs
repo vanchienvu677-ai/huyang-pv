@@ -662,10 +662,18 @@ pub(super) fn convert_component_node_full_with_shape_slots<F: FnMut() -> NodeId>
                 &["垫片厚度", "厚度"],
             )
             .unwrap_or(3.0);
+            let radial_expand_mm = extract_f64_any(
+                &props,
+                contrast,
+                &["gasket_radial_expand"],
+                &["垫片径向扩大"],
+            )
+            .unwrap_or(0.0);
             MainComponentKind::Gasket {
                 inner_diameter_mm,
                 outer_diameter_mm,
                 thickness_mm,
+                radial_expand_mm,
             }
         }
         // 1090 / 1100 / 1120: 固定管板 / U形管板 / 焊接管板 (Tubesheet)

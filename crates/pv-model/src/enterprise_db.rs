@@ -304,6 +304,7 @@ const fn default_steel_density() -> f64 {
 /// 可复用企业自定义元件载荷（完整保存几何参数、材质、密度、配色及复层/设计条件/平台细部）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "item_type")]
+#[allow(clippy::large_enum_variant)] // serde tag 载荷按值序列化；附属件细字段扩展后 Attachment 变体偏大，保持 API 不变
 pub enum ReusableComponentPayload {
     /// 主构件复用模板（筒体、封头、锥壳、法兰、裙座等）
     Main {

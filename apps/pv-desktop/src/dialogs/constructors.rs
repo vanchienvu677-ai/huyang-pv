@@ -36,6 +36,10 @@ impl ActiveDialog {
             thickness_mm: 14.0,
             length_mm: 2000.0,
             shell_kind: "卷制筒体".to_string(),
+            trim_l1_mm: 0.0,
+            trim_d1_mm: 0.0,
+            trim_l2_mm: 0.0,
+            trim_d2_mm: 0.0,
             clad: CladSpec::default(),
             design_cond: ComponentDesignCondition::default(),
         }
@@ -57,6 +61,10 @@ impl ActiveDialog {
             thickness_mm: 14.0,
             length_mm: 1200.0,
             shell_kind: "卷制筒体".to_string(),
+            trim_l1_mm: 0.0,
+            trim_d1_mm: 0.0,
+            trim_l2_mm: 0.0,
+            trim_d2_mm: 0.0,
             clad: CladSpec::default(),
             design_cond: ComponentDesignCondition::default(),
         }
@@ -96,6 +104,10 @@ impl ActiveDialog {
                 clad,
                 design_cond,
                 shell_kind,
+                trim_l1_mm,
+                trim_d1_mm,
+                trim_l2_mm,
+                trim_d2_mm,
                 ..
             } => {
                 if let Some(id) = *edit_id {
@@ -105,6 +117,11 @@ impl ActiveDialog {
                     if !extra.shell_kind.trim().is_empty() {
                         *shell_kind = extra.shell_kind;
                     }
+                    // P1①：还原始/末端不等厚对焊削边参数（0 = 未削边）
+                    *trim_l1_mm = extra.cyl_trim_start_len_mm.unwrap_or(0.0);
+                    *trim_d1_mm = extra.cyl_trim_start_thk_mm.unwrap_or(0.0);
+                    *trim_l2_mm = extra.cyl_trim_end_len_mm.unwrap_or(0.0);
+                    *trim_d2_mm = extra.cyl_trim_end_thk_mm.unwrap_or(0.0);
                 } else {
                     *design_cond = ComponentDesignCondition::from_project_meta(&doc.meta);
                 }
@@ -116,6 +133,8 @@ impl ActiveDialog {
                 r2_mm,
                 h1_mm,
                 h2_mm,
+                eccentric_azimuth_deg,
+                flipped,
                 ..
             } => {
                 let extra = doc.get_main_extra_meta(*id);
@@ -128,11 +147,103 @@ impl ActiveDialog {
                 if extra.cone_r2_mm > 0.0 {
                     *r2_mm = extra.cone_r2_mm;
                 }
-                if extra.cone_h1_mm > 0.0 {
-                    *h1_mm = extra.cone_h1_mm;
+                // 直边高度 0 为用户显式选择（无直边），必须与未设置的 None 区分，往返不得漂移为默认 25 mm
+                if let Some(v) = extra.cone_h1_mm {
+                    *h1_mm = v;
                 }
-                if extra.cone_h2_mm > 0.0 {
-                    *h2_mm = extra.cone_h2_mm;
+                if let Some(v) = extra.cone_h2_mm {
+                    *h2_mm = v;
+                }
+                if let Some(az) = extra.cone_eccentric_azimuth_deg {
+                    *eccentric_azimuth_deg = az;
+                }
+                if let Some(f) = extra.cone_flipped {
+                    *flipped = f;
+                }
+            }
+            Self::EquipmentFlange {
+                edit_id: Some(id),
+                flange_type,
+                paired_with_gasket,
+                gasket_thickness_mm,
+                bolt_dia_mm,
+                ring_thickness_mm,
+                neck_height_h2_mm,
+                straight_height_h1_mm,
+                fillet_r_mm,
+                facing_d_mm,
+                facing_f1_mm,
+                facing_f2_mm,
+                facing_f3_mm,
+                stud_length_mm,
+                ..
+            } => {
+                // E5：设备法兰二次编辑须从侧表还原持久化的标准型式与配对垫片参数，
+                // 不得退化为按几何反推（反推仅作侧表缺失时的兜底）
+                let extra = doc.get_main_extra_meta(*id);
+                if let Some(ft) = vessel_flange_type_from_stored_label(
+                    &extra.flange_type_label,
+                    &extra.flange_standard,
+                ) {
+                    *flange_type = ft;
+                }
+                if let Some(v) = extra.flange_bolt_dia_mm
+                    && v > 0.0
+                {
+                    *bolt_dia_mm = v;
+                }
+                if let Some(v) = extra.flange_gasket_thickness_mm
+                    && v > 0.0
+                {
+                    *gasket_thickness_mm = v;
+                }
+                if let Some(p) = extra.flange_paired_with_gasket {
+                    *paired_with_gasket = p;
+                }
+                if let Some(v) = extra.flange_ring_thickness_mm
+                    && v > 0.0
+                {
+                    *ring_thickness_mm = v;
+                }
+                if let Some(v) = extra.flange_neck_height_h2_mm
+                    && v >= 0.0
+                {
+                    *neck_height_h2_mm = v;
+                }
+                if let Some(v) = extra.flange_straight_height_h1_mm
+                    && v >= 0.0
+                {
+                    *straight_height_h1_mm = v;
+                }
+                if let Some(v) = extra.flange_fillet_r_mm
+                    && v >= 0.0
+                {
+                    *fillet_r_mm = v;
+                }
+                if let Some(v) = extra.flange_facing_d_mm
+                    && v > 0.0
+                {
+                    *facing_d_mm = v;
+                }
+                if let Some(v) = extra.flange_facing_f1_mm
+                    && v >= 0.0
+                {
+                    *facing_f1_mm = v;
+                }
+                if let Some(v) = extra.flange_facing_f2_mm
+                    && v >= 0.0
+                {
+                    *facing_f2_mm = v;
+                }
+                if let Some(v) = extra.flange_facing_f3_mm
+                    && v >= 0.0
+                {
+                    *facing_f3_mm = v;
+                }
+                if let Some(v) = extra.flange_stud_length_mm
+                    && v > 0.0
+                {
+                    *stud_length_mm = v;
                 }
             }
             _ => {}
@@ -388,6 +499,8 @@ impl ActiveDialog {
             r2_mm: 0.0,
             h1_mm: 25.0,
             h2_mm: 25.0,
+            eccentric_azimuth_deg: 0.0,
+            flipped: false,
         }
     }
 
@@ -429,6 +542,16 @@ impl ActiveDialog {
                     32,
                     24.0,
                 ));
+        let details = vessel_flange_detail_defaults(
+            flange_type,
+            di_mm,
+            do_mm,
+            height_mm,
+            "RF",
+            pn_mpa,
+            4.5,
+            bolt_dia_mm,
+        );
         Self::EquipmentFlange {
             edit_id: None,
             name: "设备法兰".to_string(),
@@ -444,6 +567,15 @@ impl ActiveDialog {
             paired_with_gasket: false,
             gasket_thickness_mm: 4.5,
             bolt_dia_mm,
+            ring_thickness_mm: details.ring_thickness_mm,
+            neck_height_h2_mm: details.neck_height_h2_mm,
+            straight_height_h1_mm: details.straight_height_h1_mm,
+            fillet_r_mm: details.fillet_r_mm,
+            facing_d_mm: details.facing_d_mm,
+            facing_f1_mm: details.facing_f1_mm,
+            facing_f2_mm: details.facing_f2_mm,
+            facing_f3_mm: details.facing_f3_mm,
+            stud_length_mm: details.stud_length_mm,
         }
     }
 
@@ -535,6 +667,8 @@ impl ActiveDialog {
             axial_offset_mm: 800.0,
             angle_deg: 90.0,
             pn_mpa: 1.6,
+            glass_material: "钢化硼硅玻璃".to_string(),
+            flange_material: String::new(),
         }
     }
 
@@ -568,6 +702,11 @@ impl ActiveDialog {
             diameter_mm: (di_mm - 20.0).max(300.0),
             tray_start_no: 1,
             tray_no_step: 1,
+            support_ring_width_mm: 50.0,
+            support_ring_thickness_mm: 10.0,
+            downcomer_thickness_mm: 6.0,
+            packing_material: String::new(),
+            packing_bulk_density_kg_m3: 0.0,
         }
     }
 
@@ -599,6 +738,9 @@ impl ActiveDialog {
             angle_deg: 90.0,
             pn_mpa: 1.6,
             is_magnetic: true,
+            has_drain_valve: true,
+            has_heat_tracing: false,
+            has_remote_transmitter: false,
         }
     }
 
@@ -673,10 +815,12 @@ impl ActiveDialog {
             material: "S30408".to_string(),
             device_kind: SafetyReliefKind::SafetyValve,
             dn_mm: 50.0,
+            outlet_dn_mm: 0.0,
             set_pressure_mpa: 1.65,
             projection_mm: (di_mm * 0.5 + 220.0).max(520.0),
             axial_offset_mm: 450.0,
             angle_deg: 0.0,
+            axial_datum: AxialDatum::default(),
         }
     }
 
@@ -720,10 +864,12 @@ impl ActiveDialog {
             name: "BV1".to_string(),
             material: "S30408".to_string(),
             dn_mm: 150.0,
+            outlet_dn_mm: 0.0,
             projection_mm: (di_mm * 0.5 + 220.0).max(520.0),
             axial_offset_mm: 650.0,
             angle_deg: 0.0,
             has_flame_arrestor: true,
+            axial_datum: AxialDatum::default(),
         }
     }
 
@@ -750,11 +896,15 @@ impl ActiveDialog {
             name: "DR1".to_string(),
             material: "S30408".to_string(),
             dn_mm: 40.0,
+            outlet_dn_mm: 0.0,
             projection_mm: (di_mm * 0.5 + 180.0).max(480.0),
             axial_offset_mm: 550.0,
             angle_deg: 180.0,
             pn_mpa: 1.6,
             has_siphon_or_elbow: true,
+            elbow_drop_height_mm: 0.0,
+            has_skirt_sleeve: false,
+            axial_datum: AxialDatum::default(),
         }
     }
 

@@ -81,12 +81,17 @@ pub fn show_skirt_dialog(
     anchor_bolt_circle_mm: &mut f64,
     chair_spec: &mut pv_model::SkirtChairSpec,
     extra_cmds: &mut Vec<EngineCommand>,
+    initial_tab_seed: Option<usize>,
 ) -> (DialogAction, Option<EngineCommand>) {
     #[allow(deprecated)]
     let ui_id = egui::Id::new("pv_skirt_5tab_gh_ui");
     let mut ui_st: SkirtDialogUiState = ctx
         .data_mut(|d| d.get_temp::<SkirtDialogUiState>(ui_id))
         .unwrap_or_default();
+    // 票1 E6①：双击「螺栓座」构造子件打开本弹窗时，首帧跳到种子页签（1=螺栓座）
+    if let Some(seed_tab) = initial_tab_seed {
+        ui_st.tab = seed_tab.min(4);
+    }
     let std_id = egui::Id::NULL.with(("pv_skirt_std_hdr", edit_id.unwrap_or(0)));
     let mut std_hdr = ctx
         .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
@@ -875,8 +880,11 @@ pub fn show_gasket_dialog(
                         ui.end_row();
                         ui.label("径向扩大 ΔD:");
                         ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(radial_expand_mm).range(-200.0..=500.0).speed(2.0));
-                            if ui.small_button("应用扩径").on_hover_text("内外径同时增减 ΔD（非标扩径）").clicked() {
+                            let resp = ui.add(
+                                egui::DragValue::new(radial_expand_mm).range(-200.0..=500.0).speed(2.0),
+                            );
+                            resp.on_hover_text("径向扩大随构件持久化，几何按「内外径 + ΔD」计算；点「应用扩径」则立即折算进内外径并清零 ΔD");
+                            if ui.small_button("应用扩径").on_hover_text("内外径同时增减 ΔD（非标扩径），折算后 ΔD 清零").clicked() {
                                 *inner_diameter_mm = (*inner_diameter_mm + *radial_expand_mm).max(20.0);
                                 *outer_diameter_mm = (*outer_diameter_mm + *radial_expand_mm).max(*inner_diameter_mm + 10.0);
                                 *radial_expand_mm = 0.0;
@@ -978,6 +986,7 @@ pub fn show_gasket_dialog(
             inner_diameter_mm: *inner_diameter_mm,
             outer_diameter_mm: (*outer_diameter_mm).max(*inner_diameter_mm + 10.0),
             thickness_mm: *thickness_mm,
+            radial_expand_mm: *radial_expand_mm,
         };
         if let Some(id) = edit_id {
             EngineCommand::UpdateMainComponent {

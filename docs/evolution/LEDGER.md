@@ -245,3 +245,79 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 5. **shell cwd 自删事故 ×2**：从 worktree 内部删自身目录 → cwd 失效全部 shell 报 ENOENT；恢复法 = Write 工具在该路径重建一个文件让 cwd 复活再切走。规矩：删 worktree 一律从主仓发起。
 6. **Rust 2024 保留字**：`gen` 成为保留字（局部变量命名撞车）；`with_file_name`/`std::fs::read(impl AsRef)` 等值传递陷阱——`fs::read(PathBuf)` 会 move。
 7. **遗留 TODO**：Phase 2-1 桌面解构（本轮余量不足，方案解耦五第 1/4 条，建议拆 2~3 PR）；子树 `Arc` Undo（解耦二注记）；4 类弹窗接线；`ingest/` 迁入与 `AiCommand` 变体承接；控制桥唤醒闭包反转；enterprise 审计迁 pv-calc 与 PvDocContainer 版本化（本轮只落魔数分发既有能力）。
+
+## v2.4.0 升级账（闲时多代理）
+
+> 四张闲时票共享的进度账。任务书：`/Users/apple/Desktop/开发工作区/压力容器/PVStudio-v2.4.0-闲时任务书/`（00-总览 + 票1~票4）。
+> 状态口径：待办 / 进行中 / 已合入 feat/v2.4.0 / 未验证 / 顺延。后票开工先读本节；主轨清空后接手前序票未完成的高优先级项。
+
+### 工作包总表
+
+| 编号 | 内容 | 状态 | 分支 | 提交 | 评审结论 | 测试数 |
+|---|---|---|---|---|---|---|
+| E0 | 全元件往返门禁（13+27 类字段级 diff=∅，穷举防漏） | 进行中（工位 4 个改动文件未提交，无提交） | feat/v240-e0gate | — | 未评审 | — |
+| E1 | 编辑不再重置密度（UpdateMain/UpdateAttachment 查询点取实际厚度与设计温度） | 主构件侧已提交待评审；附属件侧进行中（未提交） | feat/v240-mainparts / feat/v240-nozzle-supports | d8e4154（主构件侧） | 未评审 | — |
+| E2 | 垫片径向扩展、吊耳 5 个吊装细部落模型 | 吊耳侧已提交待评审；垫片侧进行中（未提交） | feat/v240-nozzle-supports / feat/v240-internal-parts | d6c7d14（吊耳） | 未评审 | — |
+| E3 | SetPartVisual 颜色/显隐进撤销栈 | 已提交待评审 | feat/v240-wizard-entry | 32749a1 | 评审中断（磁盘满） | +2 |
+| E4 | 装配点三姿态+自定义坐标基、参考底模位姿、主构件偏心覆写编辑入口 | 已提交待评审（底模位姿不进撤销栈，提交说明已注明） | feat/v240-wizard-entry | 4b20bae / 23d38ef / ef008dd | 评审中断 | +3 |
+| E5 | 设备法兰反建还原扩展字段且提交不再覆写 MainPartExtraMeta | 已提交待评审 | feat/v240-mainparts | a795998 | 未评审 | — |
+| E6 | 构造子件双击跳页签、就地修改扩面、命令面板注册编辑入口 | 已提交待评审 | feat/v240-wizard-entry | 9758736 / ae3c997 / 7ee8bf8 | 评审中断 | 0 |
+| E7 | 锥壳折边 0 值往返、CustomPart 反建与更新回归 | 锥壳侧已提交待评审；CustomPart 回归进行中（未提交） | feat/v240-mainparts / feat/v240-internal-parts | efac379（锥壳） | 未评审 | — |
+| P0 | 参数缺口总账 docs/ELEMENT_PARAMETER_COVERAGE.md | 进行中（未提交） | feat/v240-e0gate | — | — | — |
+| P1 | 主构件细部字段（筒体削边/锥壳偏心翻转/法兰细部/垫片标准/管板连接/膨胀节代号/平盖型式） | 进行中（工位 10 个未提交文件） | feat/v240-mainparts | — | — | — |
+| P2 | 附属件细部字段（接管 SCH/补强圈覆写、鞍座/支腿/耳座分项、塔内件/视镜/液位计等） | 进行中（接管支座 2 个 / 内件侧未提交） | feat/v240-nozzle-supports / feat/v240-internal-parts | — | — | — |
+| P3 | 平台/梯子细部参数接入内核与出图 | 进行中（未提交） | feat/v240-internal-parts | — | — | — |
+| P4 | 向导扩参 + clamp 单一真源 + 超限提示 + B 腔独立 | 已提交待评审 | feat/v240-wizard-entry | 9e8a459 | 评审中断 | +4 |
+| T0~T6 | 技术特性表全链路（键名访问层/扩字段/划类收口/弹窗/图纸两区/导出/向导） | 待办 | （票2） | — | — | — |
+| S0~S7 | 标准件数据补全（覆盖总账/企标/许用应力/PWHT/核准翻旗/复核/引用/原件清单） | 待办 | （票3） | — | — | — |
+| X1~X5 | 高影响修复（快捷计算假设/导入预检/命令 id/相对路径/审图门禁） | 待办 | （票4） | — | — | — |
+| R | 收口发版（集成/CHANGELOG/守则同步/打包脚本/版本/试用包） | 待办 | （票4） | — | — | — |
+
+### 票1 开工快照（2026-12-02，总控）
+
+- 基线 origin/main = `78cf82d`，主仓工作树干净；集成工位 `../huyang-pv-v2.4.0`（feat/v2.4.0 ← origin/main）由本票创建。
+- 泳道工位：`../huyang-pv-v240-e0gate`（G：E0+P0）、`../huyang-pv-v240-mainparts`（A：E5/E7/E1/P1）、
+  `../huyang-pv-v240-nozzle-supports`（B：E2 吊耳/E1/P2 接管支座）、`../huyang-pv-v240-internal-parts`（C：E2 垫片/CustomPart/P2 内件/P3）、
+  `../huyang-pv-v240-wizard-entry`（D：E3/E4/E6/P4）。
+- 纪律：多代理并行（每包独立评审）；构建位 `mkdir /tmp/pv_build_slot.lock` + pgrep 双判据，`CARGO_TARGET_DIR` 共用主仓 target；
+  禁 push / PR / 合并 main / tag；main@78cf82d 已含示意图缩放与报价弹窗固定页脚，不重做。
+
+### 票1 中断记录（2026-12-02 08:30，主会话核实；平台已把票1 标为 completed，但实际只完成一部分）
+
+**实况**：五泳道并行开工后磁盘两次写满（ENOSPC），G/A/B/C 四个实施代理与 D 泳道的评审代理全部中断；D 泳道先行完成。
+**尚无任何工作包合入 `feat/v2.4.0`**（集成分支仅有本账的 docs 提交 `476bb18`）。各包真实状态见上表；接手要点：
+
+- `feat/v240-wizard-entry`（D，工作区干净）：8 个提交已过四件套（自述），**独立评审未完成**——接手先评审，通过后合入。
+- `feat/v240-mainparts`（A）：E5 / E7 / E1 三个提交已落；工作区另有 10 个未提交文件（P1 进行中）——先 `git diff` 看清再续，禁止丢弃。
+- `feat/v240-nozzle-supports`（B）：E2 吊耳提交已落；2 个未提交文件（E1 附属件侧 / P2）。
+- `feat/v240-e0gate`（G）：E0 门禁与 P0 文档均在未提交改动里（4 个文件）。
+- `feat/v240-internal-parts`（C）：31 个未提交文件、尚无提交（E2 垫片 / CustomPart / P2 内件 / P3）——量最大、最需先保全：接手先 `cargo check -p …` 验编译，能过就按包拆成提交。
+
+**根因与教训（后续票必须遵守）**：
+1. **无人值守运行中总控不得在子代理还在运行时结束回合**——回合一结束平台即把该票标为 completed（本次实证）。派发子代理后必须用前台轮询保持回合存活（`until [ -f /tmp/pv_v240_done_<包> ]; do sleep 30; done`，单次 Bash 上限 10 分钟，超时续轮询），子代理结束时 `touch` 标记文件并把汇报写入 `/tmp/pv_v240_report_<包>.md`。
+2. **磁盘**：开工前 `df -h /`，可用 < 20G 先清理（各工位本地 `target/`、主仓 `target/debug/incremental`；仍不足再清 `target/debug/build`，等同冷编译约 10 分钟）。本次主仓 target 涨到 29G（`debug/build` 21G：多工位各自一套产物长期累积）。
+3. **共享 target 的跨工位增量缓存污染**：不同工位同 crate 定义不一致时出现「不可能的编译错误」，已清理 incremental；后续所有 cargo（含 `git commit` 触发的 pre-commit）统一 `export CARGO_TARGET_DIR=…/huyang-pv/target CARGO_INCREMENTAL=0`，遇到怪异编译错误先 touch 本工位改过的 crate 源文件再判断。
+4. **构建位死锁**：代理被 ENOSPC 杀死后锁未释放（本次已复位）。取锁前判据照旧：锁存在、无 cargo/rustc、超 15 分钟即可 rmdir。
+5. **闲时票配额**：票2、票3 创建时返回「idle-time task quota is used up」，尚未入队；票4 已入队。
+
+### 票1 集成收口（2026-12-02，Provider 交接后续办）
+
+> 首跑代理归属 provider 已因配额退出，原 SendMessage 唤醒路径不可用；由当前会话直接接手保全现场、解冲突并集成。上表状态为 08:30 快照，已被本节取代。
+
+**现场保全**：C/B/D 三泳道未提交改动先核验编译再提交（C `c993583`、B `0bc4e42`、D `927a580`）；接手修复了 C 的缺失导入与 `assert!(false)`/clippy、B 的 `NozzleFlangeSpec` 新字段初始化点与 `large_enum_variant`、D 的跨工位 target 缓存污染（touch 后消失）。
+
+**合入顺序与冲突处置**（按顺序 `--no-ff` 合入 `feat/v2.4.0`）：
+
+| 泳道 | 合入提交 | 冲突与处置 |
+|---|---|---|
+| D 向导 | `016eb73` | 无冲突 |
+| A 主构件 | `0095416` | `pv-engine/tests.rs`：两侧各插测试块，保留两侧补各自闭合 |
+| B 接管支座 | `73d769d` | 无冲突 |
+| C 内件 | `cc6e97f` | 4 文件冲突：`constructors_tests.rs`/`bom/tests.rs` 用 C 基（含新字段初始化）+ HEAD 专属测试重建；`document.rs` 保留两侧测试；`main_parts_flange_cone.rs` 取 C 侧配对垫片逻辑；补 `LiftingLug`/`Gasket` 枚举新字段 |
+| G 门禁 | `c10f8b5` | `attachments_nozzle.rs`：合并 G 的人孔 H1 回填与 D 的页签种子逻辑 |
+
+**E0 门禁**：4 个 `#[ignore]` 全部摘除并转绿。集成后修正 E0 测试随各泳道新字段（吊耳五校核输入、垫片径向扩展、内件/接管/排净细字段）；`submit` helper 改为透传新字段而非写死默认；垫片径向扩大按「独立持久化 `radial_expand_mm` + 有效直径 = 基础值 + ΔD」口径校验。最终 `cargo test -p pv-desktop --bin pv-desktop roundtrip` = **47 passed / 0 failed / 0 ignored**。另修 `pv-model` 垫片旧数据 JSON 缺枚举标签（`c5c9f9d`）。
+
+**验收**：`feat/v2.4.0` @ `c5c9f9d` 四件套全绿（`cargo check --workspace --all-targets`、`cargo xtask layers`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`），共 **738 测试通过、0 失败**。全程持构建位锁、统一 `CARGO_TARGET_DIR` + `CARGO_INCREMENTAL=0`，未 push / 未开 PR / 未合并 main。
+
+**未完成/顺延**：票1 工作包已全部合入集成分支；独立评审因原评审代理随 provider 退出未完成，改由集成方在冲突处置中静态核对（非等价独立评审，如实标注）。T0~T6/S0~S7/X1~X5/R 仍待票2~票4。集成分支与五泳道分支均保留，待用户裁决是否推送/开 PR。

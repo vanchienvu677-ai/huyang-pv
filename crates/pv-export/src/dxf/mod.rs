@@ -915,4 +915,91 @@ mod tests {
 
         Ok(())
     }
+
+    /// P2 + P3 导出回归：平台/梯子细部规格与 P2 附属件新字段切实反映进 DXF 出图
+    #[test]
+    fn dxf_exports_p2_attachment_details_and_p3_platform_ladder_specs() -> Result<(), ExportError> {
+        let mut doc = presets::preset_y101_spray_tower();
+        let pf_id = doc
+            .assemblies
+            .iter()
+            .flat_map(|a| &a.main_chain)
+            .flat_map(|m| &m.attachments)
+            .find(|a| matches!(a.kind, pv_model::AttachmentKind::Platform { .. }))
+            .map(|a| a.id)
+            .ok_or_else(|| ExportError::InvalidParameter("Y-101 应含平台".to_string()))?;
+        doc.set_platform_spec(
+            pf_id,
+            &pv_model::PlatformDetailSpec {
+                platform_kind: "整圈平台".to_string(),
+                deck_type: "钢格栅板(G325/30/100)".to_string(),
+                load_kn_m2: 4.0,
+                ..Default::default()
+            },
+        );
+        let sv_id = doc.alloc_id();
+        let lg_id = doc.alloc_id();
+        if let Some(cyl) = doc
+            .assemblies
+            .iter_mut()
+            .flat_map(|a| a.main_chain.iter_mut())
+            .find(|m| matches!(m.kind, pv_model::MainComponentKind::Cylinder { .. }))
+        {
+            cyl.attachments.push(pv_model::Attachment {
+                id: sv_id,
+                name: "PSV1".to_string(),
+                material: "S30408".to_string(),
+                density_kg_m3: 7930.0,
+                kind: pv_model::AttachmentKind::SafetyReliefDevice {
+                    device_kind: pv_model::SafetyReliefKind::SafetyValve,
+                    dn_mm: 50.0,
+                    outlet_dn_mm: 80.0,
+                    set_pressure_mpa: 1.6,
+                    projection_mm: 1200.0,
+                    axial_offset_mm: 1200.0,
+                    angle_deg: 0.0,
+                    axial_datum: pv_model::AxialDatum::HeadTangent,
+                },
+                visual: Default::default(),
+                mfg: Default::default(),
+            });
+            cyl.attachments.push(pv_model::Attachment {
+                id: lg_id,
+                name: "LT1".to_string(),
+                material: "S30408".to_string(),
+                density_kg_m3: 7930.0,
+                kind: pv_model::AttachmentKind::LevelGauge {
+                    dn_mm: 25.0,
+                    center_distance_mm: 1000.0,
+                    projection_mm: 1220.0,
+                    axial_offset_mm: 1500.0,
+                    angle_deg: 90.0,
+                    pn_mpa: 1.6,
+                    is_magnetic: true,
+                    has_drain_valve: true,
+                    has_heat_tracing: true,
+                    has_remote_transmitter: true,
+                },
+                visual: Default::default(),
+                mfg: Default::default(),
+            });
+        }
+        let scene = evaluate_document(&doc);
+        let (dxf, _) = export_dxf_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
+                language: DrawingLanguage::Chinese,
+                ..Default::default()
+            },
+        )?;
+        assert_valid_ac1009_pairs(&dxf);
+        assert!(dxf.contains("钢格栅板") && dxf.contains("活载荷4kN/m²"));
+        assert!(dxf.contains("PSV1(DN50/DN80)"));
+        assert!(dxf.contains("LT1(LT)[伴热]"));
+        Ok(())
+    }
 }

@@ -541,10 +541,12 @@ pub(super) fn try_show_special_attachment_dialog(
             material,
             device_kind,
             dn_mm,
+            outlet_dn_mm,
             set_pressure_mpa,
             projection_mm,
             axial_offset_mm,
             angle_deg,
+            axial_datum,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let rec_pn_bar = if *set_pressure_mpa <= 1.6 {
@@ -600,9 +602,45 @@ pub(super) fn try_show_special_attachment_dialog(
                                             let active = (*dn_mm - d).abs() < 0.5;
                                             if ui.selectable_label(active, format!("DN{d:.0}")).clicked() {
                                                 *dn_mm = d;
+                                                if *outlet_dn_mm > 0.0
+                                                    && let Some(sv) = StandardsCatalog::find_safety_valve(
+                                                        d.round() as u32,
+                                                        pn_bar_u,
+                                                    )
+                                                {
+                                                    *outlet_dn_mm = f64::from(sv.outlet_dn_mm);
+                                                }
                                             }
                                         }
                                     });
+                                    ui.end_row();
+                                    ui.label("出口通径 DN:");
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.add(egui::DragValue::new(outlet_dn_mm).range(0.0..=350.0).speed(5.0))
+                                            .on_hover_text("0 表示未配置；可按 GB/T 12243 标准表出口 DN 回填");
+                                        if let Some(sv) = std_sv
+                                            && ui
+                                                .small_button(format!("按标准 DN{}", sv.outlet_dn_mm))
+                                                .clicked()
+                                        {
+                                            *outlet_dn_mm = f64::from(sv.outlet_dn_mm);
+                                        }
+                                        for d in [40.0, 50.0, 65.0, 80.0, 100.0, 150.0] {
+                                            let active = (*outlet_dn_mm - d).abs() < 0.5;
+                                            if ui.selectable_label(active, format!("DN{d:.0}")).clicked() {
+                                                *outlet_dn_mm = d;
+                                            }
+                                        }
+                                    });
+                                    ui.end_row();
+                                    ui.label("定位基准:");
+                                    let datum_row = ui.horizontal(|ui| {
+                                        for ad in AxialDatum::ALL {
+                                            ui.radio_value(axial_datum, ad, ad.label());
+                                        }
+                                    });
+                                    datum_row.response
+                                        .on_hover_text("轴向偏移相对父构件起点（默认）或封头切线 EL 基准");
                                     ui.end_row();
                                     ui.label("整定压力(MPa):");
                                     ui.horizontal(|ui| {
@@ -714,10 +752,12 @@ pub(super) fn try_show_special_attachment_dialog(
                 let kind = AttachmentKind::SafetyReliefDevice {
                     device_kind: *device_kind,
                     dn_mm: *dn_mm,
+                    outlet_dn_mm: *outlet_dn_mm,
                     set_pressure_mpa: *set_pressure_mpa,
                     projection_mm: *projection_mm,
                     axial_offset_mm: *axial_offset_mm,
                     angle_deg: *angle_deg,
+                    axial_datum: *axial_datum,
                 };
                 if let Some(id) = *edit_id {
                     submit_cmd = Some(EngineCommand::UpdateAttachment {
@@ -1079,10 +1119,12 @@ pub(super) fn try_show_special_attachment_dialog(
             name,
             material,
             dn_mm,
+            outlet_dn_mm,
             projection_mm,
             axial_offset_mm,
             angle_deg,
             has_flame_arrestor,
+            axial_datum,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
@@ -1155,6 +1197,14 @@ pub(super) fn try_show_special_attachment_dialog(
                                             );
                                         });
                                         ui.end_row();
+                                        ui.label("出口 DN(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(outlet_dn_mm)
+                                                .range(0.0..=350.0)
+                                                .speed(5.0),
+                                        )
+                                        .on_hover_text("呼出侧出口通径；0 表示与进口同径");
+                                        ui.end_row();
                                         ui.label("轴向距 / 方位°:");
                                         ui.horizontal(|ui| {
                                             ui.add(
@@ -1168,6 +1218,13 @@ pub(super) fn try_show_special_attachment_dialog(
                                                     .range(0.0..=360.0)
                                                     .speed(5.0),
                                             );
+                                        });
+                                        ui.end_row();
+                                        ui.label("定位基准:");
+                                        ui.horizontal(|ui| {
+                                            for ad in AxialDatum::ALL {
+                                                ui.radio_value(axial_datum, ad, ad.label());
+                                            }
                                         });
                                         ui.end_row();
                                         ui.label("成套阻火器:");
@@ -1271,10 +1328,12 @@ pub(super) fn try_show_special_attachment_dialog(
             ) {
                 let kind = AttachmentKind::BreatherAndArrestor {
                     dn_mm: *dn_mm,
+                    outlet_dn_mm: *outlet_dn_mm,
                     projection_mm: *projection_mm,
                     axial_offset_mm: *axial_offset_mm,
                     angle_deg: *angle_deg,
                     has_flame_arrestor: *has_flame_arrestor,
+                    axial_datum: *axial_datum,
                 };
                 if let Some(id) = *edit_id {
                     submit_cmd = Some(EngineCommand::UpdateAttachment {
@@ -1464,11 +1523,15 @@ pub(super) fn try_show_special_attachment_dialog(
             name,
             material,
             dn_mm,
+            outlet_dn_mm,
             projection_mm,
             axial_offset_mm,
             angle_deg,
             pn_mpa,
             has_siphon_or_elbow,
+            elbow_drop_height_mm,
+            has_skirt_sleeve,
+            axial_datum,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
@@ -1568,12 +1631,41 @@ pub(super) fn try_show_special_attachment_dialog(
                                             );
                                         });
                                         ui.end_row();
+                                        ui.label("出口 DN(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(outlet_dn_mm).range(0.0..=200.0).speed(5.0),
+                                        )
+                                            .on_hover_text("0 表示与进口同径");
+                                        ui.end_row();
+                                        ui.label("定位基准:");
+                                        ui.horizontal(|ui| {
+                                            for ad in AxialDatum::ALL {
+                                                ui.radio_value(axial_datum, ad, ad.label());
+                                            }
+                                        });
+                                        ui.end_row();
                                         ui.label("90° 排净弯管:");
                                         ui.checkbox(
                                             has_siphon_or_elbow,
                                             "附加底部 90° 引出弯管 / 虹吸管",
                                         );
                                         ui.end_row();
+                                        if *has_siphon_or_elbow {
+                                            ui.label("弯管下垂高度 H_drop(mm):");
+                                            ui.add(
+                                                egui::DragValue::new(elbow_drop_height_mm)
+                                                    .range(0.0..=3000.0)
+                                                    .speed(10.0),
+                                            )
+                                                .on_hover_text("90° 弯管向下引出的垂直段高度；0 按外伸参数默认绘制");
+                                            ui.end_row();
+                                            ui.label("穿裙座套管:");
+                                            ui.checkbox(
+                                                has_skirt_sleeve,
+                                                "排净弯管穿裙座并配加强套管引出",
+                                            );
+                                            ui.end_row();
+                                        }
                                     });
                             });
                         });
@@ -1641,11 +1733,15 @@ pub(super) fn try_show_special_attachment_dialog(
             ) {
                 let kind = AttachmentKind::DrainAndVentSet {
                     dn_mm: *dn_mm,
+                    outlet_dn_mm: *outlet_dn_mm,
                     projection_mm: *projection_mm,
                     axial_offset_mm: *axial_offset_mm,
                     angle_deg: *angle_deg,
                     pn_mpa: *pn_mpa,
                     has_siphon_or_elbow: *has_siphon_or_elbow,
+                    elbow_drop_height_mm: *elbow_drop_height_mm,
+                    has_skirt_sleeve: *has_skirt_sleeve,
+                    axial_datum: *axial_datum,
                 };
                 if let Some(id) = *edit_id {
                     submit_cmd = Some(EngineCommand::UpdateAttachment {
@@ -1865,50 +1961,22 @@ pub(super) fn try_show_special_attachment_dialog(
                     | DialogAction::ConfirmAndContinue
                     | DialogAction::ConfirmClose
             ) {
-                let mut shape = match *shape_mode {
-                    0 => pv_model::CustomPartShape::Box {
-                        length_mm: *length_mm,
-                        width_mm: *width_mm,
-                        height_mm: *height_mm,
-                    },
-                    1 => pv_model::CustomPartShape::Cylinder {
-                        od_mm: *od_mm,
-                        id_mm: *id_mm,
-                        length_mm: *length_mm,
-                    },
-                    2 => pv_model::CustomPartShape::RevolvedProfile {
-                        profile_rz_mm: pv_model::CustomPartShape::parse_revolved_profile_text(
-                            profile_text,
-                        ),
-                    },
-                    _ => match imported_brep.as_ref() {
-                        Some(existing)
-                            if matches!(
-                                existing,
-                                pv_model::CustomPartShape::ImportedBrep { source_file, .. }
-                                if mesh_path.trim() == source_file.trim()
-                            ) =>
-                        {
-                            existing.clone()
-                        }
-                        _ => pv_model::CustomPartShape::ExternalMesh {
-                            mesh_path: mesh_path.trim().to_string(),
-                            scale: *mesh_scale,
-                        },
-                    },
-                };
-                if let pv_model::CustomPartShape::ImportedBrep { scale, .. } = &mut shape {
-                    *scale = *mesh_scale;
-                }
-                if *add_cylindrical_cut {
-                    if let pv_model::CustomPartShape::ImportedBrep { features, .. } = &mut shape {
-                        features.push(pv_model::CustomPartFeature::CylindricalCut {
-                            origin_mm: *cut_origin_mm,
-                            radius_mm: *cut_radius_mm,
-                            height_mm: *cut_height_mm,
-                        });
-                    }
-                }
+                let shape = custom_part_shape_from_dialog_fields(
+                    *shape_mode,
+                    *length_mm,
+                    *width_mm,
+                    *height_mm,
+                    *od_mm,
+                    *id_mm,
+                    profile_text,
+                    mesh_path,
+                    *mesh_scale,
+                    imported_brep.as_ref(),
+                    *add_cylindrical_cut,
+                    *cut_origin_mm,
+                    *cut_radius_mm,
+                    *cut_height_mm,
+                );
                 let kind = AttachmentKind::CustomPart {
                     part_no: part_no.trim().to_string(),
                     shape,
@@ -1963,4 +2031,68 @@ pub(super) fn try_show_special_attachment_dialog(
         state.apply_bg = apply_bg;
     }
     handled
+}
+
+/// 从自定义部件弹窗字段重建几何形态（提交路径共用，供字段级往返回归测试）。
+/// 与「反建」（`ActiveDialog::from_attachment`）构成 CustomPart 更新链路的两端。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn custom_part_shape_from_dialog_fields(
+    shape_mode: usize,
+    length_mm: f64,
+    width_mm: f64,
+    height_mm: f64,
+    od_mm: f64,
+    id_mm: f64,
+    profile_text: &str,
+    mesh_path: &str,
+    mesh_scale: f64,
+    imported_brep: Option<&pv_model::CustomPartShape>,
+    add_cylindrical_cut: bool,
+    cut_origin_mm: [f64; 3],
+    cut_radius_mm: f64,
+    cut_height_mm: f64,
+) -> pv_model::CustomPartShape {
+    let mut shape = match shape_mode {
+        0 => pv_model::CustomPartShape::Box {
+            length_mm,
+            width_mm,
+            height_mm,
+        },
+        1 => pv_model::CustomPartShape::Cylinder {
+            od_mm,
+            id_mm,
+            length_mm,
+        },
+        2 => pv_model::CustomPartShape::RevolvedProfile {
+            profile_rz_mm: pv_model::CustomPartShape::parse_revolved_profile_text(profile_text),
+        },
+        _ => match imported_brep {
+            Some(existing)
+                if matches!(
+                    existing,
+                    pv_model::CustomPartShape::ImportedBrep { source_file, .. }
+                    if mesh_path.trim() == source_file.trim()
+                ) =>
+            {
+                existing.clone()
+            }
+            _ => pv_model::CustomPartShape::ExternalMesh {
+                mesh_path: mesh_path.trim().to_string(),
+                scale: mesh_scale,
+            },
+        },
+    };
+    if let pv_model::CustomPartShape::ImportedBrep { scale, .. } = &mut shape {
+        *scale = mesh_scale;
+    }
+    if add_cylindrical_cut {
+        if let pv_model::CustomPartShape::ImportedBrep { features, .. } = &mut shape {
+            features.push(pv_model::CustomPartFeature::CylindricalCut {
+                origin_mm: cut_origin_mm,
+                radius_mm: cut_radius_mm,
+                height_mm: cut_height_mm,
+            });
+        }
+    }
+    shape
 }

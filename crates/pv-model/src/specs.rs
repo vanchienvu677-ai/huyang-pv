@@ -903,6 +903,24 @@ pub struct NozzleFlangeSpec {
     /// 是否为该管口/人孔生成独立 2D 部件详图（`None` 时人孔默认生成、普通接管默认不生成）
     #[serde(default)]
     pub generate_part_drawing: Option<bool>,
+    /// 接管外径配管系列（`""` 随法兰自动推断，`"A"` 为 I 系列/美标大外径，`"B"` 为 II 系列/国内公制）
+    #[serde(default)]
+    pub pipe_series: String,
+    /// 接管壁厚系列标号（如 `"SCH20"` / `"SCH40 / STD"` / `"SCH80 / XS"` / `"SCH160"` / `"自定义"`）
+    #[serde(default)]
+    pub pipe_schedule: String,
+    /// 补强圈外径 D2 覆写值（mm，`<= 0.0` 时按 NB/T 11025-2022 标准表或启发式自动推导）
+    #[serde(default)]
+    pub repad_od_mm: f64,
+    /// 补强圈厚度 δn 覆写值（mm，`<= 0.0` 时按 NB/T 11025-2022 标准表或启发式自动推导）
+    #[serde(default)]
+    pub repad_thickness_mm: f64,
+    /// 配对 90° 弯头独立材料（为空时沿用接管材质，如 `"20#"` / `"S30408"`）
+    #[serde(default)]
+    pub elbow_material: String,
+    /// 配对 90° 弯头执行标准（为空时默认 `"GB/T 12459-2017"`）
+    #[serde(default)]
+    pub elbow_standard: String,
 }
 
 impl Default for NozzleFlangeSpec {
@@ -930,6 +948,12 @@ impl Default for NozzleFlangeSpec {
             manhole_facing: String::new(),
             manhole_h1_mm: 0.0,
             generate_part_drawing: None,
+            pipe_series: String::new(),
+            pipe_schedule: String::new(),
+            repad_od_mm: 0.0,
+            repad_thickness_mm: 0.0,
+            elbow_material: String::new(),
+            elbow_standard: String::new(),
         }
     }
 }
@@ -985,6 +1009,111 @@ impl NozzleFlangeSpec {
     pub fn effective_repad_material<'a>(&'a self, fallback: &'a str) -> &'a str {
         let m = self.repad_material.trim();
         if m.is_empty() { fallback } else { m }
+    }
+
+    /// 解析显式指定的 A/B 配管系列（未显式指定返回 `None`）
+    #[must_use]
+    pub fn explicit_pipe_series(&self) -> Option<pv_standards::PipeSeries> {
+        let s = self.pipe_series.trim().to_ascii_uppercase();
+        if s == "A" || s == "I" || s.contains("SERIESA") || s.contains("I系列") {
+            Some(pv_standards::PipeSeries::SeriesA)
+        } else if s == "B" || s == "II" || s.contains("SERIESB") || s.contains("II系列") {
+            Some(pv_standards::PipeSeries::SeriesB)
+        } else {
+            None
+        }
+    }
+
+    /// 实际生效的 A/B 配管系列（未显式指定时按 Class 法兰取 A 系列、PN 法兰取 B 系列）
+    #[must_use]
+    pub fn effective_pipe_series(&self) -> pv_standards::PipeSeries {
+        self.explicit_pipe_series().unwrap_or_else(|| {
+            if self.is_class_series() {
+                pv_standards::PipeSeries::SeriesA
+            } else {
+                pv_standards::PipeSeries::SeriesB
+            }
+        })
+    }
+
+    /// 若显式指定了 A/B 配管系列且非人孔，按标准表返回真实接管外径（mm），否则回退 `None`
+    #[must_use]
+    pub fn explicit_standard_pipe_od_mm(&self, dn_mm: f64, is_manhole: bool) -> Option<f64> {
+        if is_manhole {
+            return None;
+        }
+        let series = self.explicit_pipe_series()?;
+        let dn_u = dn_mm.round().max(0.0) as u32;
+        if (dn_mm - f64::from(dn_u)).abs() > 1e-3 {
+            return None;
+        }
+        pv_standards::lookup_pipe_od_by_series(dn_u, series)
+    }
+
+    /// 接管实际内外半径 `(r_in_mm, r_out_mm)`（显式指定 A/B 系列且非人孔时按标准管外径反算内径，否则按 `DN/2` 与壁厚）
+    #[must_use]
+    pub fn effective_pipe_radii_mm(
+        &self,
+        dn_mm: f64,
+        wall_thickness_mm: f64,
+        is_manhole: bool,
+    ) -> (f64, f64) {
+        let wt = wall_thickness_mm.max(1.0);
+        if let Some(std_od) = self.explicit_standard_pipe_od_mm(dn_mm, is_manhole) {
+            let ro = (std_od * 0.5).max(3.0);
+            let ri = (ro - wt).max(2.0);
+            (ri, ro)
+        } else {
+            let ri = (dn_mm * 0.5).max(2.0);
+            (ri, ri + wt)
+        }
+    }
+
+    /// 接管补强圈有效尺寸 `(内径 pad_id_mm, 外径 pad_od_mm, 厚度 pad_thk_mm)` 单一真源
+    ///
+    /// 优先级：用户显式覆写（`repad_od_mm` / `repad_thickness_mm > 0.5`）> `NB/T 11025-2022` 标准原表 > 启发式回退。
+    #[must_use]
+    pub fn effective_repad_dims_mm(
+        &self,
+        dn_mm: f64,
+        pipe_od_mm: f64,
+        shell_thk_mm: f64,
+    ) -> (f64, f64, f64) {
+        let dn_u32 = dn_mm.round().max(15.0) as u32;
+        let std_pad = pv_standards::find_reinforcing_pad(dn_u32)
+            .filter(|r| (f64::from(r.dn_mm) - dn_mm).abs() <= (dn_mm * 0.12).max(5.0));
+        let pad_id = std_pad
+            .map(|r| r.pad_id_mm.max(pipe_od_mm + 1.0))
+            .unwrap_or(pipe_od_mm + 3.0);
+        let pad_od = if self.repad_od_mm > 0.5 {
+            self.repad_od_mm.max(pad_id + 10.0)
+        } else {
+            std_pad
+                .map(|r| r.pad_od_mm.max(pad_id + 20.0))
+                .unwrap_or_else(|| (pad_id * 1.48).max(pad_id + 90.0))
+        };
+        let pad_thk = if self.repad_thickness_mm > 0.5 {
+            self.repad_thickness_mm.clamp(4.0, 80.0)
+        } else {
+            std_pad
+                .map(|r| r.typical_thk_mm.clamp(6.0, 28.0))
+                .unwrap_or_else(|| shell_thk_mm.clamp(8.0, 20.0))
+        };
+        (pad_id, pad_od, pad_thk)
+    }
+
+    /// 实际生效的配对 90° 弯头材料（未单独指定时回落至接管材料）
+    #[must_use]
+    pub fn effective_elbow_material<'a>(&'a self, fallback: &'a str) -> &'a str {
+        let m = self.elbow_material.trim();
+        if m.is_empty() { fallback } else { m }
+    }
+
+    /// 实际生效的配对 90° 弯头执行标准（未指定时默认 `"GB/T 12459-2017"`）
+    #[must_use]
+    pub fn effective_elbow_standard(&self) -> &str {
+        let s = self.elbow_standard.trim();
+        if s.is_empty() { "GB/T 12459-2017" } else { s }
     }
 
     /// 2D 管口表用精简标准 + 型式标签（如 `HG/T20592 WN` / `GB/T9124.1 WN` / `SH/T3406 WN`）
@@ -1071,12 +1200,18 @@ pub struct MainPartExtraMeta {
     /// 锥壳大端折边半径 r2（mm）
     #[serde(default)]
     pub cone_r2_mm: f64,
-    /// 锥壳小端直边高度 h1（mm）
+    /// 锥壳小端直边高度 h1（mm；`None` = 未设置沿用弹窗默认，`Some(0.0)` = 用户显式选择无直边，往返不得漂移为默认值）
     #[serde(default)]
-    pub cone_h1_mm: f64,
-    /// 锥壳大端直边高度 h2（mm）
+    pub cone_h1_mm: Option<f64>,
+    /// 锥壳大端直边高度 h2（mm；`None` = 未设置沿用弹窗默认，`Some(0.0)` = 用户显式选择无直边，往返不得漂移为默认值）
     #[serde(default)]
-    pub cone_h2_mm: f64,
+    pub cone_h2_mm: Option<f64>,
+    /// 锥壳偏心方位角 θ（度，0°~360°；`None` = 正锥同心或未配置）
+    #[serde(default)]
+    pub cone_eccentric_azimuth_deg: Option<f64>,
+    /// 锥壳上下/左右翻转朝向标记（`None` = 默认正放）
+    #[serde(default)]
+    pub cone_flipped: Option<bool>,
     /// 设备法兰型式标签（"长颈对焊(WN)" / "乙型平焊" / "甲型平焊"）
     #[serde(default)]
     pub flange_type_label: String,
@@ -1089,6 +1224,54 @@ pub struct MainPartExtraMeta {
     /// 设备法兰执行标准（如 "NB/T 47023-2012"）
     #[serde(default)]
     pub flange_standard: String,
+    /// 设备法兰创建时是否勾选「法兰+垫片+配对法兰」组合（`None` = 未设置视同未勾选）
+    #[serde(default)]
+    pub flange_paired_with_gasket: Option<bool>,
+    /// 设备法兰配对垫片厚度（mm；`None` = 未设置沿用弹窗默认 4.5）
+    #[serde(default)]
+    pub flange_gasket_thickness_mm: Option<f64>,
+    /// 设备法兰螺柱公称直径 M（mm；`None` = 未设置按 NB/T 标准表由螺栓孔反推）
+    #[serde(default)]
+    pub flange_bolt_dia_mm: Option<f64>,
+    /// 设备法兰法兰盘厚度 δ / C（mm；`None` = 未设置按标准表或几何估算）
+    #[serde(default)]
+    pub flange_ring_thickness_mm: Option<f64>,
+    /// 设备法兰锥颈高度 h2（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_neck_height_h2_mm: Option<f64>,
+    /// 设备法兰直边/焊接端高度 h1（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_straight_height_h1_mm: Option<f64>,
+    /// 设备法兰颈部过渡圆弧半径 R（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_fillet_r_mm: Option<f64>,
+    /// 设备法兰密封面外径 d（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_facing_d_mm: Option<f64>,
+    /// 设备法兰密封面突台高度 f1（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_facing_f1_mm: Option<f64>,
+    /// 设备法兰凹凸/榫槽面凸台/榫高 f2（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_facing_f2_mm: Option<f64>,
+    /// 设备法兰凹凸/榫槽面凹槽深 f3（mm；`None` = 未设置）
+    #[serde(default)]
+    pub flange_facing_f3_mm: Option<f64>,
+    /// 设备法兰双头螺柱标准长度 L（mm；`None` = 未设置按 NB/T 47027 计算）
+    #[serde(default)]
+    pub flange_stud_length_mm: Option<f64>,
+    /// 筒体始端不等厚对焊削边长度 L1（mm，GB/T 150.4 推荐 1:3 斜度；`None` = 未配置削边）
+    #[serde(default)]
+    pub cyl_trim_start_len_mm: Option<f64>,
+    /// 筒体始端削边后对接厚度 δ1（mm，通常削薄至相邻件壁厚；`None` = 未配置）
+    #[serde(default)]
+    pub cyl_trim_start_thk_mm: Option<f64>,
+    /// 筒体末端不等厚对焊削边长度 L2（mm；`None` = 未配置）
+    #[serde(default)]
+    pub cyl_trim_end_len_mm: Option<f64>,
+    /// 筒体末端削边后对接厚度 δ2（mm；`None` = 未配置）
+    #[serde(default)]
+    pub cyl_trim_end_thk_mm: Option<f64>,
 }
 
 impl MainPartExtraMeta {
@@ -1102,12 +1285,30 @@ impl MainPartExtraMeta {
             && self.cone_kind.trim().is_empty()
             && self.cone_r1_mm <= 0.0
             && self.cone_r2_mm <= 0.0
-            && self.cone_h1_mm <= 0.0
-            && self.cone_h2_mm <= 0.0
+            && self.cone_h1_mm.is_none_or(|v| v <= 0.0)
+            && self.cone_h2_mm.is_none_or(|v| v <= 0.0)
+            && self.cone_eccentric_azimuth_deg.is_none()
+            && !self.cone_flipped.unwrap_or(false)
             && self.flange_type_label.trim().is_empty()
             && self.flange_bcd_mm <= 0.0
             && self.flange_bolt_spec.trim().is_empty()
             && self.flange_standard.trim().is_empty()
+            && !self.flange_paired_with_gasket.unwrap_or(false)
+            && self.flange_gasket_thickness_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_bolt_dia_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_ring_thickness_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_neck_height_h2_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_straight_height_h1_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_fillet_r_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_facing_d_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_facing_f1_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_facing_f2_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_facing_f3_mm.is_none_or(|v| v <= 0.0)
+            && self.flange_stud_length_mm.is_none_or(|v| v <= 0.0)
+            && self.cyl_trim_start_len_mm.is_none_or(|v| v <= 0.0)
+            && self.cyl_trim_start_thk_mm.is_none_or(|v| v <= 0.0)
+            && self.cyl_trim_end_len_mm.is_none_or(|v| v <= 0.0)
+            && self.cyl_trim_end_thk_mm.is_none_or(|v| v <= 0.0)
     }
 }
 

@@ -824,16 +824,28 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         inner_diameter_mm,
                                         outer_diameter_mm,
                                         thickness_mm,
+                                        radial_expand_mm,
                                     } => {
                                         glossary_prop_row(
                                             ui,
-                                            "垫片内径 / 外径",
+                                            "垫片内径 / 外径（径扩后）",
                                             &format!(
-                                                "{inner_diameter_mm:.0} / {outer_diameter_mm:.0} mm"
+                                                "{:.0} / {:.0} mm",
+                                                inner_diameter_mm + radial_expand_mm,
+                                                outer_diameter_mm + radial_expand_mm
                                             ),
                                             ak,
                                             hovered_hint,
                                         );
+                                        if radial_expand_mm.abs() >= 0.05 {
+                                            glossary_prop_row(
+                                                ui,
+                                                "径向扩大 ΔD",
+                                                &format!("{radial_expand_mm:+.1} mm"),
+                                                ak,
+                                                hovered_hint,
+                                            );
+                                        }
                                         glossary_prop_row(
                                             ui,
                                             "垫片厚度 δ",
@@ -1870,6 +1882,11 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     axial_offset_mm,
                                     start_angle_deg,
                                     projection_mm,
+                                    sling_angle_deg,
+                                    device_dn_mm,
+                                    head_thk_mm,
+                                    pin_shaft_dia_mm,
+                                    ..
                                 } => {
                                     glossary_prop_row(
                                         ui,
@@ -1892,6 +1909,26 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         ak,
                                         hovered_hint,
                                     );
+                                    if *sling_angle_deg > 0.0 {
+                                        glossary_prop_row(
+                                            ui,
+                                            "吊索夹角 / 设备DN",
+                                            &format!("{sling_angle_deg:.0}° / DN{device_dn_mm:.0}"),
+                                            ak,
+                                            hovered_hint,
+                                        );
+                                    }
+                                    if *pin_shaft_dia_mm > 0.0 {
+                                        glossary_prop_row(
+                                            ui,
+                                            "销轴Φ / 封头δ",
+                                            &format!(
+                                                "Φ{pin_shaft_dia_mm:.0} / {head_thk_mm:.0} mm"
+                                            ),
+                                            ak,
+                                            hovered_hint,
+                                        );
+                                    }
                                 }
                                 AttachmentKind::SightGlass {
                                     glass_kind,
@@ -1901,6 +1938,8 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     axial_offset_mm,
                                     angle_deg,
                                     pn_mpa,
+                                    glass_material,
+                                    flange_material,
                                 } => {
                                     glossary_prop_row(
                                         ui,
@@ -1919,6 +1958,29 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         ak,
                                         hovered_hint,
                                     );
+                                    if !glass_material.trim().is_empty()
+                                        || !flange_material.trim().is_empty()
+                                    {
+                                        glossary_prop_row(
+                                            ui,
+                                            "玻璃 / 法兰材质",
+                                            &format!(
+                                                "{} / {}",
+                                                if glass_material.trim().is_empty() {
+                                                    "—"
+                                                } else {
+                                                    glass_material.trim()
+                                                },
+                                                if flange_material.trim().is_empty() {
+                                                    "沿用元件"
+                                                } else {
+                                                    flange_material.trim()
+                                                }
+                                            ),
+                                            ak,
+                                            hovered_hint,
+                                        );
+                                    }
                                     glossary_prop_row(
                                         ui,
                                         "轴向定位 / 方位角",
@@ -1936,6 +1998,11 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     diameter_mm,
                                     tray_start_no,
                                     tray_no_step,
+                                    support_ring_width_mm,
+                                    support_ring_thickness_mm,
+                                    downcomer_thickness_mm,
+                                    packing_material,
+                                    packing_bulk_density_kg_m3,
                                 } => {
                                     glossary_prop_row(
                                         ui,
@@ -1962,6 +2029,47 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         ak,
                                         hovered_hint,
                                     );
+                                    if *support_ring_width_mm > 0.0
+                                        || *support_ring_thickness_mm > 0.0
+                                    {
+                                        glossary_prop_row(
+                                            ui,
+                                            "支撑圈宽 / 厚",
+                                            &format!(
+                                                "{support_ring_width_mm:.0} / {support_ring_thickness_mm:.0} mm"
+                                            ),
+                                            ak,
+                                            hovered_hint,
+                                        );
+                                    }
+                                    if *downcomer_thickness_mm > 0.0 {
+                                        glossary_prop_row(
+                                            ui,
+                                            "降液板厚",
+                                            &format!("{downcomer_thickness_mm:.1} mm"),
+                                            ak,
+                                            hovered_hint,
+                                        );
+                                    }
+                                    if !packing_material.trim().is_empty()
+                                        || *packing_bulk_density_kg_m3 > 0.0
+                                    {
+                                        glossary_prop_row(
+                                            ui,
+                                            "填料材质 / 堆密度",
+                                            &format!(
+                                                "{} / {:.0} kg/m³",
+                                                if packing_material.trim().is_empty() {
+                                                    "—"
+                                                } else {
+                                                    packing_material.trim()
+                                                },
+                                                packing_bulk_density_kg_m3
+                                            ),
+                                            ak,
+                                            hovered_hint,
+                                        );
+                                    }
                                 }
                                 AttachmentKind::NameplateAndGround {
                                     axial_offset_mm,
@@ -1998,6 +2106,9 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     angle_deg,
                                     pn_mpa,
                                     is_magnetic,
+                                    has_drain_valve,
+                                    has_heat_tracing,
+                                    has_remote_transmitter,
                                 } => {
                                     glossary_prop_row(
                                         ui,
@@ -2028,6 +2139,28 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         ak,
                                         hovered_hint,
                                     );
+                                    if *has_drain_valve
+                                        || *has_heat_tracing
+                                        || *has_remote_transmitter
+                                    {
+                                        let mut opts = Vec::new();
+                                        if *has_drain_valve {
+                                            opts.push("排污阀");
+                                        }
+                                        if *has_heat_tracing {
+                                            opts.push("伴热");
+                                        }
+                                        if *has_remote_transmitter {
+                                            opts.push("远传");
+                                        }
+                                        glossary_prop_row(
+                                            ui,
+                                            "配套选项",
+                                            &opts.join(" / "),
+                                            ak,
+                                            hovered_hint,
+                                        );
+                                    }
                                 }
                                 AttachmentKind::Handhole {
                                     dn_mm,
@@ -2173,15 +2306,26 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                 AttachmentKind::SafetyReliefDevice {
                                     device_kind,
                                     dn_mm,
+                                    outlet_dn_mm,
                                     set_pressure_mpa,
                                     projection_mm,
                                     axial_offset_mm,
                                     angle_deg,
+                                    axial_datum,
+                                    ..
                                 } => {
                                     glossary_prop_row(
                                         ui,
-                                        "装置型式 / 通径",
-                                        &format!("{}  DN{dn_mm:.0}", device_kind.label()),
+                                        "装置型式 / 进出口 DN",
+                                        &format!(
+                                            "{}  DN{dn_mm:.0}{}",
+                                            device_kind.label(),
+                                            if *outlet_dn_mm > 0.0 {
+                                                format!("/DN{outlet_dn_mm:.0}")
+                                            } else {
+                                                String::new()
+                                            }
+                                        ),
                                         ak,
                                         hovered_hint,
                                     );
@@ -2194,9 +2338,10 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     );
                                     glossary_prop_row(
                                         ui,
-                                        "外伸 / 定位 / 方位",
+                                        "外伸 / 定位基准 / 方位",
                                         &format!(
-                                            "{projection_mm:.0} / {axial_offset_mm:.0}mm / {angle_deg:.0}°"
+                                            "{projection_mm:.0} / {axial_offset_mm:.0}mm / {} / {angle_deg:.0}°",
+                                            axial_datum.label()
                                         ),
                                         ak,
                                         hovered_hint,
@@ -2272,16 +2417,24 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                 }
                                 AttachmentKind::BreatherAndArrestor {
                                     dn_mm,
+                                    outlet_dn_mm,
                                     projection_mm,
                                     axial_offset_mm,
                                     angle_deg,
                                     has_flame_arrestor,
+                                    axial_datum,
+                                    ..
                                 } => {
                                     glossary_prop_row(
                                         ui,
-                                        "呼吸阀通径 / 阻火器",
+                                        "呼吸阀进出口 DN / 阻火器",
                                         &format!(
-                                            "DN{dn_mm:.0} ({})",
+                                            "DN{dn_mm:.0}{} ({})",
+                                            if *outlet_dn_mm > 0.0 {
+                                                format!("/DN{outlet_dn_mm:.0}")
+                                            } else {
+                                                String::new()
+                                            },
                                             if *has_flame_arrestor {
                                                 "配波纹板阻火器"
                                             } else {
@@ -2293,9 +2446,10 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     );
                                     glossary_prop_row(
                                         ui,
-                                        "外伸 / 定位 / 方位",
+                                        "外伸 / 定位基准 / 方位",
                                         &format!(
-                                            "{projection_mm:.0} / {axial_offset_mm:.0}mm / {angle_deg:.0}°"
+                                            "{projection_mm:.0} / {axial_offset_mm:.0}mm / {} / {angle_deg:.0}°",
+                                            axial_datum.label()
                                         ),
                                         ak,
                                         hovered_hint,
@@ -2327,17 +2481,27 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                 }
                                 AttachmentKind::DrainAndVentSet {
                                     dn_mm,
+                                    outlet_dn_mm,
                                     projection_mm,
                                     axial_offset_mm,
                                     angle_deg,
                                     pn_mpa,
                                     has_siphon_or_elbow,
+                                    elbow_drop_height_mm,
+                                    has_skirt_sleeve,
+                                    axial_datum,
+                                    ..
                                 } => {
                                     glossary_prop_row(
                                         ui,
                                         "通径 / 压力 / 引出形式",
                                         &format!(
-                                            "DN{dn_mm:.0}  PN{pn_mpa:.1} ({})",
+                                            "DN{dn_mm:.0}{}  PN{pn_mpa:.1} ({})",
+                                            if *outlet_dn_mm > 0.0 {
+                                                format!("/DN{outlet_dn_mm:.0}")
+                                            } else {
+                                                String::new()
+                                            },
                                             if *has_siphon_or_elbow {
                                                 "带90°弯头/虹吸管"
                                             } else {
@@ -2347,11 +2511,28 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         ak,
                                         hovered_hint,
                                     );
+                                    if *has_siphon_or_elbow && *elbow_drop_height_mm > 0.0 {
+                                        glossary_prop_row(
+                                            ui,
+                                            "弯管下垂 / 穿裙套管",
+                                            &format!(
+                                                "H_drop={elbow_drop_height_mm:.0} mm {}",
+                                                if *has_skirt_sleeve {
+                                                    "（配套管）"
+                                                } else {
+                                                    ""
+                                                }
+                                            ),
+                                            ak,
+                                            hovered_hint,
+                                        );
+                                    }
                                     glossary_prop_row(
                                         ui,
-                                        "外伸 / 定位 / 方位",
+                                        "外伸 / 定位基准 / 方位",
                                         &format!(
-                                            "{projection_mm:.0} / {axial_offset_mm:.0}mm / {angle_deg:.0}°"
+                                            "{projection_mm:.0} / {axial_offset_mm:.0}mm / {} / {angle_deg:.0}°",
+                                            axial_datum.label()
                                         ),
                                         ak,
                                         hovered_hint,
@@ -3460,6 +3641,30 @@ fn render_main_extra_meta_rows(
             hovered_hint,
         );
     }
+    if let (Some(l1), Some(d1)) = (
+        extra.cyl_trim_start_len_mm.filter(|v| *v > 0.0),
+        extra.cyl_trim_start_thk_mm.filter(|v| *v > 0.0),
+    ) {
+        glossary_prop_row(
+            ui,
+            "始端削边 (L1 / δ1)",
+            &format!("L1={l1:.0} mm / δ1={d1:.1} mm"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if let (Some(l2), Some(d2)) = (
+        extra.cyl_trim_end_len_mm.filter(|v| *v > 0.0),
+        extra.cyl_trim_end_thk_mm.filter(|v| *v > 0.0),
+    ) {
+        glossary_prop_row(
+            ui,
+            "末端削边 (L2 / δ2)",
+            &format!("L2={l2:.0} mm / δ2={d2:.1} mm"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
     if !extra.cone_kind.trim().is_empty() {
         glossary_prop_row(
             ui,
@@ -3478,11 +3683,33 @@ fn render_main_extra_meta_rows(
             hovered_hint,
         );
     }
-    if extra.cone_h1_mm > 0.0 || extra.cone_h2_mm > 0.0 {
+    let cone_h1 = extra.cone_h1_mm.unwrap_or(0.0);
+    let cone_h2 = extra.cone_h2_mm.unwrap_or(0.0);
+    if cone_h1 > 0.0 || cone_h2 > 0.0 {
         glossary_prop_row(
             ui,
             "直边高度 h1 / h2",
-            &format!("{:.0} / {:.0} mm", extra.cone_h1_mm, extra.cone_h2_mm),
+            &format!("{cone_h1:.0} / {cone_h2:.0} mm"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if let Some(az) = extra.cone_eccentric_azimuth_deg
+        && (extra.cone_kind.contains("偏心") || az.abs() > 0.0)
+    {
+        glossary_prop_row(
+            ui,
+            "偏心方位角",
+            &format!("{az:.0}°"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if extra.cone_flipped.unwrap_or(false) {
+        glossary_prop_row(
+            ui,
+            "锥壳朝向",
+            "上下翻转（大/小端对调）",
             active_hint_key,
             hovered_hint,
         );
@@ -3510,6 +3737,47 @@ fn render_main_extra_meta_rows(
                 extra.flange_bcd_mm,
                 extra.flange_bolt_spec.trim()
             ),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if extra.flange_ring_thickness_mm.is_some_and(|v| v > 0.0)
+        || extra.flange_neck_height_h2_mm.is_some_and(|v| v > 0.0)
+        || extra.flange_straight_height_h1_mm.is_some_and(|v| v > 0.0)
+    {
+        glossary_prop_row(
+            ui,
+            "法兰细部 (δ/h2/h1/R)",
+            &format!(
+                "δ={:.0} / h2={:.0} / h1={:.0} / R={:.0} mm",
+                extra.flange_ring_thickness_mm.unwrap_or(0.0),
+                extra.flange_neck_height_h2_mm.unwrap_or(0.0),
+                extra.flange_straight_height_h1_mm.unwrap_or(0.0),
+                extra.flange_fillet_r_mm.unwrap_or(0.0),
+            ),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if let Some(fd) = extra.flange_facing_d_mm.filter(|v| *v > 0.0) {
+        glossary_prop_row(
+            ui,
+            "密封面细部 (d/f1/f2/f3)",
+            &format!(
+                "d={fd:.0} / f1={:.1} / f2={:.1} / f3={:.1} mm",
+                extra.flange_facing_f1_mm.unwrap_or(0.0),
+                extra.flange_facing_f2_mm.unwrap_or(0.0),
+                extra.flange_facing_f3_mm.unwrap_or(0.0),
+            ),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if let Some(stud_l) = extra.flange_stud_length_mm.filter(|v| *v > 0.0) {
+        glossary_prop_row(
+            ui,
+            "螺柱标准长度 L",
+            &format!("{stud_l:.0} mm"),
             active_hint_key,
             hovered_hint,
         );

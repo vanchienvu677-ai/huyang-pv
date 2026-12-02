@@ -158,6 +158,14 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             palette_visible: true,
         },
         RegisteredCommand {
+            id: "edit.edit_selected",
+            title: "编辑：编辑选中构件参数",
+            category: "编辑",
+            shortcut: "",
+            description: "打开选中主构件或附属件的参数弹窗修改几何与材质",
+            palette_visible: true,
+        },
+        RegisteredCommand {
             id: "inspect.clash",
             title: "检验：3D 干涉与 50mm 净距红线自检",
             category: "检验",
@@ -614,6 +622,14 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             palette_visible: false,
         },
         RegisteredCommand {
+            id: "model.set_main_placement",
+            title: "设置主构件三维偏心定位覆写",
+            category: "主构件",
+            shortcut: "",
+            description: "覆写径向偏心、轴向间隙与锥壳终端偏心过渡定位",
+            palette_visible: false,
+        },
+        RegisteredCommand {
             id: "edit.delete_node",
             title: "删除节点",
             category: "编辑",
@@ -731,6 +747,14 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             category: "视图",
             shortcut: "",
             description: "载入 STL/OBJ 参考底模比对",
+            palette_visible: false,
+        },
+        RegisteredCommand {
+            id: "reference.update_pose",
+            title: "调整参考底模位姿",
+            category: "视图",
+            shortcut: "",
+            description: "调整参考底模 XYZ 偏移与单位缩放（1×=mm / 1000×=m→mm）",
             palette_visible: false,
         },
         RegisteredCommand {

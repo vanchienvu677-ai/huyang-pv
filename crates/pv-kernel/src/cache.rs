@@ -290,6 +290,8 @@ pub(crate) fn fingerprint_main_node(
     h.feed_serializable(&clad);
     let placement = doc.get_main_placement(mc.id);
     h.feed_serializable(&placement);
+    let extra_meta = doc.get_main_extra_meta(mc.id);
+    h.feed_serializable(&extra_meta);
     h.feed_serializable(&doc.lining);
     h.feed_serializable(&eq_bolt_plan);
     h.feed_opt_str(lookup_subhide(doc, mc.id));
@@ -1012,11 +1014,15 @@ mod tests {
                         density_kg_m3: 7850.0,
                         kind: AttachmentKind::DrainAndVentSet {
                             dn_mm: 80.0,
+                            outlet_dn_mm: 0.0,
                             projection_mm: 200.0,
                             axial_offset_mm: 0.0,
                             angle_deg: 90.0,
                             pn_mpa: 1.6,
                             has_siphon_or_elbow: true,
+                            elbow_drop_height_mm: 0.0,
+                            has_skirt_sleeve: false,
+                            axial_datum: pv_model::AxialDatum::default(),
                         },
                         visual: pv_model::PartVisual::default(),
                         mfg: pv_model::MfgStatus::default(),

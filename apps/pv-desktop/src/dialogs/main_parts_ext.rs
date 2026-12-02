@@ -453,6 +453,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 anchor_bolt_circle_mm,
                 chair_spec,
                 &mut extra_cmds,
+                app.dialogs.active_dialog_initial_tab.take(),
             );
             submit_cmd = cmd;
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {

@@ -1,6 +1,107 @@
 //! 主构件工艺下料尺寸与制造工艺路线辅助函数
 
-use pv_model::{MainComponentKind, SphericalHeadKind};
+use pv_model::{MainComponentKind, MainPartExtraMeta, SphericalHeadKind};
+
+/// 筒体不等厚对焊削边（GB/T 150.4，1:3 斜度）BOM 备注片段；未配置削边时为空串
+#[must_use]
+pub(super) fn cylinder_trim_note(meta: &MainPartExtraMeta) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let (Some(l1), Some(d1)) = (
+        meta.cyl_trim_start_len_mm.filter(|v| *v > 0.0),
+        meta.cyl_trim_start_thk_mm.filter(|v| *v > 0.0),
+    ) {
+        parts.push(format!("始端削边L{l1:.0}/δ{d1:.0}"));
+    }
+    if let (Some(l2), Some(d2)) = (
+        meta.cyl_trim_end_len_mm.filter(|v| *v > 0.0),
+        meta.cyl_trim_end_thk_mm.filter(|v| *v > 0.0),
+    ) {
+        parts.push(format!("末端削边L{l2:.0}/δ{d2:.0}"));
+    }
+    parts.join(" ")
+}
+
+/// 根据主构件类型与侧表扩展参数生成 BOM 备注片段及需追加的制造工序列表
+#[must_use]
+pub(super) fn main_component_extra_note_and_route(
+    kind: &MainComponentKind,
+    meta: &MainPartExtraMeta,
+) -> (String, Vec<&'static str>) {
+    let mut notes: Vec<String> = Vec::new();
+    let mut extra_steps: Vec<&'static str> = Vec::new();
+    match kind {
+        MainComponentKind::Cylinder { .. } => {
+            let trim = cylinder_trim_note(meta);
+            if !trim.is_empty() {
+                notes.push(trim);
+                extra_steps.push("削边");
+            }
+        }
+        MainComponentKind::Cone { .. } => {
+            if !meta.cone_kind.trim().is_empty() {
+                notes.push(meta.cone_kind.trim().to_string());
+            }
+            if meta.cone_r1_mm > 0.0 || meta.cone_r2_mm > 0.0 {
+                notes.push(format!(
+                    "折边r{:.0}/R{:.0}",
+                    meta.cone_r1_mm, meta.cone_r2_mm
+                ));
+                extra_steps.push("压制折边");
+            }
+            if let Some(az) = meta.cone_eccentric_azimuth_deg
+                && (meta.cone_kind.contains("偏心") || az.abs() > 0.0)
+            {
+                notes.push(format!("偏心方位{az:.0}°"));
+            }
+            if meta.cone_flipped.unwrap_or(false) {
+                notes.push("上下翻转".to_string());
+            }
+        }
+        MainComponentKind::EquipmentFlange { facing, .. } => {
+            if !meta.flange_standard.trim().is_empty() {
+                notes.push(meta.flange_standard.trim().to_string());
+            }
+            if !meta.flange_type_label.trim().is_empty() {
+                notes.push(meta.flange_type_label.trim().to_string());
+            }
+            if let Some(d_t) = meta.flange_ring_thickness_mm.filter(|v| *v > 0.0) {
+                notes.push(format!("δ={d_t:.0}"));
+            }
+            if let Some(h1) = meta.flange_straight_height_h1_mm.filter(|v| *v > 0.0) {
+                notes.push(format!("h1={h1:.0}"));
+            }
+            if let Some(h2) = meta.flange_neck_height_h2_mm.filter(|v| *v > 0.0) {
+                notes.push(format!("h2={h2:.0}"));
+            }
+            if let Some(r) = meta.flange_fillet_r_mm.filter(|v| *v > 0.0) {
+                notes.push(format!("R={r:.0}"));
+            }
+            if let Some(fd) = meta.flange_facing_d_mm.filter(|v| *v > 0.0) {
+                let f1 = meta.flange_facing_f1_mm.unwrap_or(2.0);
+                let mut face = format!("密封面{facing}:d={fd:.0}/f1={f1:.1}");
+                if let (Some(f2), Some(f3)) = (
+                    meta.flange_facing_f2_mm.filter(|v| *v > 0.0),
+                    meta.flange_facing_f3_mm.filter(|v| *v > 0.0),
+                ) {
+                    face.push_str(&format!("/f2={f2:.1}/f3={f3:.1}"));
+                }
+                notes.push(face);
+            }
+            if let Some(stud_l) = meta.flange_stud_length_mm.filter(|v| *v > 0.0) {
+                let bolt = if !meta.flange_bolt_spec.trim().is_empty() {
+                    meta.flange_bolt_spec.trim().to_string()
+                } else if let Some(m) = meta.flange_bolt_dia_mm.filter(|v| *v > 0.0) {
+                    format!("M{m:.0}")
+                } else {
+                    "螺柱".to_string()
+                };
+                notes.push(format!("螺柱{bolt}×{stud_l:.0}"));
+            }
+        }
+        _ => {}
+    }
+    (notes.join(" "), extra_steps)
+}
 
 /// 根据主构件几何类型与展开长计算工艺下料尺寸文本（对齐高惠手册第 14/23 页）
 pub(super) fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> String {
@@ -127,11 +228,11 @@ pub(super) fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_m
             height_mm,
             ..
         } => format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{height_mm:.0}"),
-        MainComponentKind::Gasket {
-            inner_diameter_mm,
-            outer_diameter_mm,
-            thickness_mm,
-        } => format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{thickness_mm:.1}"),
+        MainComponentKind::Gasket { thickness_mm, .. } => {
+            // E2：径扩持久化后 BOM 展示扩径后有效内外径
+            let (eff_in, eff_out) = kind.gasket_effective_diameters_mm().unwrap_or((0.0, 0.0));
+            format!("Φ{eff_out:.0}/Φ{eff_in:.0}×{thickness_mm:.1}")
+        }
         MainComponentKind::ExpansionJoint {
             inner_diameter_mm,
             length_mm,

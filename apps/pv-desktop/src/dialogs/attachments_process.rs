@@ -605,6 +605,11 @@ pub(super) fn try_show_process_attachment_dialog(
                     axial_offset_mm: *axial_offset_mm,
                     start_angle_deg: *start_angle_deg,
                     projection_mm: *projection_mm,
+                    sling_angle_deg: *sling_angle_deg,
+                    device_dn_mm: *device_dn_mm,
+                    head_thk_mm: *head_thk_mm,
+                    pin_shaft_dia_mm: *pin_shaft_dia_mm,
+                    head_kind_idx: *head_kind_idx,
                 };
                 if let Some(id) = *edit_id {
                     submit_cmd = Some(EngineCommand::UpdateAttachment {
@@ -642,6 +647,8 @@ pub(super) fn try_show_process_attachment_dialog(
             axial_offset_mm,
             angle_deg,
             pn_mpa,
+            glass_material,
+            flange_material,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let is_ob = *glass_kind == SightGlassKind::Oblong;
@@ -718,6 +725,29 @@ pub(super) fn try_show_process_attachment_dialog(
                                     ui.end_row();
                                     ui.label("材料:");
                                     material_picker_ui(ui, "sg_mat", material, shell_mat.as_deref(), 130.0);
+                                    ui.end_row();
+                                    ui.label("玻璃材质:");
+                                    ui.horizontal(|ui| {
+                                        ui.text_edit_singleline(glass_material)
+                                            .on_hover_text("NB/T 47017 视镜玻璃常用钢化硼硅玻璃，高温工况选石英玻璃");
+                                        for gm in ["钢化硼硅玻璃", "硼硅玻璃", "石英玻璃"] {
+                                            let active = glass_material.trim() == gm;
+                                            if ui.selectable_label(active, gm).clicked() {
+                                                *glass_material = gm.to_string();
+                                            }
+                                        }
+                                    });
+                                    ui.end_row();
+                                    ui.label("法兰材质:");
+                                    ui.horizontal(|ui| {
+                                        ui.text_edit_singleline(flange_material)
+                                            .on_hover_text("留空表示沿用元件材料（视镜座/压紧环法兰）");
+                                        if !material.trim().is_empty()
+                                            && ui.small_button("同元件材料").clicked()
+                                        {
+                                            *flange_material = material.trim().to_string();
+                                        }
+                                    });
                                     ui.end_row();
                                     ui.label("通径 DN / PN:");
                                     ui.horizontal(|ui| {
@@ -804,6 +834,8 @@ pub(super) fn try_show_process_attachment_dialog(
                     axial_offset_mm: *axial_offset_mm,
                     angle_deg: *angle_deg,
                     pn_mpa: *pn_mpa,
+                    glass_material: glass_material.trim().to_string(),
+                    flange_material: flange_material.trim().to_string(),
                 };
                 if let Some(id) = *edit_id {
                     submit_cmd = Some(EngineCommand::UpdateAttachment {
@@ -845,6 +877,11 @@ pub(super) fn try_show_process_attachment_dialog(
             diameter_mm,
             tray_start_no,
             tray_no_step,
+            support_ring_width_mm,
+            support_ring_thickness_mm,
+            downcomer_thickness_mm,
+            packing_material,
+            packing_bulk_density_kg_m3,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let is_edit = edit_id.is_some();
@@ -939,6 +976,48 @@ pub(super) fn try_show_process_attachment_dialog(
                                         });
                                         ui.end_row();
                                     }
+                                    if *internal_kind == TowerInternalKind::SieveTray
+                                        || *internal_kind == TowerInternalKind::StructuredPacking
+                                    {
+                                        // 高惠 §五#28：塔盘支撑圈宽 W/厚 T、降液板厚 G、填料材质与堆积密度
+                                        ui.label("支撑圈宽W / 厚T(mm):");
+                                        let w_row = ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(support_ring_width_mm)
+                                                .range(0.0..=400.0).speed(2.0));
+                                            ui.label("T:");
+                                            ui.add(egui::DragValue::new(support_ring_thickness_mm)
+                                                .range(0.0..=60.0).speed(0.5));
+                                        });
+                                        w_row.response
+                                            .on_hover_text("塔盘固定圈宽度与厚度；宽 0 表示未配置不单独建圈");
+                                        ui.end_row();
+                                        if *internal_kind == TowerInternalKind::SieveTray {
+                                            ui.label("降液板厚 G(mm):");
+                                            ui.add(egui::DragValue::new(downcomer_thickness_mm)
+                                                .range(0.0..=20.0).speed(0.5))
+                                                .on_hover_text("降液板（弓形降液管）钢板厚度，0 按内置默认绘制");
+                                            ui.end_row();
+                                        }
+                                        if *internal_kind == TowerInternalKind::StructuredPacking {
+                                            ui.label("填料材质/型号:");
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.text_edit_singleline(packing_material)
+                                                    .on_hover_text("规整填料牌号（如 250Y 金属波纹）或散堆填料名称");
+                                                for pm in ["250Y 金属波纹规整", "金属鲍尔环 DN50", "陶瓷拉西环 DN25"] {
+                                                    let active = packing_material.trim() == pm;
+                                                    if ui.selectable_label(active, pm).clicked() {
+                                                        *packing_material = pm.to_string();
+                                                    }
+                                                }
+                                            });
+                                            ui.end_row();
+                                            ui.label("堆积密度(kg/m³):");
+                                            ui.add(egui::DragValue::new(packing_bulk_density_kg_m3)
+                                                .range(0.0..=2000.0).speed(5.0))
+                                                .on_hover_text("填料堆积密度用于床层重量计算；0 按内置默认估算");
+                                            ui.end_row();
+                                        }
+                                    }
                                 });
                             });
                         });
@@ -994,6 +1073,11 @@ pub(super) fn try_show_process_attachment_dialog(
                     diameter_mm: *diameter_mm,
                     tray_start_no: *tray_start_no,
                     tray_no_step: *tray_no_step,
+                    support_ring_width_mm: *support_ring_width_mm,
+                    support_ring_thickness_mm: *support_ring_thickness_mm,
+                    downcomer_thickness_mm: *downcomer_thickness_mm,
+                    packing_material: packing_material.trim().to_string(),
+                    packing_bulk_density_kg_m3: *packing_bulk_density_kg_m3,
                 };
                 if let Some(id) = *edit_id {
                     submit_cmd = Some(EngineCommand::UpdateAttachment {
@@ -1195,6 +1279,9 @@ pub(super) fn try_show_process_attachment_dialog(
             angle_deg,
             pn_mpa,
             is_magnetic,
+            has_drain_valve,
+            has_heat_tracing,
+            has_remote_transmitter,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let upper_axial = *axial_offset_mm + *center_distance_mm;
@@ -1256,6 +1343,16 @@ pub(super) fn try_show_process_attachment_dialog(
                                                 *pn_mpa = p;
                                             }
                                         }
+                                    });
+                                    ui.end_row();
+                                    ui.label("配套选项:");
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.checkbox(has_drain_valve, "排污阀")
+                                            .on_hover_text("下引出管底部配排污阀，便于检修排净");
+                                        ui.checkbox(has_heat_tracing, "蒸汽伴热")
+                                            .on_hover_text("伴热/夹套防冻防结晶（HG/T 21584 保温型）");
+                                        ui.checkbox(has_remote_transmitter, "远传变送")
+                                            .on_hover_text("磁翻板配远传变送器输出液位信号");
                                     });
                                     ui.end_row();
                                 });
@@ -1365,6 +1462,9 @@ pub(super) fn try_show_process_attachment_dialog(
                     angle_deg: *angle_deg,
                     pn_mpa: *pn_mpa,
                     is_magnetic: *is_magnetic,
+                    has_drain_valve: *has_drain_valve,
+                    has_heat_tracing: *has_heat_tracing,
+                    has_remote_transmitter: *has_remote_transmitter,
                 };
                 if let Some(id) = *edit_id {
                     submit_cmd = Some(EngineCommand::UpdateAttachment {

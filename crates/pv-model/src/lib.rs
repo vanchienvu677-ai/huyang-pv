@@ -14,8 +14,8 @@ mod specs;
 
 use attachments::default_true;
 pub use attachments::{
-    AttachmentKind, CustomPartFeature, CustomPartShape, InternalBaffleKind, JacketKind, LegType,
-    LiftingLugKind, SafetyReliefKind, SightGlassKind, TowerInternalKind, TubeBundleKind,
+    AttachmentKind, AxialDatum, CustomPartFeature, CustomPartShape, InternalBaffleKind, JacketKind,
+    LegType, LiftingLugKind, SafetyReliefKind, SightGlassKind, TowerInternalKind, TubeBundleKind,
     TubeLayoutPattern, effective_tube_wall_thickness_mm, format_azimuth_expression,
     ladder_landing_levels, parse_azimuth_expression, tray_number,
 };
@@ -703,6 +703,9 @@ pub enum MainComponentKind {
         outer_diameter_mm: f64,
         /// 厚度（mm）
         thickness_mm: f64,
+        /// 径向扩大 ΔD（mm）：内外径同时扩大的非标适配量，几何按扩径后内外径计算
+        #[serde(default)]
+        radial_expand_mm: f64,
     },
     /// 固定/浮头管板（对齐 GHPV 树 `固定管板1 / 2`）
     Tubesheet {
@@ -831,6 +834,31 @@ pub enum MainComponentKind {
 
 const fn default_expansion_ply_count() -> u32 {
     1
+}
+
+impl MainComponentKind {
+    /// 构件名义壁厚 δn（mm），用于换材时按实际厚度查 GB/T 150.2 密度表；
+    /// 无壁厚语义的构件（如设备法兰的总高为结构高度而非壁厚）返回 `None`
+    #[must_use]
+    pub fn nominal_thickness_mm(&self) -> Option<f64> {
+        match self {
+            Self::Cylinder { thickness_mm, .. }
+            | Self::EllipticalHead { thickness_mm, .. }
+            | Self::Cone { thickness_mm, .. }
+            | Self::Gasket { thickness_mm, .. }
+            | Self::Tubesheet { thickness_mm, .. }
+            | Self::SphereShell { thickness_mm, .. }
+            | Self::FlatCover { thickness_mm, .. }
+            | Self::Skirt { thickness_mm, .. }
+            | Self::TankRoof { thickness_mm, .. }
+            | Self::SphericalDishedHead { thickness_mm, .. }
+            | Self::ExpansionJoint { thickness_mm, .. } => Some(*thickness_mm),
+            Self::TankBottom {
+                plate_thickness_mm, ..
+            } => Some(*plate_thickness_mm),
+            Self::EquipmentFlange { .. } => None,
+        }
+    }
 }
 
 /// 球形/碟形/球冠形封头型式（GB/T 25198）
@@ -977,7 +1005,18 @@ impl MainComponentKind {
                 inner_diameter_mm,
                 outer_diameter_mm,
                 thickness_mm,
-            } => format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{thickness_mm:.1}"),
+                radial_expand_mm,
+            } => {
+                if radial_expand_mm.abs() >= 0.05 {
+                    format!(
+                        "Φ{:.0}/Φ{:.0}×{thickness_mm:.1} ΔD{radial_expand_mm:+.0}",
+                        outer_diameter_mm + radial_expand_mm,
+                        inner_diameter_mm + radial_expand_mm
+                    )
+                } else {
+                    format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{thickness_mm:.1}")
+                }
+            }
             Self::Tubesheet {
                 outer_diameter_mm,
                 thickness_mm,
@@ -1163,6 +1202,23 @@ impl MainComponentKind {
         }
     }
 
+    /// 垫片径向扩大后的有效内外径（`径扩后内外径`，供内核几何与 2D/BOM 消费；非垫片返回 `None`）
+    #[must_use]
+    pub fn gasket_effective_diameters_mm(&self) -> Option<(f64, f64)> {
+        match self {
+            Self::Gasket {
+                inner_diameter_mm,
+                outer_diameter_mm,
+                radial_expand_mm,
+                ..
+            } => Some((
+                inner_diameter_mm + radial_expand_mm,
+                outer_diameter_mm + radial_expand_mm,
+            )),
+            _ => None,
+        }
+    }
+
     /// 是否为支持朝向翻转的封头构件（椭圆封头 / 球形 / 碟形 / 球冠形封头）
     #[must_use]
     pub const fn is_flippable_head(&self) -> bool {
@@ -1312,6 +1368,44 @@ mod tests {
         assert_eq!(tray_number(1, 2, 3), 7);
     }
 
+    /// E1 前置：名义壁厚提取覆盖带壁厚构件；设备法兰总高为结构高度，不得当作壁厚
+    #[test]
+    fn nominal_thickness_mm_extracts_wall_and_rejects_flange_height() {
+        assert_eq!(
+            MainComponentKind::Cylinder {
+                inner_diameter_mm: 1000.0,
+                thickness_mm: 34.0,
+                length_mm: 2000.0,
+            }
+            .nominal_thickness_mm(),
+            Some(34.0)
+        );
+        assert_eq!(
+            MainComponentKind::TankBottom {
+                diameter_mm: 8500.0,
+                plate_thickness_mm: 8.0,
+                annular_ring_thickness_mm: 10.0,
+                slope_ratio: 0.015,
+            }
+            .nominal_thickness_mm(),
+            Some(8.0)
+        );
+        assert_eq!(
+            MainComponentKind::EquipmentFlange {
+                inner_diameter_mm: 1000.0,
+                outer_diameter_mm: 1140.0,
+                height_mm: 130.0,
+                bolt_count: 36,
+                facing: "RF".to_string(),
+                pn_mpa: 1.6,
+                flipped: false,
+            }
+            .nominal_thickness_mm(),
+            None,
+            "设备法兰总高为结构高度，不得误作壁厚参与查表"
+        );
+    }
+
     #[test]
     fn backward_compatible_deserialization_handles_color_rgba_and_pending_stage() {
         let json_part = r#"{"color_rgba": [198, 206, 214, 255], "visible": true}"#;
@@ -1339,6 +1433,49 @@ mod tests {
             assert!(!l.vent_hole);
             assert!(!l.extend_bolts);
         }
+    }
+
+    /// E2 垫片径向扩展落模型：serde 往返保留 radial_expand_mm，旧数据缺省为 0
+    #[test]
+    fn gasket_radial_expand_round_trips_and_defaults_to_zero() -> Result<(), String> {
+        let gasket = MainComponentKind::Gasket {
+            inner_diameter_mm: 1010.0,
+            outer_diameter_mm: 1080.0,
+            thickness_mm: 6.0,
+            radial_expand_mm: 8.0,
+        };
+        let json = serde_json::to_string(&gasket).map_err(|_| "序列化失败".to_string())?;
+        assert!(
+            json.contains("radial_expand_mm"),
+            "序列化应携带径向扩大: {json}"
+        );
+        let back: MainComponentKind =
+            serde_json::from_str(&json).map_err(|e| format!("反序列化失败: {e}"))?;
+        let MainComponentKind::Gasket {
+            radial_expand_mm, ..
+        } = back
+        else {
+            return Err("应为垫片构件".to_string());
+        };
+        assert!((radial_expand_mm - 8.0).abs() < 1e-9);
+
+        // 旧版 JSON 无该字段 → serde(default) 回退 0.0，有效直径等于基准直径
+        let legacy = r#"{"Gasket": {"inner_diameter_mm": 600.0, "outer_diameter_mm": 660.0, "thickness_mm": 3.0}}"#;
+        let legacy_kind: MainComponentKind =
+            serde_json::from_str(legacy).map_err(|e| format!("旧数据反序列化失败: {e}"))?;
+        let MainComponentKind::Gasket {
+            radial_expand_mm, ..
+        } = legacy_kind
+        else {
+            return Err("旧数据应为垫片构件".to_string());
+        };
+        assert!(radial_expand_mm.abs() < 1e-9);
+        let Some((eff_in, eff_out)) = legacy_kind.gasket_effective_diameters_mm() else {
+            return Err("有效直径应为 Some".to_string());
+        };
+        assert!((eff_in - 600.0).abs() < 1e-9);
+        assert!((eff_out - 660.0).abs() < 1e-9);
+        Ok(())
     }
 
     #[test]
@@ -1491,6 +1628,51 @@ mod tests {
         assert!(parsed.is_ok());
         if let Ok(spec) = parsed {
             assert!((spec.angle_deg - 180.0).abs() < 1e-9);
+        }
+    }
+
+    /// E2 吊装细部：新字段序列化往返不丢值，旧版 JSON（无 5 字段）反序列化回退默认
+    #[test]
+    fn lifting_lug_detail_fields_round_trip_and_legacy_defaults() {
+        let kind = AttachmentKind::LiftingLug {
+            lug_kind: LiftingLugKind::PlateSide,
+            count: 2,
+            rated_load_ton: 10.0,
+            axial_offset_mm: 1000.0,
+            start_angle_deg: 45.0,
+            projection_mm: 220.0,
+            sling_angle_deg: 30.0,
+            device_dn_mm: 2000.0,
+            head_thk_mm: 18.0,
+            pin_shaft_dia_mm: 72.0,
+            head_kind_idx: 1,
+        };
+        let json = serde_json::to_string(&kind).unwrap_or_default();
+        assert!(!json.is_empty(), "序列化不应失败");
+        let back: Result<AttachmentKind, _> = serde_json::from_str(&json);
+        assert!(
+            back.as_ref().is_ok_and(|v| *v == kind),
+            "吊装细部字段往返应保持一致"
+        );
+
+        // 旧版文档：5 字段缺失 → 反序列化回退（吊索角 0 / DN 0 / 封头厚 16 / 销轴 0 / 椭圆封头）
+        let legacy_json = r#"{"LiftingLug":{"lug_kind":"PlateSide","count":2,"rated_load_ton":10.0,"axial_offset_mm":1000.0,"start_angle_deg":45.0,"projection_mm":220.0}}"#;
+        let parsed: Result<AttachmentKind, _> = serde_json::from_str(legacy_json);
+        assert!(parsed.is_ok(), "旧版吊耳 JSON 应可反序列化");
+        if let Ok(AttachmentKind::LiftingLug {
+            sling_angle_deg,
+            device_dn_mm,
+            head_thk_mm,
+            pin_shaft_dia_mm,
+            head_kind_idx,
+            ..
+        }) = parsed
+        {
+            assert!((sling_angle_deg - 0.0).abs() < 1e-9);
+            assert!((device_dn_mm - 0.0).abs() < 1e-9);
+            assert!((head_thk_mm - 16.0).abs() < 1e-9, "封头厚度旧档回退 16");
+            assert!((pin_shaft_dia_mm - 0.0).abs() < 1e-9);
+            assert_eq!(head_kind_idx, 0);
         }
     }
 }

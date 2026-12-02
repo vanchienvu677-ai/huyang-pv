@@ -58,7 +58,9 @@ pub(super) fn try_show_tool_dialog(
             assembly_index,
             name,
             origin_mm,
-            is_vertical,
+            orientation_mode,
+            yaw_deg,
+            pitch_deg,
             dup_offset_mm,
         } => {
             #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,10 +83,37 @@ pub(super) fn try_show_tool_dialog(
                         ui.end_row();
                         ui.label("基准姿态:");
                         ui.horizontal(|ui| {
-                            ui.radio_value(is_vertical, true, "立式 (+Z)");
-                            ui.radio_value(is_vertical, false, "卧式 (+X)");
+                            ui.radio_value(orientation_mode, ApOrientationMode::Vertical, "立式 (+Z)");
+                            ui.radio_value(orientation_mode, ApOrientationMode::Horizontal, "卧式 (+X)");
+                            ui.radio_value(orientation_mode, ApOrientationMode::Tilted, "斜式 (倾角)");
                         });
                         ui.end_row();
+                        if *orientation_mode == ApOrientationMode::Tilted {
+                            ui.label("方位偏角 / 仰角 (°):");
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(yaw_deg)
+                                        .range(-360.0..=360.0)
+                                        .speed(1.0)
+                                        .suffix("°"),
+                                );
+                                ui.label("/");
+                                ui.add(
+                                    egui::DragValue::new(pitch_deg)
+                                        .range(-90.0..=90.0)
+                                        .speed(1.0)
+                                        .suffix("°"),
+                                );
+                            });
+                            ui.end_row();
+                            ui.label("");
+                            ui.label(
+                                RichText::new("斜式姿态按 yaw 旋转后再绕局部 Y 轴仰起 pitch")
+                                    .size(10.5)
+                                    .color(theme::TEXT_MUTED),
+                            );
+                            ui.end_row();
+                        }
                         ui.label("原点坐标 X / Y / Z (mm):");
                         ui.horizontal(|ui| {
                             ui.add(egui::DragValue::new(&mut origin_mm[0]).speed(20.0));
@@ -142,26 +171,36 @@ pub(super) fn try_show_tool_dialog(
                     close_clicked = true;
                 }
                 ApFooterAct::Save => {
+                    let orientation = match *orientation_mode {
+                        ApOrientationMode::Vertical => Orientation::Vertical,
+                        ApOrientationMode::Horizontal => Orientation::Horizontal,
+                        ApOrientationMode::Tilted => Orientation::Tilted {
+                            yaw_deg: *yaw_deg,
+                            pitch_deg: *pitch_deg,
+                        },
+                    };
                     submit_cmd = Some(EngineCommand::UpdateAssemblyPoint {
                         assembly_index: *assembly_index,
                         name: name.clone(),
                         origin_mm: *origin_mm,
-                        orientation: if *is_vertical {
-                            Orientation::Vertical
-                        } else {
-                            Orientation::Horizontal
-                        },
+                        orientation,
                     });
                     close_clicked = true;
                 }
             }
         }
         ActiveDialog::EquipmentWizard(spec) => {
+            // 票1 P4：Di/L/δn 上下限单一真源（引擎 wizard::WIZARD_FIELD_LIMITS 同源引用）
+            let limits = pv_engine::WIZARD_FIELD_LIMITS;
+            let is_hx = matches!(
+                spec.equipment_type,
+                WizardEquipmentType::FixedHeatExchanger | WizardEquipmentType::UTubeHeatExchanger
+            );
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_tools_mod_2",
                 "设备建模向导（立/卧容器 · 塔器 · 换热器）",
-                [490.0, 390.0],
+                [540.0, 620.0],
                 &mut keep_open,
                 |ui| {
                     Grid::new("wiz_form")
@@ -190,21 +229,25 @@ pub(super) fn try_show_tool_dialog(
                             ui.label("主壳体内径 Di (mm):");
                             ui.add(
                                 egui::DragValue::new(&mut spec.inner_diameter_mm)
-                                    .range(300.0..=10000.0)
+                                    .range(
+                                        limits.inner_diameter_mm[0]..=limits.inner_diameter_mm[1],
+                                    )
                                     .speed(20.0),
                             );
                             ui.end_row();
                             ui.label("直筒段长度 L (mm):");
                             ui.add(
                                 egui::DragValue::new(&mut spec.shell_length_mm)
-                                    .range(500.0..=30000.0)
+                                    .range(limits.shell_length_mm[0]..=limits.shell_length_mm[1])
                                     .speed(50.0),
                             );
                             ui.end_row();
                             ui.label("壳体名义壁厚 δn (mm):");
                             ui.add(
                                 egui::DragValue::new(&mut spec.shell_thickness_mm)
-                                    .range(4.0..=120.0)
+                                    .range(
+                                        limits.shell_thickness_mm[0]..=limits.shell_thickness_mm[1],
+                                    )
                                     .speed(0.5),
                             );
                             ui.end_row();
@@ -224,10 +267,116 @@ pub(super) fn try_show_tool_dialog(
                                 ui.label("℃");
                             });
                             ui.end_row();
+                            if is_hx {
+                                // 票1 P4：B 腔（管程）独立设计压力/温度，仅换热器型式显示
+                                ui.label("管程设计压力 / 温度:");
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::DragValue::new(&mut spec.design_pressure_b_mpa)
+                                            .range(0.0..=35.0)
+                                            .speed(0.1),
+                                    );
+                                    ui.label("MPa  /");
+                                    ui.add(
+                                        egui::DragValue::new(&mut spec.design_temp_b_c)
+                                            .range(-196.0..=600.0)
+                                            .speed(5.0),
+                                    );
+                                    ui.label("℃");
+                                });
+                                ui.end_row();
+                            }
+                            ui.label("腐蚀裕量 C2 (mm):");
+                            ui.add(
+                                egui::DragValue::new(&mut spec.corr_allow_mm)
+                                    .range(0.0..=12.0)
+                                    .speed(0.5),
+                            );
+                            ui.end_row();
+                            ui.label("焊接接头系数 φ:");
+                            ui.add(
+                                egui::DragValue::new(&mut spec.weld_joint_efficiency)
+                                    .range(0.6..=1.0)
+                                    .speed(0.01)
+                                    .max_decimals(2),
+                            );
+                            ui.end_row();
+                            ui.label("介质名称:");
+                            ui.text_edit_singleline(&mut spec.medium);
+                            ui.end_row();
+                            ui.label("介质密度 (kg/m³):");
+                            ui.add(
+                                egui::DragValue::new(&mut spec.fluid_density_kg_m3)
+                                    .range(0.0..=20_000.0)
+                                    .speed(10.0),
+                            );
+                            ui.end_row();
+                            ui.label("设计寿命 (年):");
+                            ui.add(
+                                egui::DragValue::new(&mut spec.design_life_years)
+                                    .range(1..=50)
+                                    .speed(1.0),
+                            );
+                            ui.end_row();
+                            ui.label("保温层厚度 (mm):");
+                            ui.add(
+                                egui::DragValue::new(&mut spec.insulation_thickness_mm)
+                                    .range(0.0..=500.0)
+                                    .speed(5.0),
+                            );
+                            ui.end_row();
+                            ui.label("特种防腐内衬:");
+                            ui.horizontal(|ui| {
+                                egui::ComboBox::from_id_salt("wizard_lining_kind")
+                                    .width(150.0)
+                                    .selected_text(spec.lining_kind.label())
+                                    .show_ui(ui, |ui| {
+                                        const LINING_KINDS: [pv_model::LiningKind; 9] = [
+                                            pv_model::LiningKind::None,
+                                            pv_model::LiningKind::Ptfe,
+                                            pv_model::LiningKind::Pfa,
+                                            pv_model::LiningKind::Fep,
+                                            pv_model::LiningKind::Po,
+                                            pv_model::LiningKind::PpPe,
+                                            pv_model::LiningKind::Rubber,
+                                            pv_model::LiningKind::ButylRubber,
+                                            pv_model::LiningKind::GlassFlake,
+                                        ];
+                                        for k in LINING_KINDS {
+                                            ui.selectable_value(
+                                                &mut spec.lining_kind,
+                                                k,
+                                                k.label(),
+                                            );
+                                        }
+                                    });
+                                if spec.lining_kind != pv_model::LiningKind::None {
+                                    ui.add(
+                                        egui::DragValue::new(&mut spec.lining_thickness_mm)
+                                            .range(0.5..=50.0)
+                                            .speed(0.5)
+                                            .suffix(" mm"),
+                                    );
+                                }
+                            });
+                            ui.end_row();
                             ui.label("自动配置支座:");
                             ui.checkbox(&mut spec.include_supports, "自动生成鞍座 / 耳座 / 裙座");
                             ui.end_row();
                         });
+                    // 票1 P4：超限显式提示（不再静默 clamp）
+                    let warnings = pv_engine::wizard_clamp_warnings(spec);
+                    if !warnings.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "⚠ 超限参数将按限值收敛：{}",
+                                warnings.join("；")
+                            ))
+                            .size(11.0)
+                            .color(theme::WARN),
+                        );
+                    }
                 },
                 |ui| dialog_footer_buttons_ui(ui, false, false, "一键生成设备模型"),
             )
@@ -240,6 +389,124 @@ pub(super) fn try_show_tool_dialog(
             ) {
                 submit_cmd = Some(EngineCommand::GenerateFromWizard { spec: spec.clone() });
                 close_clicked = true;
+            }
+        }
+        ActiveDialog::ReferenceMeshPose {
+            index,
+            name,
+            offset_mm,
+            scale,
+        } => {
+            #[derive(Clone, Copy, PartialEq, Eq)]
+            enum RefPoseAct {
+                None,
+                Cancel,
+                Save,
+            }
+            // 仅收集图层名，避免每帧克隆整个网格
+            let layer_names: Vec<String> = app
+                .engine
+                .current()
+                .map(|t| t.reference_meshes.iter().map(|l| l.name.clone()).collect())
+                .unwrap_or_default();
+            let act = crate::dialog_helpers::cad_modal_dialog(
+                ctx,
+                "pv_dlg_tools_ref_pose",
+                "调整参考底模位姿（只读比对图层）",
+                [465.0, 300.0],
+                &mut keep_open,
+                |ui| {
+                    Grid::new("ref_pose_form")
+                        .num_columns(2)
+                        .spacing([10.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("参考底模:");
+                            let before_idx = *index;
+                            egui::ComboBox::from_id_salt("ref_pose_layer_cb")
+                                .width(230.0)
+                                .selected_text(name.as_str())
+                                .show_ui(ui, |ui| {
+                                    for (idx, layer_name) in layer_names.iter().enumerate() {
+                                        ui.selectable_value(index, idx, layer_name.clone());
+                                    }
+                                });
+                            // 票1 E4②：切换图层时从引擎回读该层位姿（仅索引变化帧，避免覆盖正在编辑的值）
+                            if *index != before_idx
+                                && let Some(layer) = app
+                                    .engine
+                                    .current()
+                                    .and_then(|t| t.reference_meshes.get(*index))
+                            {
+                                *name = layer.name.clone();
+                                *offset_mm = layer.offset_mm;
+                                *scale = layer.scale;
+                            }
+                            ui.end_row();
+                            ui.label("偏移 X / Y / Z (mm):");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut offset_mm[0]).speed(20.0));
+                                ui.add(egui::DragValue::new(&mut offset_mm[1]).speed(20.0));
+                                ui.add(egui::DragValue::new(&mut offset_mm[2]).speed(20.0));
+                            });
+                            ui.end_row();
+                            ui.label("单位缩放:");
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(scale)
+                                        .speed(1.0)
+                                        .range(0.001..=1_000_000.0)
+                                        .suffix("×"),
+                                );
+                                ui.label(
+                                    RichText::new("1×=毫米 / 1000×=米→毫米")
+                                        .size(10.5)
+                                        .color(theme::TEXT_MUTED),
+                                );
+                            });
+                            ui.end_row();
+                        });
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(
+                            "提示：参考底模仅用于模型比对，不计入设备重量、BOM 与强度计算",
+                        )
+                        .size(11.0)
+                        .color(theme::TEXT_MUTED),
+                    );
+                },
+                |ui| {
+                    let mut res = RefPoseAct::None;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("取消").clicked() {
+                            res = RefPoseAct::Cancel;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("确定").color(Color32::WHITE))
+                                    .fill(theme::ACCENT_BLUE),
+                            )
+                            .clicked()
+                        {
+                            res = RefPoseAct::Save;
+                        }
+                    });
+                    res
+                },
+            )
+            .unwrap_or(RefPoseAct::None);
+            match act {
+                RefPoseAct::None => {}
+                RefPoseAct::Cancel => {
+                    close_clicked = true;
+                }
+                RefPoseAct::Save => {
+                    submit_cmd = Some(EngineCommand::UpdateReferenceMeshPose {
+                        index: *index,
+                        offset_mm: *offset_mm,
+                        scale: *scale,
+                    });
+                    close_clicked = true;
+                }
             }
         }
         ActiveDialog::BatchNozzles {

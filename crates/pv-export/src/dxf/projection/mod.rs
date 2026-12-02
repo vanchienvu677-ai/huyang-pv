@@ -367,7 +367,15 @@ fn main_outer_diameter_mm(kind: &MainComponentKind) -> f64 {
         }
         | MainComponentKind::FlatCover {
             outer_diameter_mm, ..
-        } => *outer_diameter_mm,
+        } => {
+            // E2：垫片按径扩后有效外径参与图幅计算
+            let base = *outer_diameter_mm;
+            if let Some((_, eff_out)) = kind.gasket_effective_diameters_mm() {
+                eff_out.max(base)
+            } else {
+                base
+            }
+        }
         MainComponentKind::Skirt {
             top_diameter_mm,
             bottom_diameter_mm,

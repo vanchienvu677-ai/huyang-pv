@@ -22,10 +22,10 @@ use pv_engine::{
 };
 use pv_geom::formulas;
 use pv_model::{
-    Attachment, AttachmentKind, CladSpec, ComponentDesignCondition, InternalBaffleKind, JacketKind,
-    LegType, LiftingLugKind, MainComponent, MainComponentKind, NodeId, NozzleFlangeSpec,
-    Orientation, PartVisual, SaddleDetailSpec, SafetyReliefKind, SightGlassKind, SkirtChairSpec,
-    SphericalHeadKind, StiffeningRingSection, TankRoofKind, TowerInternalKind,
+    Attachment, AttachmentKind, AxialDatum, CladSpec, ComponentDesignCondition, InternalBaffleKind,
+    JacketKind, LegType, LiftingLugKind, MainComponent, MainComponentKind, NodeId,
+    NozzleFlangeSpec, Orientation, PartVisual, SaddleDetailSpec, SafetyReliefKind, SightGlassKind,
+    SkirtChairSpec, SphericalHeadKind, StiffeningRingSection, TankRoofKind, TowerInternalKind,
     spherical_head_dome_height_mm,
 };
 use pv_standards::{
@@ -49,7 +49,45 @@ mod main_parts_flange_cone;
 mod tools;
 pub mod vcad_tables;
 
+#[cfg(test)]
+#[path = "roundtrip_tests.rs"]
+mod roundtrip_tests;
+
 pub use command_palette::show_command_palette;
+
+/// 装配点基准姿态模式（立 / 卧 / 斜三态）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApOrientationMode {
+    /// 立式（沿 +Z 竖直向上生长）
+    Vertical,
+    /// 卧式（沿 +X 水平向右生长）
+    Horizontal,
+    /// 任意倾角（倾斜冷凝器 / 沉降罐，带方位偏角与仰角）
+    Tilted,
+}
+
+impl ApOrientationMode {
+    /// 从模型姿态解析弹窗模式与斜姿角度
+    #[must_use]
+    pub fn from_orientation(o: Orientation) -> (Self, f64, f64) {
+        match o {
+            Orientation::Vertical => (Self::Vertical, 0.0, 90.0),
+            Orientation::Horizontal => (Self::Horizontal, 0.0, 0.0),
+            Orientation::Tilted { yaw_deg, pitch_deg } => (Self::Tilted, yaw_deg, pitch_deg),
+        }
+    }
+
+    /// 中文标签
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vertical => "立式 (+Z)",
+            Self::Horizontal => "卧式 (+X)",
+            Self::Tilted => "斜式 (倾角)",
+        }
+    }
+}
+
 /// 当前激活弹窗类型
 #[derive(Debug, Clone)]
 pub enum ActiveDialog {
@@ -80,6 +118,14 @@ pub enum ActiveDialog {
         thickness_mm: f64,
         length_mm: f64,
         shell_kind: String,
+        /// 始端削边长度 L1（mm，0 = 未削边）
+        trim_l1_mm: f64,
+        /// 始端削边后对接厚度 δ1（mm，0 = 未削边）
+        trim_d1_mm: f64,
+        /// 末端削边长度 L2（mm，0 = 未削边）
+        trim_l2_mm: f64,
+        /// 末端削边后对接厚度 δ2（mm，0 = 未削边）
+        trim_d2_mm: f64,
         clad: CladSpec,
         design_cond: ComponentDesignCondition,
     },
@@ -97,8 +143,12 @@ pub enum ActiveDialog {
         r2_mm: f64,
         h1_mm: f64,
         h2_mm: f64,
+        /// 偏心锥偏心方位角 θ（°）
+        eccentric_azimuth_deg: f64,
+        /// 锥壳上下/左右翻转标记
+        flipped: bool,
     },
-    /// 设备法兰对话框（NB/T 47021~47023 标准型式选型 + 配对法兰与螺柱自动算长）
+    /// 设备法兰对话框（NB/T 47021~47023 标准型式选型 + 细部尺寸 + 配对法兰与螺柱自动算长）
     EquipmentFlange {
         edit_id: Option<NodeId>,
         name: String,
@@ -114,6 +164,24 @@ pub enum ActiveDialog {
         paired_with_gasket: bool,
         gasket_thickness_mm: f64,
         bolt_dia_mm: f64,
+        /// 法兰盘厚度 δ / C（mm）
+        ring_thickness_mm: f64,
+        /// 锥颈高度 h2（mm）
+        neck_height_h2_mm: f64,
+        /// 直边/焊接端高度 h1（mm）
+        straight_height_h1_mm: f64,
+        /// 过渡圆弧半径 R（mm）
+        fillet_r_mm: f64,
+        /// 密封面外径 d（mm）
+        facing_d_mm: f64,
+        /// 密封面突台高度 f1（mm）
+        facing_f1_mm: f64,
+        /// 凹凸/榫槽面凸台/榫高 f2（mm）
+        facing_f2_mm: f64,
+        /// 凹凸/榫槽面凹槽深 f3（mm）
+        facing_f3_mm: f64,
+        /// 配对螺柱标准长度 L（mm）
+        stud_length_mm: f64,
     },
     /// 球形 / 碟形 / 球冠形封头三段式参数对话框（GB/T 25198）
     SphericalDishedHead {
@@ -190,6 +258,8 @@ pub enum ActiveDialog {
         axial_offset_mm: f64,
         angle_deg: f64,
         pn_mpa: f64,
+        glass_material: String,
+        flange_material: String,
     },
     /// 塔盘 / 填料层 / 丝网除沫器参数对话框
     TowerInternal {
@@ -204,6 +274,11 @@ pub enum ActiveDialog {
         diameter_mm: f64,
         tray_start_no: u32,
         tray_no_step: i32,
+        support_ring_width_mm: f64,
+        support_ring_thickness_mm: f64,
+        downcomer_thickness_mm: f64,
+        packing_material: String,
+        packing_bulk_density_kg_m3: f64,
     },
     /// 铭牌座与静电接地极参数对话框（TSG 21-2016）
     NameplateAndGround {
@@ -227,6 +302,9 @@ pub enum ActiveDialog {
         angle_deg: f64,
         pn_mpa: f64,
         is_magnetic: bool,
+        has_drain_valve: bool,
+        has_heat_tracing: bool,
+        has_remote_transmitter: bool,
     },
     /// 手孔 / 回转盖快开手孔参数对话框（HG/T 21528-2005）
     Handhole {
@@ -281,10 +359,12 @@ pub enum ActiveDialog {
         material: String,
         device_kind: SafetyReliefKind,
         dn_mm: f64,
+        outlet_dn_mm: f64,
         set_pressure_mpa: f64,
         projection_mm: f64,
         axial_offset_mm: f64,
         angle_deg: f64,
+        axial_datum: AxialDatum,
     },
     /// 整体夹套 / 外半管盘管 / 蜂窝夹套参数对话框
     ExternalJacketOrCoil {
@@ -316,10 +396,12 @@ pub enum ActiveDialog {
         name: String,
         material: String,
         dn_mm: f64,
+        outlet_dn_mm: f64,
         projection_mm: f64,
         axial_offset_mm: f64,
         angle_deg: f64,
         has_flame_arrestor: bool,
+        axial_datum: AxialDatum,
     },
     /// 牺牲阳极块组参数对话框（GB/T 4948-2002）
     CathodicAnode {
@@ -338,11 +420,15 @@ pub enum ActiveDialog {
         name: String,
         material: String,
         dn_mm: f64,
+        outlet_dn_mm: f64,
         projection_mm: f64,
         axial_offset_mm: f64,
         angle_deg: f64,
         pn_mpa: f64,
         has_siphon_or_elbow: bool,
+        elbow_drop_height_mm: f64,
+        has_skirt_sleeve: bool,
+        axial_datum: AxialDatum,
     },
     /// 企业非标自定义部件 / 外购件参数对话框（长方体/圆柱管/2D回转截面/外部STL网格，正式计重进BOM）
     CustomPart {
@@ -428,8 +514,24 @@ pub enum ActiveDialog {
         assembly_index: usize,
         name: String,
         origin_mm: [f64; 3],
-        is_vertical: bool,
+        /// 基准姿态模式（立 / 卧 / 斜三态，斜姿带方位偏角与仰角参数）
+        orientation_mode: ApOrientationMode,
+        /// 斜姿方位偏角（度）
+        yaw_deg: f64,
+        /// 斜姿仰角（度）
+        pitch_deg: f64,
         dup_offset_mm: [f64; 3],
+    },
+    /// 只读参考底模位姿调整弹窗（XYZ 偏移与单位缩放 1×=mm / 1000×=m→mm）
+    ReferenceMeshPose {
+        /// 当前编辑的参考底模图层索引
+        index: usize,
+        /// 图层显示名称（索引切换时从引擎回读）
+        name: String,
+        /// 世界坐标偏移（mm）
+        offset_mm: [f32; 3],
+        /// 统一缩放倍率（1.0 = mm，1000.0 = m→mm）
+        scale: f32,
     },
     /// 1:1 复刻高惠说明书 4.6 节：向导式设备建模弹窗
     EquipmentWizard(EquipmentWizardSpec),
@@ -922,6 +1024,108 @@ pub(super) fn vessel_flange_type_label(ft: VesselFlangeType) -> &'static str {
     }
 }
 
+/// 由持久化的设备法兰型式标签 / 执行标准代号反查 NB/T 47021~47023 型式
+/// （E5 二次编辑反建还原用，命中优先级：标准代号 > 中文型式名）
+#[must_use]
+pub(super) fn vessel_flange_type_from_stored_label(
+    type_label: &str,
+    standard: &str,
+) -> Option<VesselFlangeType> {
+    let combined = format!("{type_label} {standard}");
+    if combined.contains("47021") {
+        Some(VesselFlangeType::TypeAFlatWeld)
+    } else if combined.contains("47022") {
+        Some(VesselFlangeType::TypeBFlatWeld)
+    } else if combined.contains("47023") || combined.contains("长颈") || combined.contains("WN") {
+        Some(VesselFlangeType::LongWeldNeck)
+    } else if combined.contains("甲型") || combined.contains("(A)") {
+        Some(VesselFlangeType::TypeAFlatWeld)
+    } else if combined.contains("乙型") || combined.contains("(B)") {
+        Some(VesselFlangeType::TypeBFlatWeld)
+    } else {
+        None
+    }
+}
+
+/// 设备法兰细部尺寸默认值集合（由 NB/T 47021~47023 标准表与几何参数联合派生）
+pub(super) struct VesselFlangeDetailDefaults {
+    pub ring_thickness_mm: f64,
+    pub neck_height_h2_mm: f64,
+    pub straight_height_h1_mm: f64,
+    pub fillet_r_mm: f64,
+    pub facing_d_mm: f64,
+    pub facing_f1_mm: f64,
+    pub facing_f2_mm: f64,
+    pub facing_f3_mm: f64,
+    pub stud_length_mm: f64,
+}
+
+/// 计算设备法兰细部尺寸与配对螺柱默认标准长度（用于新建初始化、反建兜底与按国标同步）
+#[allow(clippy::too_many_arguments)]
+pub(super) fn vessel_flange_detail_defaults(
+    flange_type: VesselFlangeType,
+    di_mm: f64,
+    do_mm: f64,
+    height_mm: f64,
+    facing: &str,
+    pn_mpa: f64,
+    gasket_thickness_mm: f64,
+    bolt_dia_mm: f64,
+) -> VesselFlangeDetailDefaults {
+    let pn_bar = (pn_mpa * 10.0).round() as u32;
+    let dn_u32 = di_mm.round() as u32;
+    let std_vf = StandardsCatalog::find_vessel_flange(flange_type, pn_bar, dn_u32);
+    let ring_thickness_mm = std_vf
+        .map(|vf| vf.thickness_c)
+        .unwrap_or((height_mm * 0.45).max(20.0));
+    let rem_h = (height_mm - ring_thickness_mm).max(0.0);
+    let straight_height_h1_mm = match flange_type {
+        VesselFlangeType::LongWeldNeck if rem_h > 10.0 => (rem_h * 0.25).clamp(8.0, 25.0).round(),
+        _ => 0.0,
+    };
+    let neck_height_h2_mm = (rem_h - straight_height_h1_mm).max(0.0).round();
+    let fillet_r_mm = match flange_type {
+        VesselFlangeType::LongWeldNeck => 8.0,
+        VesselFlangeType::TypeBFlatWeld => 6.0,
+        VesselFlangeType::TypeAFlatWeld => 4.0,
+    };
+    let facing_d_mm = std_vf
+        .map(|vf| vf.rf_dia_d)
+        .unwrap_or_else(|| (di_mm + (do_mm - di_mm) * 0.48).round());
+    let facing_f1_mm = std_vf.map(|vf| vf.rf_height_f1).unwrap_or(2.0);
+    let (facing_f2_mm, facing_f3_mm) = std_vf
+        .map(|vf| {
+            let (_, _, _, _, f2, f3) = vf.mfm_tg_interface_dims();
+            (f2, f3)
+        })
+        .unwrap_or((5.0, 4.0));
+    let stud_length_mm = std_vf
+        .map(|vf| {
+            vf.recommended_stud(facing, gasket_thickness_mm)
+                .standard_length_mm
+        })
+        .unwrap_or_else(|| {
+            StandardsCatalog::calc_nbt47027_stud(
+                bolt_dia_mm,
+                ring_thickness_mm,
+                gasket_thickness_mm,
+                0.0,
+            )
+            .standard_length_mm
+        });
+    VesselFlangeDetailDefaults {
+        ring_thickness_mm,
+        neck_height_h2_mm,
+        straight_height_h1_mm,
+        fillet_r_mm,
+        facing_d_mm,
+        facing_f1_mm,
+        facing_f2_mm,
+        facing_f3_mm,
+        stud_length_mm,
+    }
+}
+
 /// 全套 8 种管法兰标准清单 `(持久化代号, 显示标签, 底层真源枚举, 是否 Class 体系)`
 pub(super) const PIPE_FLANGE_STANDARD_OPTIONS: [(&str, &str, FlangeStandard, bool); 8] = [
     (
@@ -1230,6 +1434,7 @@ pub(super) fn flange_spec_from_dialog(
         manhole_facing: manhole_facing.trim().to_string(),
         manhole_h1_mm: manhole_h1_mm.filter(|v| *v > 0.0).unwrap_or(0.0),
         generate_part_drawing,
+        ..Default::default()
     }
 }
 

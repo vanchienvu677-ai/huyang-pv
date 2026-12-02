@@ -224,12 +224,24 @@ pub(super) fn project_assembly_front_view(
                     ri,
                 );
             }
-            MainComponentKind::Gasket {
-                outer_diameter_mm,
-                thickness_mm,
-                ..
+            MainComponentKind::Gasket { thickness_mm, .. } => {
+                // E2：垫片径向扩大持久化后，2D 投影外径按扩径后有效值绘制
+                let (_, eff_outer_mm) = mc
+                    .kind
+                    .gasket_effective_diameters_mm()
+                    .unwrap_or((0.0, 0.0));
+                let ro = eff_outer_mm * 0.5;
+                draw_symmetric_segment(
+                    sheet,
+                    "PV_OUTLINE",
+                    &to_xy,
+                    cursor,
+                    cursor + thickness_mm,
+                    ro,
+                    ro,
+                );
             }
-            | MainComponentKind::Tubesheet {
+            MainComponentKind::Tubesheet {
                 outer_diameter_mm,
                 thickness_mm,
                 ..
@@ -662,78 +674,269 @@ pub(super) fn project_assembly_front_view(
                     sweep_angle_deg,
                     width_mm,
                     guardrail_height_mm,
-                    ..
+                    is_horizontal_vessel,
                 } => {
-                    let z_p = cursor + elevation_mm;
-                    let (draw_left, draw_right) =
-                        platform_visible_sides(*start_angle_deg, *sweep_angle_deg);
-                    let brk_drop = (width_mm * 0.72).clamp(420.0, 900.0);
-                    for (visible, side) in [(draw_left, -1.0_f64), (draw_right, 1.0_f64)] {
-                        if !visible {
-                            continue;
-                        }
-                        let r0 = side * parent_r;
-                        let r1 = side * (parent_r + width_mm);
-                        let (a0x, a0y) = to_xy(z_p, r0);
-                        let (a1x, a1y) = to_xy(z_p, r1);
-                        let (a2x, a2y) = to_xy(z_p + guardrail_height_mm, r1);
-                        let (a3x, a3y) = to_xy(z_p + guardrail_height_mm, r0);
+                    // P3：消费已序列化的平台细部配置（托架角度序列、绝热层间隙、顶平台内径、卧式包络、铺板型式与活载荷标注）
+                    let plat_spec = doc.get_platform_spec(att.id);
+                    let has_explicit_plat = doc
+                        .meta
+                        .extra_params
+                        .contains_key(&format!("__plat.{}", att.id));
+                    let insul_gap = if has_explicit_plat {
+                        plat_spec.insulation_thickness_mm.clamp(0.0, 300.0)
+                            + plat_spec.thermal_block_mm.clamp(0.0, 150.0)
+                    } else {
+                        0.0
+                    };
+                    if *is_horizontal_vessel && plat_spec.horiz_has_bounds {
+                        let z_a = cursor
+                            + plat_spec
+                                .horiz_axial_start_mm
+                                .min(plat_spec.horiz_axial_end_mm);
+                        let z_b = cursor
+                            + plat_spec
+                                .horiz_axial_start_mm
+                                .max(plat_spec.horiz_axial_end_mm)
+                                .max(z_a - cursor + 400.0);
+                        let y_deck = elevation_mm.max(parent_r + 40.0);
+                        let (p0x, p0y) = to_xy(z_a, y_deck);
+                        let (p1x, p1y) = to_xy(z_b, y_deck);
+                        let (p2x, p2y) = to_xy(z_b, y_deck + guardrail_height_mm);
+                        let (p3x, p3y) = to_xy(z_a, y_deck + guardrail_height_mm);
                         sheet.add_polyline(
                             "PV_OUTLINE",
-                            vec![(a0x, a0y), (a1x, a1y), (a2x, a2y), (a3x, a3y)],
-                            false,
+                            vec![(p0x, p0y), (p1x, p1y), (p2x, p2y), (p3x, p3y)],
+                            true,
                         );
-                        let (m0x, m0y) = to_xy(z_p + guardrail_height_mm * 0.52, r0);
-                        let (m1x, m1y) = to_xy(z_p + guardrail_height_mm * 0.52, r1);
+                        let (m0x, m0y) = to_xy(z_a, y_deck + guardrail_height_mm * 0.52);
+                        let (m1x, m1y) = to_xy(z_b, y_deck + guardrail_height_mm * 0.52);
                         sheet.add_line("PV_OUTLINE", m0x, m0y, m1x, m1y);
-                        let (k0x, k0y) = to_xy(z_p + 100.0, r0);
-                        let (k1x, k1y) = to_xy(z_p + 100.0, r1);
-                        sheet.add_line("PV_OUTLINE", k0x, k0y, k1x, k1y);
-                        let (b0x, b0y) = to_xy(z_p - brk_drop, r0);
-                        sheet.add_line("PV_OUTLINE", b0x, b0y, a1x, a1y);
+                        let (lx, ly) = to_xy(
+                            0.5 * (z_a + z_b),
+                            y_deck + guardrail_height_mm + text_h * 0.8,
+                        );
+                        sheet.add_text(
+                            "PV_DIM",
+                            lx,
+                            ly,
+                            text_h * 0.78,
+                            0.0,
+                            TextAlign::Center,
+                            format!(
+                                "{} · {} · 活载荷{:.0}kN/m²",
+                                plat_spec.platform_kind.trim(),
+                                plat_spec.deck_type.trim(),
+                                plat_spec.load_kn_m2
+                            ),
+                        );
+                    } else {
+                        let z_p = cursor + elevation_mm;
+                        let is_top_ring =
+                            plat_spec.is_top_platform && plat_spec.top_inner_radius_mm > 50.0;
+                        let r_inner = if is_top_ring {
+                            plat_spec.top_inner_radius_mm
+                        } else {
+                            parent_r + insul_gap
+                        };
+                        let r_outer = r_inner + *width_mm;
+                        let (draw_left, draw_right) =
+                            platform_visible_sides(*start_angle_deg, *sweep_angle_deg);
+                        let brk_span = (r_outer - parent_r).max(*width_mm);
+                        let brk_drop = (brk_span * 0.72).clamp(420.0, 900.0);
+                        for (visible, side) in [(draw_left, -1.0_f64), (draw_right, 1.0_f64)] {
+                            if !visible {
+                                continue;
+                            }
+                            let r_shell = side * parent_r;
+                            let r0 = side * r_inner;
+                            let r1 = side * r_outer;
+                            let (a0x, a0y) = to_xy(z_p, r0);
+                            let (a1x, a1y) = to_xy(z_p, r1);
+                            let (a2x, a2y) = to_xy(z_p + guardrail_height_mm, r1);
+                            let (a3x, a3y) = to_xy(z_p + guardrail_height_mm, r0);
+                            sheet.add_polyline(
+                                "PV_OUTLINE",
+                                vec![(a0x, a0y), (a1x, a1y), (a2x, a2y), (a3x, a3y)],
+                                is_top_ring,
+                            );
+                            let (m0x, m0y) = to_xy(z_p + guardrail_height_mm * 0.52, r0);
+                            let (m1x, m1y) = to_xy(z_p + guardrail_height_mm * 0.52, r1);
+                            sheet.add_line("PV_OUTLINE", m0x, m0y, m1x, m1y);
+                            let (k0x, k0y) = to_xy(z_p + 100.0, r0);
+                            let (k1x, k1y) = to_xy(z_p + 100.0, r1);
+                            sheet.add_line("PV_OUTLINE", k0x, k0y, k1x, k1y);
+                            if !is_top_ring {
+                                let (b0x, b0y) = to_xy(z_p - brk_drop, r_shell);
+                                sheet.add_line("PV_OUTLINE", b0x, b0y, a1x, a1y);
+                            }
+                        }
+                        // 托架角度序列（高惠 ld_psAngle）：主视图按方位角余弦投影绘制斜撑，
+                        // 只绘可见侧（投影 x 与侧向一致），替代旧的单斜撑示意
+                        let explicit_brk_degs: Vec<f64> = plat_spec
+                            .bracket_angles
+                            .split('*')
+                            .filter_map(|t| t.trim().parse::<f64>().ok())
+                            .collect();
+                        if explicit_brk_degs.len() >= 2 {
+                            for a in &explicit_brk_degs {
+                                let c = a.to_radians().cos();
+                                if c.abs() < 0.08 {
+                                    continue;
+                                }
+                                let foot_r = parent_r * c;
+                                let tip_r = r_outer * c;
+                                let (fx, fy) = to_xy(z_p - brk_drop * 0.6, foot_r);
+                                let (tx2, ty2) = to_xy(z_p, tip_r);
+                                sheet.add_line("PV_HIDDEN", fx, fy, tx2, ty2);
+                            }
+                        }
+                        let lbl_side = if draw_right { 1.0 } else { -1.0 };
+                        let (tx, ty) = to_xy(
+                            z_p + guardrail_height_mm + text_h * 0.6,
+                            lbl_side * (0.5 * (r_inner + r_outer)),
+                        );
+                        sheet.add_text(
+                            "PV_DIM",
+                            tx,
+                            ty,
+                            text_h * 0.85,
+                            0.0,
+                            TextAlign::Center,
+                            format!("EL{:.0}", z_p),
+                        );
+                        // 铺板型式与活载荷标注（HG/T 21543 平台表参数，弹窗可编辑）
+                        let spec_note = format!(
+                            "{} · {} · 活载荷{:.0}kN/m²",
+                            plat_spec.platform_kind.trim(),
+                            plat_spec.deck_type.trim(),
+                            plat_spec.load_kn_m2
+                        );
+                        let (nx, ny) = to_xy(
+                            z_p + guardrail_height_mm + text_h * 1.5,
+                            lbl_side * (0.5 * (r_inner + r_outer)),
+                        );
+                        sheet.add_text(
+                            "PV_DIM",
+                            nx,
+                            ny,
+                            text_h * 0.7,
+                            0.0,
+                            TextAlign::Center,
+                            spec_note,
+                        );
                     }
-                    let lbl_side = if draw_right { 1.0 } else { -1.0 };
-                    let (tx, ty) = to_xy(
-                        z_p + guardrail_height_mm + text_h * 0.6,
-                        lbl_side * (parent_r + width_mm * 0.5),
-                    );
-                    sheet.add_text(
-                        "PV_DIM",
-                        tx,
-                        ty,
-                        text_h * 0.85,
-                        0.0,
-                        TextAlign::Center,
-                        format!("EL{:.0}", z_p),
-                    );
                 }
                 AttachmentKind::Ladder {
                     start_elevation_mm,
                     end_elevation_mm,
                     width_mm,
                     is_spiral,
+                    has_safety_cage,
                     ..
                 } => {
                     let z0 = cursor + start_elevation_mm;
                     let z1 = cursor + end_elevation_mm;
+                    // P3：消费已序列化的直梯细部配置（盘梯旋向/坡度、跨变径/卧式坐标、护笼开关与梯宽标注）
+                    let lad_spec = doc.get_ladder_spec(att.id);
                     if *is_spiral {
-                        // 螺旋盘梯立面斜向绕塔折线示意
-                        let r_out = parent_r + 180.0 + width_mm;
-                        let turns = (((z1 - z0).abs() / 3200.0).ceil() as usize).clamp(1, 6);
+                        // 螺旋盘梯立面斜向绕塔折线示意（旋向决定折线起始侧，坡度影响圈数）
+                        let r_base = if lad_spec.start_shell_radius_mm > 50.0 {
+                            lad_spec.start_shell_radius_mm + 180.0
+                        } else {
+                            parent_r + 180.0
+                        };
+                        let r_out = r_base + width_mm;
+                        let height = (z1 - z0).abs().max(1.0);
+                        let turns = if lad_spec.slope_or_span_hint > 10.0 {
+                            let tan_s = lad_spec
+                                .slope_or_span_hint
+                                .clamp(15.0, 65.0)
+                                .to_radians()
+                                .tan()
+                                .max(0.25);
+                            let arc_len = height / tan_s;
+                            let circ = (2.0 * PI * (r_base + width_mm * 0.5)).max(500.0);
+                            ((arc_len / circ) * 2.0).ceil().clamp(1.0, 12.0) as usize
+                        } else {
+                            ((height / 3200.0).ceil() as usize).clamp(1, 6)
+                        };
+                        let first_side = if lad_spec.ccw_spiral {
+                            1.0_f64
+                        } else {
+                            -1.0_f64
+                        };
                         let mut pts = Vec::with_capacity(turns + 1);
                         for k in 0..=turns {
                             let t = k as f64 / turns as f64;
                             let z = z0 + (z1 - z0) * t;
-                            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+                            let side = if k % 2 == 0 { first_side } else { -first_side };
                             pts.push(to_xy(z, side * r_out));
                         }
                         sheet.add_polyline("PV_HIDDEN", pts, false);
-                    } else {
-                        let r_l = parent_r + width_mm * 0.5;
-                        let (l0x, l0y) = to_xy(z0, r_l);
-                        let (l1x, l1y) = to_xy(z1, r_l);
+                    } else if lad_spec.is_horizontal_vessel {
+                        // 卧式容器直梯：按 horiz_z_mm 轴向定位绘制立面梯段
+                        let z_h = cursor + lad_spec.horiz_z_mm;
+                        let y0 = (*start_elevation_mm).max(parent_r);
+                        let y1 = (*end_elevation_mm).max(y0 + 300.0);
+                        let (l0x, l0y) = to_xy(z_h - width_mm * 0.5, y0);
+                        let (l1x, l1y) = to_xy(z_h - width_mm * 0.5, y1);
+                        let (r0x, r0y) = to_xy(z_h + width_mm * 0.5, y0);
+                        let (r1x, r1y) = to_xy(z_h + width_mm * 0.5, y1);
                         sheet.add_line("PV_HIDDEN", l0x, l0y, l1x, l1y);
+                        sheet.add_line("PV_HIDDEN", r0x, r0y, r1x, r1y);
+                    } else {
+                        let r_start = if lad_spec.start_shell_radius_mm > 50.0 {
+                            lad_spec.start_shell_radius_mm + width_mm * 0.5
+                        } else {
+                            parent_r + width_mm * 0.5
+                        };
+                        let r_end = if lad_spec.end_shell_radius_mm > 50.0 {
+                            lad_spec.end_shell_radius_mm + width_mm * 0.5
+                        } else {
+                            r_start
+                        };
+                        let (l0x, l0y) = to_xy(z0, r_start);
+                        let (l1x, l1y) = to_xy(z1, r_end);
+                        sheet.add_line("PV_HIDDEN", l0x, l0y, l1x, l1y);
+                        // 护笼（GB 4053 直梯 H>3m 配护笼）：沿梯身按约 1.5m 间距绘笼箍短线
+                        if *has_safety_cage {
+                            let cage_h = (z1 - z0).abs();
+                            let hoops = ((cage_h / 1500.0).floor() as usize).clamp(1, 12);
+                            for k in 1..=hoops {
+                                let frac = (k as f64) / (hoops as f64 + 1.0);
+                                let z_h = z0 + cage_h * frac;
+                                let r_mid = r_start + (r_end - r_start) * frac;
+                                let (h0x, h0y) = to_xy(z_h, r_mid - width_mm * 0.38);
+                                let (h1x, h1y) = to_xy(z_h, r_mid + width_mm * 0.38);
+                                sheet.add_line("PV_HIDDEN", h0x, h0y, h1x, h1y);
+                            }
+                        }
                     }
+                    let cage_tag = if *has_safety_cage && !*is_spiral {
+                        " 护笼"
+                    } else {
+                        ""
+                    };
+                    let (lbl_z, lbl_r) = if lad_spec.is_horizontal_vessel && !*is_spiral {
+                        (cursor + lad_spec.horiz_z_mm, *end_elevation_mm + text_h)
+                    } else {
+                        (z1 + text_h * 0.8, parent_r + width_mm + text_h)
+                    };
+                    let (ltx, lty) = to_xy(lbl_z, lbl_r);
+                    sheet.add_text(
+                        "PV_DIM",
+                        ltx,
+                        lty,
+                        text_h * 0.7,
+                        0.0,
+                        TextAlign::Left,
+                        format!(
+                            "{} W={:.0}{}",
+                            if *is_spiral { "盘梯" } else { "直梯" },
+                            width_mm,
+                            cage_tag
+                        ),
+                    );
                 }
                 AttachmentKind::SightGlass {
                     dn_mm,
@@ -786,13 +989,27 @@ pub(super) fn project_assembly_front_view(
                     diameter_mm,
                     tray_start_no,
                     tray_no_step,
+                    support_ring_width_mm,
+                    support_ring_thickness_mm,
+                    downcomer_thickness_mm,
+                    packing_material,
+                    packing_bulk_density_kg_m3,
                 } => {
                     let r_int = (diameter_mm * 0.5).min(parent_r - 8.0);
+                    let ring_w = support_ring_width_mm.clamp(0.0, 150.0);
                     for i in 0..(*layer_count).min(30) {
                         let z_t = cursor + axial_start_mm + f64::from(i) * tray_spacing_mm;
                         let (a0, b0) = to_xy(z_t, -r_int);
                         let (a1, b1) = to_xy(z_t, r_int);
                         sheet.add_line("PV_HIDDEN", a0, b0, a1, b1);
+                        if ring_w > 1.0 && *support_ring_thickness_mm > 0.5 && i > 0 {
+                            let z_ring = z_t - support_ring_thickness_mm.clamp(4.0, 30.0);
+                            for side in [-1.0_f64, 1.0_f64] {
+                                let (r0x, r0y) = to_xy(z_ring, side * r_int);
+                                let (r1x, r1y) = to_xy(z_ring, side * (r_int - ring_w));
+                                sheet.add_line("PV_HIDDEN", r0x, r0y, r1x, r1y);
+                            }
+                        }
                         if *internal_kind == pv_model::TowerInternalKind::SieveTray {
                             // 高惠「起始编号 + 编号增加值」：塔盘图面编号标注于塔盘线外侧
                             let (nx, ny) = to_xy(z_t, r_int + 25.0);
@@ -808,6 +1025,13 @@ pub(super) fn project_assembly_front_view(
                                     pv_model::tray_number(*tray_start_no, *tray_no_step, i)
                                 ),
                             );
+                            if *downcomer_thickness_mm > 0.5 {
+                                let side = if i % 2 == 0 { 1.0_f64 } else { -1.0_f64 };
+                                let (d0x, d0y) = to_xy(z_t, side * r_int * 0.65);
+                                let (d1x, d1y) =
+                                    to_xy(z_t - tray_spacing_mm * 0.72, side * r_int * 0.65);
+                                sheet.add_line("PV_HIDDEN", d0x, d0y, d1x, d1y);
+                            }
                         }
                         if *layer_thickness_mm >= 40.0 {
                             let (c0, d0) = to_xy(z_t + layer_thickness_mm, -r_int);
@@ -816,6 +1040,35 @@ pub(super) fn project_assembly_front_view(
                             // 填料/除沫器交叉对角示意线
                             sheet.add_line("PV_HATCH", a0, b0, c1, d1);
                             sheet.add_line("PV_HATCH", a1, b1, c0, d0);
+                            if i == 0
+                                && *internal_kind == pv_model::TowerInternalKind::StructuredPacking
+                                && (!packing_material.trim().is_empty()
+                                    || *packing_bulk_density_kg_m3 > 0.0)
+                            {
+                                let pack_note = if !packing_material.trim().is_empty()
+                                    && *packing_bulk_density_kg_m3 > 0.0
+                                {
+                                    format!(
+                                        "{}({:.0}kg/m³)",
+                                        packing_material.trim(),
+                                        packing_bulk_density_kg_m3
+                                    )
+                                } else if !packing_material.trim().is_empty() {
+                                    packing_material.trim().to_string()
+                                } else {
+                                    format!("堆密度{packing_bulk_density_kg_m3:.0}kg/m³")
+                                };
+                                let (px, py) = to_xy(z_t + layer_thickness_mm * 0.5, r_int + 25.0);
+                                sheet.add_text(
+                                    "PV_TEXT",
+                                    px,
+                                    py,
+                                    text_h * 0.68,
+                                    0.0,
+                                    TextAlign::Left,
+                                    pack_note,
+                                );
+                            }
                         }
                     }
                 }
@@ -956,6 +1209,9 @@ pub(super) fn project_assembly_front_view(
                     projection_mm,
                     axial_offset_mm,
                     angle_deg,
+                    has_drain_valve,
+                    has_heat_tracing,
+                    has_remote_transmitter,
                     ..
                 } => {
                     let z0 = cursor + axial_offset_mm;
@@ -973,7 +1229,28 @@ pub(super) fn project_assembly_front_view(
                     let (c0x, c0y) = to_xy(z0 - 60.0, r1);
                     let (c1x, c1y) = to_xy(z1 + 60.0, r1);
                     sheet.add_line("PV_OUTLINE", c0x, c0y, c1x, c1y);
+                    if *has_drain_valve {
+                        let (dv0x, dv0y) = to_xy(z0 - 60.0, r1);
+                        let (dv1x, dv1y) = to_xy(z0 - 150.0, r1);
+                        sheet.add_line("PV_OUTLINE", dv0x, dv0y, dv1x, dv1y);
+                    }
+                    if *has_heat_tracing {
+                        let (ht0x, ht0y) = to_xy(z0 - 40.0, r1 - sign * 28.0);
+                        let (ht1x, ht1y) = to_xy(z1 + 40.0, r1 - sign * 28.0);
+                        sheet.add_line("PV_HIDDEN", ht0x, ht0y, ht1x, ht1y);
+                    }
+                    if *has_remote_transmitter {
+                        let (lt_x, lt_y) = to_xy(z1 - 25.0, r1 + sign * 42.0);
+                        sheet.add_circle("PV_OUTLINE", lt_x, lt_y, 26.0);
+                    }
                     let (tx, ty) = to_xy(0.5 * (z0 + z1), r1 + sign * (text_h * 1.8));
+                    let mut opts = String::new();
+                    if *has_remote_transmitter {
+                        opts.push_str("(LT)");
+                    }
+                    if *has_heat_tracing {
+                        opts.push_str("[伴热]");
+                    }
                     sheet.add_text(
                         "PV_NOZZLE_TAG",
                         tx,
@@ -981,7 +1258,7 @@ pub(super) fn project_assembly_front_view(
                         text_h * 0.9,
                         0.0,
                         TextAlign::Center,
-                        &att.name,
+                        format!("{}{}", att.name, opts),
                     );
                 }
                 AttachmentKind::Handhole {
@@ -1109,19 +1386,25 @@ pub(super) fn project_assembly_front_view(
                 }
                 AttachmentKind::SafetyReliefDevice {
                     dn_mm,
+                    outlet_dn_mm,
                     projection_mm,
                     axial_offset_mm,
                     angle_deg,
+                    axial_datum,
                     ..
                 }
                 | AttachmentKind::BreatherAndArrestor {
                     dn_mm,
+                    outlet_dn_mm,
                     projection_mm,
                     axial_offset_mm,
                     angle_deg,
+                    axial_datum,
                     ..
                 } => {
-                    let z_n = cursor + axial_offset_mm;
+                    let eff_axial =
+                        ap.resolve_attachment_axial_mm(mc.id, *axial_offset_mm, *axial_datum);
+                    let z_n = cursor + eff_axial;
                     let r_p = (dn_mm * 0.5 + 6.0).max(16.0);
                     let sign = front_view_side_sign(is_vertical, *angle_deg);
                     let r0 = sign * parent_r;
@@ -1135,6 +1418,11 @@ pub(super) fn project_assembly_front_view(
                     let (f0x, f0y) = to_xy(z_n - r_p * 1.6, r1);
                     let (f1x, f1y) = to_xy(z_n + r_p * 1.6, r1);
                     sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
+                    let tag = if *outlet_dn_mm > 0.0 {
+                        format!("{}(DN{dn_mm:.0}/DN{outlet_dn_mm:.0})", att.name)
+                    } else {
+                        att.name.clone()
+                    };
                     let (tx, ty) = to_xy(z_n, r1 + sign * (text_h * 1.6));
                     sheet.add_text(
                         "PV_NOZZLE_TAG",
@@ -1143,27 +1431,43 @@ pub(super) fn project_assembly_front_view(
                         text_h * 0.9,
                         0.0,
                         TextAlign::Center,
-                        &att.name,
+                        tag,
                     );
                 }
                 AttachmentKind::DrainAndVentSet {
                     dn_mm,
+                    outlet_dn_mm,
                     projection_mm,
                     axial_offset_mm,
                     angle_deg,
                     has_siphon_or_elbow,
+                    elbow_drop_height_mm,
+                    has_skirt_sleeve,
+                    axial_datum,
                     ..
                 } => {
                     let r_p = (dn_mm * 0.5 + 6.0).max(16.0);
+                    let r_out_p = if *outlet_dn_mm > 0.0 {
+                        (outlet_dn_mm * 0.5 + 6.0).max(16.0)
+                    } else {
+                        r_p
+                    };
                     let sign = front_view_side_sign(is_vertical, *angle_deg);
                     let is_bottom_head = matches!(
                         mc.kind,
                         MainComponentKind::EllipticalHead { flipped: true, .. }
                             | MainComponentKind::SphericalDishedHead { flipped: true, .. }
                     );
+                    let tag = if *outlet_dn_mm > 0.0 {
+                        format!("{}(DN{dn_mm:.0}/DN{outlet_dn_mm:.0})", att.name)
+                    } else {
+                        att.name.clone()
+                    };
                     if is_bottom_head && *has_siphon_or_elbow {
-                        // 下封头中心向下引出 + 90° 弯头水平穿裙座引出
-                        let drop_h = if *axial_offset_mm > 80.0 {
+                        // 下封头中心向下引出 + 90° 弯头水平穿裙座引出（优先使用 elbow_drop_height_mm）
+                        let drop_h = if *elbow_drop_height_mm > 10.0 {
+                            elbow_drop_height_mm.clamp(120.0, 3000.0)
+                        } else if *axial_offset_mm > 80.0 {
                             axial_offset_mm.clamp(180.0, 950.0)
                         } else {
                             380.0
@@ -1176,15 +1480,25 @@ pub(super) fn project_assembly_front_view(
                         let (v3x, v3y) = to_xy(z_elbow, r_p);
                         sheet.add_line("PV_OUTLINE", v0x, v0y, v1x, v1y);
                         sheet.add_line("PV_OUTLINE", v2x, v2y, v3x, v3y);
-                        let (h0x, h0y) = to_xy(z_elbow - r_p, 0.0);
-                        let (h1x, h1y) = to_xy(z_elbow - r_p, r_end);
-                        let (h2x, h2y) = to_xy(z_elbow + r_p, 0.0);
-                        let (h3x, h3y) = to_xy(z_elbow + r_p, r_end);
+                        let (h0x, h0y) = to_xy(z_elbow - r_out_p, 0.0);
+                        let (h1x, h1y) = to_xy(z_elbow - r_out_p, r_end);
+                        let (h2x, h2y) = to_xy(z_elbow + r_out_p, 0.0);
+                        let (h3x, h3y) = to_xy(z_elbow + r_out_p, r_end);
                         sheet.add_line("PV_OUTLINE", h0x, h0y, h1x, h1y);
                         sheet.add_line("PV_OUTLINE", h2x, h2y, h3x, h3y);
+                        if *has_skirt_sleeve {
+                            let sr = sign * parent_r;
+                            let slv_r = r_out_p + 18.0;
+                            let (s0x, s0y) = to_xy(z_elbow - slv_r, sr - sign * 60.0);
+                            let (s1x, s1y) = to_xy(z_elbow - slv_r, sr + sign * 60.0);
+                            let (s2x, s2y) = to_xy(z_elbow + slv_r, sr - sign * 60.0);
+                            let (s3x, s3y) = to_xy(z_elbow + slv_r, sr + sign * 60.0);
+                            sheet.add_line("PV_OUTLINE", s0x, s0y, s1x, s1y);
+                            sheet.add_line("PV_OUTLINE", s2x, s2y, s3x, s3y);
+                        }
                         // 出口法兰与位号
-                        let (f0x, f0y) = to_xy(z_elbow - r_p * 1.6, r_end);
-                        let (f1x, f1y) = to_xy(z_elbow + r_p * 1.6, r_end);
+                        let (f0x, f0y) = to_xy(z_elbow - r_out_p * 1.6, r_end);
+                        let (f1x, f1y) = to_xy(z_elbow + r_out_p * 1.6, r_end);
                         sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
                         let (tx, ty) = to_xy(z_elbow, r_end + sign * (text_h * 1.6));
                         sheet.add_text(
@@ -1194,10 +1508,12 @@ pub(super) fn project_assembly_front_view(
                             text_h * 0.9,
                             0.0,
                             TextAlign::Center,
-                            &att.name,
+                            tag,
                         );
                     } else {
-                        let z_n = cursor + axial_offset_mm;
+                        let eff_axial =
+                            ap.resolve_attachment_axial_mm(mc.id, *axial_offset_mm, *axial_datum);
+                        let z_n = cursor + eff_axial;
                         let r0 = sign * parent_r;
                         let r1 = sign * projection_mm.max(parent_r + 140.0);
                         let (a0x, a0y) = to_xy(z_n - r_p, r0);
@@ -1206,9 +1522,22 @@ pub(super) fn project_assembly_front_view(
                         let (b1x, b1y) = to_xy(z_n + r_p, r1);
                         sheet.add_line("PV_OUTLINE", a0x, a0y, a1x, a1y);
                         sheet.add_line("PV_OUTLINE", b0x, b0y, b1x, b1y);
-                        let (f0x, f0y) = to_xy(z_n - r_p * 1.6, r1);
-                        let (f1x, f1y) = to_xy(z_n + r_p * 1.6, r1);
-                        sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
+                        if *has_siphon_or_elbow && *elbow_drop_height_mm > 10.0 {
+                            let drop_h = elbow_drop_height_mm.clamp(120.0, 3000.0);
+                            let (e0x, e0y) = to_xy(z_n, r1 - sign * r_out_p);
+                            let (e1x, e1y) = to_xy(z_n - drop_h, r1 - sign * r_out_p);
+                            let (e2x, e2y) = to_xy(z_n, r1 + sign * r_out_p);
+                            let (e3x, e3y) = to_xy(z_n - drop_h, r1 + sign * r_out_p);
+                            sheet.add_line("PV_OUTLINE", e0x, e0y, e1x, e1y);
+                            sheet.add_line("PV_OUTLINE", e2x, e2y, e3x, e3y);
+                            let (f0x, f0y) = to_xy(z_n - drop_h, r1 - sign * r_out_p * 1.6);
+                            let (f1x, f1y) = to_xy(z_n - drop_h, r1 + sign * r_out_p * 1.6);
+                            sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
+                        } else {
+                            let (f0x, f0y) = to_xy(z_n - r_out_p * 1.6, r1);
+                            let (f1x, f1y) = to_xy(z_n + r_out_p * 1.6, r1);
+                            sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
+                        }
                         let (tx, ty) = to_xy(z_n, r1 + sign * (text_h * 1.6));
                         sheet.add_text(
                             "PV_NOZZLE_TAG",
@@ -1217,7 +1546,7 @@ pub(super) fn project_assembly_front_view(
                             text_h * 0.9,
                             0.0,
                             TextAlign::Center,
-                            &att.name,
+                            tag,
                         );
                     }
                 }

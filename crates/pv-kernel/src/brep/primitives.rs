@@ -525,11 +525,13 @@ pub fn build_main_component_body(mc: &MainComponent) -> Result<Body, String> {
             inner_diameter_mm,
             outer_diameter_mm,
             thickness_mm,
-        } => make_hollow_cylinder_body(
-            inner_diameter_mm * 0.5,
-            outer_diameter_mm * 0.5,
-            *thickness_mm,
-        ),
+            radial_expand_mm,
+        } => {
+            // E2：径向扩大随模型持久化，B-Rep 实体按扩径后内外径生成
+            let eff_inner_mm = inner_diameter_mm + radial_expand_mm;
+            let eff_outer_mm = outer_diameter_mm + radial_expand_mm;
+            make_hollow_cylinder_body(eff_inner_mm * 0.5, eff_outer_mm * 0.5, *thickness_mm)
+        }
         MainComponentKind::Tubesheet {
             outer_diameter_mm,
             thickness_mm,

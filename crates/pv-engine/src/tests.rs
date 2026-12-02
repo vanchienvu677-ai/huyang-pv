@@ -471,6 +471,78 @@ fn update_attachment_and_wizard_sync_material_density() -> Result<(), &'static s
     Ok(())
 }
 
+/// E1 回归：UpdateAttachment 材质未变必须保留原密度（保护人工调定值），
+/// 材质变更时按项目设计温度查表更新（密度为牌号常量，厚度/温度仅影响许用应力分组）
+#[test]
+fn update_attachment_preserves_density_when_material_unchanged() -> Result<(), &'static str> {
+    let mut engine = PvEngine::new();
+    let spec = EquipmentWizardSpec {
+        material: "S30408".to_string(),
+        ..Default::default()
+    };
+    engine.dispatch(EngineCommand::GenerateFromWizard { spec });
+
+    let tab = engine.current().ok_or("wizard tab")?;
+    let saddle = tab.doc.assemblies[0].main_chain[1]
+        .attachments
+        .first()
+        .ok_or("expected wizard saddle")?;
+    let saddle_id = saddle.id;
+    let saddle_name = saddle.name.clone();
+    let saddle_kind = saddle.kind.clone();
+
+    // 人工将鞍座密度调定为库表之外的 7900（模拟材料库手动选密度）
+    engine.dispatch(EngineCommand::ApplyMaterialToNode {
+        node_id: saddle_id,
+        material: "Q235B".to_string(),
+        density_kg_m3: 7900.0,
+    });
+
+    // 材质未变的参数更新（仅改名称）：密度必须保留 7900，不得被查表值覆写
+    engine.dispatch(EngineCommand::UpdateAttachment {
+        node_id: saddle_id,
+        name: format!("{saddle_name}·改名"),
+        material: "Q235B".to_string(),
+        kind: saddle_kind.clone(),
+    });
+    let tab = engine.current().ok_or("tab after same-material update")?;
+    let updated = tab
+        .doc
+        .find_attachment(saddle_id)
+        .ok_or("saddle not found")?;
+    assert!(
+        (updated.density_kg_m3 - 7900.0).abs() < 1e-9,
+        "材质未变应保留原密度 7900，实际 {}",
+        updated.density_kg_m3
+    );
+
+    // 材质变更：按设计温度查表更新为牌号常量密度（鞍座无壁厚字段，厚度回退 12）
+    let design_temp = tab.doc.meta.design_temp_a_c;
+    let s316_rho = lookup_gb150_material("S31603", 12.0, design_temp).density_kg_m3;
+    engine.dispatch(EngineCommand::UpdateAttachment {
+        node_id: saddle_id,
+        name: saddle_name,
+        material: "S31603".to_string(),
+        kind: saddle_kind,
+    });
+    let tab = engine.current().ok_or("tab after material change")?;
+    let updated = tab
+        .doc
+        .find_attachment(saddle_id)
+        .ok_or("saddle not found")?;
+    assert!(
+        (updated.density_kg_m3 - s316_rho).abs() < 1e-9,
+        "材质变更应按设计温度查表更新密度，实际 {} 期望 {s316_rho}",
+        updated.density_kg_m3
+    );
+    // 密度为牌号常量：与旧查询点 (12, 20) 结果一致，保证行为向后兼容
+    assert!(
+        (s316_rho - lookup_gb150_material("S31603", 12.0, 20.0).density_kg_m3).abs() < 1e-9,
+        "GB/T 150.2 密度应与温度/厚度无关"
+    );
+    Ok(())
+}
+
 #[test]
 fn infer_hazard_group_uses_ghpv_medium_property_from_extra_params() -> Result<(), &'static str> {
     let mut engine = PvEngine::new();
@@ -831,6 +903,529 @@ fn undo_coalescing_merges_repeated_micro_edits() -> Result<(), String> {
         engine.current().map(|t| t.doc.clone()),
         Some(pre_doc),
         "单次撤销应整体还原至合并前文档"
+    );
+    Ok(())
+}
+
+/// 票1 E3：改色/显隐命令 `SetPartVisual` 必须入撤销栈——改色→撤销→颜色还原。
+#[test]
+fn set_part_visual_pushes_undo_and_restores_color() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let id = engine.current().ok_or("expected tab")?.doc.assemblies[0].main_chain[0].id;
+    let orig = engine
+        .current()
+        .ok_or("expected tab")?
+        .doc
+        .find_main(id)
+        .ok_or("expected main component")?
+        .visual;
+
+    let _ = engine.try_dispatch(EngineCommand::SetPartVisual {
+        node_id: id,
+        visual: PartVisual {
+            r: 255,
+            g: 40,
+            b: 40,
+            alpha: 255,
+            visible: true,
+        },
+    });
+    let after = engine
+        .current()
+        .ok_or("expected tab")?
+        .doc
+        .find_main(id)
+        .ok_or("expected main component")?
+        .visual;
+    assert_ne!(after, orig, "改色后外观应已变化");
+
+    let _ = engine.try_dispatch(EngineCommand::Undo);
+    let restored = engine
+        .current()
+        .ok_or("expected tab")?
+        .doc
+        .find_main(id)
+        .ok_or("expected main component")?
+        .visual;
+    assert_eq!(restored, orig, "撤销后颜色应还原至改色前");
+    Ok(())
+}
+
+/// 票1 E3：改色滑杆高频连续派发在撤销合并（Coalescing）窗口内只入栈 1 步撤销，
+/// 窗口过期后开启新撤销步——确认合并机制不受新增 push_undo 影响。
+#[test]
+fn set_part_visual_coalesces_slider_drags() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let id = engine.current().ok_or("expected tab")?.doc.assemblies[0].main_chain[0].id;
+    let undo_before = engine.current().map(|t| t.undo_stack.len()).unwrap_or(0);
+
+    engine.begin_undo_coalescing("visual_color_slider", 5_000);
+    for r in [10u8, 60, 120, 200] {
+        let _ = engine.try_dispatch(EngineCommand::SetPartVisual {
+            node_id: id,
+            visual: PartVisual {
+                r,
+                g: 0,
+                b: 0,
+                alpha: 255,
+                visible: true,
+            },
+        });
+    }
+    engine.end_undo_coalescing();
+    assert_eq!(
+        engine.current().map(|t| t.undo_stack.len()),
+        Some(undo_before + 1),
+        "合并窗口内的连续改色应只入栈 1 步撤销"
+    );
+    Ok(())
+}
+
+/// 票1 E4①：装配点姿态更新——姿态未变时保留 custom_frame（倒立/旋转卧式等非标基不被覆盖），
+/// 姿态变化时重建标准基；斜姿（Tilted）按方位偏角与仰角换算坐标基。
+#[test]
+fn update_assembly_point_preserves_custom_frame_and_tilted() -> Result<(), String> {
+    use pv_model::AssemblyFrame;
+    let mut engine = PvEngine::new();
+    {
+        let tab = engine.current_mut().ok_or("expected tab")?;
+        let ap = tab.doc.assemblies.get_mut(0).ok_or("expected assembly")?;
+        ap.orientation = Orientation::Vertical;
+        ap.custom_frame = Some(AssemblyFrame {
+            axis_dir: [0.0, 0.0, -1.0],
+            zero_angle_dir: [1.0, 0.0, 0.0],
+        });
+    }
+
+    // 同姿态重提交（改名/挪原点）不得清空自定义坐标基
+    let _ = engine.try_dispatch(EngineCommand::UpdateAssemblyPoint {
+        assembly_index: 0,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Vertical,
+    });
+    let tab = engine.current().ok_or("expected tab")?;
+    assert!(
+        tab.doc.assemblies[0].custom_frame.is_some(),
+        "姿态未变时应保留 custom_frame"
+    );
+    assert!(
+        (tab.doc.assemblies[0].world_axes().2[2] - (-1.0)).abs() < 1e-9,
+        "倒立自定义基的轴向应保持 -Z"
+    );
+
+    // 改姿态 → 清空自定义基并重建标准基
+    let _ = engine.try_dispatch(EngineCommand::UpdateAssemblyPoint {
+        assembly_index: 0,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Horizontal,
+    });
+    let tab = engine.current().ok_or("expected tab")?;
+    assert!(
+        tab.doc.assemblies[0].custom_frame.is_none(),
+        "改姿态应清空 custom_frame 重建标准基"
+    );
+    assert_eq!(tab.doc.assemblies[0].orientation, Orientation::Horizontal);
+
+    // 斜姿：仰角 45°（yaw=0）→ 轴向 z=(0, sin45°, cos45°)
+    let _ = engine.try_dispatch(EngineCommand::UpdateAssemblyPoint {
+        assembly_index: 0,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Tilted {
+            yaw_deg: 0.0,
+            pitch_deg: 45.0,
+        },
+    });
+    let tab = engine.current().ok_or("expected tab")?;
+    let z = tab.doc.assemblies[0].world_axes().2;
+    let rad = 45.0_f64.to_radians();
+    // Tilted 语义：绕世界 Z 转 yaw 后自 +Z 向局部 +X 仰起 pitch，yaw=0 时轴向为 (sin45°, 0, cos45°)
+    assert!(
+        (z[0] - rad.sin()).abs() < 1e-9 && (z[2] - rad.cos()).abs() < 1e-9,
+        "斜姿轴向应随仰角换算，实际 {z:?}"
+    );
+    Ok(())
+}
+
+/// 票1 E4②：参考底模位姿调整——更新图层偏移与缩放并重建场景（引擎侧显示图层，不进撤销栈）。
+#[test]
+fn update_reference_mesh_pose_updates_layer_and_scene() -> Result<(), String> {
+    use crate::document_tab::ReferenceMeshLayer;
+    let mut engine = PvEngine::new();
+    let tab = engine.current_mut().ok_or("expected tab")?;
+    tab.reference_meshes.push(ReferenceMeshLayer {
+        name: "厂房钢结构.stl".to_string(),
+        source_path: "/tmp/厂房钢结构.stl".to_string(),
+        raw_mesh: pv_geom::CadMesh {
+            vertices: vec![pv_geom::MeshVertex {
+                position: [0.0, 0.0, 0.0],
+                normal: [0.0, 1.0, 0.0],
+            }],
+            indices: Vec::new(),
+            edge_positions: Vec::new(),
+        },
+        scale: 1.0,
+        offset_mm: [0.0, 0.0, 0.0],
+        visible: true,
+        alpha: 135,
+    });
+    let scene_rev_before = tab.scene.revision;
+
+    let outcome = engine.try_dispatch(EngineCommand::UpdateReferenceMeshPose {
+        index: 0,
+        offset_mm: [1_000.0, -250.0, 60.0],
+        scale: 1_000.0,
+    })?;
+    assert!(outcome.ok, "位姿调整应成功：{}", outcome.message);
+    let tab = engine.current().ok_or("expected tab")?;
+    let layer = &tab.reference_meshes[0];
+    assert_eq!(layer.offset_mm, [1_000.0, -250.0, 60.0], "偏移应写入图层");
+    assert!(
+        (layer.scale - 1_000.0).abs() < 1e-6,
+        "缩放应写入图层（m→mm）"
+    );
+    assert!(
+        tab.scene.revision > scene_rev_before,
+        "位姿调整应触发场景重建"
+    );
+
+    // 非法缩放回退为 1×；越界索引返回错误
+    let _ = engine.try_dispatch(EngineCommand::UpdateReferenceMeshPose {
+        index: 0,
+        offset_mm: [0.0, 0.0, 0.0],
+        scale: 0.0,
+    });
+    let tab = engine.current().ok_or("expected tab")?;
+    assert!(
+        (tab.reference_meshes[0].scale - 1.0).abs() < 1e-6,
+        "非法缩放应回退 1×"
+    );
+    assert!(
+        engine
+            .try_dispatch(EngineCommand::UpdateReferenceMeshPose {
+                index: 9,
+                offset_mm: [0.0, 0.0, 0.0],
+                scale: 1.0,
+            })
+            .is_err(),
+        "越界图层索引应报错"
+    );
+    Ok(())
+}
+
+/// 票1 E4③：主构件三维偏心覆写 `SetMainPlacementOverride`——写入/清除/撤销还原。
+#[test]
+fn set_main_placement_override_writes_clears_and_undoes() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let id = engine.current().ok_or("expected tab")?.doc.assemblies[0].main_chain[0].id;
+    let scene_rev_before = engine.current().ok_or("expected tab")?.scene.revision;
+
+    let outcome = engine.try_dispatch(EngineCommand::SetMainPlacementOverride {
+        node_id: id,
+        placement: pv_model::MainPlacementOverride {
+            radial_offset_mm: [120.0, -80.0],
+            axial_gap_mm: 60.0,
+            end_radial_offset_mm: [0.0, 0.0],
+        },
+    })?;
+    assert!(outcome.ok, "设置偏心覆写应成功：{}", outcome.message);
+    let tab = engine.current().ok_or("expected tab")?;
+    let ov = tab.doc.get_main_placement(id);
+    assert_eq!(ov.radial_offset_mm, [120.0, -80.0], "径向偏心应写入侧表");
+    assert!((ov.axial_gap_mm - 60.0).abs() < 1e-9, "轴向间隙应写入侧表");
+    assert!(
+        tab.scene.revision > scene_rev_before,
+        "偏心覆写应触发场景重建"
+    );
+
+    // 撤销还原：侧表覆写被移除
+    let _ = engine.try_dispatch(EngineCommand::Undo);
+    let tab = engine.current().ok_or("expected tab")?;
+    assert!(
+        tab.doc.get_main_placement(id).is_empty(),
+        "撤销后偏心覆写应还原为空"
+    );
+
+    // 全零覆写=清除：重复写入零值不应残留侧表键
+    let _ = engine.try_dispatch(EngineCommand::SetMainPlacementOverride {
+        node_id: id,
+        placement: pv_model::MainPlacementOverride::default(),
+    });
+    let tab = engine.current().ok_or("expected tab")?;
+    assert!(
+        !tab.doc
+            .meta
+            .extra_params
+            .contains_key(&format!("__mc_place.{id}")),
+        "全零覆写应自动清理侧表键"
+    );
+
+    // 非主构件节点应报错
+    assert!(
+        engine
+            .try_dispatch(EngineCommand::SetMainPlacementOverride {
+                node_id: u64::MAX,
+                placement: pv_model::MainPlacementOverride::default(),
+            })
+            .is_err(),
+        "非主构件节点应拒绝设置偏心覆写"
+    );
+    Ok(())
+}
+
+/// 票1 P4：B 腔（管程/夹套）独立设计压力/温度——仅换热器型式生效，修复误抄 A 腔。
+#[test]
+fn wizard_b_side_independent_for_heat_exchangers() -> Result<(), String> {
+    let hx_spec = EquipmentWizardSpec {
+        equipment_type: WizardEquipmentType::FixedHeatExchanger,
+        design_pressure_mpa: 2.5,
+        design_temp_c: 200.0,
+        design_pressure_b_mpa: 4.0,
+        design_temp_b_c: 320.0,
+        ..EquipmentWizardSpec::default()
+    };
+    let doc = wizard::build_wizard_document(&hx_spec);
+    assert!(
+        (doc.meta.design_pressure_a_mpa - 2.5).abs() < 1e-9,
+        "A 腔设计压力应取壳程输入"
+    );
+    assert!(
+        (doc.meta.design_pressure_b_mpa - 4.0).abs() < 1e-9,
+        "B 腔设计压力应取管程独立输入，不得抄 A 腔"
+    );
+    assert!(
+        (doc.meta.design_temp_b_c - 320.0).abs() < 1e-9,
+        "B 腔设计温度应取管程独立输入，不得抄 A 腔"
+    );
+
+    // 非换热器型式：B 腔强制清零
+    let vessel_spec = EquipmentWizardSpec {
+        equipment_type: WizardEquipmentType::HorizontalVessel,
+        design_pressure_b_mpa: 4.0,
+        design_temp_b_c: 320.0,
+        ..EquipmentWizardSpec::default()
+    };
+    let doc = wizard::build_wizard_document(&vessel_spec);
+    assert!(
+        doc.meta.design_pressure_b_mpa.abs() < 1e-9 && doc.meta.design_temp_b_c.abs() < 1e-9,
+        "非换热器型式 B 腔应为 0"
+    );
+    Ok(())
+}
+
+/// 票1 P4：超限参数显式收敛提示（不再静默 clamp）——警告清单与完成提示按实际生成值。
+#[test]
+fn wizard_clamp_warnings_and_effective_dimensions() -> Result<(), String> {
+    let spec = EquipmentWizardSpec {
+        inner_diameter_mm: 30_000.0,
+        shell_length_mm: 100.0,
+        shell_thickness_mm: 500.0,
+        ..EquipmentWizardSpec::default()
+    };
+    let warnings = wizard_clamp_warnings(&spec);
+    assert_eq!(warnings.len(), 3, "三个超限字段都应产出显式提示");
+    assert!(warnings[0].contains("12000"), "Di 提示应写明上限");
+    let (di, len, _thk) = effective_wizard_dimensions(&spec);
+    assert!((di - 12_000.0).abs() < 1e-9, "Di 实际生成值应收敛至上限");
+    assert!((len - 500.0).abs() < 1e-9, "L 实际生成值应收敛至下限");
+
+    // 完成提示按实际生成值并携带收敛说明
+    let mut engine = PvEngine::new();
+    let outcome = engine.try_dispatch(EngineCommand::GenerateFromWizard { spec })?;
+    assert!(outcome.ok);
+    assert!(
+        outcome.message.contains("DN12000"),
+        "完成提示应按实际生成 Di 报告：{}",
+        outcome.message
+    );
+    assert!(
+        outcome.message.contains("超限参数已按限值收敛"),
+        "完成提示应显式说明超限收敛：{}",
+        outcome.message
+    );
+
+    // 全部在限内时无警告
+    let clean = wizard_clamp_warnings(&EquipmentWizardSpec::default());
+    assert!(clean.is_empty(), "默认参数应全部在限内");
+    Ok(())
+}
+
+/// 票1 P4：向导扩展字段写入技术特性表与侧表单一真源（腐蚀裕量/焊缝系数/介质/寿命/保温/衬里）。
+#[test]
+fn wizard_extended_fields_written_to_project_meta() -> Result<(), String> {
+    let spec = EquipmentWizardSpec {
+        corr_allow_mm: 3.5,
+        weld_joint_efficiency: 0.9,
+        medium: "浓硫酸".to_string(),
+        fluid_density_kg_m3: 1_840.0,
+        design_life_years: 25,
+        insulation_thickness_mm: 100.0,
+        lining_kind: pv_model::LiningKind::Ptfe,
+        lining_thickness_mm: 3.0,
+        ..EquipmentWizardSpec::default()
+    };
+    let doc = wizard::build_wizard_document(&spec);
+    assert!(
+        (doc.meta.corr_allow_a_mm - 3.5).abs() < 1e-9,
+        "腐蚀裕量应写入 meta"
+    );
+    assert!(
+        (doc.meta.weld_joint_efficiency - 0.9).abs() < 1e-9,
+        "焊缝系数应写入 meta"
+    );
+    assert_eq!(doc.meta.medium, "浓硫酸", "介质名称应写入 meta");
+    assert!(
+        (doc.meta.fluid_density_kg_m3 - 1_840.0).abs() < 1e-9,
+        "介质密度应写入 meta"
+    );
+    assert_eq!(doc.meta.design_life_years, 25, "设计寿命应写入 meta");
+    let insul = doc
+        .meta
+        .extra_params
+        .get("保温层厚度(mm)")
+        .ok_or("保温层厚度应写入 extra_params")?;
+    assert!(insul.contains("100"), "保温层厚度值应为 100：{insul}");
+    assert_eq!(
+        doc.lining.kind,
+        pv_model::LiningKind::Ptfe,
+        "衬里型式应写入"
+    );
+    assert!(
+        (doc.lining.thickness_mm - 3.0).abs() < 1e-9,
+        "衬里厚度应写入"
+    );
+
+    // 无内衬时衬里厚度强制归零
+    let none_spec = EquipmentWizardSpec {
+        lining_thickness_mm: 5.0,
+        ..EquipmentWizardSpec::default()
+    };
+    let doc = wizard::build_wizard_document(&none_spec);
+    assert!(
+        (doc.lining.thickness_mm.abs() - 0.0).abs() < 1e-9,
+        "无内衬时厚度应为 0"
+    );
+    Ok(())
+}
+
+/// 票1 P4：旧版向导参数 JSON（缺新增字段）反序列化走 #[serde(default)] 向后兼容。
+#[test]
+fn wizard_spec_deserializes_legacy_json_with_defaults() -> Result<(), String> {
+    let legacy = r#"{
+        "equipment_type": "HorizontalVessel",
+        "equipment_tag": "V-101",
+        "equipment_name": "老会话储罐",
+        "material": "Q345R",
+        "inner_diameter_mm": 1600.0,
+        "shell_length_mm": 4000.0,
+        "shell_thickness_mm": 14.0,
+        "design_pressure_mpa": 1.0,
+        "design_temp_c": 120.0,
+        "include_supports": true
+    }"#;
+    let spec: EquipmentWizardSpec = serde_json::from_str(legacy).map_err(|e| e.to_string())?;
+    assert!(
+        (spec.corr_allow_mm - 2.0).abs() < 1e-9,
+        "缺省腐蚀裕量应为 2.0"
+    );
+    assert!(
+        (spec.weld_joint_efficiency - 0.85).abs() < 1e-9,
+        "缺省焊缝系数应为 0.85"
+    );
+    assert_eq!(spec.medium, "水/工艺介质", "缺省介质名称");
+    assert!(
+        (spec.fluid_density_kg_m3 - 1000.0).abs() < 1e-9,
+        "缺省介质密度"
+    );
+    assert_eq!(spec.design_life_years, 20, "缺省设计寿命");
+    assert!(
+        (spec.insulation_thickness_mm - 0.0).abs() < 1e-9,
+        "缺省保温层厚度"
+    );
+    assert_eq!(spec.lining_kind, pv_model::LiningKind::None, "缺省衬里型式");
+    assert!(
+        spec.design_pressure_b_mpa.abs() < 1e-9 && spec.design_temp_b_c.abs() < 1e-9,
+        "缺省 B 腔参数应为 0"
+    );
+    Ok(())
+}
+/// E1 回归：材质未变时 `UpdateMainComponent` 不得重置密度——
+/// 先经 `ApplyMaterialToNode` 设置自定义密度（如按实磅 8020 kg/m³），
+/// 再编辑壁厚/长度等参数，密度必须原样保留；
+/// 材质变更时按该构件实际壁厚与项目设计温度查 GB/T 150.2 重算。
+#[test]
+fn update_main_component_preserves_custom_density_and_recomputes_on_material_change()
+-> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let (cyl_id, base_kind) = {
+        let tab = engine.current().ok_or("expected default tab")?;
+        let mc = tab.doc.assemblies[0]
+            .main_chain
+            .first()
+            .ok_or("default template should have a main component")?;
+        (mc.id, mc.kind.clone())
+    };
+    let thickness = base_kind.nominal_thickness_mm().unwrap_or(16.0);
+    let edited_kind = MainComponentKind::Cylinder {
+        inner_diameter_mm: 1000.0,
+        thickness_mm: (thickness + 6.0).max(18.0),
+        length_mm: 2400.0,
+    };
+
+    let _ = engine.try_dispatch(EngineCommand::ApplyMaterialToNode {
+        node_id: cyl_id,
+        material: "Q345R".to_string(),
+        density_kg_m3: 8020.0,
+    });
+    let _ = engine.try_dispatch(EngineCommand::UpdateMainComponent {
+        node_id: cyl_id,
+        name: "筒体".to_string(),
+        material: "Q345R".to_string(),
+        kind: edited_kind.clone(),
+    });
+    let density_kept = engine
+        .current()
+        .ok_or("tab after edit")?
+        .doc
+        .find_main(cyl_id)
+        .ok_or("main component should exist")?
+        .density_kg_m3;
+    assert!(
+        (density_kept - 8020.0).abs() < 1e-6,
+        "材质未变时自定义密度不得被覆写，实际 {density_kept}（旧实现会重置为查表 7850）"
+    );
+
+    // ② 材质变更：按实际壁厚与项目设计温度查表重算
+    let design_temp = engine
+        .current()
+        .ok_or("tab before material change")?
+        .doc
+        .meta
+        .design_temp_a_c;
+    let expected =
+        lookup_gb150_material("S30408", (thickness + 6.0).max(18.0), design_temp).density_kg_m3;
+    let _ = engine.try_dispatch(EngineCommand::UpdateMainComponent {
+        node_id: cyl_id,
+        name: "筒体".to_string(),
+        material: "S30408".to_string(),
+        kind: edited_kind.clone(),
+    });
+    let density_recomputed = engine
+        .current()
+        .ok_or("tab after material change")?
+        .doc
+        .find_main(cyl_id)
+        .ok_or("main component should exist")?
+        .density_kg_m3;
+    assert!(
+        (density_recomputed - expected).abs() < 1e-6,
+        "换材后密度应按实际壁厚与设计温度 {design_temp}℃ 查表，实际 {density_recomputed} 期望 {expected}"
+    );
+    assert!(
+        (density_recomputed - 8020.0).abs() > 1e-6,
+        "换材后不得沿用旧材质的自定义密度"
     );
     Ok(())
 }

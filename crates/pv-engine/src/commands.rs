@@ -11,8 +11,8 @@ use crate::wizard::{BatchNozzleSpec, EquipmentWizardSpec};
 use pv_fab_quote::PricingProfile;
 use pv_model::{
     AttachmentKind, CladSpec, ComponentDesignCondition, EnterpriseProfile, LiningSpec,
-    MainComponentKind, MainPartExtraMeta, MaterialPreset, MfgStage, MfgStatus, NodeId, Orientation,
-    PartVisual, PlatformDetailSpec, ProjectMeta, WorkMode,
+    MainComponentKind, MainPartExtraMeta, MainPlacementOverride, MaterialPreset, MfgStage,
+    MfgStatus, NodeId, Orientation, PartVisual, PlatformDetailSpec, ProjectMeta, WorkMode,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -346,6 +346,13 @@ pub enum EngineCommand {
         /// 主构件工艺扩展元数据
         meta: MainPartExtraMeta,
     },
+    /// 设置主构件三维偏心与轴向跳变定位覆写（node_id=0 时自动作用于当前选中构件；全空时清除覆写）
+    SetMainPlacementOverride {
+        /// 目标主构件节点 ID（0 表示作用于当前选中节点）
+        node_id: NodeId,
+        /// 三维偏心与轴向跳变覆写
+        placement: MainPlacementOverride,
+    },
     /// 设置 HG/T 21543 平台托架角度、槽钢方向与绝热细部（node_id=0 时自动作用于当前选中构件）
     SetPlatformDetailSpec {
         /// 目标平台节点 ID（0 表示作用于当前选中节点）
@@ -397,6 +404,15 @@ pub enum EngineCommand {
     },
     /// 切换当前文档所有只读参考底模的显示/隐藏
     ToggleReferenceMeshesVisible,
+    /// 调整指定只读参考底模的世界位姿（XYZ 偏移 mm 与统一缩放 1×=mm / 1000×=m→mm）
+    UpdateReferenceMeshPose {
+        /// 参考底模图层索引（`DocumentTab::reference_meshes` 下标）
+        index: usize,
+        /// 世界坐标偏移（mm）
+        offset_mm: [f32; 3],
+        /// 统一缩放倍率（1.0 = mm，1000.0 = m→mm）
+        scale: f32,
+    },
     /// 清空当前文档加载的全部只读参考底模
     ClearReferenceMeshes,
     /// 撤销

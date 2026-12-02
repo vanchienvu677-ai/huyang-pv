@@ -453,6 +453,7 @@ pub(super) fn build_ghpv_main_subnode(
             inner_diameter_mm,
             outer_diameter_mm,
             thickness_mm,
+            radial_expand_mm,
         } => {
             contrast.insert("gasket_DN".to_string(), format!("{inner_diameter_mm:.0}"));
             contrast.insert("gbfl_msg_gakd1".to_string(), format!("{inner_diameter_mm}"));
@@ -469,6 +470,10 @@ pub(super) fn build_ghpv_main_subnode(
             props.insert(
                 "gasket_thk".to_string(),
                 ghpv_prop("垫片厚度", format!("{thickness_mm}")),
+            );
+            props.insert(
+                "gasket_radial_expand".to_string(),
+                ghpv_prop("垫片径向扩大", format!("{radial_expand_mm}")),
             );
             1050
         }
@@ -1172,6 +1177,7 @@ pub(super) fn build_ghpv_attachment_node(
             axial_offset_mm,
             start_angle_deg,
             projection_mm,
+            ..
         } => {
             let pt = match orig_pt {
                 Some(p @ (3000 | 3060 | 3090 | 3110 | 3340 | 3350)) => p,
@@ -1850,24 +1856,29 @@ pub(super) fn build_ghpv_attachment_node(
             layer_thickness_mm,
             diameter_mm,
             ..
-        } => match internal_kind {
-            TowerInternalKind::MeshDemister => {
-                contrast.insert("dmst_locl".to_string(), format!("{axial_start_mm}"));
-                contrast.insert("dmst_h".to_string(), format!("{layer_thickness_mm}"));
-                contrast.insert("dmst_dn".to_string(), format!("{diameter_mm:.0}"));
-                3180
+        } => {
+            if let Ok(raw_json) = serde_json::to_value(&att.kind) {
+                user_def.insert("pv_att_kind_ext".to_string(), raw_json);
             }
-            TowerInternalKind::StructuredPacking | TowerInternalKind::SieveTray => {
-                contrast.insert(
-                    "m_Packing_tostartP".to_string(),
-                    format!("{axial_start_mm}"),
-                );
-                contrast.insert("Packing_H".to_string(), format!("{layer_thickness_mm}"));
-                contrast.insert("layer_count".to_string(), format!("{layer_count}"));
-                contrast.insert("tray_spacing".to_string(), format!("{tray_spacing_mm}"));
-                3040
+            match internal_kind {
+                TowerInternalKind::MeshDemister => {
+                    contrast.insert("dmst_locl".to_string(), format!("{axial_start_mm}"));
+                    contrast.insert("dmst_h".to_string(), format!("{layer_thickness_mm}"));
+                    contrast.insert("dmst_dn".to_string(), format!("{diameter_mm:.0}"));
+                    3180
+                }
+                TowerInternalKind::StructuredPacking | TowerInternalKind::SieveTray => {
+                    contrast.insert(
+                        "m_Packing_tostartP".to_string(),
+                        format!("{axial_start_mm}"),
+                    );
+                    contrast.insert("Packing_H".to_string(), format!("{layer_thickness_mm}"));
+                    contrast.insert("layer_count".to_string(), format!("{layer_count}"));
+                    contrast.insert("tray_spacing".to_string(), format!("{tray_spacing_mm}"));
+                    3040
+                }
             }
-        },
+        }
         AttachmentKind::PreWeldClip {
             count,
             clip_width_mm,
@@ -1897,7 +1908,21 @@ pub(super) fn build_ghpv_attachment_node(
             axial_offset_mm,
             angle_deg,
             pn_mpa,
+            glass_material,
+            flange_material,
         } => {
+            if !glass_material.trim().is_empty() {
+                props.insert(
+                    "pv_glass_material".to_string(),
+                    ghpv_prop("视镜玻璃材质", glass_material.trim().to_string()),
+                );
+            }
+            if !flange_material.trim().is_empty() {
+                props.insert(
+                    "pv_flange_material".to_string(),
+                    ghpv_prop("视镜法兰材质", flange_material.trim().to_string()),
+                );
+            }
             contrast.insert("CSG_DN".to_string(), format!("{dn_mm:.0}"));
             contrast.insert("CSG_PN".to_string(), format!("{pn_mpa}"));
             contrast.insert("CSG_angle".to_string(), format!("{angle_deg}"));
@@ -1908,6 +1933,9 @@ pub(super) fn build_ghpv_attachment_node(
                     "pv_sight_slot_mm".to_string(),
                     serde_json::json!(slot_length_mm),
                 );
+            }
+            if let Ok(raw_json) = serde_json::to_value(&att.kind) {
+                user_def.insert("pv_att_kind_ext".to_string(), raw_json);
             }
             3600
         }
