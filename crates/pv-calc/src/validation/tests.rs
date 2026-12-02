@@ -595,6 +595,7 @@ fn drc_flg_paired_equipment_flange_checks_facing_pn_and_bolts() {
                 inner_diameter_mm: 810.0,
                 outer_diameter_mm: 860.0,
                 thickness_mm: 4.5,
+                radial_expand_mm: 0.0,
             },
             visual: PartVisual::default(),
             mfg: MfgStatus::default(),

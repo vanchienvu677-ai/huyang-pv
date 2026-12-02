@@ -181,6 +181,80 @@ impl AssemblyPoint {
             (z, [-y[0], -y[1], -y[2]])
         }
     }
+
+    /// 将附属件轴向偏移按指定的定位基准（父构件起点 / 封头切线）换算为相对父构件局部起点的偏移（mm）
+    #[must_use]
+    pub fn resolve_attachment_axial_mm(
+        &self,
+        parent_id: NodeId,
+        axial_offset_mm: f64,
+        datum: crate::AxialDatum,
+    ) -> f64 {
+        if datum == crate::AxialDatum::ComponentStart {
+            return axial_offset_mm;
+        }
+        let mut cursor = 0.0_f64;
+        let mut last_head_tl: Option<f64> = None;
+        for (idx, mc) in self.main_chain.iter().enumerate() {
+            let prev = idx.checked_sub(1).and_then(|i| self.main_chain.get(i));
+            let nested = is_skirt_nested_bottom_head(prev, mc);
+            let adv = mc.kind.axial_advance_mm();
+            let seg_cursor = if nested { cursor - adv } else { cursor };
+            let self_tl_local = match &mc.kind {
+                MainComponentKind::EllipticalHead {
+                    inner_diameter_mm,
+                    straight_flange_mm,
+                    flipped,
+                    ..
+                } => {
+                    let dome_h = inner_diameter_mm * 0.25;
+                    Some(if *flipped {
+                        dome_h
+                    } else {
+                        *straight_flange_mm
+                    })
+                }
+                MainComponentKind::SphericalDishedHead {
+                    head_kind,
+                    inner_diameter_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                    straight_flange_mm,
+                    flipped,
+                    ..
+                } => {
+                    let dome_h = crate::spherical_head_dome_height_mm(
+                        *head_kind,
+                        *inner_diameter_mm,
+                        *crown_radius_mm,
+                        *knuckle_radius_mm,
+                    );
+                    Some(if *flipped {
+                        dome_h
+                    } else {
+                        *straight_flange_mm
+                    })
+                }
+                _ => None,
+            };
+            if let Some(tl_local) = self_tl_local {
+                last_head_tl = Some(seg_cursor + tl_local);
+            }
+            if mc.id == parent_id {
+                if let Some(tl_local) = self_tl_local {
+                    return tl_local + axial_offset_mm;
+                }
+                if let Some(prev_tl) = last_head_tl {
+                    return prev_tl + axial_offset_mm - seg_cursor;
+                }
+                return axial_offset_mm;
+            }
+            if !nested {
+                cursor += adv;
+            }
+        }
+        axial_offset_mm
+    }
 }
 
 /// 三维审图批注便签（借鉴 SolidCraft `note.*` 与 GHPV View 元件记录）
@@ -1127,5 +1201,26 @@ mod hidden_count_tests {
         assert_eq!(legacy.flange_ring_thickness_mm, None);
         assert_eq!(legacy.flange_stud_length_mm, None);
         Ok(())
+    }
+    #[test]
+    fn resolve_attachment_axial_handles_head_tangent_datum() {
+        let doc = crate::presets::preset_y101_spray_tower();
+        let ap = &doc.assemblies[0];
+        // 找到筒体主构件，校验从封头切线算起的偏移换算与父构件起点不同
+        if let Some(cyl) = ap
+            .main_chain
+            .iter()
+            .find(|m| matches!(m.kind, crate::MainComponentKind::Cylinder { .. }))
+        {
+            let from_start =
+                ap.resolve_attachment_axial_mm(cyl.id, 500.0, crate::AxialDatum::ComponentStart);
+            let from_tl =
+                ap.resolve_attachment_axial_mm(cyl.id, 500.0, crate::AxialDatum::HeadTangent);
+            assert!((from_start - 500.0).abs() < 1e-6);
+            assert!(
+                from_tl < from_start,
+                "紧接下封头的筒体以切线为基准时，相对筒体起点的局部偏移应减去直边高度: start={from_start}, tl={from_tl}"
+            );
+        }
     }
 }

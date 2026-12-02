@@ -57,6 +57,7 @@ fn from_main_component_covers_all_13_variants_without_cylinder_fallback() {
                 inner_diameter_mm: 1400.0,
                 outer_diameter_mm: 1440.0,
                 thickness_mm: 4.5,
+                radial_expand_mm: 0.0,
             },
         ),
         (
@@ -377,11 +378,11 @@ fn from_attachment_covers_all_26_variants() {
                 axial_offset_mm: 1000.0,
                 start_angle_deg: 0.0,
                 projection_mm: 220.0,
-                sling_angle_deg: 30.0,
-                device_dn_mm: 2000.0,
+                sling_angle_deg: 0.0,
+                device_dn_mm: 0.0,
                 head_thk_mm: 16.0,
-                pin_shaft_dia_mm: 72.0,
-                head_kind_idx: 1,
+                pin_shaft_dia_mm: 0.0,
+                head_kind_idx: 0,
             },
         ),
         (
@@ -394,6 +395,8 @@ fn from_attachment_covers_all_26_variants() {
                 axial_offset_mm: 500.0,
                 angle_deg: 90.0,
                 pn_mpa: 1.6,
+                glass_material: String::new(),
+                flange_material: String::new(),
             },
         ),
         (
@@ -407,6 +410,11 @@ fn from_attachment_covers_all_26_variants() {
                 diameter_mm: 1380.0,
                 tray_start_no: 1,
                 tray_no_step: 1,
+                support_ring_width_mm: 0.0,
+                support_ring_thickness_mm: 0.0,
+                downcomer_thickness_mm: 0.0,
+                packing_material: String::new(),
+                packing_bulk_density_kg_m3: 0.0,
             },
         ),
         (
@@ -428,6 +436,9 @@ fn from_attachment_covers_all_26_variants() {
                 angle_deg: 90.0,
                 pn_mpa: 1.6,
                 is_magnetic: true,
+                has_drain_valve: false,
+                has_heat_tracing: false,
+                has_remote_transmitter: false,
             },
         ),
         (
@@ -489,10 +500,12 @@ fn from_attachment_covers_all_26_variants() {
             AttachmentKind::SafetyReliefDevice {
                 device_kind: SafetyReliefKind::SafetyValve,
                 dn_mm: 50.0,
+                outlet_dn_mm: 0.0,
                 set_pressure_mpa: 1.76,
                 projection_mm: 900.0,
                 axial_offset_mm: 800.0,
                 angle_deg: 0.0,
+                axial_datum: AxialDatum::default(),
             },
         ),
         (
@@ -521,10 +534,12 @@ fn from_attachment_covers_all_26_variants() {
             "BreatherAndArrestor",
             AttachmentKind::BreatherAndArrestor {
                 dn_mm: 100.0,
+                outlet_dn_mm: 0.0,
                 projection_mm: 900.0,
                 axial_offset_mm: 800.0,
                 angle_deg: 0.0,
                 has_flame_arrestor: true,
+                axial_datum: AxialDatum::default(),
             },
         ),
         (
@@ -541,11 +556,15 @@ fn from_attachment_covers_all_26_variants() {
             "DrainAndVentSet",
             AttachmentKind::DrainAndVentSet {
                 dn_mm: 50.0,
+                outlet_dn_mm: 0.0,
                 projection_mm: 850.0,
                 axial_offset_mm: 200.0,
                 angle_deg: 180.0,
                 pn_mpa: 1.6,
                 has_siphon_or_elbow: true,
+                elbow_drop_height_mm: 0.0,
+                has_skirt_sleeve: false,
+                axial_datum: AxialDatum::default(),
             },
         ),
     ];

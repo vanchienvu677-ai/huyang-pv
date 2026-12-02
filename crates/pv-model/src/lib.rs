@@ -14,8 +14,8 @@ mod specs;
 
 use attachments::default_true;
 pub use attachments::{
-    AttachmentKind, CustomPartFeature, CustomPartShape, InternalBaffleKind, JacketKind, LegType,
-    LiftingLugKind, SafetyReliefKind, SightGlassKind, TowerInternalKind, TubeBundleKind,
+    AttachmentKind, AxialDatum, CustomPartFeature, CustomPartShape, InternalBaffleKind, JacketKind,
+    LegType, LiftingLugKind, SafetyReliefKind, SightGlassKind, TowerInternalKind, TubeBundleKind,
     TubeLayoutPattern, effective_tube_wall_thickness_mm, format_azimuth_expression,
     ladder_landing_levels, parse_azimuth_expression, tray_number,
 };
@@ -703,6 +703,9 @@ pub enum MainComponentKind {
         outer_diameter_mm: f64,
         /// 厚度（mm）
         thickness_mm: f64,
+        /// 径向扩大 ΔD（mm）：内外径同时扩大的非标适配量，几何按扩径后内外径计算
+        #[serde(default)]
+        radial_expand_mm: f64,
     },
     /// 固定/浮头管板（对齐 GHPV 树 `固定管板1 / 2`）
     Tubesheet {
@@ -1002,7 +1005,18 @@ impl MainComponentKind {
                 inner_diameter_mm,
                 outer_diameter_mm,
                 thickness_mm,
-            } => format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{thickness_mm:.1}"),
+                radial_expand_mm,
+            } => {
+                if radial_expand_mm.abs() >= 0.05 {
+                    format!(
+                        "Φ{:.0}/Φ{:.0}×{thickness_mm:.1} ΔD{radial_expand_mm:+.0}",
+                        outer_diameter_mm + radial_expand_mm,
+                        inner_diameter_mm + radial_expand_mm
+                    )
+                } else {
+                    format!("Φ{outer_diameter_mm:.0}/Φ{inner_diameter_mm:.0}×{thickness_mm:.1}")
+                }
+            }
             Self::Tubesheet {
                 outer_diameter_mm,
                 thickness_mm,
@@ -1184,6 +1198,23 @@ impl MainComponentKind {
             Self::Skirt {
                 top_diameter_mm, ..
             } => Some(*top_diameter_mm),
+            _ => None,
+        }
+    }
+
+    /// 垫片径向扩大后的有效内外径（`径扩后内外径`，供内核几何与 2D/BOM 消费；非垫片返回 `None`）
+    #[must_use]
+    pub fn gasket_effective_diameters_mm(&self) -> Option<(f64, f64)> {
+        match self {
+            Self::Gasket {
+                inner_diameter_mm,
+                outer_diameter_mm,
+                radial_expand_mm,
+                ..
+            } => Some((
+                inner_diameter_mm + radial_expand_mm,
+                outer_diameter_mm + radial_expand_mm,
+            )),
             _ => None,
         }
     }
@@ -1402,6 +1433,50 @@ mod tests {
             assert!(!l.vent_hole);
             assert!(!l.extend_bolts);
         }
+    }
+
+    /// E2 垫片径向扩展落模型：serde 往返保留 radial_expand_mm，旧数据缺省为 0
+    #[test]
+    fn gasket_radial_expand_round_trips_and_defaults_to_zero() -> Result<(), String> {
+        let gasket = MainComponentKind::Gasket {
+            inner_diameter_mm: 1010.0,
+            outer_diameter_mm: 1080.0,
+            thickness_mm: 6.0,
+            radial_expand_mm: 8.0,
+        };
+        let json = serde_json::to_string(&gasket).map_err(|_| "序列化失败".to_string())?;
+        assert!(
+            json.contains("radial_expand_mm"),
+            "序列化应携带径向扩大: {json}"
+        );
+        let back: MainComponentKind =
+            serde_json::from_str(&json).map_err(|e| format!("反序列化失败: {e}"))?;
+        let MainComponentKind::Gasket {
+            radial_expand_mm, ..
+        } = back
+        else {
+            return Err("应为垫片构件".to_string());
+        };
+        assert!((radial_expand_mm - 8.0).abs() < 1e-9);
+
+        // 旧版 JSON 无该字段 → serde(default) 回退 0.0，有效直径等于基准直径
+        let legacy =
+            r#"{"inner_diameter_mm": 600.0, "outer_diameter_mm": 660.0, "thickness_mm": 3.0}"#;
+        let legacy_kind: MainComponentKind =
+            serde_json::from_str(legacy).map_err(|e| format!("旧数据反序列化失败: {e}"))?;
+        let MainComponentKind::Gasket {
+            radial_expand_mm, ..
+        } = legacy_kind
+        else {
+            return Err("旧数据应为垫片构件".to_string());
+        };
+        assert!(radial_expand_mm.abs() < 1e-9);
+        let Some((eff_in, eff_out)) = legacy_kind.gasket_effective_diameters_mm() else {
+            return Err("有效直径应为 Some".to_string());
+        };
+        assert!((eff_in - 600.0).abs() < 1e-9);
+        assert!((eff_out - 660.0).abs() < 1e-9);
+        Ok(())
     }
 
     #[test]

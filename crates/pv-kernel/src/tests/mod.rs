@@ -7,7 +7,9 @@ use crate::main_parts::*;
 use crate::mesh_builders::*;
 #[allow(unused_imports)]
 use crate::raycast::*;
-use pv_model::presets::{preset_3e_128_kettle_exchanger, preset_u_tube_exchanger};
+use pv_model::presets::{
+    preset_3e_128_kettle_exchanger, preset_u_tube_exchanger, preset_y101_spray_tower,
+};
 #[allow(unused_imports)]
 use pv_model::{
     AssemblyPoint, Attachment, InternalBaffleKind, JacketKind, LegType, LiftingLugKind,
@@ -295,6 +297,8 @@ fn evaluate_batch3_standard_parts_builds_valid_meshes_and_weights() {
                     axial_offset_mm: 220.0,
                     angle_deg: 90.0,
                     pn_mpa: 1.6,
+                    glass_material: String::new(),
+                    flange_material: String::new(),
                 },
                 visual: PartVisual::default(),
                 mfg: Default::default(),
@@ -313,6 +317,11 @@ fn evaluate_batch3_standard_parts_builds_valid_meshes_and_weights() {
                     diameter_mm: 1560.0,
                     tray_start_no: 1,
                     tray_no_step: 1,
+                    support_ring_width_mm: 0.0,
+                    support_ring_thickness_mm: 0.0,
+                    downcomer_thickness_mm: 0.0,
+                    packing_material: String::new(),
+                    packing_bulk_density_kg_m3: 0.0,
                 },
                 visual: PartVisual::default(),
                 mfg: Default::default(),
@@ -359,6 +368,9 @@ fn evaluate_batch4_common_attachments_builds_valid_meshes_and_weights() {
                     angle_deg: 90.0,
                     pn_mpa: 1.6,
                     is_magnetic: true,
+                    has_drain_valve: false,
+                    has_heat_tracing: false,
+                    has_remote_transmitter: false,
                 },
                 visual: PartVisual::default(),
                 mfg: Default::default(),
@@ -448,10 +460,12 @@ fn evaluate_batch5_process_attachments_builds_valid_meshes_and_weights() {
                 kind: AttachmentKind::SafetyReliefDevice {
                     device_kind: SafetyReliefKind::ValveAndDisc,
                     dn_mm: 50.0,
+                    outlet_dn_mm: 0.0,
                     set_pressure_mpa: 1.65,
                     projection_mm: 980.0,
                     axial_offset_mm: 450.0,
                     angle_deg: 0.0,
+                    axial_datum: pv_model::AxialDatum::default(),
                 },
                 visual: PartVisual::default(),
                 mfg: Default::default(),
@@ -495,10 +509,12 @@ fn evaluate_batch5_process_attachments_builds_valid_meshes_and_weights() {
                 density_kg_m3: 7930.0,
                 kind: AttachmentKind::BreatherAndArrestor {
                     dn_mm: 150.0,
+                    outlet_dn_mm: 0.0,
                     projection_mm: 960.0,
                     axial_offset_mm: 800.0,
                     angle_deg: 0.0,
                     has_flame_arrestor: true,
+                    axial_datum: pv_model::AxialDatum::default(),
                 },
                 visual: PartVisual::default(),
                 mfg: Default::default(),
@@ -525,11 +541,15 @@ fn evaluate_batch5_process_attachments_builds_valid_meshes_and_weights() {
                 density_kg_m3: 7930.0,
                 kind: AttachmentKind::DrainAndVentSet {
                     dn_mm: 40.0,
+                    outlet_dn_mm: 0.0,
                     projection_mm: 940.0,
                     axial_offset_mm: 550.0,
                     angle_deg: 180.0,
                     pn_mpa: 1.6,
                     has_siphon_or_elbow: true,
+                    elbow_drop_height_mm: 0.0,
+                    has_skirt_sleeve: false,
+                    axial_datum: pv_model::AxialDatum::default(),
                 },
                 visual: PartVisual::default(),
                 mfg: Default::default(),
@@ -545,7 +565,7 @@ fn evaluate_batch5_process_attachments_builds_valid_meshes_and_weights() {
 
 #[test]
 fn evaluate_y101_spray_tower_builds_saddle_nozzle_elbow_and_realistic_weights() {
-    let doc = pv_model::presets::preset_y101_spray_tower();
+    let doc = preset_y101_spray_tower();
     let scene = evaluate_document(&doc);
     assert!(scene.parts.len() >= 25);
     // 验证总高 30m 塔器标杆模型重量在合理工程区间（本体 22801.61 + 盘梯 2095.69 + 平台 1817.86 ≈ 26715 kg）
@@ -1203,6 +1223,7 @@ fn nozzle_and_equipment_flange_fastener_rules_work_end_to_end() {
             inner_diameter_mm: 1010.0,
             outer_diameter_mm: 1080.0,
             thickness_mm: 6.0,
+            radial_expand_mm: 0.0,
         },
         visual: PartVisual::default(),
         mfg: MfgStatus::default(),
@@ -2342,4 +2363,349 @@ fn manhole_open_angle_kinematics_rotates_cover_and_stays_watertight() {
             "水平吊盖开盖 90° 后盲盖中心应绕套筒回转偏移 >200mm，实际 {shift:.1}"
         );
     }
+}
+
+/// E2 + P2 + P3 内核消费端回归：垫片径扩、P2 新增细部字段及平台/梯子细部规格必须驱动几何与物理属性
+#[test]
+fn e2_p2_p3_kernel_consumes_gasket_expand_p2_fields_and_platform_ladder_specs() {
+    // 1. E2 垫片径向扩大影响有效外径与质量
+    let make_gasket_doc = |expand_mm: f64| -> (PvDocument, u64) {
+        let mut doc = preset_3e_128_kettle_exchanger();
+        let gid = doc.alloc_id();
+        let ap_id = doc.alloc_id();
+        doc.assemblies = vec![AssemblyPoint {
+            id: ap_id,
+            name: "装配点1".to_string(),
+            origin_mm: [0.0; 3],
+            orientation: Orientation::Vertical,
+            custom_frame: None,
+            main_chain: vec![MainComponent {
+                id: gid,
+                name: "垫片".to_string(),
+                material: "S30408".to_string(),
+                density_kg_m3: 7930.0,
+                kind: MainComponentKind::Gasket {
+                    inner_diameter_mm: 800.0,
+                    outer_diameter_mm: 860.0,
+                    thickness_mm: 6.0,
+                    radial_expand_mm: expand_mm,
+                },
+                visual: PartVisual::default(),
+                mfg: Default::default(),
+                attachments: Vec::new(),
+            }],
+        }];
+        (doc, gid)
+    };
+    let (gdoc0, gid0) = make_gasket_doc(0.0);
+    let (gdoc1, gid1) = make_gasket_doc(40.0);
+    let gs0 = evaluate_document(&gdoc0);
+    let gs1 = evaluate_document(&gdoc1);
+    if let (Some(p0), Some(p1)) = (gs0.props_by_id.get(&gid0), gs1.props_by_id.get(&gid1)) {
+        assert!(
+            p1.weight_kg > p0.weight_kg && (p1.unfold_length_mm - 900.0).abs() < 1e-6,
+            "垫片径向扩大应增大有效外径及重量"
+        );
+    } else {
+        unreachable!("垫片物理属性不应缺失");
+    }
+
+    // 2. P2 液位计（排污阀/伴热/远传）、安全阀（出口DN/基准）、排净口（弯管下垂/套管/出口DN）
+    let mut p2_doc = preset_y101_spray_tower();
+    let cyl_id = p2_doc.alloc_id();
+    let lg0_id = p2_doc.alloc_id();
+    let lg1_id = p2_doc.alloc_id();
+    let sv0_id = p2_doc.alloc_id();
+    let sv1_id = p2_doc.alloc_id();
+    let dv0_id = p2_doc.alloc_id();
+    let dv1_id = p2_doc.alloc_id();
+    let plat_id = p2_doc.alloc_id();
+    let lad_id = p2_doc.alloc_id();
+    let head_id = p2_doc.alloc_id();
+    let ap_id = p2_doc.alloc_id();
+    p2_doc.assemblies = vec![AssemblyPoint {
+        id: ap_id,
+        name: "主装配点".to_string(),
+        origin_mm: [0.0; 3],
+        orientation: Orientation::Vertical,
+        custom_frame: None,
+        main_chain: vec![
+            MainComponent {
+                id: head_id,
+                name: "下封头".to_string(),
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                kind: MainComponentKind::EllipticalHead {
+                    inner_diameter_mm: 1600.0,
+                    thickness_mm: 12.0,
+                    blank_thickness_mm: 14.0,
+                    min_formed_thickness_mm: 11.0,
+                    straight_flange_mm: 40.0,
+                    flipped: true,
+                    standard: "GB/T 25198-2023".to_string(),
+                },
+                visual: PartVisual::default(),
+                mfg: Default::default(),
+                attachments: Vec::new(),
+            },
+            MainComponent {
+                id: cyl_id,
+                name: "筒体1".to_string(),
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                kind: MainComponentKind::Cylinder {
+                    inner_diameter_mm: 1600.0,
+                    thickness_mm: 12.0,
+                    length_mm: 4000.0,
+                },
+                visual: PartVisual::default(),
+                mfg: Default::default(),
+                attachments: vec![
+                    Attachment {
+                        id: lg0_id,
+                        name: "LG0".to_string(),
+                        material: "S30408".to_string(),
+                        density_kg_m3: 7930.0,
+                        kind: AttachmentKind::LevelGauge {
+                            dn_mm: 25.0,
+                            center_distance_mm: 1000.0,
+                            projection_mm: 1020.0,
+                            axial_offset_mm: 500.0,
+                            angle_deg: 0.0,
+                            pn_mpa: 1.6,
+                            is_magnetic: true,
+                            has_drain_valve: false,
+                            has_heat_tracing: false,
+                            has_remote_transmitter: false,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                    },
+                    Attachment {
+                        id: lg1_id,
+                        name: "LG1".to_string(),
+                        material: "S30408".to_string(),
+                        density_kg_m3: 7930.0,
+                        kind: AttachmentKind::LevelGauge {
+                            dn_mm: 25.0,
+                            center_distance_mm: 1000.0,
+                            projection_mm: 1020.0,
+                            axial_offset_mm: 500.0,
+                            angle_deg: 90.0,
+                            pn_mpa: 1.6,
+                            is_magnetic: true,
+                            has_drain_valve: true,
+                            has_heat_tracing: true,
+                            has_remote_transmitter: true,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                    },
+                    Attachment {
+                        id: sv0_id,
+                        name: "SV0".to_string(),
+                        material: "S30408".to_string(),
+                        density_kg_m3: 7930.0,
+                        kind: AttachmentKind::SafetyReliefDevice {
+                            device_kind: SafetyReliefKind::SafetyValve,
+                            dn_mm: 50.0,
+                            outlet_dn_mm: 0.0,
+                            set_pressure_mpa: 1.6,
+                            projection_mm: 1020.0,
+                            axial_offset_mm: 1000.0,
+                            angle_deg: 0.0,
+                            axial_datum: pv_model::AxialDatum::ComponentStart,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                    },
+                    Attachment {
+                        id: sv1_id,
+                        name: "SV1".to_string(),
+                        material: "S30408".to_string(),
+                        density_kg_m3: 7930.0,
+                        kind: AttachmentKind::SafetyReliefDevice {
+                            device_kind: SafetyReliefKind::SafetyValve,
+                            dn_mm: 50.0,
+                            outlet_dn_mm: 100.0,
+                            set_pressure_mpa: 1.6,
+                            projection_mm: 1020.0,
+                            axial_offset_mm: 1000.0,
+                            angle_deg: 180.0,
+                            axial_datum: pv_model::AxialDatum::HeadTangent,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                    },
+                    Attachment {
+                        id: dv0_id,
+                        name: "DV0".to_string(),
+                        material: "S30408".to_string(),
+                        density_kg_m3: 7930.0,
+                        kind: AttachmentKind::DrainAndVentSet {
+                            dn_mm: 40.0,
+                            outlet_dn_mm: 0.0,
+                            projection_mm: 980.0,
+                            axial_offset_mm: 200.0,
+                            angle_deg: 0.0,
+                            pn_mpa: 1.6,
+                            has_siphon_or_elbow: true,
+                            elbow_drop_height_mm: 0.0,
+                            has_skirt_sleeve: false,
+                            axial_datum: pv_model::AxialDatum::ComponentStart,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                    },
+                    Attachment {
+                        id: dv1_id,
+                        name: "DV1".to_string(),
+                        material: "S30408".to_string(),
+                        density_kg_m3: 7930.0,
+                        kind: AttachmentKind::DrainAndVentSet {
+                            dn_mm: 40.0,
+                            outlet_dn_mm: 80.0,
+                            projection_mm: 980.0,
+                            axial_offset_mm: 200.0,
+                            angle_deg: 90.0,
+                            pn_mpa: 1.6,
+                            has_siphon_or_elbow: true,
+                            elbow_drop_height_mm: 420.0,
+                            has_skirt_sleeve: true,
+                            axial_datum: pv_model::AxialDatum::HeadTangent,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                    },
+                    Attachment {
+                        id: plat_id,
+                        name: "PF1".to_string(),
+                        material: "Q235B".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: AttachmentKind::Platform {
+                            elevation_mm: 2800.0,
+                            start_angle_deg: 0.0,
+                            sweep_angle_deg: 180.0,
+                            width_mm: 900.0,
+                            guardrail_height_mm: 1050.0,
+                            is_horizontal_vessel: false,
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                    },
+                    Attachment {
+                        id: lad_id,
+                        name: "LD1".to_string(),
+                        material: "Q235B".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: AttachmentKind::Ladder {
+                            start_elevation_mm: 0.0,
+                            end_elevation_mm: 3000.0,
+                            angle_deg: 45.0,
+                            width_mm: 700.0,
+                            is_spiral: true,
+                            has_safety_cage: false,
+                            has_fall_arrester: false,
+                            intermediate_platform_elevations_mm: Vec::new(),
+                            standard_code: "GB 4053.2-2009".to_string(),
+                        },
+                        visual: PartVisual::default(),
+                        mfg: Default::default(),
+                    },
+                ],
+            },
+        ],
+    }];
+
+    let base_scene = evaluate_document(&p2_doc);
+    let (Some(lg0), Some(lg1)) = (
+        base_scene.props_by_id.get(&lg0_id),
+        base_scene.props_by_id.get(&lg1_id),
+    ) else {
+        unreachable!("液位计属性缺失");
+    };
+    assert!(
+        lg1.weight_kg > lg0.weight_kg + 5.0,
+        "液位计配套选项应增加重量"
+    );
+    let (Some(sv0), Some(sv1)) = (
+        base_scene.props_by_id.get(&sv0_id),
+        base_scene.props_by_id.get(&sv1_id),
+    ) else {
+        unreachable!("安全阀属性缺失");
+    };
+    assert!(sv1.weight_kg > sv0.weight_kg, "安全阀大出口 DN 应增加重量");
+    assert!(
+        sv1.cg_offset_mm < sv0.cg_offset_mm,
+        "封头切线基准应使局部轴向偏移扣减直边长度"
+    );
+    let (Some(dv0), Some(dv1)) = (
+        base_scene.props_by_id.get(&dv0_id),
+        base_scene.props_by_id.get(&dv1_id),
+    ) else {
+        unreachable!("排净口属性缺失");
+    };
+    assert!(
+        dv1.weight_kg > dv0.weight_kg + 2.0,
+        "排净口下垂弯管/套管/出口DN应增加重量"
+    );
+
+    // 3. P3 平台与梯子细部规格写入后驱动内核变化
+    let base_plat_w = base_scene
+        .props_by_id
+        .get(&plat_id)
+        .map_or(0.0, |p| p.weight_kg);
+    let base_plat_aabb = base_scene
+        .parts
+        .iter()
+        .find(|p| p.node_id == plat_id)
+        .map(|p| p.aabb);
+    let base_lad_aabb = base_scene
+        .parts
+        .iter()
+        .find(|p| p.node_id == lad_id)
+        .map(|p| p.aabb);
+
+    p2_doc.set_platform_spec(
+        plat_id,
+        &pv_model::PlatformDetailSpec {
+            insulation_thickness_mm: 150.0,
+            deck_type: "钢格栅板(G325/30/100)".to_string(),
+            load_kn_m2: 4.0,
+            ..Default::default()
+        },
+    );
+    p2_doc.set_ladder_spec(
+        lad_id,
+        &pv_model::LadderDetailSpec {
+            slope_or_span_hint: 30.0,
+            ccw_spiral: false,
+            ..Default::default()
+        },
+    );
+    let mod_scene = evaluate_document(&p2_doc);
+    let mod_plat_w = mod_scene
+        .props_by_id
+        .get(&plat_id)
+        .map_or(0.0, |p| p.weight_kg);
+    let mod_plat_aabb = mod_scene
+        .parts
+        .iter()
+        .find(|p| p.node_id == plat_id)
+        .map(|p| p.aabb);
+    let mod_lad_aabb = mod_scene
+        .parts
+        .iter()
+        .find(|p| p.node_id == lad_id)
+        .map(|p| p.aabb);
+
+    assert!(
+        (mod_plat_w - base_plat_w).abs() > 1.0,
+        "平台铺板/活载荷/保温层变化应改变平台重量: base={base_plat_w}, mod={mod_plat_w}"
+    );
+    assert_ne!(base_plat_aabb, mod_plat_aabb, "绝热层厚度应改变平台外包络");
+    assert_ne!(
+        base_lad_aabb, mod_lad_aabb,
+        "盘梯坡度/旋向应改变梯子三维包络"
+    );
 }

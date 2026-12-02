@@ -455,6 +455,10 @@ pub(super) fn build_process_attachment(
             tray_spacing_mm,
             layer_thickness_mm,
             diameter_mm,
+            support_ring_width_mm,
+            support_ring_thickness_mm,
+            downcomer_thickness_mm,
+            packing_bulk_density_kg_m3,
             ..
         } => {
             let r = ((*diameter_mm * 0.5) as f32)
@@ -468,6 +472,14 @@ pub(super) fn build_process_attachment(
                 }
                 TowerInternalKind::MeshDemister => (*layer_thickness_mm as f32).clamp(100.0, 300.0),
             };
+            // P2-①：支撑圈宽 W/厚 T 与降液板厚 G 驱动塔内件细部几何
+            let ring_w = (*support_ring_width_mm as f32).clamp(0.0, 120.0);
+            let ring_t = (*support_ring_thickness_mm as f32).clamp(0.0, 30.0);
+            let dc_thk = if *downcomer_thickness_mm > 0.5 {
+                *downcomer_thickness_mm as f32
+            } else {
+                24.0
+            };
             let mut local_mesh = CadMesh::default();
             for i in 0..layers {
                 let z = *axial_start_mm as f32 + (i as f32) * spacing;
@@ -476,11 +488,27 @@ pub(super) fn build_process_attachment(
                     .append_transformed(&disc, Mat4::from_translation(Vec3::new(0.0, 0.0, z)));
                 if *internal_kind == TowerInternalKind::SieveTray {
                     let side = if i % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
-                    let weir = make_box(24.0, r * 1.45, spacing * 0.72);
+                    let weir = make_box(dc_thk, r * 1.45, spacing * 0.72);
                     local_mesh.append_transformed(
                         &weir,
                         Mat4::from_translation(Vec3::new(side * r * 0.65, 0.0, z - spacing * 0.36)),
                     );
+                }
+                // 每层塔盘下方绘支撑圈（环形圈带，宽 W 厚 T，贴塔壁内伸）
+                if ring_w > 1.0 && ring_t > 0.5 && i > 0 {
+                    let ring_z = z - thk - ring_t;
+                    let ri_ring = (r - ring_w).max(20.0);
+                    let ring = make_hollow_frustum(
+                        ri_ring,
+                        r,
+                        ri_ring,
+                        r,
+                        ring_z,
+                        ring_z + ring_t,
+                        40,
+                        true,
+                    );
+                    local_mesh.append_transformed(&ring, Mat4::IDENTITY);
                 }
             }
             let mut world_mesh = CadMesh::default();
@@ -488,10 +516,31 @@ pub(super) fn build_process_attachment(
             let aabb = world_mesh.compute_aabb();
             scene.total_aabb.union(&aabb);
             let area_m2 = PI * (*diameter_mm / 2000.0).powi(2);
+            // P2-①：填料堆积密度（用户填报）优先于内置估算值；支撑圈按环形实体体积计重
+            let packing_density = if *packing_bulk_density_kg_m3 > 50.0 {
+                *packing_bulk_density_kg_m3
+            } else {
+                260.0
+            };
+            let ring_ring_vol_m3 = if ring_w > 1.0 && ring_t > 0.5 {
+                PI * ((r as f64 / 1000.0).powi(2) - ((r - ring_w) as f64 / 1000.0).powi(2))
+                    * (ring_t as f64 / 1000.0)
+                    * f64::from(layers.saturating_sub(1))
+            } else {
+                0.0
+            };
+            let steel_rho = if rho > 100.0 {
+                rho
+            } else {
+                CARBON_STEEL_DENSITY_KG_M3
+            };
             let weight = match internal_kind {
-                TowerInternalKind::SieveTray => f64::from(layers) * area_m2 * 48.0,
+                TowerInternalKind::SieveTray => {
+                    f64::from(layers) * area_m2 * 48.0 + ring_ring_vol_m3 * steel_rho
+                }
                 TowerInternalKind::StructuredPacking => {
-                    f64::from(layers) * area_m2 * (*layer_thickness_mm / 1000.0) * 260.0
+                    f64::from(layers) * area_m2 * (*layer_thickness_mm / 1000.0) * packing_density
+                        + ring_ring_vol_m3 * steel_rho
                 }
                 TowerInternalKind::MeshDemister => {
                     f64::from(layers) * area_m2 * (*layer_thickness_mm / 1000.0) * 160.0
@@ -695,6 +744,9 @@ pub(super) fn build_process_attachment(
             axial_offset_mm,
             angle_deg,
             is_magnetic,
+            has_drain_valve,
+            has_heat_tracing,
+            has_remote_transmitter,
             ..
         } => {
             let r = parent_radius_mm as f32;
@@ -739,6 +791,34 @@ pub(super) fn build_process_attachment(
                     rot * Mat4::from_translation(Vec3::new(proj, 0.0, z0 + span * 0.5)),
                 );
             }
+            // P2：排污阀 / 蒸汽伴热 / 远传变送器三维特征接入
+            if *has_drain_valve {
+                let drain_stub = make_solid_cylinder((pipe_r * 0.72).max(8.0), 95.0, 12);
+                local_mesh.append_transformed(
+                    &drain_stub,
+                    rot * Mat4::from_translation(Vec3::new(proj, 0.0, z0 - 185.0)),
+                );
+                let valve_body = make_box(42.0, 42.0, 46.0);
+                local_mesh.append_transformed(
+                    &valve_body,
+                    rot * Mat4::from_translation(Vec3::new(proj, 0.0, z0 - 155.0)),
+                );
+            }
+            if *has_heat_tracing {
+                let trace_pipe = make_solid_cylinder(8.0, span + 140.0, 10);
+                local_mesh.append_transformed(
+                    &trace_pipe,
+                    rot * Mat4::from_translation(Vec3::new(proj - 34.0, 26.0, z0 - 70.0)),
+                );
+            }
+            if *has_remote_transmitter {
+                let head = make_solid_cylinder(36.0, 68.0, 14);
+                local_mesh.append_transformed(
+                    &head,
+                    rot * Mat4::from_translation(Vec3::new(proj + 52.0, 32.0, z1 - 30.0))
+                        * Mat4::from_quat(to_radial),
+                );
+            }
             let mut world_mesh = CadMesh::default();
             world_mesh.append_transformed(&local_mesh, parent_to_world);
             let aabb = world_mesh.compute_aabb();
@@ -746,9 +826,17 @@ pub(super) fn build_process_attachment(
             let tip_world = parent_to_world.transform_point3(
                 (rot * Vec3::new(proj + 85.0, 0.0, z0 + span * 0.5).extend(1.0)).truncate(),
             );
+            let extra_wt = if *has_drain_valve { 2.5 } else { 0.0 }
+                + if *has_heat_tracing {
+                    4.0 * (*center_distance_mm / 1000.0).max(0.5)
+                } else {
+                    0.0
+                }
+                + if *has_remote_transmitter { 3.2 } else { 0.0 };
             let weight = (12.0
-                + (*center_distance_mm / 1000.0) * if *is_magnetic { 11.5 } else { 18.0 })
-            .max(14.0);
+                + (*center_distance_mm / 1000.0) * if *is_magnetic { 11.5 } else { 18.0 }
+                + extra_wt)
+                .max(14.0);
             let solid_vol = weight
                 / (if rho > 100.0 {
                     rho

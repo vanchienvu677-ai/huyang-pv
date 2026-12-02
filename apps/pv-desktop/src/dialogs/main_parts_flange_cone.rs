@@ -906,6 +906,50 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         kind: kind.clone(),
                         visual: PartVisual::rgb(132, 66, 206),
                     });
+                    if *paired_with_gasket {
+                        let (g_id, g_od) = if dn_u32 >= 300
+                            && let Some(vg) = StandardsCatalog::find_vessel_gasket(
+                                pv_standards::VesselGasketKind::SpiralWound,
+                                dn_u32,
+                            )
+                            && vg.outer_dia_mm < *do_mm - 10.0
+                        {
+                            (vg.inner_dia_mm, vg.outer_dia_mm)
+                        } else {
+                            (
+                                *di_mm,
+                                (*di_mm + (*do_mm - *di_mm) * 0.55).min(*do_mm - 20.0),
+                            )
+                        };
+                        extra_cmds.push(EngineCommand::AppendMainComponent {
+                            assembly_index: active_ap_idx,
+                            name: format!("{name}-垫片"),
+                            material: "金属缠绕垫".to_string(),
+                            kind: MainComponentKind::Gasket {
+                                inner_diameter_mm: g_id,
+                                outer_diameter_mm: g_od,
+                                thickness_mm: *gasket_thickness_mm,
+                                radial_expand_mm: 0.0,
+                            },
+                            visual: PartVisual::rgb(228, 76, 112),
+                        });
+                        let paired_kind = MainComponentKind::EquipmentFlange {
+                            inner_diameter_mm: *di_mm,
+                            outer_diameter_mm: *do_mm,
+                            height_mm: *height_mm,
+                            bolt_count: *bolt_count,
+                            facing: facing.clone(),
+                            pn_mpa: *pn_mpa,
+                            flipped: !*flipped,
+                        };
+                        extra_cmds.push(EngineCommand::AppendMainComponent {
+                            assembly_index: active_ap_idx,
+                            name: format!("{name}-配对"),
+                            material: material.clone(),
+                            kind: paired_kind,
+                            visual: PartVisual::rgb(112, 82, 214),
+                        });
+                    }
                 }
                 let flange_std_code = match flange_type {
                     VesselFlangeType::TypeAFlatWeld => "NB/T 47021-2012",
@@ -967,6 +1011,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             inner_diameter_mm: g_id,
                             outer_diameter_mm: g_od,
                             thickness_mm: *gasket_thickness_mm,
+                            radial_expand_mm: 0.0,
                         },
                         visual: PartVisual::rgb(228, 76, 112),
                     });

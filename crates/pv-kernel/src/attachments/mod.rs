@@ -736,7 +736,17 @@ pub(crate) fn build_attachment(
             let r_shell = parent_radius_mm as f32;
             let rail_h = (*guardrail_height_mm as f32).max(900.0);
             let plat_spec = doc.get_platform_spec(att.id);
+            let has_explicit_plat_spec = doc
+                .meta
+                .extra_params
+                .contains_key(&format!("__plat.{}", att.id));
             let mut local_mesh = CadMesh::default();
+            let deck_unit_kg_m2 = if plat_spec.deck_type.contains("格栅") {
+                46.0
+            } else {
+                64.0
+            };
+            let load_factor = (plat_spec.load_kn_m2 / 2.0).clamp(0.85, 1.5);
             let (deck_area, weight, unfold_len) = if *is_horizontal_vessel {
                 // 卧式容器局部系：+X 竖直向上、+Z 沿筒体轴向、+Y 横向水平
                 // 高惠 3520（带 HCP_platformInformation）标高为容器中心轴到平台底面的高度 HCP_H；原生手建则视作高于壳顶净距
@@ -859,17 +869,26 @@ pub(crate) fn build_attachment(
 
                 let area_m2 = (f64::from(plat_l) / 1000.0) * (f64::from(plat_w) / 1000.0);
                 let perim_m = 2.0 * (f64::from(plat_l) + f64::from(plat_w)) / 1000.0;
-                let wt = (area_m2 * 64.0 + perim_m * 24.0 + f64::from(n_legs as u32 * 2) * 32.0)
+                let wt = (area_m2 * deck_unit_kg_m2
+                    + perim_m * 24.0
+                    + f64::from(n_legs as u32 * 2) * 32.0 * load_factor)
                     .max(65.0);
                 (area_m2, wt, f64::from(plat_l))
             } else {
                 // 3260 顶平台采用真实内环径 top_inner_radius_mm (如 DN3600 -> f_R1=660+W=1300)，不再按最大筒径外扩成飞盘
                 let r_shell_out = r_shell + shell_wall_thickness_mm(&parent.kind) as f32;
                 let is_top_ring = plat_spec.is_top_platform && plat_spec.top_inner_radius_mm > 50.0;
+                // P3：仅当存在显式平台细部配置时消费绝热层+隔热块厚度外推平台内径（与弹窗/recommend_brackets 同源）
+                let insul_gap = if has_explicit_plat_spec {
+                    (plat_spec.insulation_thickness_mm as f32).clamp(0.0, 300.0)
+                        + (plat_spec.thermal_block_mm as f32).clamp(0.0, 150.0)
+                } else {
+                    0.0
+                };
                 let r_in = if is_top_ring {
                     plat_spec.top_inner_radius_mm as f32
                 } else {
-                    r_shell_out + 25.0
+                    r_shell_out + insul_gap + 25.0
                 };
                 let r_out = r_in + (*width_mm as f32).max(400.0);
                 let elev = *elevation_mm as f32;
@@ -977,15 +996,38 @@ pub(crate) fn build_attachment(
                         );
                     }
                 } else {
-                    let brk_drop = (deck_bar_w * 0.72).clamp(450.0, 950.0);
-                    let brace_len = (deck_bar_w * deck_bar_w + brk_drop * brk_drop).sqrt();
-                    let brace_pitch = brk_drop.atan2(deck_bar_w);
-                    for &ab in &brk_angles {
+                    let brk_span = (r_out - r_shell_out).max(deck_bar_w);
+                    let brk_mid = 0.5 * (r_shell_out + r_out);
+                    let brk_drop = (brk_span * 0.72).clamp(450.0, 950.0);
+                    let brace_len = (brk_span * brk_span + brk_drop * brk_drop).sqrt();
+                    let brace_pitch = brk_drop.atan2(brk_span);
+                    let open_dirs: Vec<f32> = plat_spec
+                        .channel_open_dirs
+                        .split('*')
+                        .map(|d| {
+                            if d.trim().contains('逆') {
+                                -1.0_f32
+                            } else {
+                                1.0_f32
+                            }
+                        })
+                        .collect();
+                    let beam_h = if plat_spec.load_kn_m2 >= 3.5 {
+                        110.0
+                    } else {
+                        90.0
+                    };
+                    for (bi, &ab) in brk_angles.iter().enumerate() {
                         let rot = Mat4::from_rotation_z(ab);
-                        let h_beam = make_box(deck_bar_w, 65.0, 90.0);
+                        let dir_y_shift = open_dirs.get(bi).copied().unwrap_or(1.0) * 8.0;
+                        let h_beam = make_box(brk_span, 65.0, beam_h);
                         local_mesh.append_transformed(
                             &h_beam,
-                            rot * Mat4::from_translation(Vec3::new(r_mid, 0.0, elev - 65.0)),
+                            rot * Mat4::from_translation(Vec3::new(
+                                brk_mid,
+                                dir_y_shift,
+                                elev - 65.0,
+                            )),
                         );
                         let v_pad = make_box(18.0, 120.0, brk_drop);
                         local_mesh.append_transformed(
@@ -1000,8 +1042,8 @@ pub(crate) fn build_attachment(
                         local_mesh.append_transformed(
                             &diag,
                             rot * Mat4::from_translation(Vec3::new(
-                                r_mid,
-                                0.0,
+                                brk_mid,
+                                dir_y_shift,
                                 elev - brk_drop * 0.5,
                             )) * Mat4::from_rotation_y(-brace_pitch),
                         );
@@ -1011,8 +1053,9 @@ pub(crate) fn build_attachment(
                 let outer_arc_m = (f64::from(r_out) * f64::from(sweep_rad)) / 1000.0;
                 let width_m = (*width_mm / 1000.0).max(0.5);
                 let area_m2 = arc_len_m * width_m;
-                let bracket_wt = (n_brackets as f64) * 58.0 * (width_m / 1.0).clamp(0.65, 1.5);
-                let deck_wt = area_m2 * 64.0;
+                let bracket_wt =
+                    (n_brackets as f64) * 58.0 * (width_m / 1.0).clamp(0.65, 1.5) * load_factor;
+                let deck_wt = area_m2 * deck_unit_kg_m2;
                 let guardrail_wt = outer_arc_m * 24.0;
                 let wt = (deck_wt + bracket_wt + guardrail_wt).max(65.0);
                 (area_m2, wt, arc_len_m * 1000.0)
@@ -1087,8 +1130,11 @@ pub(crate) fn build_attachment(
             if *is_spiral {
                 let steps = ((height / 200.0).ceil() as usize).clamp(4, 120);
                 let r_mid = (r_base + w * 0.5).max(500.0);
-                // 默认正旋转（由 +X 转 +Y 为逆时针上升）；若显式指明顺时针且指定终点角，改为负向旋转
-                let spiral_sign = if lad_spec.has_custom_end_angle && !lad_spec.ccw_spiral {
+                // 默认正旋转（由 +X 转 +Y 为逆时针上升）；若显式指明顺时针且指定终点角或坡度，改为负向旋转
+                let spiral_sign = if (lad_spec.has_custom_end_angle
+                    || lad_spec.slope_or_span_hint > 10.0)
+                    && !lad_spec.ccw_spiral
+                {
                     -1.0_f32
                 } else {
                     1.0_f32
@@ -1107,6 +1153,14 @@ pub(crate) fn build_attachment(
                         raw_deg
                     };
                     sweep_deg.to_radians()
+                } else if lad_spec.slope_or_span_hint > 10.0 {
+                    // 按坡度角（如 40°~45°）计算盘梯水平绕行弧长 / 半径
+                    let tan_s = (lad_spec.slope_or_span_hint as f32)
+                        .clamp(15.0, 65.0)
+                        .to_radians()
+                        .tan()
+                        .max(0.25);
+                    (height / (r_mid * tan_s)).clamp(0.5, TAU * 2.0)
                 } else {
                     (height / (r_mid * 0.825)).min(TAU * 1.5)
                 };

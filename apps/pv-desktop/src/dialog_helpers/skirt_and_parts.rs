@@ -880,8 +880,11 @@ pub fn show_gasket_dialog(
                         ui.end_row();
                         ui.label("径向扩大 ΔD:");
                         ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(radial_expand_mm).range(-200.0..=500.0).speed(2.0));
-                            if ui.small_button("应用扩径").on_hover_text("内外径同时增减 ΔD（非标扩径）").clicked() {
+                            let resp = ui.add(
+                                egui::DragValue::new(radial_expand_mm).range(-200.0..=500.0).speed(2.0),
+                            );
+                            resp.on_hover_text("径向扩大随构件持久化，几何按「内外径 + ΔD」计算；点「应用扩径」则立即折算进内外径并清零 ΔD");
+                            if ui.small_button("应用扩径").on_hover_text("内外径同时增减 ΔD（非标扩径），折算后 ΔD 清零").clicked() {
                                 *inner_diameter_mm = (*inner_diameter_mm + *radial_expand_mm).max(20.0);
                                 *outer_diameter_mm = (*outer_diameter_mm + *radial_expand_mm).max(*inner_diameter_mm + 10.0);
                                 *radial_expand_mm = 0.0;
@@ -983,6 +986,7 @@ pub fn show_gasket_dialog(
             inner_diameter_mm: *inner_diameter_mm,
             outer_diameter_mm: (*outer_diameter_mm).max(*inner_diameter_mm + 10.0),
             thickness_mm: *thickness_mm,
+            radial_expand_mm: *radial_expand_mm,
         };
         if let Some(id) = edit_id {
             EngineCommand::UpdateMainComponent {
