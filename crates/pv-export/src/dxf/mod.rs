@@ -55,12 +55,30 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// GB/T 14689 标准工程图幅（横向 mm）
+///
+/// 基本幅面 A0~A4 为 GB/T 14689-2008 表 1 原表数值；
+/// 5 种加长幅按 GB/T 14689-2008「加长幅面」条款参数化导出：
+/// 短边保持基本幅面短边、长边按 1/4 或 1/2 倍率增加，
+/// 长边取值与该标准表 2 中 ×5/4、×3/2 倍率幅面的长边一致（1486/1783/1261/891/630）。
+/// TODO(溯源): 与 GB/T 14689-2008 表 2 原件逐项复核加长幅封闭清单口径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum PaperSize {
     A0,
     A1,
     A2,
     A3,
+    /// A4 基本幅面（210×297，横向）
+    A4,
+    /// A0 加长 1/4（长边 1189+297=1486，短边 841 不变）
+    A0PlusQuarter,
+    /// A0 加长 1/2（长边 1189+594=1783，短边 841 不变）
+    A0PlusHalf,
+    /// A1 加长 1/2（长边 841+420=1261，短边 594 不变）
+    A1PlusHalf,
+    /// A2 加长 1/2（长边 594+297=891，短边 420 不变）
+    A2PlusHalf,
+    /// A3 加长 1/2（长边 420+210=630，短边 297 不变）
+    A3PlusHalf,
 }
 
 impl PaperSize {
@@ -72,6 +90,244 @@ impl PaperSize {
             Self::A1 => (841.0, 594.0),
             Self::A2 => (594.0, 420.0),
             Self::A3 => (420.0, 297.0),
+            Self::A4 => (297.0, 210.0),
+            Self::A0PlusQuarter => (1486.0, 841.0),
+            Self::A0PlusHalf => (1783.0, 841.0),
+            Self::A1PlusHalf => (1261.0, 594.0),
+            Self::A2PlusHalf => (891.0, 420.0),
+            Self::A3PlusHalf => (630.0, 297.0),
+        }
+    }
+
+    /// 图幅短标签（用于界面选择与续图页码标注）
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::A0 => "A0",
+            Self::A1 => "A1",
+            Self::A2 => "A2",
+            Self::A3 => "A3",
+            Self::A4 => "A4",
+            Self::A0PlusQuarter => "A0+1/4",
+            Self::A0PlusHalf => "A0+1/2",
+            Self::A1PlusHalf => "A1+1/2",
+            Self::A2PlusHalf => "A2+1/2",
+            Self::A3PlusHalf => "A3+1/2",
+        }
+    }
+
+    /// 自动匹配候选序列：由小到大排列（含全部加长幅），供比例自动选择
+    #[must_use]
+    pub const fn auto_candidates() -> [Self; 10] {
+        [
+            Self::A3,
+            Self::A3PlusHalf,
+            Self::A2,
+            Self::A2PlusHalf,
+            Self::A1,
+            Self::A1PlusHalf,
+            Self::A0,
+            Self::A0PlusQuarter,
+            Self::A0PlusHalf,
+            Self::A4,
+        ]
+    }
+}
+
+/// 工程图纸横放 / 竖放方向（GB/T 14689 允许幅面横放或竖放）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum PaperOrientation {
+    /// 横放（默认，宽 > 高）
+    #[default]
+    Landscape,
+    /// 竖放（宽高互换）
+    Portrait,
+}
+
+impl PaperOrientation {
+    pub const ALL: [Self; 2] = [Self::Landscape, Self::Portrait];
+
+    /// 图幅标签（用于界面选择）
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Landscape => "横放",
+            Self::Portrait => "竖放",
+        }
+    }
+}
+
+/// 图框模板样式（GB/T 10609.1 / 化工设计院 / 双语出口图框）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum TitleBlockStyle {
+    /// GB/T 10609.1 标准装订图框（左侧 25mm 装订边，其余三边 10mm）
+    #[default]
+    GbStandardBinding,
+    /// 无装订边紧凑图框（四边均 10mm 边距，绘图区最大化）
+    GbCompactNoBinding,
+    /// 化工设计双签署图框（装订边 + 标题栏上方双行设计/校核签署通栏）
+    ChemicalDesignDualSign,
+    /// 双语出口图框（标准装订边距 + 标题栏中英双语标签）
+    BilingualExport,
+}
+
+impl TitleBlockStyle {
+    pub const ALL: [Self; 4] = [
+        Self::GbStandardBinding,
+        Self::GbCompactNoBinding,
+        Self::ChemicalDesignDualSign,
+        Self::BilingualExport,
+    ];
+
+    /// 图框模板标签（用于界面选择）
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::GbStandardBinding => "国标装订",
+            Self::GbCompactNoBinding => "无装订边",
+            Self::ChemicalDesignDualSign => "化工双签署",
+            Self::BilingualExport => "双语出口",
+        }
+    }
+
+    /// 图框内边距 `(左装订边, 其余三边)`（mm）
+    #[must_use]
+    pub const fn margins_mm(self) -> (f64, f64) {
+        match self {
+            Self::GbCompactNoBinding => (10.0, 10.0),
+            // 其余三种保持左装订边 25mm、其余三边 10mm（GB/T 10609.1）
+            _ => (25.0, 10.0),
+        }
+    }
+}
+
+/// 双比例出图模式（模型空间 1:1 或图纸空间 1:1）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum DrawingScaleMode {
+    /// 模型空间 1:1：实体保持真实毫米，图框放大 `scale` 倍（默认，DXF R12 惯例）
+    #[default]
+    Model1To1ScaledFrame,
+    /// 图纸空间 1:1：图框保持纸面毫米，全部实体按 `1/scale` 缩放，
+    /// 原生 DWG 尺寸标注经 `DIMLFAC` 测量比例还原真实毫米值
+    Paper1To1ScaledEntityWithDimlfac,
+}
+
+impl DrawingScaleMode {
+    pub const ALL: [Self; 2] = [
+        Self::Model1To1ScaledFrame,
+        Self::Paper1To1ScaledEntityWithDimlfac,
+    ];
+
+    /// 模式标签（用于界面选择）
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Model1To1ScaledFrame => "模型1:1放大图框",
+            Self::Paper1To1ScaledEntityWithDimlfac => "图纸1:1缩实体",
+        }
+    }
+}
+
+/// 件号引线齐排排序规则（GB/T 4458.2）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub enum BalloonOrder {
+    /// 按零部件类别分组排序（默认：受压元件→内件→附件→管口）
+    #[default]
+    ByCategory,
+    /// 自底部起顺时针绕设备一周排序
+    Clockwise,
+    /// 自底部向顶部逐级排序
+    BottomToTop,
+}
+
+impl BalloonOrder {
+    pub const ALL: [Self; 3] = [Self::ByCategory, Self::Clockwise, Self::BottomToTop];
+
+    /// 排序规则标签（用于界面选择）
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ByCategory => "按类别",
+            Self::Clockwise => "顺时针",
+            Self::BottomToTop => "自下而上",
+        }
+    }
+}
+
+/// 尺寸标注与件号引线样式（字高 / 箭头 / 引线 / 排序 / 方位符号）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DimAndBalloonStyle {
+    /// 标注与件号数字字高（mm，GB/T 14691 常用 3.5 / 5 / 7）
+    pub text_height_mm: f64,
+    /// 尺寸箭头长度（mm，GB/T 4458.4 机械实心箭头）
+    pub arrow_len_mm: f64,
+    /// 件号引线水平基准段长度（mm）
+    pub leader_len_mm: f64,
+    /// 件号齐排排序规则
+    pub balloon_order: BalloonOrder,
+    /// 是否在管口方位图附方位角符号（0°/90°/180°/270° 十字与角度标注）
+    pub show_orientation_symbol: bool,
+}
+
+impl Default for DimAndBalloonStyle {
+    fn default() -> Self {
+        Self {
+            text_height_mm: 3.5,
+            arrow_len_mm: 3.5,
+            leader_len_mm: 24.0,
+            balloon_order: BalloonOrder::default(),
+            show_orientation_symbol: true,
+        }
+    }
+}
+
+/// 超长设备断开缩短画法选项（HG/T 20580 立式塔器 / 长卧罐断开画法）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BreakViewOptions {
+    /// 手动强制启用断开画法（即使长径比未达阈值）
+    pub force_enabled: bool,
+    /// 自动触发长径比阈值 `L/D`（总长 / 最大外径），超过时自动断开缩短
+    pub auto_ld_ratio: f64,
+    /// 断开后两端各保留的长度比例（0.05~0.45，两端保留段对称）
+    pub keep_ratio: f64,
+}
+
+impl Default for BreakViewOptions {
+    fn default() -> Self {
+        Self {
+            force_enabled: false,
+            auto_ld_ratio: 8.0,
+            keep_ratio: 0.18,
+        }
+    }
+}
+
+/// 焊接与结构节点图库勾选选项（挂接图面自动编罗马序号 I、II、III…）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WeldNodeLibraryOptions {
+    /// 是否启用节点图库（关闭后仅保留模型自动挂接的最小集）
+    pub enabled: bool,
+    /// A/B/C/D 四类对接焊缝坡口型式系列卡（GB/T 985.1~2）
+    pub groove_series: bool,
+    /// 管板与筒体/换热管 a~g 型连接节点系列（GB/T 151-2014 附录 C 口径）
+    pub tubesheet_grooves: bool,
+    /// 补强圈与通气信号孔节点（NB/T 47019 / GB/T 150.3）
+    pub repad_vent_hole: bool,
+    /// 防腐衬里翻边与通气检测孔节点（HG/T 20678-2023）
+    pub lining_flare: bool,
+    /// GB/T 150 附录 D / HG/T 20583 非受压元件结构节点（支承圈、吊柱等）
+    pub structure_nodes: bool,
+}
+
+impl Default for WeldNodeLibraryOptions {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            groove_series: true,
+            tubesheet_grooves: true,
+            repad_vent_hole: true,
+            lining_flare: true,
+            structure_nodes: true,
         }
     }
 }
@@ -88,7 +344,7 @@ pub enum DxfTextEncoding {
     AsciiSafe,
 }
 
-/// 2D 工程图纸语言模式（借鉴 VCAD / 高惠出口项目双语出图）
+/// 2D 工程图纸语言模式（参考同类化工 CAD 软件出口项目双语出图习惯）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub enum DrawingLanguage {
     /// 纯中文国标图面（默认）
@@ -126,7 +382,7 @@ impl DrawingLanguage {
 /// AutoCAD R12 (AC1009) DXF 导出选项
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DxfExportOptions {
-    /// 可选指定图幅（为空时按设备尺寸自动匹配 A2/A1/A0）
+    /// 可选指定图幅（为空时按设备尺寸自动匹配 A4~A0 及加长幅）
     pub paper_size: Option<PaperSize>,
     /// 可选强制比例分母（如 `20.0` 表示 1:20；为空时自动匹配标准比例序列）
     pub forced_scale: Option<f64>,
@@ -149,6 +405,27 @@ pub struct DxfExportOptions {
     /// **刻意不提供"关闭水印"选项**——否则法定闭环可被一行代码绕过。
     #[serde(default)]
     pub sei_gate: Option<crate::sei_gate::SeiComplianceGate>,
+    /// 图纸横放 / 竖放方向（默认横放）
+    #[serde(default)]
+    pub orientation: PaperOrientation,
+    /// 图框模板样式（默认 GB/T 10609.1 标准装订）
+    #[serde(default)]
+    pub title_block_style: TitleBlockStyle,
+    /// 双比例出图模式（默认模型空间 1:1 放大图框）
+    #[serde(default)]
+    pub scale_mode: DrawingScaleMode,
+    /// 尺寸标注与件号引线样式（字高 / 箭头 / 引线 / 件号排序 / 方位符号）
+    #[serde(default)]
+    pub dim_style: DimAndBalloonStyle,
+    /// 超长设备断开缩短画法选项（默认长径比 > 8.0 自动断开）
+    #[serde(default)]
+    pub break_view: BreakViewOptions,
+    /// 焊接与结构节点图库勾选项（默认全部启用）
+    #[serde(default)]
+    pub weld_node_library: WeldNodeLibraryOptions,
+    /// 节点详图独立子比例（`None` 时随总图比例；如 `1.0` 表示详图按 1:1 独立出图）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail_scale_override: Option<f64>,
 }
 
 impl Default for DxfExportOptions {
@@ -162,6 +439,13 @@ impl Default for DxfExportOptions {
             language: DrawingLanguage::Chinese,
             separate_nozzle_bom: false,
             sei_gate: None,
+            orientation: PaperOrientation::default(),
+            title_block_style: TitleBlockStyle::default(),
+            scale_mode: DrawingScaleMode::default(),
+            dim_style: DimAndBalloonStyle::default(),
+            break_view: BreakViewOptions::default(),
+            weld_node_library: WeldNodeLibraryOptions::default(),
+            detail_scale_override: None,
         }
     }
 }
@@ -334,7 +618,8 @@ pub fn build_visible_projection_sheet(
     Ok(sheet)
 }
 
-/// 内存导出「当前可见构件」的正交投影轮廓 AC1009 DXF（对齐高惠手册 §3.9，支持先隔离/隐藏构件后导出）
+/// 内存导出「当前可见构件」的正交投影轮廓 AC1009 DXF（参考同类化工 CAD 软件隔离导出能力，
+/// 支持先隔离/隐藏构件后导出）
 pub fn export_visible_projection_dxf_to_string(
     doc: &PvDocument,
     scene: &EvaluatedScene,

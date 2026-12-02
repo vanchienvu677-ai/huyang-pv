@@ -490,10 +490,17 @@ pub(super) fn select_fab_paper_and_scale(
     }
 
     let papers: &[PaperSize] = match options.paper_size {
+        Some(PaperSize::A4) | Some(PaperSize::A3PlusHalf) => &[PaperSize::A4, PaperSize::A3],
         Some(PaperSize::A3) => &[PaperSize::A3],
-        Some(PaperSize::A2) => &[PaperSize::A2],
-        Some(PaperSize::A1) => &[PaperSize::A1],
-        Some(PaperSize::A0) => &[PaperSize::A0],
+        Some(PaperSize::A2) | Some(PaperSize::A2PlusHalf) => {
+            &[PaperSize::A2, PaperSize::A2PlusHalf]
+        }
+        Some(PaperSize::A1) | Some(PaperSize::A1PlusHalf) => {
+            &[PaperSize::A1, PaperSize::A1PlusHalf]
+        }
+        Some(PaperSize::A0) | Some(PaperSize::A0PlusQuarter) | Some(PaperSize::A0PlusHalf) => {
+            &[PaperSize::A0, PaperSize::A0PlusHalf]
+        }
         None => &[PaperSize::A1, PaperSize::A0],
     };
 
