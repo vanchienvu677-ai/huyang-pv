@@ -115,6 +115,7 @@ pub(super) struct GpuInstancedBatch {
 pub(super) struct GpuLiquidBuffer {
     pub(super) revision: u64,
     pub(super) level_q: u32,
+    pub(super) local_aabb: Aabb,
     pub(super) vbuf: wgpu::Buffer,
     pub(super) ibuf: wgpu::Buffer,
     pub(super) index_count: u32,

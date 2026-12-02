@@ -2709,3 +2709,265 @@ fn e2_p2_p3_kernel_consumes_gasket_expand_p2_fields_and_platform_ladder_specs() 
         "盘梯坡度/旋向应改变梯子三维包络"
     );
 }
+
+#[cfg(feature = "solidcore-brep")]
+#[test]
+fn test_brep_preserves_xy_centroid() {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    doc.assemblies.clear();
+    doc.meta
+        .extra_params
+        .insert("pv_brep_mode".to_string(), "true".to_string());
+    let cyl_id = 1001;
+    let noz_id = 1002;
+    doc.assemblies.push(AssemblyPoint {
+        id: 1000,
+        name: "主装配".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Vertical,
+        custom_frame: None,
+        main_chain: vec![MainComponent {
+            id: cyl_id,
+            name: "开孔筒体".to_string(),
+            material: "Q345R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: 1000.0,
+                thickness_mm: 20.0,
+                length_mm: 2000.0,
+            },
+            attachments: vec![Attachment {
+                id: noz_id,
+                name: "人孔".to_string(),
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 400.0,
+                    projection_mm: 250.0,
+                    wall_thickness_mm: 12.0,
+                    axial_offset_mm: 1000.0,
+                    angle_deg: 0.0,
+                    has_repad: false,
+                    pn_mpa: 1.6,
+                    is_manhole: true,
+                    flange_spec: Default::default(),
+                },
+                visual: PartVisual::default(),
+                mfg: Default::default(),
+            }],
+            visual: PartVisual::default(),
+            mfg: Default::default(),
+        }],
+    });
+    let scene = evaluate_document(&doc);
+    if let Some(props) = scene.props_by_id.get(&cyl_id) {
+        // 0° 方向开 DN400 大孔后，质心应向 -X 方向偏移，不再被归零为 0
+        assert!(
+            props.cg_world_mm[0].abs() > 0.5,
+            "单侧大开孔筒体 B-Rep 质心 X 坐标应保留非零偏移，实际={:?}",
+            props.cg_world_mm
+        );
+    }
+}
+
+#[test]
+fn test_cache_hit_stable_revision_on_single_shell_edit() {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    let mut cache = GeometryCache::default();
+
+    let s1 = evaluate_document_cached(&doc, &mut cache);
+    assert!(s1.revision > 0);
+
+    // 100% 命中再求值：revision 必须保持稳定
+    let s2 = evaluate_document_cached(&doc, &mut cache);
+    assert_eq!(s2.revision, s1.revision, "100% 命中不应递增 scene.revision");
+    assert_eq!(cache.last_stats().main_misses, 0);
+    assert_eq!(cache.last_stats().attachment_misses, 0);
+
+    // 修改非几何衬里字段（电火花电压 / 通气孔）：不失效且 revision 保持稳定
+    doc.lining.spark_test_kv = 15.0;
+    doc.lining.vent_hole = true;
+    let s3 = evaluate_document_cached(&doc, &mut cache);
+    assert_eq!(
+        s3.revision, s1.revision,
+        "修改非几何 lining 字段不应导致缓存失效或递增 revision"
+    );
+    assert_eq!(cache.last_stats().main_misses, 0);
+    assert_eq!(cache.last_stats().attachment_misses, 0);
+
+    // 仅修改单个主壳体的非尺寸属性（名称）：仅该主壳体 miss，其余主壳体全命中
+    let total_mains: usize = doc.assemblies.iter().map(|a| a.main_chain.len()).sum();
+    if let Some(mc) = doc
+        .assemblies
+        .first_mut()
+        .and_then(|a| a.main_chain.first_mut())
+    {
+        mc.name = "改名筒体".to_string();
+    }
+    let s4 = evaluate_document_cached(&doc, &mut cache);
+    assert_ne!(s4.revision, s1.revision, "发生节点重建时应递增 revision");
+    assert_eq!(cache.last_stats().main_misses, 1);
+    assert_eq!(
+        cache.last_stats().main_hits,
+        total_mains.saturating_sub(1),
+        "修改单个主壳体不应级联失效其余主壳体"
+    );
+}
+
+#[test]
+fn test_cache_invalidates_on_lining_kind_toggle_and_preserves_independent_explode() {
+    // 1. thickness_mm 与 extend_bolts=true 不变，仅切换 LiningKind::None <-> Ptfe 必须失效重建螺栓
+    let mut doc = preset_3e_128_kettle_exchanger();
+    doc.lining.kind = LiningKind::None;
+    doc.lining.thickness_mm = 4.0;
+    doc.lining.extend_bolts = true;
+    let mut cache = GeometryCache::default();
+    let s1 = evaluate_document_cached(&doc, &mut cache);
+
+    doc.lining.kind = LiningKind::Ptfe;
+    let s2 = evaluate_document_cached(&doc, &mut cache);
+    assert_ne!(
+        s2.revision, s1.revision,
+        "保持 thickness_mm/extend_bolts 不变而切换 lining.kind 必须触发缓存失效并递增 revision"
+    );
+    assert!(
+        cache.last_stats().main_misses > 0 || cache.last_stats().attachment_misses > 0,
+        "切换 lining.kind 时应重建受影响的螺栓节点"
+    );
+
+    // 2. 改变后续主壳体长度以变化链总长（影响前段/后续段 parent_explode），验证 TubeBundle 命中时不误加 delta
+    let mut doc_b = preset_3e_128_kettle_exchanger();
+    let mut cache_b = GeometryCache::default();
+    let _ = evaluate_document_cached(&doc_b, &mut cache_b);
+
+    if let Some(ap) = doc_b.assemblies.first_mut()
+        && let Some(mc) = ap.main_chain.last_mut()
+        && let MainComponentKind::Cylinder { length_mm, .. } = &mut mc.kind
+    {
+        *length_mm += 800.0;
+    } else if let Some(ap) = doc_b.assemblies.first_mut()
+        && let Some(mc) = ap.main_chain.first_mut()
+        && let MainComponentKind::Cylinder { length_mm, .. } = &mut mc.kind
+    {
+        *length_mm += 800.0;
+    }
+    // 也改最后一个壳体名称/长度以外的段以确保链半长变更触发 parent_explode 变化
+    if let Some(ap) = doc_b.assemblies.first_mut() {
+        for mc in &mut ap.main_chain {
+            if matches!(mc.kind, MainComponentKind::Cylinder { .. })
+                && mc.attachments.is_empty()
+                && let MainComponentKind::Cylinder { length_mm, .. } = &mut mc.kind
+            {
+                *length_mm += 600.0;
+                break;
+            }
+        }
+    }
+
+    let cached_scene = evaluate_document_cached(&doc_b, &mut cache_b);
+    let fresh_scene = evaluate_document(&doc_b);
+    for (cp, fp) in cached_scene.parts.iter().zip(fresh_scene.parts.iter()) {
+        assert_eq!(cp.node_id, fp.node_id);
+        assert!(
+            (cp.explode_offset_mm - fp.explode_offset_mm).length() < 1e-3,
+            "缓存求值 explode_offset_mm 必须与全量求值一致: {} cached={:?} fresh={:?}",
+            cp.name,
+            cp.explode_offset_mm,
+            fp.explode_offset_mm
+        );
+    }
+    for (cb, fb) in cached_scene
+        .instanced_batches
+        .iter()
+        .zip(fresh_scene.instanced_batches.iter())
+    {
+        assert!(
+            (cb.explode_offset_mm - fb.explode_offset_mm).length() < 1e-3,
+            "管束 InstancedBatch 缓存爆炸位移不得误叠加 parent_explode: cached={:?} fresh={:?}",
+            cb.explode_offset_mm,
+            fb.explode_offset_mm
+        );
+    }
+}
+
+#[test]
+fn test_pick_filter_skips_isolated_hidden_parts() {
+    let make_quad = |z: f32| CadMesh {
+        vertices: vec![
+            pv_geom::MeshVertex {
+                position: [-100.0, -100.0, z],
+                normal: [0.0, 0.0, 1.0],
+            },
+            pv_geom::MeshVertex {
+                position: [100.0, -100.0, z],
+                normal: [0.0, 0.0, 1.0],
+            },
+            pv_geom::MeshVertex {
+                position: [100.0, 100.0, z],
+                normal: [0.0, 0.0, 1.0],
+            },
+            pv_geom::MeshVertex {
+                position: [-100.0, 100.0, z],
+                normal: [0.0, 0.0, 1.0],
+            },
+        ],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        ..Default::default()
+    };
+    let front_mesh = make_quad(0.0);
+    let back_mesh = make_quad(500.0);
+    let mut scene = EvaluatedScene::default();
+    let front_aabb = front_mesh.compute_aabb();
+    let back_aabb = back_mesh.compute_aabb();
+    scene.parts.push(RenderPart {
+        node_id: 101,
+        sub_part_key: None,
+        name: "前景遮挡件".to_string(),
+        type_label: "筒体".to_string(),
+        spec: String::new(),
+        is_shell: true,
+        visual: PartVisual::default(),
+        mfg_stage: MfgStage::NotStarted,
+        explode_offset_mm: Vec3::ZERO,
+        bundle_pull_offset_mm: Vec3::ZERO,
+        mesh: front_mesh.into(),
+        aabb: front_aabb,
+        props: PhysicalProps::default(),
+        nozzle_label: None,
+    });
+    scene.parts.push(RenderPart {
+        node_id: 202,
+        sub_part_key: None,
+        name: "后景隔离目标".to_string(),
+        type_label: "管束".to_string(),
+        spec: String::new(),
+        is_shell: false,
+        visual: PartVisual::default(),
+        mfg_stage: MfgStage::NotStarted,
+        explode_offset_mm: Vec3::ZERO,
+        bundle_pull_offset_mm: Vec3::ZERO,
+        mesh: back_mesh.into(),
+        aabb: back_aabb,
+        props: PhysicalProps::default(),
+        nozzle_label: None,
+    });
+
+    // 无过滤时命中前景 101
+    let hit_all = pick_ray_with_filter(
+        &scene,
+        Vec3::new(0.0, 0.0, -300.0),
+        Vec3::Z,
+        &[],
+        &PickFilter::default(),
+    );
+    assert_eq!(hit_all.map(|h| h.node_id), Some(101));
+
+    // 开启隔离隐藏（仅保留 202）：必须跳过 101 命中 202
+    let targets = [202_u64];
+    let filter = PickFilter {
+        isolate_visible_nodes: Some(&targets),
+        ..PickFilter::default()
+    };
+    let hit_iso = pick_ray_with_filter(&scene, Vec3::new(0.0, 0.0, -300.0), Vec3::Z, &[], &filter);
+    assert_eq!(hit_iso.map(|h| h.node_id), Some(202));
+}
