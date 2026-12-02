@@ -37,9 +37,9 @@ pub use tech_spec_access::{
 pub use skirt_chair::{SkirtChairSteel, skirt_chair_steel, skirt_chair_steel_for_bolt};
 
 pub use enterprise_db::{
-    ComponentComplianceItem, DEFAULT_PVEDB_PATH, EnterpriseAuditReport, EnterpriseDatabase,
-    PVEDB_FORMAT_MAGIC, PVEDB_SCHEMA_VERSION, PersonnelCertRecord, ReusableAttachmentMember,
-    ReusableComponentItem, ReusableComponentPayload, WeldingPqrRecord, current_ymd_string,
+    ComponentComplianceItem, EnterpriseAuditReport, EnterpriseDatabase, PVEDB_FORMAT_MAGIC,
+    PVEDB_SCHEMA_VERSION, PersonnelCertRecord, ReusableAttachmentMember, ReusableComponentItem,
+    ReusableComponentPayload, WeldingPqrRecord, current_ymd_string,
 };
 
 /// PVStudio 统一版本号（继承自根目录 Cargo.toml）
