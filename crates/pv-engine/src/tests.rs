@@ -137,6 +137,79 @@ fn parse_nozzle_csv_preserves_empty_columns_and_prefixes() {
     assert_eq!(rows[1].material, "20#");
 }
 
+/// 票4 X2：批量管口导入预检——缺列补默认/推断的单元格必须结构化标出，不再静默。
+#[test]
+fn parse_nozzle_csv_outcome_marks_default_and_inferred_cells() {
+    let csv = "位号,DN\nN1,150\nM1,500\n";
+    let outcome = parse_nozzle_csv_text_outcome(csv, "Q345R", 700.0);
+    // 表头行不再被静默吞掉：按跳过行上报（带行号与原因）
+    assert_eq!(
+        outcome.skipped.len(),
+        1,
+        "表头行应上报跳过：{:?}",
+        outcome.skipped
+    );
+    assert_eq!(outcome.skipped[0].line_no, 1);
+    assert_eq!(outcome.rows.len(), 2);
+    let a0 = outcome.rows[0].annotations;
+    assert!(a0.projection_mm_is_default, "缺外伸列应标默认");
+    assert!(a0.wall_thickness_mm_is_inferred, "缺壁厚列应标 DN 分档推断");
+    assert!(a0.axial_offset_mm_is_default, "缺轴向距列应标默认");
+    assert!(a0.angle_deg_is_default, "缺方位角列应标默认");
+    assert!(a0.pn_mpa_is_default, "缺 PN 列应标默认");
+    assert!(a0.material_is_default, "缺材料列应标回退默认材料");
+    assert!(!a0.manhole_is_inferred, "N1 不应推断为人孔");
+    assert_eq!(outcome.rows[0].line_no(), 2);
+
+    let a1 = outcome.rows[1].annotations;
+    assert!(a1.manhole_is_inferred, "M1 位号推断人孔必须标注");
+    assert!(!a1.manhole_reason.is_empty());
+    assert!(a1.repad_forced_by_manhole, "人孔推断强制的补强圈必须标注");
+    assert!(outcome.rows[1].spec.is_manhole);
+    assert_eq!(outcome.rows[1].line_no(), 3);
+}
+
+/// 票4 X2：显式给出的单元格不得误标为默认/推断。
+#[test]
+fn parse_nozzle_csv_outcome_explicit_cells_not_flagged() {
+    let csv = "N1,150,220,8,600,90,1,2.5,S30408\n";
+    let outcome = parse_nozzle_csv_text_outcome(csv, "20#", 500.0);
+    assert_eq!(outcome.rows.len(), 1);
+    let a = outcome.rows[0].annotations;
+    assert!(!a.projection_mm_is_default);
+    assert!(!a.wall_thickness_mm_is_inferred);
+    assert!(!a.axial_offset_mm_is_default);
+    assert!(!a.angle_deg_is_default);
+    assert!(!a.pn_mpa_is_default);
+    assert!(!a.material_is_default);
+    assert!(!a.manhole_is_inferred);
+    assert!(!a.repad_forced_by_manhole);
+    assert_eq!(a.line_no, 1);
+}
+
+/// 票4 X2：跳过行（DN 非数字 / 缺位号）必须带行号与原因上报，不允许静默丢弃。
+#[test]
+fn parse_nozzle_csv_outcome_reports_skipped_lines() {
+    let csv = "N1,abc\n,150\n\n# 注释行\nN2,80\n";
+    let outcome = parse_nozzle_csv_text_outcome(csv, "20#", 500.0);
+    assert_eq!(outcome.rows.len(), 1);
+    assert_eq!(outcome.rows[0].spec.name, "N2");
+    assert_eq!(outcome.skipped.len(), 2, "跳过行：{:?}", outcome.skipped);
+    assert_eq!(outcome.skipped[0].line_no, 1);
+    assert!(!outcome.skipped[0].reason.is_empty());
+    assert_eq!(outcome.skipped[1].line_no, 2);
+}
+
+/// 票4 X2：旧入口（无标注 Vec<BatchNozzleSpec>）行为不变，兼容既有调用方。
+#[test]
+fn parse_nozzle_csv_text_wrapper_matches_outcome_specs() {
+    let csv = "位号,DN\nN1,150\nM1,500\n";
+    let legacy = parse_nozzle_csv_text(csv, "Q345R", 700.0);
+    let outcome = parse_nozzle_csv_text_outcome(csv, "Q345R", 700.0);
+    let expected: Vec<BatchNozzleSpec> = outcome.rows.into_iter().map(|r| r.spec).collect();
+    assert_eq!(legacy, expected);
+}
+
 /// SEC-21 端到端：经 EngineCommand 回写管口表，验证
 /// ① 模型被真正驱动；② 撤销/重做语义正确（push_undo 快照时序无错）；
 /// ③ 被拒绝的批次不得推入撤销栈、不得改动模型。
