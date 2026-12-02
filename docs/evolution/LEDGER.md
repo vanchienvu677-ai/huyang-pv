@@ -299,3 +299,25 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 3. **共享 target 的跨工位增量缓存污染**：不同工位同 crate 定义不一致时出现「不可能的编译错误」，已清理 incremental；后续所有 cargo（含 `git commit` 触发的 pre-commit）统一 `export CARGO_TARGET_DIR=…/huyang-pv/target CARGO_INCREMENTAL=0`，遇到怪异编译错误先 touch 本工位改过的 crate 源文件再判断。
 4. **构建位死锁**：代理被 ENOSPC 杀死后锁未释放（本次已复位）。取锁前判据照旧：锁存在、无 cargo/rustc、超 15 分钟即可 rmdir。
 5. **闲时票配额**：票2、票3 创建时返回「idle-time task quota is used up」，尚未入队；票4 已入队。
+
+### 票1 集成收口（2026-12-02，Provider 交接后续办）
+
+> 首跑代理归属 provider 已因配额退出，原 SendMessage 唤醒路径不可用；由当前会话直接接手保全现场、解冲突并集成。上表状态为 08:30 快照，已被本节取代。
+
+**现场保全**：C/B/D 三泳道未提交改动先核验编译再提交（C `c993583`、B `0bc4e42`、D `927a580`）；接手修复了 C 的缺失导入与 `assert!(false)`/clippy、B 的 `NozzleFlangeSpec` 新字段初始化点与 `large_enum_variant`、D 的跨工位 target 缓存污染（touch 后消失）。
+
+**合入顺序与冲突处置**（按顺序 `--no-ff` 合入 `feat/v2.4.0`）：
+
+| 泳道 | 合入提交 | 冲突与处置 |
+|---|---|---|
+| D 向导 | `016eb73` | 无冲突 |
+| A 主构件 | `0095416` | `pv-engine/tests.rs`：两侧各插测试块，保留两侧补各自闭合 |
+| B 接管支座 | `73d769d` | 无冲突 |
+| C 内件 | `cc6e97f` | 4 文件冲突：`constructors_tests.rs`/`bom/tests.rs` 用 C 基（含新字段初始化）+ HEAD 专属测试重建；`document.rs` 保留两侧测试；`main_parts_flange_cone.rs` 取 C 侧配对垫片逻辑；补 `LiftingLug`/`Gasket` 枚举新字段 |
+| G 门禁 | `c10f8b5` | `attachments_nozzle.rs`：合并 G 的人孔 H1 回填与 D 的页签种子逻辑 |
+
+**E0 门禁**：4 个 `#[ignore]` 全部摘除并转绿。集成后修正 E0 测试随各泳道新字段（吊耳五校核输入、垫片径向扩展、内件/接管/排净细字段）；`submit` helper 改为透传新字段而非写死默认；垫片径向扩大按「独立持久化 `radial_expand_mm` + 有效直径 = 基础值 + ΔD」口径校验。最终 `cargo test -p pv-desktop --bin pv-desktop roundtrip` = **47 passed / 0 failed / 0 ignored**。另修 `pv-model` 垫片旧数据 JSON 缺枚举标签（`c5c9f9d`）。
+
+**验收**：`feat/v2.4.0` @ `c5c9f9d` 四件套全绿（`cargo check --workspace --all-targets`、`cargo xtask layers`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`），共 **738 测试通过、0 失败**。全程持构建位锁、统一 `CARGO_TARGET_DIR` + `CARGO_INCREMENTAL=0`，未 push / 未开 PR / 未合并 main。
+
+**未完成/顺延**：票1 工作包已全部合入集成分支；独立评审因原评审代理随 provider 退出未完成，改由集成方在冲突处置中静态核对（非等价独立评审，如实标注）。T0~T6/S0~S7/X1~X5/R 仍待票2~票4。集成分支与五泳道分支均保留，待用户裁决是否推送/开 PR。
