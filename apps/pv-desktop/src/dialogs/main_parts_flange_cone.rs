@@ -408,9 +408,35 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 VesselFlangeType::TypeBFlatWeld => "NB/T 47022-2012",
                 VesselFlangeType::LongWeldNeck => "NB/T 47023-2012",
             };
+            let init_vf = StandardsCatalog::find_vessel_flange(
+                *flange_type,
+                (*pn_mpa * 10.0).round() as u32,
+                di_mm.round() as u32,
+            );
+            let init_vf_dev = check_vessel_flange_conformance(
+                init_vf,
+                VesselFlangeActual {
+                    outer_diameter_mm: Some(*do_mm),
+                    bolt_circle_mm: init_vf.map(|vf| vf.bolt_circle),
+                    bolt_hole_dia_mm: init_vf.map(|vf| vf.bolt_hole_dia),
+                    bolt_count: Some(*bolt_count),
+                    thickness_c_mm: (*ring_thickness_mm > 0.0).then_some(*ring_thickness_mm),
+                    total_height_h_mm: Some(*height_mm),
+                    rf_dia_d_mm: (*facing_d_mm > 0.0).then_some(*facing_d_mm),
+                    rf_height_f1_mm: (*facing_f1_mm > 0.0).then_some(*facing_f1_mm),
+                },
+                None,
+            )
+            .is_non_standard();
             let mut std_hdr = ctx
                 .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
-                .unwrap_or_else(|| StandardDrivenHeaderState::new(default_vf_std));
+                .unwrap_or_else(|| {
+                    let mut s = StandardDrivenHeaderState::new(default_vf_std);
+                    if is_edit && init_vf_dev {
+                        s.lock_to_standard = false;
+                    }
+                    s
+                });
             let btn_text = if !is_edit && *paired_with_gasket {
                 "生成配对法兰+垫片组合"
             } else {

@@ -43,6 +43,25 @@ pub(super) fn render_conformance_banner(ui: &mut egui::Ui, status: &StandardConf
     let _ = gh_validation_banner(ui, &[], &warnings);
     ui.add_space(3.0);
 }
+
+/// 统一读取/初始化标准驱动头部状态：编辑既有且已偏离标准（或带扩径）的构件时，首帧自动置 `lock_to_standard = false`，
+/// 保留既有非标原值并直接亮出偏差黄牌，绝不在首帧无条件覆盖用户参数。
+pub(super) fn load_dialog_std_hdr(
+    ctx: &egui::Context,
+    std_id: egui::Id,
+    default_std: &str,
+    is_edit: bool,
+    has_existing_deviation: bool,
+) -> StandardDrivenHeaderState {
+    ctx.data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+        .unwrap_or_else(|| {
+            let mut s = StandardDrivenHeaderState::new(default_std);
+            if is_edit && has_existing_deviation {
+                s.lock_to_standard = false;
+            }
+            s
+        })
+}
 use pv_ui_kit::{diagrams, theme};
 
 /// 高惠裙座 5 页签弹窗的瞬态 UI 状态（仅保留页签索引与一次性成组开孔挂载选项，螺栓座细部已持久化至 pv-model::SkirtChairSpec）
@@ -123,10 +142,14 @@ pub(crate) fn apply_skirt_standard_chair(
     false
 }
 
-/// 纯函数：校验裙座螺栓座与 NB/T 47041 标准记录的尺寸偏差
+/// 纯函数：校验裙座螺栓座及基础环/BCD 与 NB/T 47041 标准记录的尺寸偏差
 #[must_use]
-fn eval_skirt_chair_conformance(
+pub(crate) fn eval_skirt_chair_conformance(
     anchor_bolt_size: &str,
+    bottom_diameter_mm: f64,
+    base_ring_od_mm: f64,
+    base_ring_thickness_mm: f64,
+    anchor_bolt_circle_mm: f64,
     chair_spec: &pv_model::SkirtChairSpec,
 ) -> StandardConformance {
     let Some(c) = crate::dialogs::lug_standard_tables::find_skirt_bolt_chair(anchor_bolt_size)
@@ -136,8 +159,12 @@ fn eval_skirt_chair_conformance(
             custom_drawing_no: None,
         };
     };
+    let std_bcd = (bottom_diameter_mm + 2.0 * c.c_inner_mm).ceil();
+    let std_od = (bottom_diameter_mm + 2.0 * (c.c_inner_mm + c.b_outer_mm)).ceil();
     let mut devs = Vec::new();
     for (param, std_val, actual_val) in [
+        ("螺栓中心圆 BCD", std_bcd, anchor_bolt_circle_mm),
+        ("基础环外径 OD", std_od, base_ring_od_mm),
         ("筋板高度 A", c.a_height_mm, chair_spec.rib_height_mm),
         (
             "筋板厚度 δg",
@@ -162,6 +189,13 @@ fn eval_skirt_chair_conformance(
                 standard_mm: std_val,
             });
         }
+    }
+    if base_ring_thickness_mm + 0.1 < c.detb_min_base_mm {
+        devs.push(DimDeviation {
+            field: "基础环最小厚度 δb".to_string(),
+            actual_mm: base_ring_thickness_mm,
+            standard_mm: c.detb_min_base_mm,
+        });
     }
     if devs.is_empty() {
         StandardConformance::StandardExact {
@@ -366,10 +400,22 @@ pub fn show_skirt_dialog(
         ui_st.tab = seed_tab.min(4);
     }
     let std_id = egui::Id::NULL.with(("pv_skirt_std_hdr", edit_id.unwrap_or(0)));
-    let mut std_hdr = ctx
-        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
-        .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47041-2014"));
     let is_edit = edit_id.is_some();
+    let initial_conf = eval_skirt_chair_conformance(
+        anchor_bolt_size,
+        *bottom_diameter_mm,
+        *base_ring_od_mm,
+        *base_ring_thickness_mm,
+        *anchor_bolt_circle_mm,
+        chair_spec,
+    );
+    let mut std_hdr = load_dialog_std_hdr(
+        ctx,
+        std_id,
+        "NB/T 47041-2014",
+        is_edit,
+        initial_conf.is_non_standard(),
+    );
     let action = crate::dialog_helpers::cad_modal_dialog(
         ctx,
         "pv_dlg_skirt_parts_1",
@@ -388,7 +434,7 @@ pub fn show_skirt_dialog(
                 &mut std_hdr,
                 has_skirt_std,
             );
-            if hdr_out.standard_applied || std_hdr.lock_to_standard {
+            if hdr_out.standard_applied {
                 apply_skirt_standard_chair(
                     anchor_bolt_size,
                     *bottom_diameter_mm,
@@ -398,10 +444,15 @@ pub fn show_skirt_dialog(
                     chair_spec,
                 );
             }
-            if !std_hdr.lock_to_standard {
-                let conf = eval_skirt_chair_conformance(anchor_bolt_size, chair_spec);
-                render_conformance_banner(ui, &conf);
-            }
+            let conf = eval_skirt_chair_conformance(
+                anchor_bolt_size,
+                *bottom_diameter_mm,
+                *base_ring_od_mm,
+                *base_ring_thickness_mm,
+                *anchor_bolt_circle_mm,
+                chair_spec,
+            );
+            render_conformance_banner(ui, &conf);
             ui.add_space(3.0);
             gh_tab_bar(
                 ui,
@@ -933,10 +984,42 @@ pub fn show_gasket_dialog(
     radial_expand_mm: &mut f64,
 ) -> (DialogAction, Option<EngineCommand>) {
     let std_id = egui::Id::NULL.with(("pv_gasket_std_hdr", edit_id.unwrap_or(0)));
-    let mut std_hdr = ctx
-        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
-        .unwrap_or_else(|| StandardDrivenHeaderState::new("HG/T 20610-2009"));
     let is_edit = edit_id.is_some();
+    let dn_u = inner_diameter_mm.round().max(0.0) as u32;
+    let is_spiral = material.contains("缠绕");
+    let vg_kind = if is_spiral {
+        VesselGasketKind::SpiralWound
+    } else if material.contains("金属包") {
+        VesselGasketKind::MetalJacketed
+    } else {
+        VesselGasketKind::NonMetallicSoft
+    };
+    let std_vessel_gasket = (dn_u >= 300)
+        .then(|| StandardsCatalog::find_vessel_gasket(vg_kind, dn_u))
+        .flatten();
+    let std_gasket = find_gasket_standard(dn_u, is_spiral);
+    let init_has_std = std_vessel_gasket.is_some() || std_gasket.is_some();
+    let init_gasket_dev = if !init_has_std || radial_expand_mm.abs() > 0.1 {
+        true
+    } else if let Some(vg) = std_vessel_gasket {
+        check_vessel_gasket_conformance(
+            Some(vg),
+            VesselGasketActual {
+                inner_dia_mm: Some(*inner_diameter_mm + *radial_expand_mm),
+                outer_dia_mm: Some(*outer_diameter_mm + *radial_expand_mm),
+                thickness_mm: Some(*thickness_mm),
+            },
+            None,
+        )
+        .is_non_standard()
+    } else if let Some(g) = std_gasket {
+        (*inner_diameter_mm - g.inner_dia_mm).abs() > 0.1
+            || (*outer_diameter_mm - g.outer_ring_od_mm).abs() > 0.1
+            || (*thickness_mm - g.thickness_mm).abs() > 0.1
+    } else {
+        false
+    };
+    let mut std_hdr = load_dialog_std_hdr(ctx, std_id, "HG/T 20610-2009", is_edit, init_gasket_dev);
     let action = crate::dialog_helpers::cad_modal_dialog(
         ctx,
         "pv_dlg_skirt_parts_2",
@@ -957,14 +1040,15 @@ pub fn show_gasket_dialog(
                 .then(|| StandardsCatalog::find_vessel_gasket(vg_kind, dn_u))
                 .flatten();
             let std_gasket = find_gasket_standard(dn_u, is_spiral);
+            let has_std_gasket = std_vessel_gasket.is_some() || std_gasket.is_some();
             let hdr_out = render_standard_driven_header(
                 ui,
                 "gasket_std_hdr_cb",
                 "垫片",
                 &mut std_hdr,
-                std_vessel_gasket.is_some() || std_gasket.is_some(),
+                has_std_gasket,
             );
-            if hdr_out.standard_applied || std_hdr.lock_to_standard {
+            if hdr_out.standard_applied {
                 if let Some(vg) = std_vessel_gasket {
                     *inner_diameter_mm = vg.inner_dia_mm;
                     *outer_diameter_mm = vg.outer_dia_mm;
@@ -977,6 +1061,7 @@ pub fn show_gasket_dialog(
                     *radial_expand_mm = 0.0;
                 }
             }
+            let lock_gasket_dims = std_hdr.lock_to_standard && has_std_gasket;
             let gasket_conf = if std_vessel_gasket.is_some() {
                 check_vessel_gasket_conformance(
                     std_vessel_gasket,
@@ -1147,24 +1232,24 @@ pub fn show_gasket_dialog(
                         ui.end_row();
                         ui.label("内径 Di (mm):");
                         ui.add_enabled(
-                            !std_hdr.lock_to_standard,
+                            !lock_gasket_dims,
                             egui::DragValue::new(inner_diameter_mm).range(20.0..=8000.0).speed(5.0),
                         );
                         ui.end_row();
                         ui.label("外径 Do (mm):");
                         ui.add_enabled(
-                            !std_hdr.lock_to_standard,
+                            !lock_gasket_dims,
                             egui::DragValue::new(outer_diameter_mm).range(40.0..=8500.0).speed(5.0),
                         );
                         ui.end_row();
                         ui.label("厚度 δ (mm):");
                         ui.add_enabled(
-                            !std_hdr.lock_to_standard,
+                            !lock_gasket_dims,
                             egui::DragValue::new(thickness_mm).range(1.5..=25.0).speed(0.5),
                         );
                         ui.end_row();
                         ui.label("径向扩大 ΔD:");
-                        ui.add_enabled_ui(!std_hdr.lock_to_standard, |ui| {
+                        ui.add_enabled_ui(!lock_gasket_dims, |ui| {
                             ui.horizontal(|ui| {
                                 let resp = ui.add(
                                     egui::DragValue::new(radial_expand_mm).range(-200.0..=500.0).speed(2.0),
@@ -1312,10 +1397,10 @@ pub fn show_tubesheet_dialog(
     hole_count: &mut u32,
 ) -> (DialogAction, Option<EngineCommand>) {
     let std_id = egui::Id::NULL.with(("pv_tubesheet_std_hdr", edit_id.unwrap_or(0)));
-    let mut std_hdr = ctx
-        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
-        .unwrap_or_else(|| StandardDrivenHeaderState::new("GB/T 151-2014"));
     let is_edit = edit_id.is_some();
+    let init_tp = find_gb151_tube_pitch(*tube_od_mm);
+    let init_ts_dev = init_tp.is_none_or(|tp| (*tube_pitch_mm - tp.min_pitch_mm).abs() > 0.1);
+    let mut std_hdr = load_dialog_std_hdr(ctx, std_id, "GB/T 151-2014", is_edit, init_ts_dev);
     let action = crate::dialog_helpers::cad_modal_dialog(
         ctx,
         "pv_dlg_skirt_parts_3",
@@ -1331,11 +1416,12 @@ pub fn show_tubesheet_dialog(
                 &mut std_hdr,
                 std_tp.is_some(),
             );
-            if (hdr_out.standard_applied || std_hdr.lock_to_standard)
+            if hdr_out.standard_applied
                 && let Some(tp) = std_tp
             {
                 *tube_pitch_mm = tp.min_pitch_mm;
             }
+            let lock_ts_pitch = std_hdr.lock_to_standard && std_tp.is_some();
             let ts_conf = match std_tp {
                 Some(tp) if (*tube_pitch_mm - tp.min_pitch_mm).abs() > 0.1 => {
                     StandardConformance::ModifiedFromStandard {
@@ -1404,7 +1490,7 @@ pub fn show_tubesheet_dialog(
                                     );
                                     ui.label("/");
                                     ui.add_enabled(
-                                        !std_hdr.lock_to_standard,
+                                        !lock_ts_pitch,
                                         egui::DragValue::new(tube_pitch_mm)
                                             .range(14.0..=90.0)
                                             .speed(1.0),
@@ -1521,10 +1607,24 @@ pub fn show_flat_cover_dialog(
     thickness_mm: &mut f64,
 ) -> (DialogAction, Option<EngineCommand>) {
     let std_id = egui::Id::NULL.with(("pv_flat_cover_std_hdr", edit_id.unwrap_or(0)));
-    let mut std_hdr = ctx
-        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
-        .unwrap_or_else(|| StandardDrivenHeaderState::new("GB/T 150.3-2024"));
     let is_edit = edit_id.is_some();
+    let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
+    let area_m2 = std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2);
+    let mass_kg = area_m2 * (*thickness_mm / 1000.0) * mat_q.density_kg_m3;
+    // GB/T 150.3-2024 第 7 章非受弯平盖参考厚度（按当前文档设计压力 p 与材料 [σ]^t 速算，K=0.25 焊接平盖，K=0.30 螺栓平盖）
+    let eff_p = design_p.max(0.1);
+    let eff_st = mat_q.sigma_t_mpa.max(50.0);
+    let ref_dc = (*outer_diameter_mm * 0.90).max(100.0);
+    let ref_t_weld = ref_dc * (0.25 * eff_p / eff_st).sqrt();
+    let ref_t_bolt = ref_dc * (0.30 * eff_p / eff_st).sqrt();
+    let rec_std_thk = (ref_t_weld + 2.0).ceil().max(8.0);
+    let mut std_hdr = load_dialog_std_hdr(
+        ctx,
+        std_id,
+        "GB/T 150.3-2024",
+        is_edit,
+        (*thickness_mm - rec_std_thk).abs() > 0.1,
+    );
     let action = crate::dialog_helpers::cad_modal_dialog(
         ctx,
         "pv_dlg_skirt_parts_4",
@@ -1532,19 +1632,9 @@ pub fn show_flat_cover_dialog(
         [655.0, 425.0],
         keep_open,
         |ui| {
-            let mat_q = exact_gb150_material(material, *thickness_mm, design_t);
-            let area_m2 = std::f64::consts::FRAC_PI_4 * (*outer_diameter_mm / 1000.0).powi(2);
-            let mass_kg = area_m2 * (*thickness_mm / 1000.0) * mat_q.density_kg_m3;
-            // GB/T 150.3-2024 第 7 章非受弯平盖参考厚度（按当前文档设计压力 p 与材料 [σ]^t 速算，K=0.25 焊接平盖，K=0.30 螺栓平盖）
-            let eff_p = design_p.max(0.1);
-            let eff_st = mat_q.sigma_t_mpa.max(50.0);
-            let ref_dc = (*outer_diameter_mm * 0.90).max(100.0);
-            let ref_t_weld = ref_dc * (0.25 * eff_p / eff_st).sqrt();
-            let ref_t_bolt = ref_dc * (0.30 * eff_p / eff_st).sqrt();
-            let rec_std_thk = (ref_t_weld + 2.0).ceil().max(8.0);
             let hdr_out =
                 render_standard_driven_header(ui, "fc_std_hdr_cb", "封头", &mut std_hdr, true);
-            if hdr_out.standard_applied || std_hdr.lock_to_standard {
+            if hdr_out.standard_applied {
                 *thickness_mm = rec_std_thk;
             }
             if (*thickness_mm - rec_std_thk).abs() > 0.1 {

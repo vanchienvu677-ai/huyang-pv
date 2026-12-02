@@ -1094,7 +1094,7 @@ impl StrengthReportEngine {
                             let opening_ratio = d_op / shell_chk.calc_diameter_mm.max(1.0);
                             let is_oversized_opening = opening_ratio > 0.5;
                             let needs_repad = is_oversized_opening || self_avail + 1e-6 < req_a;
-                            let passed = !is_external
+                            let passed = !mc_is_ext
                                 && mat_exact
                                 && noz_exact
                                 && repad_mat_ok
@@ -1104,7 +1104,7 @@ impl StrengthReportEngine {
                                 && !noz_formula_invalid
                                 && !is_oversized_opening
                                 && (total_avail + 1e-6 >= req_a);
-                            let std_basis = if is_external {
+                            let std_basis = if mc_is_ext {
                                 "GB/T 150.3-2024 第6章 外压开孔补强（待图算法专项复核）"
                             } else if is_oversized_opening {
                                 "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章（超出 d/Di≤0.5 适用上限） / JB 4732-1995 《钢制压力容器—分析设计标准》"

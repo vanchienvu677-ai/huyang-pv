@@ -1457,18 +1457,18 @@ fn build_toriconical_cone_shell_and_props(
     let alpha = dr.abs().atan2(cone_span);
     let dir = if dr >= 0.0 { 1.0 } else { -1.0 };
 
-    // 大小端折边过渡圆弧半径：显式传入或“折边”型式给定工程最小弯折半径
+    // 大小端折边过渡圆弧半径：显式传入或“折边”型式给定工程最小弯折半径（单折边常规优先大端）
     let mut f1 = if meta.cone_r1_mm > 0.5 {
         meta.cone_r1_mm
-    } else if meta.cone_kind.contains("双折边") || (meta.cone_kind.contains("单折边") && r1 <= r2)
+    } else if meta.cone_kind.contains("双折边") || (meta.cone_kind.contains("单折边") && r1 >= r2)
     {
-        (0.06 * start_d.min(end_d)).max(t * 2.0)
+        (0.06 * start_d.max(end_d)).max(t * 2.0)
     } else {
         0.0
     };
     let mut f2 = if meta.cone_r2_mm > 0.5 {
         meta.cone_r2_mm
-    } else if meta.cone_kind.contains("双折边") || (meta.cone_kind.contains("单折边") && r2 < r1)
+    } else if meta.cone_kind.contains("双折边") || (meta.cone_kind.contains("单折边") && r2 > r1)
     {
         (0.06 * start_d.max(end_d)).max(t * 2.0)
     } else {
@@ -1529,6 +1529,7 @@ fn build_toriconical_cone_shell_and_props(
     let mut outer_area = 0.0_f64;
     let mut inner_area = 0.0_f64;
     let mut moment_z = 0.0_f64;
+    let mut mid_arc_len_mm = 0.0_f64;
     let mut rings: Vec<(f32, f32, f32)> = Vec::with_capacity(profile.len());
     for &(z, rin, cos_th) in &profile {
         let thk_radial = if (z - 0.0).abs() < 1e-4 || (z - l_total).abs() < 1e-4 {
@@ -1554,6 +1555,9 @@ fn build_toriconical_cone_shell_and_props(
         if dz <= 1e-6 {
             continue;
         }
+        let rm0 = 0.5 * (ri0 + ro0);
+        let rm1 = 0.5 * (ri1 + ro1);
+        mid_arc_len_mm += dz.hypot(rm1 - rm0);
         let r_mid_in = 0.5 * (ri0 + ri1);
         let r_mid_out = 0.5 * (ro0 + ro1);
         let t_seg = 0.5 * ((ro0 - ri0) + (ro1 - ri1));
@@ -1685,7 +1689,11 @@ fn build_toriconical_cone_shell_and_props(
             l_total * 0.5
         },
         cg_world_mm: [0.0; 3],
-        unfold_length_mm: PI * ((r1 + r2) + t),
+        unfold_length_mm: if mid_arc_len_mm > 1.0 {
+            (0.5 * (inner_area + outer_area) * 1.0e6) / mid_arc_len_mm
+        } else {
+            PI * ((r1 + r2) + t)
+        },
     };
     (mesh, props)
 }
@@ -1713,15 +1721,24 @@ mod t2b_g1_tests {
             attachments: Vec::new(),
         };
 
+        // 严格控制变量：基准与折边组均保持相同的直边 h1=40mm / h2=40mm，唯一差异为 r1/r2=0 vs (150, 220)
+        let plain_with_h_meta = MainPartExtraMeta {
+            cone_kind: "正锥".to_string(),
+            cone_r1_mm: 0.0,
+            cone_r2_mm: 0.0,
+            cone_h1_mm: Some(40.0),
+            cone_h2_mm: Some(40.0),
+            ..Default::default()
+        };
         let (plain_mesh, plain_props, _) =
-            build_main_component_with_meta(&mc, [0.0; 2], &MainPartExtraMeta::default(), None);
+            build_main_component_with_meta(&mc, [0.0; 2], &plain_with_h_meta, None);
 
         let folded_meta = MainPartExtraMeta {
             cone_kind: "双折边".to_string(),
             cone_r1_mm: 150.0,
             cone_r2_mm: 220.0,
-            cone_h1_mm: Some(50.0),
-            cone_h2_mm: Some(50.0),
+            cone_h1_mm: Some(40.0),
+            cone_h2_mm: Some(40.0),
             ..Default::default()
         };
         let (folded_mesh, folded_props, _) =
@@ -1729,19 +1746,27 @@ mod t2b_g1_tests {
 
         assert!(
             folded_mesh.vertices.len() > plain_mesh.vertices.len(),
-            "带直边与过渡圆弧折边后的 3D 网格顶点数应多于无折边正锥：{} vs {}",
+            "带过渡圆弧折边后的 3D 网格顶点数应多于 r1=r2=0 同直边锥壳：{} vs {}",
             folded_mesh.vertices.len(),
             plain_mesh.vertices.len()
         );
         assert!(
             (folded_props.weight_kg - plain_props.weight_kg).abs() > 0.5,
-            "折边段与直边段应真实影响物理净重：folded={:.2}kg plain={:.2}kg",
+            "折边过渡圆弧 r1/r2 应真实影响物理净重：folded={:.2}kg plain={:.2}kg",
             folded_props.weight_kg,
             plain_props.weight_kg
         );
         assert!(
             (folded_props.internal_volume_m3 - plain_props.internal_volume_m3).abs() > 1e-4,
-            "折边几何应真实影响内腔容积"
+            "折边过渡圆弧 r1/r2 应真实影响内腔容积：folded={:.5} vs plain={:.5}",
+            folded_props.internal_volume_m3,
+            plain_props.internal_volume_m3
+        );
+        assert!(
+            (folded_props.unfold_length_mm - plain_props.unfold_length_mm).abs() > 0.5,
+            "折边过渡圆弧 r1/r2 应真实影响积分展开周长：folded={:.2}mm vs plain={:.2}mm",
+            folded_props.unfold_length_mm,
+            plain_props.unfold_length_mm
         );
     }
 }

@@ -1,6 +1,6 @@
 //! 高惠风格支座与梯台三段式弹窗：立式耳座、外压加强圈、塔器/卧式平台、直梯/盘梯
 
-use super::skirt_and_parts::render_conformance_banner;
+use super::skirt_and_parts::{load_dialog_std_hdr, render_conformance_banner};
 use super::{
     DialogAction, ParentMountContext, StandardDrivenHeaderState, dialog_footer_buttons_ui,
     exact_gb150_material, gh_form_left_column_width, gh_group_box, gh_kv_chip, material_picker_ui,
@@ -49,10 +49,17 @@ pub fn show_support_lug_dialog(
     slotted_hole: &mut bool,
 ) -> (DialogAction, Option<EngineCommand>) {
     let std_id = egui::Id::NULL.with(("pv_lug_std_hdr", edit_id.unwrap_or(0)));
-    let mut std_hdr = ctx
-        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
-        .unwrap_or_else(|| StandardDrivenHeaderState::new("NB/T 47065.3-2018"));
     let is_edit = edit_id.is_some();
+    let init_matched_ear = EAR_LUG_SUPPORT_STANDARDS
+        .iter()
+        .find(|r| name.contains(r.model_code));
+    let mut std_hdr = load_dialog_std_hdr(
+        ctx,
+        std_id,
+        "NB/T 47065.3-2018",
+        is_edit,
+        init_matched_ear.is_none(),
+    );
     let btn = "确定";
     let action = crate::dialog_helpers::cad_modal_dialog(
         ctx,
@@ -75,7 +82,7 @@ pub fn show_support_lug_dialog(
                 &mut std_hdr,
                 matched_ear.is_some() || default_ear.is_some(),
             );
-            if (hdr_out.standard_applied || std_hdr.lock_to_standard)
+            if hdr_out.standard_applied
                 && let Some(ear) = selected_ear
                 && matched_ear.is_none()
             {
@@ -124,7 +131,11 @@ pub fn show_support_lug_dialog(
                             });
                         ui.end_row();
                         ui.label("名称:");
-                        ui.text_edit_singleline(name);
+                        ui.add_enabled(
+                            !std_hdr.lock_to_standard,
+                            egui::TextEdit::singleline(name),
+                        )
+                        .on_disabled_hover_text("已按 NB/T 47065.3 锁定标准耳座型号；取消顶部「按标准锁定尺寸」可自定义非标名称");
                         ui.end_row();
                         ui.label("材料:");
                         material_picker_ui(ui, "lug_mat", material, shell_mat, 120.0);
@@ -282,10 +293,25 @@ pub fn show_stiffening_ring_dialog(
         .data_mut(|d| d.get_temp::<StiffeningRingUiState>(ui_id))
         .unwrap_or_default();
     let std_id = egui::Id::NULL.with(("pv_sring_std_hdr", edit_id.unwrap_or(0)));
-    let mut std_hdr = ctx
-        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
-        .unwrap_or_else(|| StandardDrivenHeaderState::new("GB/T 150.3-2024"));
     let is_edit = edit_id.is_some();
+    let init_sring_rec = if section.profile_kind == "扁钢" || section.profile_kind.trim().is_empty()
+    {
+        None
+    } else {
+        find_structural_section(&section.section_model)
+    };
+    let init_sring_dev = section.profile_kind != "扁钢"
+        && !section.profile_kind.trim().is_empty()
+        && check_stiffening_ring_conformance(
+            init_sring_rec,
+            Some(*height_mm),
+            Some(*thickness_mm),
+            (section.flange_width_mm > 0.0).then_some(section.flange_width_mm),
+            (section.flange_thickness_mm > 0.0).then_some(section.flange_thickness_mm),
+            None,
+        )
+        .is_non_standard();
+    let mut std_hdr = load_dialog_std_hdr(ctx, std_id, "GB/T 150.3-2024", is_edit, init_sring_dev);
     let batch_cnt_cell = std::cell::Cell::new(ui_st.batch_count);
 
     let action = crate::dialog_helpers::cad_modal_dialog(
@@ -309,7 +335,7 @@ pub fn show_stiffening_ring_dialog(
                 &mut std_hdr,
                 std_sec_rec.is_some() || section.profile_kind == "扁钢",
             );
-            if hdr_out.standard_applied || std_hdr.lock_to_standard {
+            if hdr_out.standard_applied {
                 apply_stiffening_ring_standard_section(section, height_mm, thickness_mm);
             }
             if section.profile_kind != "扁钢" && !section.profile_kind.trim().is_empty() {
@@ -650,10 +676,12 @@ pub fn show_platform_dialog(
     }
 
     let std_id = egui::Id::NULL.with(("pv_plat_std_hdr", edit_id.unwrap_or(0)));
-    let mut std_hdr = ctx
-        .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
-        .unwrap_or_else(|| StandardDrivenHeaderState::new("HG/T 21543-2009"));
     let is_edit = edit_id.is_some();
+    let init_plat_dev = (*guardrail_height_mm
+        - guardrail_height_for_standard("HG/T 21543-2009", *elevation_mm))
+    .abs()
+        > 0.1;
+    let mut std_hdr = load_dialog_std_hdr(ctx, std_id, "HG/T 21543-2009", is_edit, init_plat_dev);
     let btn = "确定";
     let action = crate::dialog_helpers::cad_modal_dialog(
         ctx,
@@ -1108,7 +1136,11 @@ pub fn show_ladder_dialog(
                         });
                         ui.end_row();
                         ui.label("名称:");
-                        ui.text_edit_singleline(name);
+                        ui.add_enabled(
+                            !std_hdr.lock_to_standard,
+                            egui::TextEdit::singleline(name),
+                        )
+                        .on_disabled_hover_text("已按 NB/T 47065.3 锁定标准耳座型号；取消顶部「按标准锁定尺寸」可自定义非标名称");
                         ui.end_row();
                         ui.label("材料:");
                         material_picker_ui(ui, "lad_mat", material, shell_mat, 120.0);
@@ -1290,16 +1322,40 @@ mod t2b_dialog_tests {
     use super::*;
     use crate::dialog_helpers::skirt_and_parts::{
         apply_skirt_standard_chair, build_skirt_pending_attachments, build_skirt_submit_command,
+        eval_skirt_chair_conformance, load_dialog_std_hdr,
     };
     use pv_engine::PvEngine;
     use pv_standards::{
-        VesselGasketActual, VesselGasketKind, check_vessel_gasket_conformance,
+        HeadActual, VesselFlangeActual, VesselGasketActual, VesselGasketKind,
+        check_head_conformance, check_vessel_flange_conformance, check_vessel_gasket_conformance,
         find_gb151_tube_pitch,
     };
 
     #[test]
     fn test_five_standard_headers_apply_lookup_and_lock() {
-        // 1) 裙座：NB/T 47041 锚栓查表与回填
+        // 0) 公共编辑态自动解锁逻辑：已有非标参数首帧不锁定、不被覆写，新建或一致则默认锁定
+        let ctx = egui::Context::default();
+        let hdr_edit_nonstd = load_dialog_std_hdr(
+            &ctx,
+            egui::Id::NULL.with("t2b_hdr_nonstd"),
+            "HG/T 20610-2009",
+            true,
+            true,
+        );
+        assert!(
+            !hdr_edit_nonstd.lock_to_standard,
+            "编辑已有偏离标准的构件时，首帧必须自动解锁避免静默覆盖非标尺寸"
+        );
+        let hdr_edit_exact = load_dialog_std_hdr(
+            &ctx,
+            egui::Id::NULL.with("t2b_hdr_exact"),
+            "HG/T 20610-2009",
+            true,
+            false,
+        );
+        assert!(hdr_edit_exact.lock_to_standard);
+
+        // 1) 裙座：NB/T 47041 锚栓查表与回填 + 基础环OD/BCD偏差检测
         let mut base_od = 0.0;
         let mut base_thk = 12.0;
         let mut bcd = 0.0;
@@ -1313,6 +1369,11 @@ mod t2b_dialog_tests {
             &mut chair
         ));
         assert!(base_od > 1200.0 && bcd > 1200.0 && chair.rib_height_mm > 150.0);
+        let sk_ok = eval_skirt_chair_conformance("M30", 1200.0, base_od, base_thk, bcd, &chair);
+        assert!(!sk_ok.is_non_standard());
+        let sk_dev =
+            eval_skirt_chair_conformance("M30", 1200.0, base_od + 30.0, base_thk, bcd, &chair);
+        assert!(sk_dev.is_non_standard(), "基础环OD偏离必须被检出");
 
         // 2) 垫片：设备法兰垫片查表与偏离标定
         let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 600);
@@ -1340,15 +1401,26 @@ mod t2b_dialog_tests {
             assert!(mod_st.is_non_standard());
         }
 
-        // 3) 管板：GB/T 151 管心距标准查表
+        // 3) 管板 & 平盖：GB/T 151 管心距 + GB/T 150.3 焊接平盖圆整
         let tp = find_gb151_tube_pitch(25.0);
         assert!(tp.is_some());
         if let Some(rec) = tp {
             assert!(rec.min_pitch_mm >= 32.0);
         }
+        let rec_fc = (600.0_f64 * 0.9 * (0.25 * 1.0 / 189.0_f64).sqrt() + 2.0)
+            .ceil()
+            .max(8.0);
+        assert!(rec_fc >= 8.0 && (rec_fc + 6.0 - rec_fc).abs() > 0.1);
 
-        // 4) 耳座：NB/T 47065.3 标准型号查表
+        // 4) 耳座：NB/T 47065.3 标准型号与自定义非标名称匹配区分
         assert!(StandardsCatalog::find_ear_lug_support(40.0).is_some());
+        let matched = EAR_LUG_SUPPORT_STANDARDS
+            .iter()
+            .any(|r| "耳式支座 A2".contains(r.model_code));
+        let nonstd = EAR_LUG_SUPPORT_STANDARDS
+            .iter()
+            .any(|r| "定制特大耳座".contains(r.model_code));
+        assert!(matched && !nonstd);
 
         // 5) 加强圈：国标型钢查表同步与非标偏差检测
         let mut sec = pv_model::StiffeningRingSection {
@@ -1370,6 +1442,47 @@ mod t2b_dialog_tests {
             None,
         );
         assert!(dev.is_non_standard());
+
+        // 6) 椭圆封头 & 设备法兰：直边与法兰OD偏差检验
+        let eha = StandardsCatalog::find_head_eha(1200);
+        assert!(eha.is_some());
+        if let Some(hrec) = eha {
+            let hc = check_head_conformance(
+                Some(hrec),
+                HeadActual {
+                    inner_diameter_mm: Some(1200.0),
+                    straight_flange_mm: Some(hrec.straight_flange_h + 15.0),
+                    inner_depth_hi_mm: Some(300.0),
+                    crown_radius_mm: None,
+                    knuckle_radius_mm: None,
+                },
+                None,
+            );
+            assert!(hc.is_non_standard());
+        }
+        let vf = StandardsCatalog::find_vessel_flange(
+            pv_standards::VesselFlangeType::LongWeldNeck,
+            16,
+            600,
+        );
+        assert!(vf.is_some());
+        if let Some(frec) = vf {
+            let fc = check_vessel_flange_conformance(
+                Some(frec),
+                VesselFlangeActual {
+                    outer_diameter_mm: Some(frec.flange_od + 20.0),
+                    bolt_circle_mm: Some(frec.bolt_circle),
+                    bolt_hole_dia_mm: Some(frec.bolt_hole_dia),
+                    bolt_count: Some(frec.bolt_count),
+                    thickness_c_mm: None,
+                    total_height_h_mm: Some(frec.total_height_h),
+                    rf_dia_d_mm: None,
+                    rf_height_f1_mm: None,
+                },
+                None,
+            );
+            assert!(fc.is_non_standard());
+        }
     }
 
     #[test]

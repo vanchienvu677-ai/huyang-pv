@@ -545,16 +545,32 @@ pub(super) fn try_show_main_part_dialog(
 
             let is_edit = edit_id.is_some();
             let std_id = egui::Id::NULL.with(("pv_eh_std_hdr", edit_id.unwrap_or(0)));
+            let std_head = StandardsCatalog::find_head_eha((*di_mm).round() as u32);
+            let init_eh_dev = check_head_conformance(
+                std_head,
+                HeadActual {
+                    inner_diameter_mm: Some(*di_mm),
+                    straight_flange_mm: Some(*straight_flange_mm),
+                    inner_depth_hi_mm: Some(*di_mm * 0.25),
+                    crown_radius_mm: None,
+                    knuckle_radius_mm: None,
+                },
+                None,
+            )
+            .is_non_standard();
             let mut std_hdr = ctx
                 .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
                 .unwrap_or_else(|| {
-                    StandardDrivenHeaderState::new(if standard.trim().is_empty() {
+                    let mut s = StandardDrivenHeaderState::new(if standard.trim().is_empty() {
                         "GB/T 25198-2023"
                     } else {
                         standard.as_str()
-                    })
+                    });
+                    if is_edit && init_eh_dev {
+                        s.lock_to_standard = false;
+                    }
+                    s
                 });
-            let std_head = StandardsCatalog::find_head_eha((*di_mm).round() as u32);
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_elliptical_head",
@@ -569,7 +585,7 @@ pub(super) fn try_show_main_part_dialog(
                         &mut std_hdr,
                         std_head.is_some(),
                     );
-                    if (hdr_out.standard_applied || std_hdr.lock_to_standard)
+                    if hdr_out.standard_applied
                         && let Some(rec) = std_head
                     {
                         *straight_flange_mm = rec.straight_flange_h;
