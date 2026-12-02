@@ -177,7 +177,7 @@ impl TubeLayoutDialogState {
             selected_tube_idx: None,
             disabled_indices: BTreeSet::new(),
             tie_rod_indices: BTreeSet::new(),
-            csv_path: "output/换热管坐标.csv".to_string(),
+            csv_path: crate::default_output_file_path("换热管坐标.csv"),
             csv_msg: String::new(),
             show_std_sheet: false,
             std_sheet_zoom: 1.0,
@@ -247,7 +247,10 @@ impl TubeLayoutDialogState {
             selected_tube_idx: None,
             disabled_indices: disabled_tube_indices.iter().copied().collect(),
             tie_rod_indices: tie_rod_tube_indices.iter().copied().collect(),
-            csv_path: format!("output/{}_换热管坐标.csv", att.name.trim()),
+            csv_path: crate::default_output_file_path(&format!(
+                "{}_换热管坐标.csv",
+                att.name.trim()
+            )),
             csv_msg: String::new(),
             show_std_sheet: false,
             std_sheet_zoom: 1.0,

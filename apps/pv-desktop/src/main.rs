@@ -21,6 +21,7 @@ mod handbook_dialog;
 mod inspector_panel;
 mod plugins;
 mod project_dialogs;
+mod quick_calc_prefill;
 mod review_mode;
 mod ribbon;
 mod tree_panel;
@@ -394,6 +395,10 @@ impl PvStudioApp {
 
     /// 打开设备主材预设弹窗（借鉴 VCAD `mainmt`）
     pub fn open_material_preset_dialog(&mut self) {
+        // 审图只读门禁：主材预设影响新建元件继承与主壳体换材，与几何编辑共用同一闸口
+        if !self.can_mutate_geometry("编辑设备主材预设") {
+            return;
+        }
         if let Some(tab) = self.engine.current() {
             self.dialogs.project_dialog = Some(ProjectDialog::MaterialPresetEditor(
                 tab.doc.meta.material_preset.clone(),
@@ -431,6 +436,11 @@ impl PvStudioApp {
 
     /// 打开完整 14 列报价单 & PricingProfile 在线配置弹窗
     pub fn open_quote14_dialog(&mut self) {
+        // 报价单价属商务数据而非几何：审图模式下按「可改但需确认并在横幅注明」放行
+        // （最终口径待用户裁决，见 docs/evolution/LEDGER.md v2.4.0 升级账）
+        if !self.can_mutate_quote_pricing() {
+            return;
+        }
         if let Some(tab) = self.engine.current() {
             self.dialogs.project_dialog = Some(ProjectDialog::Quote14 {
                 profile: tab.pricing_profile.clone(),
@@ -438,6 +448,18 @@ impl PvStudioApp {
                 cache: None,
             });
         }
+    }
+
+    /// 干涉检查统一入口：开启 3D 干涉与净距高亮并打开干涉检查报告弹窗
+    ///
+    /// Ribbon「干涉净距」按钮与 `inspect.clash` 注册命令两个入口必须共用本函数，
+    /// 保证「弹窗 / 提示 / 高亮参数」行为完全一致（重复触发只保持高亮，不翻转关闭；
+    /// 显隐开关仍由视图菜单「高亮干涉与安全净距告警构件」复选项单独控制）。
+    pub fn open_clash_check_dialog(&mut self) {
+        if let Some(tab) = self.engine.current_mut() {
+            tab.viewport.highlight_clashes = true;
+        }
+        self.dialogs.active_dialog = Some(ActiveDialog::ClashReport);
     }
 
     /// 打开高惠风格 BOM 零部件明细弹窗
@@ -1734,6 +1756,27 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(PvStudioApp::new(cc)))),
     )
+}
+
+/// 默认导出/落盘文件路径：统一走 AppPaths 标准导出目录（打包 .app 从启动器
+/// 打开时 cwd=`/`，相对 `output/…` 会静默失败，全部默认值必须绝对化）。
+/// `filename` 传空串时返回目录本身（不带尾随分隔符）。
+pub(crate) fn default_output_file_path(filename: &str) -> String {
+    let dir = pv_storage::app_paths::AppPaths::resolve().export_dir;
+    if filename.is_empty() {
+        dir.to_string_lossy().into_owned()
+    } else {
+        dir.join(filename).to_string_lossy().into_owned()
+    }
+}
+
+/// 默认配置文件路径：统一走 AppPaths 标准配置目录
+pub(crate) fn default_config_file_path(filename: &str) -> String {
+    pv_storage::app_paths::AppPaths::resolve()
+        .config_dir
+        .join(filename)
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// 启动时旧相对路径用户数据一次性迁移（架构解耦 Phase 1-2 / AppPaths 兼容层）

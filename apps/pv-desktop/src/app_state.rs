@@ -271,6 +271,8 @@ pub struct DialogManager {
     /// 待消费的「初始页签」种子（票1 E6①：双击构造子件打开父构件弹窗时跳到对应页签，
     /// 首帧渲染后由对应页签弹窗一次性取走）
     pub active_dialog_initial_tab: Option<usize>,
+    /// 是否正在显示「审图模式下修改报价单价」确认框（票4 X5：审图模式下报价单价可改但需确认）
+    pub confirm_review_quote_apply: bool,
 }
 
 impl DialogManager {
@@ -278,6 +280,7 @@ impl DialogManager {
     pub fn clear_document_dialogs(&mut self) {
         self.active_dialog = None;
         self.project_dialog = None;
+        self.confirm_review_quote_apply = false;
     }
 }
 
@@ -331,6 +334,8 @@ pub struct ReviewOverlayState {
     pub ai_trial_preview: Option<AiTrialPreviewState>,
     pub note_draft: String,
     pub checkpoint_draft: String,
+    /// 审图模式下已修改报价单价（置位后顶部横幅常驻注明，退出审图或点「知道了」清除）
+    pub quote_price_modified_in_review: bool,
 }
 
 impl Default for ReviewOverlayState {
@@ -340,6 +345,7 @@ impl Default for ReviewOverlayState {
             ai_trial_preview: None,
             note_draft: String::new(),
             checkpoint_draft: "报价方案V1".to_string(),
+            quote_price_modified_in_review: false,
         }
     }
 }

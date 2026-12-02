@@ -1414,3 +1414,25 @@ fn custom_part_update_rebuilds_external_mesh_when_source_changed() {
         "源文件路径不一致时应退化为外部网格"
     );
 }
+
+/// 票4 X2：批量管口预置行全部为显式值——不得被预检标注误判为默认/推断
+#[test]
+fn batch_nozzles_preset_rows_carry_no_default_or_inferred_flags() -> Result<(), &'static str> {
+    let dlg = ActiveDialog::new_batch_nozzles(1600.0);
+    let ActiveDialog::BatchNozzles { rows, .. } = &dlg else {
+        return Err("new_batch_nozzles 应构造 BatchNozzles 弹窗");
+    };
+    assert!(!rows.is_empty());
+    for r in rows {
+        let a = &r.annotations;
+        assert!(!a.projection_mm_is_default, "预置行外伸应为显式值");
+        assert!(!a.wall_thickness_mm_is_inferred, "预置行壁厚应为显式值");
+        assert!(!a.axial_offset_mm_is_default);
+        assert!(!a.angle_deg_is_default);
+        assert!(!a.pn_mpa_is_default);
+        assert!(!a.material_is_default);
+        assert!(!a.manhole_is_inferred);
+        assert!(!a.repad_forced_by_manhole);
+    }
+    Ok(())
+}

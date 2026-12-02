@@ -244,7 +244,7 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 4. **GitHub API 瞬时 EOF**：#83/#84 合并调用两次 EOF，重跑脚本即成；#87 CI 事件从未触发（push→create 时序 + reopen 均无效），**rebase 解决冲突后 force push 的 synchronize 事件必触发**——rebase 解冲突是治本路径（还顺手消化了与 #88 的 Cargo.toml deps 冲突）。
 5. **shell cwd 自删事故 ×2**：从 worktree 内部删自身目录 → cwd 失效全部 shell 报 ENOENT；恢复法 = Write 工具在该路径重建一个文件让 cwd 复活再切走。规矩：删 worktree 一律从主仓发起。
 6. **Rust 2024 保留字**：`gen` 成为保留字（局部变量命名撞车）；`with_file_name`/`std::fs::read(impl AsRef)` 等值传递陷阱——`fs::read(PathBuf)` 会 move。
-7. **遗留 TODO**：Phase 2-1 桌面解构（本轮余量不足，方案解耦五第 1/4 条，建议拆 2~3 PR）；子树 `Arc` Undo（解耦二注记）；4 类弹窗接线；`ingest/` 迁入与 `AiCommand` 变体承接；控制桥唤醒闭包反转；enterprise 审计迁 pv-calc 与 PvDocContainer 版本化（本轮只落魔数分发既有能力）。
+7. **遗留 TODO**：Phase 2-1 桌面解构（本轮余量不足，方案解耦五第 1/4 条，建议拆 2~3 PR）；子树 `Arc` Undo（解耦二注记）；4 类弹窗接线（已由 PR #94 完成合入，2026-12-02 勘误）；`ingest/` 迁入与 `AiCommand` 变体承接；控制桥唤醒闭包反转；enterprise 审计迁 pv-calc 与 PvDocContainer 版本化（本轮只落魔数分发既有能力）。
 
 ## v2.4.0 升级账（闲时多代理）
 
@@ -268,10 +268,10 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 | P2 | 附属件细部字段（接管 SCH/补强圈覆写、鞍座/支腿/耳座分项、塔内件/视镜/液位计等） | 进行中（接管支座 2 个 / 内件侧未提交） | feat/v240-nozzle-supports / feat/v240-internal-parts | — | — | — |
 | P3 | 平台/梯子细部参数接入内核与出图 | 进行中（未提交） | feat/v240-internal-parts | — | — | — |
 | P4 | 向导扩参 + clamp 单一真源 + 超限提示 + B 腔独立 | 已提交待评审 | feat/v240-wizard-entry | 9e8a459 | 评审中断 | +4 |
-| T0~T6 | 技术特性表全链路（键名访问层/扩字段/划类收口/弹窗/图纸两区/导出/向导） | 待办 | （票2） | — | — | — |
-| S0~S7 | 标准件数据补全（覆盖总账/企标/许用应力/PWHT/核准翻旗/复核/引用/原件清单） | 待办 | （票3） | — | — | — |
-| X1~X5 | 高影响修复（快捷计算假设/导入预检/命令 id/相对路径/审图门禁） | 待办 | （票4） | — | — | — |
-| R | 收口发版（集成/CHANGELOG/守则同步/打包脚本/版本/试用包） | 待办 | （票4） | — | — | — |
+| T0~T6 | 技术特性表全链路（键名访问层/扩字段/划类收口/弹窗/图纸两区/导出/向导） | 已合入（经 PR #107/#112/#116 入 main，随集成汇入） | feat/v240-techspec-*（远端已随合并删除） | — | CI 三绿 | — |
+| S0~S7 | 标准件数据补全（覆盖总账/企标/许用应力/PWHT/核准翻旗/复核/引用/原件清单） | 顺延（票3 因闲时配额未入队，标准数据补录留待后续，非本票范围） | （票3） | — | — | — |
+| X1~X5 | 高影响修复（快捷计算假设/导入预检/命令 id/相对路径/审图门禁） | 已合入 feat/v2.4.0（评审 PASS） | feat/v240-x12 / x34 / x5 | e675708 / 132bf35 / 42d8cd2（X1/X2，小修 1924574）＋ b7f2738 / d9684dd / fabebc4 / 91839a6（X3/X4）＋ b35c635 / ded9d9c / bb7d3ee / a382c7d（X5+三杂项，docs e13bee0） | 独立评审 PASS（x5 7/7、x12 7/7+2 小修、x34 7/7） | +32（12+8+12，终态见总控回填） |
+| R | 收口发版（集成/CHANGELOG/守则同步/打包脚本/版本/试用包） | 已完成（文档与打包脚本已合入，版本 2.4.0，试用包由总控产出） | feat/v240-rdocs（8 提交，经 64ab11c 合入） | f514680 / 146fb76 / 1b857e9 / a123daf / 4333323 / b383233 / dcbfd7a / 95e67b4；版本 bump 8032ae3 | 独立评审两轮：首轮 5/7 PASS，F1~F6 修复后复核全 PASS | — |
 
 ### 票1 开工快照（2026-12-02，总控）
 
@@ -322,6 +322,15 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 
 **未完成/顺延**：票1 工作包已全部合入集成分支；独立评审因原评审代理随 provider 退出未完成，改由集成方在冲突处置中静态核对（非等价独立评审，如实标注）。T0~T6/S0~S7/X1~X5/R 仍待票2~票4。集成分支与五泳道分支均保留，待用户裁决是否推送/开 PR。
 
+### 票2 开工（2026-12-02，多代理）
+
+> 集成分支 `feat/v2.4.0` 已推 origin 并开 PR #105（指向 main）；票1 工作包全部合入。按用户指示以多代理推进票2。
+
+- 票间施工锁已取（`mkdir /tmp/pv_v240_ticket.lock`）；开工磁盘 38Gi 可用，构建位协议照旧。
+- **票2-M**（模型与键名先行，T0+T1）：worktree 实施代理运行中，分支 `feat/v240-techspec-model`（基于 `feat/v2.4.0`），范围限 `pv-model/**` + `pv-storage/ghpv/**`；完成标记 `/tmp/pv_v240_done_M`。
+- **票1 独立评审**（补账本缺口）：纯静态评审代理运行中，只读 `feat/v2.4.0` 相对 main 全量 diff，报告写 `/tmp/pv_v240_review_ticket1.md`。
+- 待 M 合入后再并行派 U（弹窗）/D（图纸）/X（导出）/C（下游）/W（向导）五泳道。
+
 ### 票2 C 泳道业务影响（T2 下游收口，2026-12-02）
 
 - 计算书、报价、CAPP 与 SW6 中转文件改从 `ProjectMeta` typed accessor 读取真实工作压力与介质相态；设计压力仅用于 TSG 21 图 A-1/A-2 查点，不再顶替工作压力，介质相态不再固定为气体/液化气体。
@@ -329,3 +338,72 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 - 真实工作压力或相态缺失/非法时，计算书与 SW6 显示 TBD，不输出免监检结论；报价第 11~14 列进入待核定；CAPP 生成带 TBD 停工复核项的草稿卡，明确不得按非监检设备签发。
 - CAPP 与报价优先采信技术特性表 NDT/PWHT；未填写时明确标注「按规则推导」，显式要求无法解析时按 TBD 处理，不静默套用或免除。
 - 实现证据：`crates/pv-calc/src/compliance.rs`、`crates/pv-calc/src/strength_report/{mod.rs,render.rs}`、`crates/pv-calc/src/sw6_bridge.rs`、`crates/pv-fab-quote/src/{capp.rs,ndt_pwht.rs,quote14.rs}`；交付包 `pv-engine/delivery_bundle.rs` 按分工归 X 泳道，本包未改。
+
+### 票4 修复代理3（X5 + 三杂项收口，2026-12-02）
+
+- 工位 `../huyang-pv-v240-x5`（分支 `feat/v240-x5`，基于集成分支 `feat/v2.4.0`@997d336）；构建位协议照旧（共享 target + CARGO_INCREMENTAL=0）；四件套全绿后逐条提交，未 push / 未开 PR / 未合并 main。
+- **X5 现状核实**：`open_tech_spec_dialog` 审图门禁（can_mutate_geometry）与技术特性表弹窗脏数据确认（project_dialog_dirty + confirm_discard_dialog）已由票2 U 泳道 `b7f428d` 完成，本次核实未重做；`show_project_dialog` 的关闭确认当时仅覆盖 `TechSpecAndMaterial`，报价/主材预设弹窗为缺口。
+- **X5-1 审图门禁补齐**：`open_material_preset_dialog` 接入 `can_mutate_geometry("编辑设备主材预设")`（审图模式拦截，状态栏提示与几何编辑同一闸口）；`open_quote14_dialog` 接入新报价闸口 `can_mutate_quote_pricing`（报价单价属商务数据而非几何，审图模式放行并提示确认口径，见下条）。
+- **X5-2 报价单价口径（最终口径待用户裁决，先行按任务书执行）**：审图模式下「应用单价并重算 14 列报价」先弹「确认修改报价单价？」确认框（DialogManager.confirm_review_quote_apply 状态机），确认后才写入文档并重算，同时顶部常驻横幅注明「审图模式下已修改报价单价」（退出审图或点「知道了」清除）。裁决收敛点集中在 `review_mode::quote_apply_policy` 一处：改为禁止时把 ConfirmFirst 改为拒绝即可。
+- **X5-3 脏数据确认补缺口**：关闭前丢弃确认从仅技术特性表扩展到 14 列报价单与设备主材预设（`project_dialog_needs_discard_confirm`）；报价「应用单价」成功后清除脏标记；主材预设「一键套用材料体系」等非文本编辑路径补脏标记（show_material_preset_window 新增 dirty 出参）。已知局限（沿票2 口径照抄）：DragValue 拖动等非文本输入不计脏。
+- **杂项1 干涉检查两入口统一**：新统一入口 `PvStudioApp::open_clash_check_dialog`（开启 3D 干涉高亮 + 打开干涉检查报告弹窗，幂等不翻转；显隐开关仍由视图菜单复选项控制）。Ribbon「干涉净距」按钮与 `inspect.clash` 注册命令（菜单栏触发）均改为调用该入口，消除「Ribbon 只弹窗不点亮 / 命令翻转高亮」的行为分叉；pv-desktop 行为测试 + xtask 源扫描门禁（报告弹窗构造点全仓唯一）双锁定。
+- **杂项2 撤销 64 步触顶提示**：`push_undo` / 批量事务合并 / `commit_undo_transaction` 三处触顶淘汰时置 `DocumentTab::undo_cap_dropped` 标记，`PvEngine::try_dispatch` 外层统一改写状态栏「撤销历史已达 64 步上限：最早的撤销步已自动移出；如需长期回溯请先保存「方案快照」」；批量事务嵌套派发（batch_dispatch_depth）期间只在最外层提示一次，子命令层标记在事务收口时作废。
+- **杂项3 「一键交付包」称谓统一**：主称谓为「交付包/工程交付包」（全仓 60+ 处）；用户可见残留仅 2 处（Ribbon 按钮 + CadIcon::DeliveryBundle label）统一改为「工程交付包」；docs/CHANGELOG 无残留；xtask 新增命名门禁测试扫描 apps/crates 非注释行禁止变体回潮。
+- 提交：`b35c635`（X5）/ `ded9d9c`（干涉检查统一）/ `bb7d3ee`（撤销触顶提示）/ `a382c7d`（交付包称谓）；新增测试 12 个：`clash_check_entry_enables_highlight_and_opens_report`、`inspect_clash_command_routes_to_shared_entry`、`clash_check_entries_must_share_single_implementation`（xtask 门禁）、`delivery_bundle_naming_must_use_unified_term`（xtask 门禁）、`delivery_bundle_icon_uses_unified_naming`、`undo_stack_cap_surfaces_status_hint_at_64_steps`、`batch_transaction_undo_cap_surfaces_status_hint`、`quote_pricing_gate_passes_with_review_hint`、`material_preset_dialog_blocked_in_review_mode`、`quote_apply_policy_requires_confirmation_in_review_mode`、`review_quote_price_banner_state_clears_when_leaving_review`、`discard_confirm_covers_quote_and_material_preset_dialogs`。
+- 工作区测试总数：829 通过 / 0 失败（`cargo test --workspace` 四件套实测；期间出现共享 target 跨工位陈旧测试二进制污染——pv-desktop/pv-ui-kit 陈旧二进制混入他工位测试，touch 后复跑为准），本包新增 12。
+- 未完成/待裁决：报价单价审图口径最终方案待用户裁决（当前实现为「可改但需确认并在横幅注明」）；X5 其余项与 X1~X4 由票4 其他代理负责，本包未涉及。
+
+### 票4 开工快照（2026-12-02 晚，总控）
+
+- 基线 origin/main@`60a88ef`；集成工位 merge `997d336`（票1 PR #105 + 票2 PR #107/#112/#116 + 换热器增强已汇入 `feat/v2.4.0`）。
+- 四工位多代理并行：3 个 X 实施工位（`feat/v240-x12`：X1/X2、`feat/v240-x34`：X3/X4、`feat/v240-x5`：X5+三杂项）+ 1 个 R 文档工位（`feat/v240-rdocs`：CHANGELOG 2.4.0 段 / 守则同步 / 任务板 / 打包脚本 / DEVELOPER_GUIDE / LEDGER 勘误），各配独立评审代理。
+- 构建位协议与共享缓存照旧（`mkdir /tmp/pv_build_slot.lock` + pgrep 双判据，`CARGO_TARGET_DIR` 共用主仓 target）。
+- 终态验证（总控回填 2026-12-02）：`cargo test --workspace` 实跑 **849 passed / 0 failed**（metrics 代码计数 `test_total` 850，差 1 为特性门控口径）；`cargo xtask layers` 20 crate 全过（含本次新增「桌面引用命令 id 必须已注册」反向门禁）；metrics：`ai_bench_cases` 18、`ai_bench_template_field_accuracy` 1.0、`ai_bench_baseline_field_accuracy` 1.0、`registry_entries` 106、`engine_command_variants` 61、`golden_cases` 8、`csv_escape_definitions` 1；ai-bench 双通道（template / spec-dir）`field_accuracy` 1.0 / `invariant_rate` 1.0 不回退；版本 2.4.0（`8032ae3`，Cargo.lock `27fea7e`）；试用包已旁装 **`~/Applications/PVStudio-v2.4.0.app`**（release 增量构建 44.4s、ad-hoc 深签名回读校验过、`xattr -cr` 清理）；冒烟：打包脚本首跑 2 秒窗口超窗失败（GUI 冷启动时序），手工复验同二进制 1 秒即返回 `{"app":"pv-desktop","ok":true,"version":"2.4.0"}`，冒烟窗口放宽至 10 秒后脚本全流程复验 PASS（27888 端口 JSON 应答后进程退出），**未触碰 /Applications/PVStudio.app**。
+
+### 票4 收尾总结（2026-12-02，R 文档工位代收尾记账）
+
+**工作包终态**：
+
+- X1~X5 全部合入 `feat/v2.4.0`：X1 `e675708`、X2 `132bf35` / `42d8cd2`、X3 `b7f2738` / `d9684dd`、X4 `fabebc4` / `91839a6`、X5+三杂项 `b35c635` / `ded9d9c` / `bb7d3ee` / `a382c7d`（docs `e13bee0`）；评审小修 `1924574`（hover 文案删票号、数量词空格）。三工位新增测试合计 32（x12 12 + x34 8 + x5 12）。
+- R 文档与打包 8 提交（`f514680` / `146fb76` / `1b857e9` / `a123daf` / `4333323` / `b383233` / `dcbfd7a` / `95e67b4`）经 merge `64ab11c` 合入；版本 bump 2.4.0 落 `8032ae3`（不打 tag）。
+- S0~S7 顺延（票3 因闲时配额未入队）。
+
+**独立评审结论汇总**：
+
+- rdocs 两轮：首轮 5/7 PASS（CHANGELOG 覆盖完整性、打包脚本红线两项 FAIL），按 F1~F6 修复后复核全 PASS（`/tmp/pv_v240_review_rdocs.md`）。
+- x5：7/7 PASS（`/tmp/pv_v240_review_x5.md`）；x12：7/7 PASS 附 2 处小修（已由 `1924574` 落实）+1 条可选项（`/tmp/pv_v240_review_x12.md`）；x34：7/7 PASS（`/tmp/pv_v240_review_x34.md`）。
+
+**勘误**：X5 包提交 `b35c635` 提交说明写「7 个测试」实为 5，分支合计 12 正确（12 个测试名见上文「票4 修复代理3」节，计数以该节与汇报为准）。
+
+**已知漂移记录**：CHANGELOG 中 PR #61~#82 内容在 tag 语义上属 v2.3.0 周期但记在 [2.4.0] 段——继承自归并前既有漂移，总控裁决不动历史段落。
+
+**顺延清单（留后续，只记账不实施）**：
+
+- S0~S7 标准件数据补全（票3 顺延）。
+- x34 评审 5 条非阻断观察：①合并前以干净重建复核测试总数（评审静态重建区间 816~827，+8 增量已精确验证，由具备构建条件的一方复核）；②「清空最近打开」未覆盖旧版相对 `config/recent_files.json` 兼容读场景，`normalize_export_root` 不迁移 `output/sub`、`./output` 类变体；③`export_prefs.json` 旧 cwd 文件不迁移（自定义导出目录的开发目录升级用户回落默认）；④门禁白名单 plugins.rs `output/safe_sw6.json` 一行属双保险冗余；⑤字面量门禁固有边界（变量间接引用 / `join("output")` / 原始串 / 动态拼接 id 可绕过或漏检，保留项已在提交与汇报中登记）。
+- x12 评审可选建议：导入预览中被标注单元格修改后橙色来源标注不清除（语义为来源元数据可接受，如需更严谨可在编辑 changed() 时清除标注）。
+- 打包脚本与开发者指南 3 条非阻断残留：①脚本守卫段 `mkdir -p "$out_dir"` 先于 /Applications 子树拒绝执行，被拒时可能留下空目录残骸（建议两条 /Applications 判断前移到 mkdir 之前）；②脚本消毒注释措辞过严（实现放行首字符之后的其他字符，因全程引号包裹无实际风险，建议对齐措辞）；③DEVELOPER_GUIDE「旁装原则」段口径窄于脚本现实现（现拒整个 /Applications 子树），建议同步。
+
+**待用户裁决**：报价单价审图口径（现按「可改但需确认并在横幅注明」先行，收敛点 `review_mode::quote_apply_policy` 一处）；集成分支与各工位分支是否推送 / 开 PR / 清理；v2.4.0 是否补打 tag。
+
+### 用户裁决落定（2026-12-02，四项）
+
+1. **推送与 PR**：feat/v2.4.0 与四个工位分支（x12/x34/x5/rdocs）全部推送远端；集成 PR 正式开、四个包分支开 draft PR 供逐包追溯（内容已含于集成分支，集成合入后关闭）。
+2. **tag**：集成 PR 经 `pr-merge-when-green.sh` 三 job 门禁合入 main 后，在 main 上打 `v2.4.0` tag 并推送。
+3. **报价单价审图口径**：最终裁决维持「可改但需确认并在横幅注明」，不改 `review_mode::quote_apply_policy`。
+4. **S0~S7**：立即建续办闲时票（票3 顺延内容，标准件数据补录）。
+5. **执行记录**：集成 PR #118（feat/v2.4.0 → main，经 pr-merge-when-green.sh 门禁合并）；四个包分支 draft 追溯 PR：#119（x12）/ #120（x34）/ #121（x5）/ #122（rdocs），随 #118 合入后关闭。
+
+**v2.5 任务书建议（照 00-总览顺延列表誊写 + S0~S7 并入）**：
+
+1. 图纸预览第二批；
+2. 标准驱动头部条扩面；
+3. 3D 液位面 / 干涉红线；
+4. 外压 A→B 图算法（需标准图表数字化）；
+5. 自定义焊接节点编辑器；
+6. 管件独立建模；
+7. CustomPart 非标工作台；
+8. AES/BES/BKU 向导；
+9. 交付就绪清单；
+10. 使用逻辑说明书；
+11. S0~S7 标准件数据补全（覆盖总账 / 企标 / 许用应力 / PWHT / 核准翻旗 / 复核 / 引用 / 原件清单，票3 顺延并入）。

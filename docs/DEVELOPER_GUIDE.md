@@ -27,7 +27,8 @@
 # 1. 创建隔离工作区（同级目录 + feat/<name> 分支）
 ./scripts/ai-worktree.sh create <task-name>
 
-# 2. 提交前运行完整四联检（任一项失败均不可提交）
+# 2. 提交前运行完整四联检（任一项失败均不可提交）；最前补 fmt 与 pre-commit 首步对齐
+cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo run -p xtask -- layers
 cargo clippy --workspace --all-targets -- -D warnings
@@ -48,8 +49,8 @@ cargo run -p xtask -- ci --base origin/main --dry-run  # 按变更路径剪枝 C
 
 ## 三、架构红线速查
 
-- **L0 → L5 严格单向分层**：`L0 (pv-geom, pv-standards)` → `L1 (pv-model, pv-lining)` → `L2 (pv-kernel, pv-calc)` → `L3 (pv-viewport, pv-storage, pv-fab-quote, pv-export)` → `L4 (pv-engine)` → `L5 (pv-ui-kit, pv-viewport-gpu, pv-viewport-egui, pv-desktop, pv-server, pv-cli)`。
-- **无头纯净**：`L0~L4` 及 `pv-server`、`pv-cli` 严禁引入 `egui`/`eframe`/`wgpu`/`winit`/`rfd` 等 GUI/GPU 依赖；`L3` 四个 crate 严禁同层互依。
+- **L0 → L5 严格单向分层**：`L0 (pv-geom, pv-standards, pv-text)` → `L1 (pv-model, pv-lining)` → `L2 (pv-kernel, pv-calc)` → `L3 (pv-viewport, pv-storage, pv-fab-quote, pv-export)` → `L4 (pv-engine)` → `L5 (pv-ui-kit, pv-viewport-gpu, pv-viewport-egui, pv-desktop, pv-server, pv-cli, pv-ai, pv-ext)`（`pv-ai` / `pv-ext` 为 L5 无头成员，与 `pv-server` / `pv-cli` 同列无头纯净名单）。
+- **无头纯净**：`L0~L4` 及 `pv-server`、`pv-cli`、`pv-ai`、`pv-ext` 严禁引入 `egui`/`eframe`/`wgpu`/`winit`/`rfd` 等 GUI/GPU 依赖；`L3` 四个 crate 严禁同层互依。
 - **零违禁项**：全仓强制 `unsafe_code = "forbid"`，生产代码禁止 `unwrap()`、`expect()`、`panic!()`、`todo!()`、`unimplemented!()`、`dbg!()`。
 - **标准件数据可溯源**：国标/行标原表参数必须核对官方标准原文，禁止拍脑袋编造数值。
 
@@ -81,3 +82,30 @@ cargo run -p xtask -- ci --base origin/main --dry-run  # 按变更路径剪枝 C
 | `error[E0761]` 同名模块冲突 | 将 `foo.rs` 拆分为目录 `foo/mod.rs` 后忘记删除原 `foo.rs` |
 | `clippy` 报 `unwrap_used` / `expect_used` | 生产代码改用 `?`、`unwrap_or`、`unwrap_or_else` 或 `if let` 安全解包 |
 | `crates/pv-engine/src/ai_tools/mod.rs` 编译报非穷举 match | 新增了 `EngineCommand` 变体，需在 `command_path_fields()` 中显式登记其路径字段 |
+
+---
+
+## 六、macOS 打包与旁装试用
+
+`scripts/package-macos-app.sh` 一条命令完成 release 构建 → `.app` 组装 → `Info.plist` 版本写入（版本自动取自 `Cargo.toml` 的 `[workspace.package].version`）→ ad-hoc 深签名与回读校验 → `xattr -cr` → 启动冒烟（2 秒内 `GET /health` 有 JSON 应答即通过并退出）。
+
+```bash
+# 标准用法：构建 + 打包 + 冒烟，产物 ~/Applications/PVStudio-v<版本>.app
+./scripts/package-macos-app.sh
+
+# 常用参数
+./scripts/package-macos-app.sh --out ~/Applications          # 安装目录（默认 ~/Applications）
+./scripts/package-macos-app.sh --name MyTryout.app           # 自定义产物名（默认 PVStudio-v<版本>.app）
+./scripts/package-macos-app.sh --skip-build                  # 复用已有 release 产物，不重新构建
+./scripts/package-macos-app.sh --no-smoke                    # 跳过启动冒烟
+```
+
+**旁装原则（红线）**：试用包一律旁装 `~/Applications`，**绝不替换 `/Applications/PVStudio.app`**（现用生产安装位）。脚本默认输出 `~/Applications`；`--out` 指向 `/Applications` 或产物路径解析为 `/Applications/PVStudio.app` 时直接拒绝执行。
+
+**冒烟与端口**：冒烟默认访问 `127.0.0.1:27888/health`；该端口被现用实例占用时脚本自动从 27899 起挑空闲端口，也可用环境变量显式指定（显式指定但被占用则报错）：
+
+```bash
+PVSTUDIO_CONTROL_PORT=27899 ./scripts/package-macos-app.sh --skip-build
+```
+
+**并行开发注意**：多工位共享编译缓存时，按仓库守则先在调用 shell 导出 `CARGO_TARGET_DIR`（指向主仓 `target/`）与 `CARGO_INCREMENTAL=0`，脚本尊重已导出的值；release 构建前确认无其他会话占用构建位（见 `docs/evolution/LEDGER.md` 构建位协议）。

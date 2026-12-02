@@ -354,9 +354,12 @@ fn run_command_plugin_with_timeout(
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| format!("插件「{}」缺少 program 字段", plugin.manifest.name))?;
 
+    // 插件产出目录下发给 AppPaths 标准导出目录的绝对路径
+    // （相对 `output` 在打包 .app 从启动器打开时 cwd=`/`，插件写盘会静默失败）
+    let output_dir = crate::default_output_file_path("");
     let payload = PluginInputPayload {
         schema_version: 1,
-        output_dir: "output",
+        output_dir: &output_dir,
         doc,
     };
     let input_json =

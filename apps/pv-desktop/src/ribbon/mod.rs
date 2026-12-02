@@ -279,6 +279,9 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
     // AI 试改预览态常驻提示条（含「采纳并写入模型」「一键还原改前」）
     app.show_ai_trial_preview_banner(ui);
 
+    // 审图模式下已修改报价单价的常驻提示条（票4 X5：可改但需确认并在横幅注明）
+    app.show_review_quote_price_banner(ui);
+
     // 审图批注模式与车间制造看板模式下自动折叠重型建模 Ribbon（释放 3D 视口高度）
     if matches!(
         app.ui_work_mode(),

@@ -620,15 +620,16 @@ pub(crate) fn is_ai_condition_file(path: &Path) -> bool {
     )
 }
 
-/// 追加脱敏 AI 建模失败/偏差轨迹至本地 `output/ai_failures.jsonl`（供后续复盘与转正 `ai-bench`）
+/// 追加脱敏 AI 建模失败/偏差轨迹至 AppPaths 标准日志目录 `ai_failures.jsonl`
+/// （供后续复盘与转正 `ai-bench`；不再写 cwd 相对 `output/`，打包 .app 下 cwd=`/` 会静默失败）
 pub(crate) fn append_ai_failure_log(
     category: &str,
     source: &str,
     detail: &str,
 ) -> Result<String, String> {
     use std::io::Write as _;
-    let dir = Path::new("output");
-    std::fs::create_dir_all(dir).map_err(|e| format!("创建日志目录失败：{e}"))?;
+    let dir = pv_storage::app_paths::AppPaths::resolve().log_dir;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建日志目录失败：{e}"))?;
     let log_path = dir.join("ai_failures.jsonl");
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

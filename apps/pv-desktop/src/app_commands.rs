@@ -49,7 +49,7 @@ impl PvStudioApp {
                 if let Some(tab) = self.engine.current() {
                     self.dialogs.active_dialog = Some(ActiveDialog::ViewportConfig {
                         scheme: tab.viewport.export_color_scheme("当前视口方案"),
-                        scheme_path: "config/viewport_scheme.json".to_string(),
+                        scheme_path: crate::default_config_file_path("viewport_scheme.json"),
                     });
                 }
             }
@@ -78,12 +78,8 @@ impl PvStudioApp {
             "edit.undo" => self.engine.dispatch(EngineCommand::Undo),
             "edit.redo" => self.engine.dispatch(EngineCommand::Redo),
             "edit.edit_selected" => self.open_edit_dialog_for_selected(),
-            "inspect.clash" => {
-                if let Some(tab) = self.engine.current_mut() {
-                    tab.viewport.highlight_clashes = !tab.viewport.highlight_clashes;
-                }
-                self.dialogs.active_dialog = Some(ActiveDialog::ClashReport);
-            }
+            // 干涉检查与 Ribbon「干涉净距」按钮共用同一入口，行为保持一致
+            "inspect.clash" => self.open_clash_check_dialog(),
             "quote.compute" => {
                 self.ui.show_inspector_panel = true;
                 self.ui.inspector_tab = InspectorTab::LiningQuote;
@@ -187,18 +183,7 @@ impl PvStudioApp {
                     options: pv_engine::FeaExportOptions::default(),
                 });
             }
-            "sphere.calc" => {
-                let p = self
-                    .engine
-                    .current()
-                    .map(|t| t.doc.meta.design_pressure_a_mpa.max(1.0))
-                    .unwrap_or(2.16);
-                self.engine.dispatch(EngineCommand::RunSphereTankCalc {
-                    inner_diameter_mm: di.max(4000.0),
-                    design_pressure_mpa: p,
-                    band_count: 3,
-                });
-            }
+            "sphere.calc" => self.open_sphere_quick_calc_dialog(1),
             "silo.calc" => {
                 let mut inp = pv_engine::SiloDetailedInput::default();
                 inp.base.diameter_mm = di.max(3000.0);
@@ -273,9 +258,15 @@ impl PvStudioApp {
                 });
             }
             "hx.wound_calc" => {
-                self.engine.dispatch(EngineCommand::RunWoundTubeCalc {
-                    shell_inner_diameter_mm: di.max(1200.0),
-                    bundle_height_mm: 6500.0,
+                let ((di_shell, di_src), (h, h_src)) =
+                    crate::quick_calc_prefill::wound_calc_prefill(
+                        self.engine.current().map(|t| &t.doc),
+                    );
+                self.open_new_dialog(ActiveDialog::QuickWoundCalc {
+                    shell_inner_diameter_mm: di_shell,
+                    bundle_height_mm: h,
+                    di_from_model: di_src.is_from_model(),
+                    height_from_model: h_src.is_from_model(),
                 });
             }
             "model.wizard" => {
@@ -391,6 +382,30 @@ impl PvStudioApp {
             }
             _ => {}
         }
+    }
+
+    /// 打开球罐快捷计算预填弹窗（票4 X1：`mode` 0=瓜瓣尺寸计算 1=球罐强度计算）
+    ///
+    /// 预填来源：模型实测值或明确标注的默认假设，用户在弹窗确认/修改后才计算。
+    pub fn open_sphere_quick_calc_dialog(&mut self, mode: u8) {
+        let has_doc = self.engine.current().is_some();
+        let (di, di_src) = crate::quick_calc_prefill::sphere_diameter_prefill(
+            self.suggested_diameter_mm(),
+            has_doc,
+        );
+        let (p, p_src) = crate::quick_calc_prefill::sphere_pressure_prefill(
+            self.engine
+                .current()
+                .map(|t| t.doc.meta.design_pressure_a_mpa),
+        );
+        self.open_new_dialog(ActiveDialog::QuickSphereCalc {
+            mode,
+            inner_diameter_mm: di,
+            design_pressure_mpa: p,
+            band_count: if mode == 0 { 5 } else { 3 },
+            di_from_model: di_src.is_from_model(),
+            pressure_from_model: p_src.is_from_model(),
+        });
     }
 
     pub(crate) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -586,5 +601,58 @@ impl PvStudioApp {
         {
             self.request_delete_node(sel_id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 干涉检查统一入口：开启 3D 干涉高亮并打开报告弹窗（票4 杂项：两入口行为一致）
+    #[test]
+    fn clash_check_entry_enables_highlight_and_opens_report() {
+        let mut app = PvStudioApp::new_for_test();
+        app.open_clash_check_dialog();
+        assert!(
+            app.engine
+                .current()
+                .is_some_and(|t| t.viewport.highlight_clashes),
+            "打开干涉检查应开启 3D 干涉与净距高亮"
+        );
+        assert!(
+            matches!(app.dialogs.active_dialog, Some(ActiveDialog::ClashReport)),
+            "打开干涉检查应弹出干涉检查报告"
+        );
+
+        // 重复触发（Ribbon 按钮连点 / 命令重复执行）不得把高亮翻转关闭
+        app.open_clash_check_dialog();
+        assert!(
+            app.engine
+                .current()
+                .is_some_and(|t| t.viewport.highlight_clashes),
+            "重复触发干涉检查入口只保持高亮开启，不翻转关闭"
+        );
+        assert!(matches!(
+            app.dialogs.active_dialog,
+            Some(ActiveDialog::ClashReport)
+        ));
+    }
+
+    /// `inspect.clash` 注册命令走同一统一入口（行为与 Ribbon 按钮一致）
+    #[test]
+    fn inspect_clash_command_routes_to_shared_entry() {
+        let mut app = PvStudioApp::new_for_test();
+        let ctx = egui::Context::default();
+        app.trigger_registered_command(&ctx, "inspect.clash");
+        assert!(
+            app.engine
+                .current()
+                .is_some_and(|t| t.viewport.highlight_clashes),
+            "inspect.clash 命令应开启干涉高亮"
+        );
+        assert!(
+            matches!(app.dialogs.active_dialog, Some(ActiveDialog::ClashReport)),
+            "inspect.clash 命令应弹出干涉检查报告"
+        );
     }
 }

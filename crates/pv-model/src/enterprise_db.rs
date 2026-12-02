@@ -17,8 +17,6 @@ use serde::{Deserialize, Serialize};
 pub const PVEDB_FORMAT_MAGIC: &str = "PVSTUDIO_ENTERPRISE_DB";
 /// 当前 `.pvedb` 模式版本
 pub const PVEDB_SCHEMA_VERSION: u32 = 1;
-/// 默认本地企业数据库文件路径
-pub const DEFAULT_PVEDB_PATH: &str = "config/enterprise_db.pvedb";
 
 /// 焊接工艺评定与规程记录（NB/T 47014-2023 焊评库）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
