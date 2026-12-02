@@ -116,10 +116,14 @@ impl PaperSize {
         }
     }
 
-    /// 自动匹配候选序列：由小到大排列（含全部加长幅），供比例自动选择
+    /// 自动匹配候选序列：按图幅面积由小到大排列（含全部加长幅），供比例自动选择
+    ///
+    /// 面积严格递增：A4 < A3 < A3+1/2 < A2 < A2+1/2 < A1 < A1+1/2 < A0 < A0+1/4 < A0+1/2，
+    /// 保证自动匹配优先选最小可容纳幅面（GB/T 14689 图幅选用习惯）
     #[must_use]
     pub const fn auto_candidates() -> [Self; 10] {
         [
+            Self::A4,
             Self::A3,
             Self::A3PlusHalf,
             Self::A2,
@@ -129,7 +133,6 @@ impl PaperSize {
             Self::A0,
             Self::A0PlusQuarter,
             Self::A0PlusHalf,
-            Self::A4,
         ]
     }
 }
@@ -191,12 +194,33 @@ impl TitleBlockStyle {
     }
 
     /// 图框内边距 `(左装订边, 其余三边)`（mm）
+    ///
+    /// 无目标幅面上下文时的保守取值（其余三边按 A0/A1 档 10mm）；
+    /// 有确定幅面时请改用 [`Self::margins_mm_for`] 按 GB/T 14689.1 分档取值。
     #[must_use]
     pub const fn margins_mm(self) -> (f64, f64) {
         match self {
             Self::GbCompactNoBinding => (10.0, 10.0),
-            // 其余三种保持左装订边 25mm、其余三边 10mm（GB/T 10609.1）
+            // 其余三种保持左装订边 a=25mm（GB/T 14689.1-2008 留装订边图框）
             _ => (25.0, 10.0),
+        }
+    }
+
+    /// 图框内边距 `(左装订边 a, 其余三边 c)`（mm，按幅面分档）
+    ///
+    /// 依据 GB/T 14689.1-2008「图框格式」：留装订边图框 a=25mm，
+    /// 其余三边 c：A0/A1（短边 ≥ 594mm）取 10mm，A2~A4（短边 ≤ 420mm）取 5mm；
+    /// 加长幅按其短边所属基本幅面归档。无装订边紧凑模板仍取四边 10mm。
+    #[must_use]
+    pub const fn margins_mm_for(self, paper: PaperSize) -> (f64, f64) {
+        let side_c = if paper.dimensions_mm().1 >= 594.0 {
+            10.0
+        } else {
+            5.0
+        };
+        match self {
+            Self::GbCompactNoBinding => (10.0, 10.0),
+            _ => (25.0, side_c),
         }
     }
 }
