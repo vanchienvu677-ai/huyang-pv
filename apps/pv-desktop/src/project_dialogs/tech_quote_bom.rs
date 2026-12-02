@@ -1974,6 +1974,22 @@ pub(super) fn try_show_tech_quote_bom(
                                                                     .size(10.3)
                                                                     .color(Color32::from_rgb(206, 32, 32)),
                                                                 );
+                                                            } else if matches!(
+                                                                it.standard_status,
+                                                                StandardConformance::CustomNonStandard { .. }
+                                                            ) {
+                                                                let reason_s = it
+                                                                    .standard_status
+                                                                    .format_deviation_summary()
+                                                                    .unwrap_or_else(|| "按图加工非标件".to_string());
+                                                                ui.label(
+                                                                    RichText::new(format!(
+                                                                        "{} ({reason_s})",
+                                                                        it.standard_status.format_standard_column()
+                                                                    ))
+                                                                    .size(10.3)
+                                                                    .color(Color32::from_rgb(186, 102, 12)),
+                                                                );
                                                             } else {
                                                                 let std_txt = match &it.weight_source {
                                                                     WeightSource::StandardTable { standard } => standard.as_str(),
@@ -2463,23 +2479,45 @@ fn cols_extra_ui(
     }
 }
 
-/// 在文档主构件和附属件中匹配最贴近指定 BOM 行（名称或所属管口分组）的节点 ID，驱动双击 3D 聚焦
+/// 在文档主构件和附属件中匹配最贴近指定 BOM 行（先全树精确名称匹配，再按管口分组/子串回落）的节点 ID
 fn find_matching_node_id(
     doc: &pv_model::PvDocument,
     item_name: &str,
     nozzle_group: Option<&str>,
 ) -> Option<pv_model::NodeId> {
+    // 第一轮：优先全文档精确匹配，防止 "N1" 抢先截胡 "N10"
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            if mc.name == item_name {
+                return Some(mc.id);
+            }
+            for att in &mc.attachments {
+                if att.name == item_name {
+                    return Some(att.id);
+                }
+            }
+        }
+    }
+    // 第二轮：按管口分组或前缀/子串回落匹配
     for ap in &doc.assemblies {
         for mc in &ap.main_chain {
             for att in &mc.attachments {
-                if att.name == item_name
-                    || nozzle_group.is_some_and(|g| att.name == g || att.name.starts_with(g))
+                if nozzle_group.is_some_and(|g| att.name == g) {
+                    return Some(att.id);
+                }
+            }
+        }
+    }
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            for att in &mc.attachments {
+                if nozzle_group.is_some_and(|g| att.name.starts_with(g))
                     || item_name.contains(&att.name)
                 {
                     return Some(att.id);
                 }
             }
-            if mc.name == item_name || item_name.contains(&mc.name) {
+            if item_name.contains(&mc.name) {
                 return Some(mc.id);
             }
         }

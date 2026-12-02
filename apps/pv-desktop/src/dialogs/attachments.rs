@@ -3,6 +3,26 @@
 use super::*;
 use pv_standards::{SaddleActual, StandardConformance, check_saddle_conformance};
 
+/// 纯函数：根据父筒体长与首座鞍座轴向位置计算对侧对称位置（避免右端定位时反推回同侧）
+#[must_use]
+pub(crate) fn compute_symmetric_saddle_axial(parent_length_mm: f64, axial_offset_mm: f64) -> f64 {
+    let len = if parent_length_mm > 100.0 {
+        parent_length_mm
+    } else {
+        4000.0
+    };
+    let sym = (len - axial_offset_mm).clamp(0.0, len);
+    if (sym - axial_offset_mm).abs() < 400.0 {
+        if axial_offset_mm <= len * 0.5 {
+            (axial_offset_mm + 400.0).min(len)
+        } else {
+            (axial_offset_mm - 400.0).max(0.0)
+        }
+    } else {
+        sym
+    }
+}
+
 /// 纯函数：根据鞍座弹窗参数生成提交命令；若勾选对称成对，在新建态同时生成配对固定端(F)/滑动端(S)鞍座
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_saddle_submit_commands(
@@ -67,7 +87,7 @@ pub(crate) fn build_saddle_submit_commands(
     } else {
         format!("{strip_suffix}-F")
     };
-    let mirror_axial = (parent_length_mm - axial_offset_mm).max(axial_offset_mm + 400.0);
+    let mirror_axial = compute_symmetric_saddle_axial(parent_length_mm, axial_offset_mm);
     let mirror_kind = AttachmentKind::Saddle {
         axial_offset_mm: mirror_axial,
         center_height_mm,
@@ -488,9 +508,12 @@ pub(super) fn try_show_attachment_dialog(
                                         let parent_len_show = pctx
                                             .as_ref()
                                             .map(|p| p.parent_length_mm)
+                                            .filter(|l| *l > 100.0)
                                             .unwrap_or(4000.0);
-                                        let mirror_x = (parent_len_show - *axial_offset_mm)
-                                            .max(*axial_offset_mm + 400.0);
+                                        let mirror_x = compute_symmetric_saddle_axial(
+                                            parent_len_show,
+                                            *axial_offset_mm,
+                                        );
                                         ui.label("对称成对:");
                                         ui.checkbox(
                                             &mut symmetric_pair,
@@ -1447,5 +1470,12 @@ mod t2c_saddle_tests {
                 "对称端距另一端切线应等于 A=800mm (即 L-A=4200mm)，实际 {ax2}"
             );
         }
+
+        // 右半侧定位（L=5000, X=4200）时对称鞍座应落回左端 X=800
+        let right_sym = compute_symmetric_saddle_axial(5000.0, 4200.0);
+        assert!(
+            (right_sym - 800.0).abs() < 1e-6,
+            "右端定位 X=4200 时对侧鞍座应位于 800mm，实际 {right_sym}"
+        );
     }
 }
