@@ -3,7 +3,7 @@
 use super::export_nodes::{build_ghpv_attachment_node, build_ghpv_main_subnode, ghpv_color};
 use super::schema::GHPV_DEFAULT_ROOT_CONTRAST_KEYS;
 use super::*;
-use pv_model::{MainComponentKind, Orientation};
+use pv_model::{MainComponentKind, Orientation, TechSpecKey};
 use std::fs;
 use std::io::Write;
 use zip::write::SimpleFileOptions;
@@ -166,13 +166,9 @@ fn build_root_contrast_and_user_def(
         ("基本风压Po(Pa)", "BASEWINDPRESSURE"),
         ("地面粗糙度类别", "GROUNDROUGHNESSCLASS"),
         ("抗震设防烈度", "SEISMICINTENSITY"),
-        ("保温层厚度(mm)", "insuthicknessA"),
         ("场地类别", "siteclass"),
         ("基本雪压(Pa)", "SNOWLOAD"),
-        ("工作压力(MPa)", "WorkingPressureA"),
-        ("工作温度(℃)", "WorkingTemperatureA"),
         ("充装系数", "fillfactorA"),
-        ("焊后热处理", "pwhtA"),
         ("介质特性", "FLUIDPROPERTYANDTYPEA"),
         ("安全技术规范", "REGULATIONCN"),
         ("焊材标准", "WELDMATERIALSPEC1"),
@@ -185,12 +181,18 @@ fn build_root_contrast_and_user_def(
             contrast.insert(en_key.to_string(), val.trim().to_string());
         }
     }
-    if let Some(insul_val) = doc.meta.extra_params.get("保温层厚度(mm)") {
-        let has_insul = parse_first_f64_str(insul_val).is_some_and(|v| v > 0.0);
-        contrast.insert(
-            "InsulationLayerA".to_string(),
-            if has_insul { "1" } else { "0" }.to_string(),
-        );
+    // 技术特性表：统一经 typed accessor 导出 GHPV 原生英文键，
+    // 兼容「只有旧中文键」「只有 GHPV 英文键」「已录入类型化字段」三种来源
+    for &key in TechSpecKey::ALL {
+        if let Some(en_key) = key.ghpv_key()
+            && let Some(value) = doc.meta.tech_spec_value_text(key)
+            && !value.is_empty()
+        {
+            contrast.insert(en_key.to_string(), value);
+        }
+    }
+    if doc.meta.insulation_thickness_mm().is_some_and(|v| v > 0.0) {
+        contrast.insert("InsulationLayerA".to_string(), "1".to_string());
     }
     for (gh_key, val) in [
         (

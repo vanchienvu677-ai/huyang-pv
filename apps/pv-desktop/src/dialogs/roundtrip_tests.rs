@@ -9,8 +9,8 @@
 //!    与 `SetMainPartExtraMeta` 元数据。
 //! 3. `diff_main_kind` / `diff_attachment_kind` 对两次反建提交载荷与原 kind 做逐字段比较
 //!    （浮点按 1e-6 容差，容忍反建-提交的往返浮点误差），diff 必须为 ∅。
-//! 4. 已知会失败的类型单独以 `#[ignore]` 登记（Cone 折边、EquipmentFlange 型式反推、
-//!    Gasket 径向扩大、LiftingLug 校核输入），由对应泳道修复后转绿。
+//! 4. 票1 首跑时 4 类已知缺口（Cone 折边、EquipmentFlange 型式反推、Gasket 径向扩大、
+//!    LiftingLug 校核输入）均以 `#[ignore]` 登记；五泳道修复后已全部转绿，当前 0 ignored。
 
 use super::*;
 use pv_model::{
@@ -3570,16 +3570,11 @@ fn roundtrip_cone_fold_height_zero_preserved() {
     report("锥壳折边 h1/h2=0", &diffs);
 }
 
-/// 设备法兰法兰型式（NB/T 47021~47023 A/B/WN）二次编辑反推丢失
+/// 设备法兰法兰型式（NB/T 47021~47023 A/B/WN）二次编辑须从侧表恢复（票1 E5 修复）。
 ///
-/// 证据：`constructors.rs:66-139` 的 `hydrate_from_doc` 没有设备法兰恢复臂（落入 `_ => {}`），
-/// 法兰型式完全依赖 `constructors_from_model.rs:724-762` 的 `infer_vessel_flange_type`
-/// 按 Do/H 与标准表距离反推；法兰型式与螺栓规格在提交时仅写入
-/// `MainPartExtraMeta.flange_type_label/flange_standard/flange_bolt_spec` 侧表，
-/// 反建时未读回。非标尺寸或标准表未收录的 PN/DN 组合（如 PN0.4 MPa → pn_bar=4 无表项）
-/// 反推必然落到默认 `LongWeldNeck`，用户原选的甲型/乙型平焊被改写；配对垫片厚度
-/// 与螺栓径也被固定为 4.5/24.0（:758-761）。期望修复：hydrate 增加设备法兰恢复臂，
-/// 从 `MainPartExtraMeta.flange_type_label` 等侧表恢复型式与螺栓径。
+/// 回归点：标准表未收录的 PN/DN 组合（如 PN0.4 MPa → pn_bar=4）按几何反推会落到
+/// 默认 `LongWeldNeck`，用户原选的甲型/乙型平焊被改写；`hydrate_from_doc` 现从
+/// `MainPartExtraMeta.flange_type_label/flange_standard/flange_bolt_spec` 恢复型式与螺栓径。
 #[test]
 fn roundtrip_equipment_flange_type_restored_from_meta() {
     let kind0 = MainComponentKind::EquipmentFlange {
@@ -3616,7 +3611,7 @@ fn roundtrip_equipment_flange_type_restored_from_meta() {
         d.hydrate_from_doc(&doc);
         d
     };
-    // 期望：弹窗型式与侧表持久值一致（B 型平焊）；现状反推为 LongWeldNeck
+    // 期望：弹窗型式与侧表持久值一致（B 型平焊），不得被反推改写为 LongWeldNeck
     let mut diffs = Diffs::new();
     if let ActiveDialog::EquipmentFlange { flange_type, .. } = &dlg {
         eq_diff(
@@ -3638,11 +3633,8 @@ fn roundtrip_equipment_flange_type_restored_from_meta() {
 
 /// 垫片径向扩大 pending 值在提交时被静默丢弃
 ///
-/// 证据：`skirt_and_parts.rs` `show_gasket_dialog` 的径向扩大仅在用户点击「径向扩大」
-/// 按钮时才折叠进内外径；ConfirmClose 提交分支（`MainComponentKind::Gasket` 构造处）
-/// 直接取当前 inner/outer，未点击按钮时 pending 的 `radial_expand_mm` 被静默丢弃；
-/// 反建时 `constructors_from_model.rs:846` 又固定回填 0.0——用户填写的扩大量完全无痕。
-/// 期望修复：提交时折叠 pending 径向扩大（或持久化并在反建时恢复）。
+/// 票1 E2 修复：`radial_expand_mm` 作为独立字段持久化并在反建时恢复；
+/// 有效内外径 = 基础值 + ΔD，由 `gasket_effective_diameters_mm()` 统一计算，不再静默丢弃。
 #[test]
 fn roundtrip_gasket_pending_radial_expand_folds_on_submit() {
     let dlg = ActiveDialog::Gasket {

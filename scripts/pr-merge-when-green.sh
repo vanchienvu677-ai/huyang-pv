@@ -5,6 +5,8 @@
 # 会把空输出、网络超时的报错误判成绿灯，导致未经验证就合并。本脚本只用“肯定法”：
 # 仅当 PR 仍为 OPEN、不存在任何失败的 check、所有 check 均已 COMPLETED、
 # 且期望的每个 CI job 都给出 SUCCESS 时，才判定通过并合并。
+# 判定绑定查询返回的 headRefOid；合并前重取 checks 并复核 SHA，合并调用再以
+# --match-head-commit 做服务端原子校验，避免把旧 head 的 GREEN 用于新提交。
 #
 # 用法：
 #   ./scripts/pr-merge-when-green.sh <PR编号> [--expect "jobA|jobB"] [--timeout 秒] [--poll 秒] [--no-delete-branch]
@@ -24,7 +26,7 @@
 #     另：bash 3.2 会把紧跟在变量名后的多字节字符首字节拼进变量名，变量后接中文/全角字符时须写 ${var}。
 set -euo pipefail
 
-DEFAULT_EXPECT='编译 / 分层 / clippy|单元测试'
+DEFAULT_EXPECT='编译 / 分层 / clippy|单元测试|Windows 编译 / 测试'
 
 usage() {
   cat <<EOF
@@ -36,7 +38,7 @@ usage() {
       只判定一次并返回，不等待、不合并。
 
   $(basename "$0") --self-test
-      用数据回放验证脚本自身的纯逻辑（判定表达式 20 个用例 + 仓库地址推导 6 个用例），不需要网络。
+      用数据回放验证脚本自身的纯逻辑，并用 fake gh 回放 head 竞态 / Windows 缺失，不需要网络。
 
   --expect   必须明确 SUCCESS 的 CI job 名称（默认：“${DEFAULT_EXPECT}”；
              .github/workflows/ci.yml 的 job 改名时须同步修改）
@@ -55,14 +57,16 @@ derive_repo() {
 #   FAIL     —— 任一 check 已完成但结论属于失败类；
 #   PENDING  —— 无失败，但还有 check 未完成，或期望的 job 尚未出现 / 尚未 SUCCESS（含 CI 未触发）；
 #   GREEN    —— 仅当期望集合中每个 job 都以 SUCCESS 完成，且不存在任何失败或未完成的 check。
-# 输入为 gh pr view --json state,statusCheckRollup 的结果；期望集合取自环境变量 PR_GATE_EXPECT。
+# 输入为 gh pr view --json state,headRefOid,statusCheckRollup 的结果；期望集合取自环境变量 PR_GATE_EXPECT。
+# 缺少有效 head SHA 时必须 UNKNOWN，不能把 checks 当成当前 head 的证明。
 JUDGE='(env.PR_GATE_EXPECT | split("|")) as $exp
 | ([.statusCheckRollup[]? | select((.name // .context) != null)
      | {name: (.name // .context),
         status: (.status // (if (.state // "") == "PENDING" or (.state // "") == "EXPECTED" then "IN_PROGRESS" else "COMPLETED" end)),
         conclusion: (.conclusion // .state // "")}]) as $c
 | (["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"]) as $fail
-| if .state != "OPEN" then "NOT_OPEN"
+| if (.headRefOid // "" | test("^[0-9a-fA-F]{40}$") | not) then "UNKNOWN"
+  elif .state != "OPEN" then "NOT_OPEN"
   elif ([$c[] | select(.status == "COMPLETED" and (.conclusion as $x | $fail | index($x) != null))] | length) > 0 then "FAIL"
   elif ([$c[] | select(.status != "COMPLETED")] | length) > 0 then "PENDING"
   elif ([$exp[] as $n | select([$c[] | select(.name == $n and .conclusion == "SUCCESS")] | length == 0)] | length) > 0 then "PENDING"
@@ -73,12 +77,13 @@ self_test() {
   command -v jq >/dev/null 2>&1 || { echo "self-test 需要独立 jq 命令（macOS 自带 /usr/bin/jq）" >&2; exit 4; }
   export PR_GATE_EXPECT="$DEFAULT_EXPECT"
   local passed=0 failed=0
-  local job_a='编译 / 分层 / clippy' job_b='单元测试'
-  t() {  # t <用例说明> <期望分类> <state> <statusCheckRollup JSON 数组>
+  local job_a='编译 / 分层 / clippy' job_b='单元测试' job_windows='Windows 编译 / 测试'
+  local head_a='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' head_b='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  t() {  # t <用例说明> <期望分类> <state> <statusCheckRollup JSON 数组> [headRefOid]
     local got=""
     # 输入整体交给 jq 构造（-n：不从标准输入读数据），避免手工拼接出非法 JSON
-    got="$(jq -rn --arg state "$3" --argjson rollup "$4" \
-            "{state:\$state, statusCheckRollup:\$rollup} | $JUDGE" 2>/dev/null)" || got="<jq 报错>"
+    got="$(jq -rn --arg state "$3" --argjson rollup "$4" --arg head "${5-$head_a}" \
+            "{state:\$state, headRefOid:\$head, statusCheckRollup:\$rollup} | $JUDGE" 2>/dev/null)" || got="<jq 报错>"
     if [ "$got" = "$2" ]; then
       passed=$((passed + 1)); printf '  ✓ %-44s -> %s\n' "$1" "$got"
     else
@@ -86,28 +91,33 @@ self_test() {
     fi
   }
   local both_ok="[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
+  local all_ok="[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
 
   echo "判定表达式自测（期望集合：${DEFAULT_EXPECT}）"
-  t "两个 job 均 SUCCESS"                       GREEN    OPEN "$both_ok"
-  t "第二个 job FAILURE"                        FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}]"
-  t "第二个 job 尚未完成"                        PENDING  OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"IN_PROGRESS\",\"conclusion\":null}]"
-  t "第二个 job 排队中"                          PENDING  OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"QUEUED\"}]"
+  t "三个 job 均 SUCCESS"                       GREEN    OPEN "$all_ok"
+  t "第二个 job FAILURE"                        FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
+  t "第二个 job 尚未完成"                        PENDING  OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"IN_PROGRESS\",\"conclusion\":null},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
+  t "第二个 job 排队中"                          PENDING  OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"QUEUED\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
   t "CI 尚未触发（无任何 check）"                PENDING  OPEN "[]"
   t "statusCheckRollup 为 null"                 PENDING  OPEN "null"
   t "只有单元测试，缺少 static-gate"             PENDING  OPEN "[{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
-  t "期望 job 被跳过（SKIPPED）"                 PENDING  OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SKIPPED\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
-  t "期望 job 已 COMPLETED 但无结论"             PENDING  OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
-  t "期望 job 被取消"                            FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"CANCELLED\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
-  t "期望 job 超时"                              FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"TIMED_OUT\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
-  t "期望 job 名称不符（CI 改名未同步）"          PENDING  OPEN "[{\"name\":\"编译/分层/clippy\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
-  t "第三方 check 失败"                          FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"lint\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}]"
-  t "第三方 check 被跳过不阻塞"                   GREEN    OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"lint\",\"status\":\"COMPLETED\",\"conclusion\":\"SKIPPED\"}]"
-  t "第三方 check 进行中"                        PENDING  OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"lint\",\"status\":\"IN_PROGRESS\"}]"
-  t "旧式 commit status 格式（context/state）"   GREEN    OPEN "[{\"context\":\"$job_a\",\"state\":\"SUCCESS\"},{\"context\":\"$job_b\",\"state\":\"SUCCESS\"}]"
-  t "旧式格式中 PENDING 归一化为未完成"          PENDING  OPEN "[{\"context\":\"$job_a\",\"state\":\"SUCCESS\"},{\"context\":\"$job_b\",\"state\":\"PENDING\"}]"
-  t "CI 重跑后同一 job 新旧并存（旧的失败）"     FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"},{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
-  t "PR 已合并"                                  NOT_OPEN MERGED "$both_ok"
-  t "PR 已关闭"                                  NOT_OPEN CLOSED "$both_ok"
+  t "期望 job 被跳过（SKIPPED）"                 PENDING  OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SKIPPED\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
+  t "期望 job 已 COMPLETED 但无结论"             PENDING  OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
+  t "期望 job 被取消"                            FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"CANCELLED\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
+  t "期望 job 超时"                              FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"TIMED_OUT\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
+  t "期望 job 名称不符（CI 改名未同步）"          PENDING  OPEN "[{\"name\":\"编译/分层/clippy\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
+  t "第三方 check 失败"                          FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"lint\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}]"
+  t "第三方 check 被跳过不阻塞"                   GREEN    OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"lint\",\"status\":\"COMPLETED\",\"conclusion\":\"SKIPPED\"}]"
+  t "第三方 check 进行中"                        PENDING  OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"lint\",\"status\":\"IN_PROGRESS\"}]"
+  t "旧式 commit status 格式（context/state）"   GREEN    OPEN "[{\"context\":\"$job_a\",\"state\":\"SUCCESS\"},{\"context\":\"$job_b\",\"state\":\"SUCCESS\"},{\"context\":\"$job_windows\",\"state\":\"SUCCESS\"}]"
+  t "旧式格式中 PENDING 归一化为未完成"          PENDING  OPEN "[{\"context\":\"$job_a\",\"state\":\"SUCCESS\"},{\"context\":\"$job_b\",\"state\":\"PENDING\"},{\"context\":\"$job_windows\",\"state\":\"SUCCESS\"}]"
+  t "CI 重跑后同一 job 新旧并存（旧的失败）"     FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"},{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"
+  t "PR 已合并"                                  NOT_OPEN MERGED "$all_ok"
+  t "PR 已关闭"                                  NOT_OPEN CLOSED "$all_ok"
+  t "Windows job 缺失不得 GREEN"                PENDING  OPEN "$both_ok"
+  t "Windows job FAILURE"                      FAIL     OPEN "[{\"name\":\"$job_a\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_b\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"name\":\"$job_windows\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}]"
+  t "缺少 headRefOid 不得判定"                  UNKNOWN  OPEN "$all_ok" ""
+  t "headRefOid 非法不得判定"                   UNKNOWN  OPEN "$all_ok" "HEAD"
   echo "自测结果：判定表达式 通过 ${passed}，失败 ${failed}"
   [ "$failed" -eq 0 ] || return 1
 
@@ -130,6 +140,76 @@ self_test() {
   r "https://gitlab.com/someone/other.git"                 ""
   r "https://github.com/someone/other/extra/path"          ""
   [ "$r_fail" -eq 0 ] || return 1
+
+  # 完整脚本回放：不仅验证 jq，还验证 GREEN 后 head 前进时不会调用 merge。
+  local fake_tmp script_path fake_rc fake_output
+  fake_tmp="$(mktemp -d)"
+  trap 'rm -rf "$fake_tmp"' EXIT
+  script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+  cat > "$fake_tmp/git" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' 'https://github.com/example/huyang-pv.git'
+EOF
+  cat > "$fake_tmp/sleep" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat > "$fake_tmp/gh" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+if [ "$1" = "merge" ]; then
+  printf '%s\n' "$*" >> "$FAKE_GH_DIR/merge.log"
+  exit 0
+fi
+[ "$1" = "pr" ] && [ "$2" = "view" ] || exit 1
+count=0
+[ ! -f "$FAKE_GH_DIR/count" ] || count="$(cat "$FAKE_GH_DIR/count")"
+count=$((count + 1))
+printf '%s\n' "$count" > "$FAKE_GH_DIR/count"
+if [ "$FAKE_GH_MODE" = "windows-missing" ]; then
+  cat <<JSON
+{"state":"OPEN","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","statusCheckRollup":[{"name":"编译 / 分层 / clippy","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"单元测试","status":"COMPLETED","conclusion":"SUCCESS"}]}
+JSON
+elif [ "$count" -eq 1 ]; then
+  cat <<JSON
+{"state":"OPEN","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","statusCheckRollup":[{"name":"编译 / 分层 / clippy","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"单元测试","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"Windows 编译 / 测试","status":"COMPLETED","conclusion":"SUCCESS"}]}
+JSON
+else
+  cat <<JSON
+{"state":"OPEN","headRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","statusCheckRollup":[{"name":"编译 / 分层 / clippy","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"单元测试","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"Windows 编译 / 测试","status":"IN_PROGRESS","conclusion":null}]}
+JSON
+fi
+EOF
+  chmod +x "$fake_tmp/git" "$fake_tmp/sleep" "$fake_tmp/gh"
+  run_fake() {  # run_fake <模式> <参数...>
+    : > "$fake_tmp/count"
+    : > "$fake_tmp/merge.log"
+    if fake_output="$(PATH="$fake_tmp:$PATH" FAKE_GH_DIR="$fake_tmp" FAKE_GH_MODE="$1" bash "$script_path" "${@:2}" 2>&1)"; then
+      fake_rc=0
+    else
+      fake_rc=$?
+    fi
+  }
+  fake_rc=0
+  run_fake head-race 1 --timeout 0
+  if [ "$fake_rc" -eq 3 ] && [ ! -s "$fake_tmp/merge.log" ] \
+      && printf '%s' "$fake_output" | grep -q 'head 已变化'; then
+    passed=$((passed + 1)); printf '  ✓ %-44s -> 拒绝合并\n' 'fake-gh GREEN(A) → head B pending'
+  else
+    failed=$((failed + 1)); printf '  ✗ %-44s 退出码 %s\n%s\n' 'fake-gh GREEN(A) → head B pending' "$fake_rc" "$fake_output"
+  fi
+  fake_rc=0
+  run_fake windows-missing --check 1
+  if [ "$fake_rc" -eq 3 ] && [ ! -s "$fake_tmp/merge.log" ] \
+      && printf '%s' "$fake_output" | grep -q 'PENDING'; then
+    passed=$((passed + 1)); printf '  ✓ %-44s -> 拒绝合并\n' 'fake-gh Windows job 缺失'
+  else
+    failed=$((failed + 1)); printf '  ✗ %-44s 退出码 %s\n%s\n' 'fake-gh Windows job 缺失' "$fake_rc" "$fake_output"
+  fi
+  trap - EXIT
+  rm -rf "$fake_tmp"
+  echo "自测结果：全部 通过 ${passed}，失败 ${failed}（含 fake-gh 回放）"
+  [ "$failed" -eq 0 ]
 }
 
 num=""
@@ -173,83 +253,164 @@ fi
 export GH_PROMPT_DISABLED=1
 export PR_GATE_EXPECT="$expect"   # 供上方 jq 表达式经 env.PR_GATE_EXPECT 读取
 
-# 一次查询完成取数与分类；查询失败（网络、认证、PR 不存在）或分类结果不认识，一律 UNKNOWN。
-judge() {
-  local verdict=""
-  verdict="$(gh pr view "$num" --repo "$repo" --json state,statusCheckRollup --jq "$JUDGE" 2>/dev/null)" \
-    || { echo UNKNOWN; return; }
-  [ -n "$verdict" ] || { echo UNKNOWN; return; }
-  case "$verdict" in
-    GREEN|FAIL|PENDING|NOT_OPEN) echo "$verdict" ;;
-    *) echo UNKNOWN ;;
+# 一次查询同时固定 state/head/checks/mergeability；查询失败一律 UNKNOWN。
+fetch_snapshot() {
+  gh pr view "$num" --repo "$repo" \
+    --json state,headRefOid,statusCheckRollup,mergeable,mergeStateStatus \
+    --jq '{state, headRefOid, statusCheckRollup, mergeable, mergeStateStatus}' 2>/dev/null
+}
+
+# 输出“判定<TAB>SHA”；只有完整、可识别的快照才接受。
+classify_snapshot() {
+  local result=""
+  result="$(printf '%s' "$1" | jq -er --arg expect "$expect" \
+    '. as $snapshot | ($snapshot | '"$JUDGE"') as $verdict
+     | [$verdict, ($snapshot.headRefOid // "")] | @tsv' 2>/dev/null)" || return 1
+  case "$result" in
+    GREEN*|FAIL*|PENDING*|NOT_OPEN*|UNKNOWN*) printf '%s\n' "$result" ;;
+    *) return 1 ;;
   esac
 }
 
-describe() {
-  gh pr view "$num" --repo "$repo" --json statusCheckRollup \
-    --jq '.statusCheckRollup[]? | "  - \(.name // .context // "?")  \(.status // .state // "?")  \(.conclusion // "")"' 2>/dev/null \
-    || echo "  （check 明细查询失败）"
+# 将快照分类结果写入 verdict/head_sha；异常时两者均不可用于合并。
+classify_current() {
+  local classified
+  if classified="$(classify_snapshot "$snapshot")"; then
+    verdict="${classified%%$'\t'*}"
+    head_sha="${classified#*$'\t'}"
+  else
+    verdict="UNKNOWN"
+    head_sha=""
+  fi
 }
 
-verdict="$(judge)"
-echo "PR #${num}（${repo}）判定：$verdict"
-describe
+describe() {
+  printf '%s' "$snapshot" | jq -r '.statusCheckRollup[]? |
+    "  - \(.name // .context // "?")  \(.status // .state // "?")  \(.conclusion // "")"' 2>/dev/null \
+    || echo "  （check 明细解析失败）"
+}
 
-case "$verdict" in
-  FAIL)
-    echo "❌ 存在失败的 check，不合并。" >&2
-    exit 2 ;;
-  NOT_OPEN)
-    echo "❌ PR 已不是 OPEN 状态，不合并。" >&2
-    exit 3 ;;
-  GREEN)
-    if [ "$check_only" = true ]; then
-      echo "✅ CI 已明确全部通过。"
-      exit 0
-    fi ;;
-  *)
-    if [ "$check_only" = true ]; then
-      echo "⏳ CI 尚未明确全部通过（${verdict}）。" >&2
-      exit 3
-    fi ;;
-esac
+show_verdict() {
+  echo "PR #${num}（${repo}）判定：$verdict head：${head_sha:-未知}"
+  describe
+}
 
-if [ "$verdict" != "GREEN" ]; then
-  deadline=$(( $(date +%s) + timeout ))
-  tries=0
+deadline=$(( $(date +%s) + timeout ))
+tries=0
+while :; do
+  if snapshot="$(fetch_snapshot)" && [ -n "$snapshot" ]; then
+    classify_current
+  else
+    snapshot=""
+    verdict="UNKNOWN"
+    head_sha=""
+  fi
+  show_verdict
+
+  case "$verdict" in
+    FAIL)
+      echo "❌ 存在失败的 check，不合并。" >&2
+      exit 2 ;;
+    NOT_OPEN)
+      echo "❌ PR 已不是 OPEN 状态，不合并。" >&2
+      exit 3 ;;
+    GREEN)
+      if [ "$check_only" = true ]; then
+        echo "✅ CI 已明确全部通过（head ${head_sha}）。"
+        exit 0
+      fi
+      target_sha="$head_sha"
+      break ;;
+  esac
+
+  if [ "$check_only" = true ]; then
+    echo "⏳ CI 尚未明确全部通过（${verdict}）。" >&2
+    exit 3
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "⏱ 超过 ${timeout}s 仍无法确认 CI 全部通过（最后判定：${verdict}），不合并。" >&2
+    exit 3
+  fi
+  sleep "$poll"
+  tries=$((tries + 1))
+done
+
+# 合并前重新取 head + checks；若 head 已前进，旧 SHA 的 GREEN 立即作废，
+# 回到等待循环，直到新 SHA 自身全部 checks 明确成功。
+while :; do
+  if snapshot="$(fetch_snapshot)" && [ -n "$snapshot" ]; then
+    classify_current
+  else
+    snapshot=""
+    verdict="UNKNOWN"
+    head_sha=""
+  fi
+  mergeable="$(printf '%s' "$snapshot" | jq -r '"\(.mergeable // "?") \(.mergeStateStatus // "?")"' 2>/dev/null)" || mergeable=""
+  echo "合并前复核：判定 $verdict head：${head_sha:-未知} 状态：${mergeable:-查询失败}"
+  describe
+
+  if [ "$head_sha" != "$target_sha" ]; then
+    echo "PR head 已变化（${target_sha} → ${head_sha:-未知}），旧 SHA 的 GREEN 作废。" >&2
+    target_sha="$head_sha"
+  fi
+
+  case "$verdict" in
+    FAIL)
+      echo "❌ 当前 head 存在失败的 check，不合并。" >&2
+      exit 2 ;;
+    NOT_OPEN)
+      echo "❌ PR 已不是 OPEN 状态，不合并。" >&2
+      exit 3 ;;
+    GREEN)
+      if [ "$head_sha" = "$target_sha" ]; then
+        case "$mergeable" in
+          MERGEABLE*) break ;;
+          *)
+            echo "❌ PR 当前不可合并（${mergeable:-无法确认}）。若为 DIRTY/UNKNOWN，请先在工作树执行 ./scripts/ai-worktree.sh sync 后重试；不合并。" >&2
+            exit 4 ;;
+        esac
+      fi ;;
+  esac
+
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "⏱ 超过 ${timeout}s 仍无法确认当前 head 的 CI 全部通过，不合并。" >&2
+    exit 3
+  fi
+  sleep "$poll"
+  tries=$((tries + 1))
   while :; do
+    if snapshot="$(fetch_snapshot)" && [ -n "$snapshot" ]; then
+      classify_current
+    else
+      snapshot=""
+      verdict="UNKNOWN"
+      head_sha=""
+    fi
+    echo "[$tries] $(date '+%H:%M:%S') 判定：$verdict head：${head_sha:-未知}"
+    case "$verdict" in
+      FAIL) describe; echo "❌ 当前 head 存在失败的 check，不合并。" >&2; exit 2 ;;
+      NOT_OPEN) echo "❌ PR 已不是 OPEN 状态，不合并。" >&2; exit 3 ;;
+      GREEN) break ;;
+    esac
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      echo "⏱ 超过 ${timeout}s 仍无法确认 CI 全部通过（最后判定：${verdict}），不合并。" >&2
+      echo "⏱ 超过 ${timeout}s 仍无法确认当前 head 的 CI 全部通过，不合并。" >&2
       exit 3
     fi
     sleep "$poll"
     tries=$((tries + 1))
-    verdict="$(judge)"
-    echo "[$tries] $(date '+%H:%M:%S') 判定：$verdict"
-    case "$verdict" in
-      FAIL) describe; echo "❌ 存在失败的 check，不合并。" >&2; exit 2 ;;
-      NOT_OPEN) echo "❌ PR 已不是 OPEN 状态，不合并。" >&2; exit 3 ;;
-      GREEN) break ;;
-    esac
   done
-fi
+done
 
-# 合并前最后确认一次：仍 OPEN 且可合并
-mergeable="$(gh pr view "$num" --repo "$repo" --json mergeable,mergeStateStatus --jq '"\(.mergeable) \(.mergeStateStatus)"' 2>/dev/null)" \
-  || mergeable=""
-echo "合并前状态：${mergeable:-查询失败}"
-case "$mergeable" in
-  MERGEABLE*) ;;
-  *)
-    echo "❌ PR 当前不可合并（${mergeable:-无法确认}）。若为 DIRTY/UNKNOWN，请先在工作树执行 ./scripts/ai-worktree.sh sync 后重试；不合并。" >&2
-    exit 4 ;;
-esac
+if ! [[ "$target_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+  echo "❌ 无法确认合并目标 head SHA，不合并。" >&2
+  exit 3
+fi
 
 delete_arg=""
 [ "$delete_branch" = true ] && delete_arg="--delete-branch"
-echo "🚀 CI 已明确全部通过，执行 rebase 合并…"
+echo "🚀 head ${target_sha} 的 CI 已明确全部通过，执行 rebase 合并…"
 merge_rc=0
-gh pr merge "$num" --repo "$repo" --rebase ${delete_arg:+"$delete_arg"} || merge_rc=$?
+gh pr merge "$num" --repo "$repo" --rebase --match-head-commit "$target_sha" ${delete_arg:+"$delete_arg"} || merge_rc=$?
 
 # 合并调用可能因网络在“实际已成功”之后才报错，以回读为准。
 state=""

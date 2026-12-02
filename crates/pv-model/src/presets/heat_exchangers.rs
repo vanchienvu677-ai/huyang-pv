@@ -33,6 +33,7 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
             material_preset: Default::default(),
             bom_include_tower_internals: true,
             extra_params: Default::default(),
+            ..ProjectMeta::default()
         },
         lining: LiningSpec::default(),
         assemblies: Vec::new(),
@@ -728,6 +729,7 @@ pub fn preset_u_tube_exchanger() -> PvDocument {
             material_preset: Default::default(),
             bom_include_tower_internals: true,
             extra_params: Default::default(),
+            ..ProjectMeta::default()
         },
         lining: LiningSpec::default(),
         assemblies: Vec::new(),

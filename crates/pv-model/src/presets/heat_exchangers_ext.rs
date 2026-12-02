@@ -35,6 +35,7 @@ pub fn preset_e301_spiral_wound_exchanger() -> PvDocument {
             material_preset: Default::default(),
             bom_include_tower_internals: true,
             extra_params: Default::default(),
+            ..ProjectMeta::default()
         },
         lining: LiningSpec::default(),
         assemblies: Vec::new(),
@@ -280,6 +281,7 @@ pub fn preset_aes_floating_head_exchanger() -> PvDocument {
             material_preset: Default::default(),
             bom_include_tower_internals: true,
             extra_params: Default::default(),
+            ..ProjectMeta::default()
         },
         lining: LiningSpec::default(),
         assemblies: Vec::new(),

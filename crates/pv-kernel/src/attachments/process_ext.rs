@@ -3,7 +3,7 @@
 use crate::main_parts::shell_wall_thickness_mm;
 use crate::mesh_builders::{
     make_box, make_helical_tube_mesh, make_hollow_frustum, make_perforated_flange_ring,
-    make_solid_cylinder, make_spherical_dished_head, make_uv_sphere,
+    make_solid_cylinder, make_spherical_dished_head, make_uv_sphere, push_quad,
 };
 use crate::{EvaluatedScene, RenderPart};
 use glam::{Mat4, Quat, Vec3};
@@ -181,25 +181,11 @@ pub(super) fn build_process_attachment_ext(
                     }
                 }
                 InternalBaffleKind::ChannelPassPartition => {
-                    // 管箱分程隔板（3200）：严格居中剖分管箱通道（支持 1 字单程及 4 程十字隔板）
-                    let span_w = sz.min(shell_r_in * 1.98);
-                    let ax_len = if att_extra.channel_width_mm > 30.0 {
-                        att_extra.channel_width_mm as f32
-                    } else {
-                        (parent.kind.axial_advance_mm() as f32 * 0.95).clamp(150.0, 800.0)
-                    };
-                    let plate_main = make_box(span_w, thk, ax_len);
-                    local_mesh.append_transformed(
-                        &plate_main,
-                        rot * Mat4::from_translation(Vec3::new(0.0, 0.0, z_pos + ax_len * 0.5)),
+                    // 管箱分程隔板（3200）：按相邻圆筒/椭圆封头/碟形封头真实内腔轮廓裁剪，彻底消除方形穿模
+                    let (plate_mesh, _) = build_channel_pass_partition_mesh(
+                        doc, ap, parent, shell_r_in, sz, thk, z_pos, rot, &att_extra,
                     );
-                    if att_extra.sub_mode.contains('4') || att_extra.sub_mode.contains('十') {
-                        let plate_cross = make_box(thk, span_w, ax_len);
-                        local_mesh.append_transformed(
-                            &plate_cross,
-                            rot * Mat4::from_translation(Vec3::new(0.0, 0.0, z_pos + ax_len * 0.5)),
-                        );
-                    }
+                    local_mesh.append_transformed(&plate_mesh, Mat4::IDENTITY);
                 }
                 InternalBaffleKind::LongitudinalBaffle => {
                     // 壳程纵向分程隔板（3670）：沿壳程全长 ltb_L1 剖分圆筒，并带两侧纵向密封扁钢条
@@ -414,8 +400,13 @@ pub(super) fn build_process_attachment_ext(
                     let area_one_mm2 = 0.5 * (li + lo) * (r_out - r_in) * (120.0 / 360.0);
                     (3.0 * area_one_mm2 * *thickness_mm) / 1e9
                 }
-                InternalBaffleKind::ChannelPassPartition
-                | InternalBaffleKind::LongitudinalBaffle => {
+                InternalBaffleKind::ChannelPassPartition => {
+                    let (_, area_mm2) = build_channel_pass_partition_mesh(
+                        doc, ap, parent, shell_r_in, sz, thk, z_pos, rot, &att_extra,
+                    );
+                    (area_mm2 * *thickness_mm) / 1e9
+                }
+                InternalBaffleKind::LongitudinalBaffle => {
                     let l = if att_extra.channel_width_mm > 50.0 {
                         att_extra.channel_width_mm
                     } else {
@@ -1577,6 +1568,435 @@ struct ImportedExactProps {
     bounding_extents_mm: [f64; 3],
 }
 
+/// 采样管箱/封头连续内腔在局部 Z 坐标处的内半径（mm），遇管板/平盖或壳体边界返回 `None`
+fn channel_cavity_inner_radius_mm(z: f32, segs_z: &[(f32, f32, &MainComponent)]) -> Option<f32> {
+    let mut best: Option<f32> = None;
+    for &(z0, z1, mc) in segs_z {
+        if z < z0 - 0.5 || z > z1 + 0.5 {
+            continue;
+        }
+        let r_opt = match &mc.kind {
+            MainComponentKind::Cylinder {
+                inner_diameter_mm, ..
+            }
+            | MainComponentKind::EquipmentFlange {
+                inner_diameter_mm, ..
+            }
+            | MainComponentKind::ExpansionJoint {
+                inner_diameter_mm, ..
+            } => Some((*inner_diameter_mm * 0.5) as f32),
+            MainComponentKind::Gasket {
+                inner_diameter_mm,
+                radial_expand_mm,
+                ..
+            } => Some(((*inner_diameter_mm + *radial_expand_mm) * 0.5) as f32),
+            MainComponentKind::Cone {
+                d1_mm,
+                d2_mm,
+                length_mm,
+                ..
+            } => {
+                let t = ((z - z0) / (*length_mm as f32).max(1.0)).clamp(0.0, 1.0);
+                Some(0.5 * (*d1_mm as f32 + (*d2_mm - *d1_mm) as f32 * t))
+            }
+            MainComponentKind::EllipticalHead {
+                inner_diameter_mm,
+                straight_flange_mm,
+                flipped,
+                ..
+            } => {
+                let ri = (*inner_diameter_mm * 0.5) as f32;
+                let hi = (*inner_diameter_mm * 0.25) as f32;
+                let sf = (*straight_flange_mm as f32).max(0.0);
+                let u = (z - z0).clamp(0.0, hi + sf);
+                if *flipped {
+                    if u >= hi {
+                        Some(ri)
+                    } else {
+                        let d = ((hi - u) / hi.max(1.0)).clamp(0.0, 1.0);
+                        Some(ri * (1.0 - d * d).max(0.0).sqrt())
+                    }
+                } else if u <= sf {
+                    Some(ri)
+                } else {
+                    let d = ((u - sf) / hi.max(1.0)).clamp(0.0, 1.0);
+                    Some(ri * (1.0 - d * d).max(0.0).sqrt())
+                }
+            }
+            MainComponentKind::SphericalDishedHead {
+                head_kind,
+                inner_diameter_mm,
+                crown_radius_mm,
+                knuckle_radius_mm,
+                straight_flange_mm,
+                flipped,
+                ..
+            } => {
+                let ri = (*inner_diameter_mm * 0.5) as f32;
+                let hi = pv_model::spherical_head_dome_height_mm(
+                    *head_kind,
+                    *inner_diameter_mm,
+                    *crown_radius_mm,
+                    *knuckle_radius_mm,
+                ) as f32;
+                let sf = (*straight_flange_mm as f32).max(0.0);
+                let u = (z - z0).clamp(0.0, hi + sf);
+                if *flipped {
+                    if u >= hi {
+                        Some(ri)
+                    } else {
+                        let d = ((hi - u) / hi.max(1.0)).clamp(0.0, 1.0);
+                        Some(ri * (1.0 - d * d).max(0.0).sqrt())
+                    }
+                } else if u <= sf {
+                    Some(ri)
+                } else {
+                    let d = ((u - sf) / hi.max(1.0)).clamp(0.0, 1.0);
+                    Some(ri * (1.0 - d * d).max(0.0).sqrt())
+                }
+            }
+            _ => None,
+        };
+        if let Some(r_val) = r_opt {
+            best = Some(match best {
+                Some(prev_r) => prev_r.min(r_val),
+                None => r_val,
+            });
+        }
+    }
+    best
+}
+
+/// 将 `(z, half_width)` 轮廓曲线扫掠为闭合水密隔板实体（位于 X-Z 平面，Y 方向厚度 `thk`）
+fn build_contoured_plate_prism(profile: &[(f32, f32)], thk: f32) -> (CadMesh, f64) {
+    let mut mesh = CadMesh::default();
+    if profile.len() < 2 {
+        return (mesh, 0.0);
+    }
+    let ht = (thk * 0.5).max(1.0);
+    let n_front = Vec3::new(0.0, -1.0, 0.0);
+    let n_back = Vec3::new(0.0, 1.0, 0.0);
+    let mut area_mm2 = 0.0_f64;
+
+    for pair in profile.windows(2) {
+        let (z0, w0) = pair[0];
+        let (z1, w1) = pair[1];
+        let dz = z1 - z0;
+        if dz <= 1e-3 {
+            continue;
+        }
+        area_mm2 += f64::from(w0 + w1) * f64::from(dz);
+
+        let dw = w1 - w0;
+        let nr = Vec3::new(dz, 0.0, -dw).normalize_or_zero();
+        let nl = Vec3::new(-dz, 0.0, -dw).normalize_or_zero();
+
+        // 前板面 (-Y)
+        push_quad(
+            &mut mesh,
+            Vec3::new(-w0, -ht, z0),
+            Vec3::new(w0, -ht, z0),
+            Vec3::new(w1, -ht, z1),
+            Vec3::new(-w1, -ht, z1),
+            n_front,
+            n_front,
+            n_front,
+            n_front,
+        );
+        // 后板面 (+Y)
+        push_quad(
+            &mut mesh,
+            Vec3::new(w0, ht, z0),
+            Vec3::new(-w0, ht, z0),
+            Vec3::new(-w1, ht, z1),
+            Vec3::new(w1, ht, z1),
+            n_back,
+            n_back,
+            n_back,
+            n_back,
+        );
+        // 右轮廓边 (+X)
+        push_quad(
+            &mut mesh,
+            Vec3::new(w0, -ht, z0),
+            Vec3::new(w0, ht, z0),
+            Vec3::new(w1, ht, z1),
+            Vec3::new(w1, -ht, z1),
+            nr,
+            nr,
+            nr,
+            nr,
+        );
+        // 左轮廓边 (-X)
+        push_quad(
+            &mut mesh,
+            Vec3::new(-w0, ht, z0),
+            Vec3::new(-w0, -ht, z0),
+            Vec3::new(-w1, -ht, z1),
+            Vec3::new(-w1, ht, z1),
+            nl,
+            nl,
+            nl,
+            nl,
+        );
+        // 轮廓黑边（左右边缘前后两条）
+        mesh.edge_positions.extend_from_slice(&[
+            [w0, -ht, z0],
+            [w1, -ht, z1],
+            [w0, ht, z0],
+            [w1, ht, z1],
+            [-w0, -ht, z0],
+            [-w1, -ht, z1],
+            [-w0, ht, z0],
+            [-w1, ht, z1],
+        ]);
+    }
+
+    if let (Some(&(zf, wf)), Some(&(zl, wl))) = (profile.first(), profile.last()) {
+        let nb = Vec3::new(0.0, 0.0, -1.0);
+        push_quad(
+            &mut mesh,
+            Vec3::new(-wf, ht, zf),
+            Vec3::new(wf, ht, zf),
+            Vec3::new(wf, -ht, zf),
+            Vec3::new(-wf, -ht, zf),
+            nb,
+            nb,
+            nb,
+            nb,
+        );
+        let nt = Vec3::new(0.0, 0.0, 1.0);
+        push_quad(
+            &mut mesh,
+            Vec3::new(-wl, -ht, zl),
+            Vec3::new(wl, -ht, zl),
+            Vec3::new(wl, ht, zl),
+            Vec3::new(-wl, ht, zl),
+            nt,
+            nt,
+            nt,
+            nt,
+        );
+        mesh.edge_positions.extend_from_slice(&[
+            [-wf, -ht, zf],
+            [wf, -ht, zf],
+            [-wf, ht, zf],
+            [wf, ht, zf],
+            [-wl, -ht, zl],
+            [wl, -ht, zl],
+            [-wl, ht, zl],
+            [wl, ht, zl],
+        ]);
+    }
+
+    (mesh, area_mm2)
+}
+
+/// 生成贴合管箱圆筒与封头内壁轮廓的管箱分程隔板（支持 2 程单板及 4 程十字隔板，杜绝方形穿模）
+#[allow(clippy::too_many_arguments)]
+fn build_channel_pass_partition_mesh(
+    doc: &PvDocument,
+    ap: &AssemblyPoint,
+    parent: &MainComponent,
+    shell_r_in: f32,
+    sz: f32,
+    thk: f32,
+    z_pos: f32,
+    rot: Mat4,
+    att_extra: &pv_model::AttachmentExtraSpec,
+) -> (CadMesh, f64) {
+    let mut raw_segs: Vec<(f32, f32, &MainComponent)> = Vec::with_capacity(ap.main_chain.len());
+    let mut cursor_mm = 0.0_f64;
+    let mut parent_z0 = 0.0_f64;
+    let mut parent_idx: Option<usize> = None;
+
+    for (idx, mc) in ap.main_chain.iter().enumerate() {
+        let prev = idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+        let nested = pv_model::is_skirt_nested_bottom_head(prev, mc);
+        let advance = mc.kind.axial_advance_mm();
+        let placement = doc.get_main_placement(mc.id);
+        let seg_cursor = if nested {
+            cursor_mm - advance
+        } else {
+            cursor_mm + placement.axial_gap_mm
+        };
+        if mc.id == parent.id {
+            parent_z0 = seg_cursor;
+            parent_idx = Some(idx);
+        }
+        raw_segs.push((seg_cursor as f32, (seg_cursor + advance) as f32, mc));
+        if !nested {
+            cursor_mm = seg_cursor + advance;
+        }
+    }
+
+    let p_z0 = parent_z0 as f32;
+    let segs_z: Vec<(f32, f32, &MainComponent)> = raw_segs
+        .into_iter()
+        .map(|(a, b, mc)| (a - p_z0, b - p_z0, mc))
+        .collect();
+
+    // 查找包含 parent 的连续管箱内腔区间 [cav_lo, cav_hi]（遇管板/平盖或大口径突变停止）
+    let is_cavity_kind = |mc: &MainComponent| -> bool {
+        matches!(
+            mc.kind,
+            MainComponentKind::Cylinder { .. }
+                | MainComponentKind::EllipticalHead { .. }
+                | MainComponentKind::SphericalDishedHead { .. }
+                | MainComponentKind::EquipmentFlange { .. }
+                | MainComponentKind::Gasket { .. }
+                | MainComponentKind::Cone { .. }
+        )
+    };
+
+    let (cav_lo, cav_hi) = if let Some(p_idx) = parent_idx
+        && let Some(&(pz0, pz1, _)) = segs_z.get(p_idx)
+    {
+        let mut lo = pz0;
+        let mut hi = pz1;
+        let mut k = p_idx;
+        while k > 0 {
+            k -= 1;
+            let Some(&(a, _b, mc)) = segs_z.get(k) else {
+                break;
+            };
+            if !is_cavity_kind(mc) {
+                break;
+            }
+            let r_seg = (mc.kind.end_diameter_mm() * 0.5) as f32;
+            if (r_seg - shell_r_in).abs() > 80.0
+                && !matches!(mc.kind, MainComponentKind::Gasket { .. })
+            {
+                break;
+            }
+            lo = lo.min(a);
+            if matches!(
+                mc.kind,
+                MainComponentKind::EllipticalHead { .. }
+                    | MainComponentKind::SphericalDishedHead { .. }
+            ) {
+                break;
+            }
+        }
+        let mut m = p_idx + 1;
+        while m < segs_z.len() {
+            let Some(&(_a, b, mc)) = segs_z.get(m) else {
+                break;
+            };
+            if !is_cavity_kind(mc) {
+                break;
+            }
+            let r_seg = (mc.kind.end_diameter_mm() * 0.5) as f32;
+            if (r_seg - shell_r_in).abs() > 80.0
+                && !matches!(mc.kind, MainComponentKind::Gasket { .. })
+            {
+                break;
+            }
+            hi = hi.max(b);
+            if matches!(
+                mc.kind,
+                MainComponentKind::EllipticalHead { .. }
+                    | MainComponentKind::SphericalDishedHead { .. }
+            ) {
+                break;
+            }
+            m += 1;
+        }
+        (lo, hi)
+    } else {
+        let p_len = (parent.kind.axial_advance_mm() as f32).max(120.0);
+        (0.0, p_len)
+    };
+
+    let wall_clearance = 2.0_f32;
+    let safe_cav_lo = cav_lo + wall_clearance;
+    let safe_cav_hi = cav_hi;
+
+    let (z_lo, z_hi) = if att_extra.channel_width_mm > 30.0 {
+        let ax_len = att_extra.channel_width_mm as f32;
+        let fwd_lo = z_pos.max(safe_cav_lo);
+        let fwd_hi = (z_pos + ax_len).min(safe_cav_hi);
+        if fwd_hi - fwd_lo >= 20.0 {
+            (fwd_lo, fwd_hi)
+        } else {
+            // 挂载于紧邻管板的反向法兰端面时，自动向管箱内腔方向延伸
+            let back_hi = safe_cav_hi;
+            let back_lo = (back_hi - ax_len).max(safe_cav_lo);
+            (back_lo, back_hi)
+        }
+    } else {
+        // 自动模式：完整贯通管箱封头至管板密封面
+        (safe_cav_lo, safe_cav_hi)
+    };
+
+    let max_half_w = (sz * 0.5).min(shell_r_in - wall_clearance).max(20.0);
+
+    // 收集关键 Z 采样点（包含所有段边界与封头曲面加密采样）
+    let mut z_samples: Vec<f32> = Vec::with_capacity(48);
+    if z_hi > z_lo + 1.0 {
+        z_samples.push(z_lo);
+        z_samples.push(z_hi);
+        for &(a, b, mc) in &segs_z {
+            let seg_a = a.max(z_lo);
+            let seg_b = b.min(z_hi);
+            if seg_b <= seg_a + 0.5 {
+                continue;
+            }
+            z_samples.push(seg_a);
+            z_samples.push(seg_b);
+            let is_dome = matches!(
+                mc.kind,
+                MainComponentKind::EllipticalHead { .. }
+                    | MainComponentKind::SphericalDishedHead { .. }
+                    | MainComponentKind::Cone { .. }
+            );
+            if is_dome {
+                let steps = 20_usize;
+                for s in 1..steps {
+                    let t = s as f32 / steps as f32;
+                    z_samples.push(seg_a + (seg_b - seg_a) * t);
+                }
+            }
+        }
+        z_samples.sort_by(|a, b| a.total_cmp(b));
+        z_samples.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+    }
+
+    let mut profile: Vec<(f32, f32)> = Vec::with_capacity(z_samples.len());
+    for z in z_samples {
+        let r_cav = channel_cavity_inner_radius_mm(z, &segs_z).unwrap_or(shell_r_in);
+        let half_w = (r_cav - wall_clearance).min(max_half_w);
+        if half_w >= 4.0 {
+            profile.push((z, half_w));
+        }
+    }
+
+    // 兜底：若极少数异常输入导致轮廓点不足，退化为带间隙的直板
+    if profile.len() < 2 {
+        let fallback_len = (parent.kind.axial_advance_mm() as f32 * 0.95).clamp(120.0, 800.0);
+        profile = vec![(z_pos, max_half_w), (z_pos + fallback_len, max_half_w)];
+    }
+
+    let (single_plate, single_area) = build_contoured_plate_prism(&profile, thk);
+    let mut out = CadMesh::default();
+    out.append_transformed(&single_plate, rot);
+    let mut total_area = single_area;
+
+    if att_extra.sub_mode.contains('4') || att_extra.sub_mode.contains('十') {
+        out.append_transformed(
+            &single_plate,
+            rot * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        );
+        let span_z = profile
+            .last()
+            .zip(profile.first())
+            .map_or(0.0, |(l, f)| f64::from((l.0 - f.0).max(0.0)));
+        total_area = (single_area * 2.0 - f64::from(thk) * span_z).max(single_area);
+    }
+
+    (out, total_area)
+}
+
 struct LoadedCustomPartMesh {
     mesh: CadMesh,
     exact_props: Option<ImportedExactProps>,
@@ -1717,6 +2137,181 @@ mod custom_part_mesh_tests {
                 .any(|extent| *extent <= 0.0)
         {
             return Err("STEP 实体的体积或包络尺寸无效".to_string());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod pass_partition_tests {
+    use crate::evaluate_document;
+    use pv_model::{
+        AssemblyPoint, Attachment, AttachmentKind, InternalBaffleKind, MainComponent,
+        MainComponentKind, MfgStatus, Orientation, PartVisual,
+    };
+
+    #[test]
+    fn channel_pass_partition_conforms_to_elliptical_head_without_clipping() -> Result<(), String> {
+        let mut doc = pv_model::presets::empty_document(0);
+        doc.assemblies.clear();
+        let head_id = doc.alloc_id();
+        let cyl_id = doc.alloc_id();
+        let flg_id = doc.alloc_id();
+        let gsk_id = doc.alloc_id();
+        let ts_id = doc.alloc_id();
+        let part_id = doc.alloc_id();
+
+        let di = 500.0_f64;
+        let ri = di * 0.5;
+        let hi = di * 0.25;
+        let sf = 25.0_f64;
+        let cyl_len = 360.0_f64;
+
+        let mut cyl = MainComponent {
+            id: cyl_id,
+            name: "管箱筒体".to_string(),
+            material: "Q245R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: di,
+                thickness_mm: 10.0,
+                length_mm: cyl_len,
+            },
+            attachments: Vec::new(),
+            visual: PartVisual::default(),
+            mfg: MfgStatus::default(),
+        };
+        cyl.attachments.push(Attachment {
+            id: part_id,
+            name: "管箱分程隔板".to_string(),
+            material: "Q245R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::InternalBaffleOrPipe {
+                baffle_kind: InternalBaffleKind::ChannelPassPartition,
+                axial_offset_mm: 0.0,
+                angle_deg: 0.0,
+                size_mm: di,
+                thickness_mm: 10.0,
+            },
+            visual: PartVisual::default(),
+            mfg: MfgStatus::default(),
+        });
+
+        let ap_id = doc.alloc_id();
+        doc.assemblies.push(AssemblyPoint {
+            id: ap_id,
+            name: "BES500管箱".to_string(),
+            origin_mm: [0.0, 0.0, 0.0],
+            orientation: Orientation::Vertical,
+            custom_frame: None,
+            main_chain: vec![
+                MainComponent {
+                    id: head_id,
+                    name: "管箱椭圆封头".to_string(),
+                    material: "Q245R".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::EllipticalHead {
+                        inner_diameter_mm: di,
+                        thickness_mm: 10.0,
+                        blank_thickness_mm: 10.0,
+                        min_formed_thickness_mm: 8.5,
+                        straight_flange_mm: sf,
+                        flipped: true,
+                        standard: "GB/T 25198-2023".to_string(),
+                    },
+                    attachments: Vec::new(),
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                },
+                cyl,
+                MainComponent {
+                    id: flg_id,
+                    name: "管箱法兰".to_string(),
+                    material: "20II".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::EquipmentFlange {
+                        inner_diameter_mm: di,
+                        outer_diameter_mm: 660.0,
+                        height_mm: 65.0,
+                        bolt_count: 20,
+                        facing: "RF".to_string(),
+                        pn_mpa: 1.6,
+                        flipped: true,
+                    },
+                    attachments: Vec::new(),
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                },
+                MainComponent {
+                    id: gsk_id,
+                    name: "管程垫片".to_string(),
+                    material: "缠绕垫".to_string(),
+                    density_kg_m3: 2200.0,
+                    kind: MainComponentKind::Gasket {
+                        inner_diameter_mm: 520.0,
+                        outer_diameter_mm: 560.0,
+                        thickness_mm: 4.5,
+                        radial_expand_mm: 0.0,
+                    },
+                    attachments: Vec::new(),
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                },
+                MainComponent {
+                    id: ts_id,
+                    name: "固定管板".to_string(),
+                    material: "16MnIII".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Tubesheet {
+                        outer_diameter_mm: 660.0,
+                        thickness_mm: 44.0,
+                        tube_od_mm: 19.0,
+                        tube_pitch_mm: 25.0,
+                        hole_count: 203,
+                    },
+                    attachments: Vec::new(),
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                },
+            ],
+        });
+
+        let scene = evaluate_document(&doc);
+        let part = scene
+            .parts
+            .iter()
+            .find(|p| p.node_id == part_id)
+            .ok_or_else(|| "分程隔板应生成渲染件".to_string())?;
+        if part.mesh.vertices.is_empty() {
+            return Err("分程隔板网格为空".to_string());
+        }
+
+        let max_allowed_z = (hi + sf + cyl_len + 65.0 + 4.5) as f32 + 0.5;
+        for v in &part.mesh.vertices {
+            let [x, y, z] = v.position;
+            if z < 1.5 {
+                return Err(format!("隔板底端 Z={z} 穿出封头底顶点"));
+            }
+            if z > max_allowed_z {
+                return Err(format!(
+                    "隔板顶端 Z={z} 穿入固定管板 (上限 {max_allowed_z})"
+                ));
+            }
+            let r_xy = x.hypot(y);
+            if z < hi as f32 {
+                let d = ((hi as f32 - z) / hi as f32).clamp(0.0, 1.0);
+                let dome_r = (ri as f32) * (1.0 - d * d).max(0.0).sqrt();
+                let max_r = (dome_r * dome_r + 25.0).sqrt() + 0.5;
+                if r_xy > max_r {
+                    return Err(format!(
+                        "封头弧段 z={z} 处隔板半径 r={r_xy} 穿出椭圆内壁 (允许 {max_r})"
+                    ));
+                }
+            } else if r_xy > ri as f32 + 0.5 {
+                return Err(format!(
+                    "直段 z={z} 处隔板半径 r={r_xy} 穿出筒体内壁 Ri={ri}"
+                ));
+            }
         }
         Ok(())
     }

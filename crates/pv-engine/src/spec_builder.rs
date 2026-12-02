@@ -9,7 +9,7 @@
 
 use crate::{
     BatchNozzleSpec, EngineCommand, EquipmentWizardSpec, MainComponentKind, PartVisual, PvEngine,
-    WizardEquipmentType,
+    WizardEquipmentType, WizardTechSpec,
 };
 use pv_model::spec::{self, DesignSpec, EquipmentKind, SpecIssue};
 
@@ -23,7 +23,10 @@ pub enum BuildStep {
     /// 定位端部封头主构件（链序）——后续按规格对齐封头厚度
     LocateHeads,
     /// 读-改-写合并技术特性表（保住未被规格断言的字段）
-    MergeMeta,
+    MergeMeta {
+        /// 批量建模显式录入的技术特性；空值不覆盖文档现值
+        tech_spec: WizardTechSpec,
+    },
     /// 对齐第 N 个封头的厚度与材料（index 在执行时绑定已定位的封头清单）
     AlignHeadThickness {
         /// 规格侧封头序号
@@ -69,6 +72,17 @@ pub enum ReceiptKind {
 
 /// 生成构建计划（纯函数）。先静态校验（含向导域），再按型式生成步骤序列。
 pub fn plan_spec(spec: &DesignSpec) -> Result<Vec<BuildStep>, BuildFailure> {
+    plan_spec_with_tech_spec(spec, &WizardTechSpec::default())
+}
+
+/// 批量建模入口：在 `DesignSpec` 之外显式带入技术特性表字段。
+///
+/// 模型层的 `DesignSpec` 当前只描述几何与设计条件；新增技术字段由批量调用方
+/// 经本入口声明，未声明字段保持 `None`，不会用设计压力/温度冒充工作条件。
+pub fn plan_spec_with_tech_spec(
+    spec: &DesignSpec,
+    tech_spec: &WizardTechSpec,
+) -> Result<Vec<BuildStep>, BuildFailure> {
     let issues = spec::validate_spec(spec);
     if !issues.is_empty() {
         return Err(BuildFailure::SpecRejected(issues));
@@ -93,7 +107,31 @@ pub fn plan_spec(spec: &DesignSpec) -> Result<Vec<BuildStep>, BuildFailure> {
                         design_pressure_mpa: spec.conditions.design_pressure_a_mpa.value,
                         design_temp_c: spec.conditions.design_temp_a_c.value,
                         include_supports: spec.supports.is_some(),
-                        // 票1 P4：新增扩展字段走默认值（后续逐步接线 spec_builder 高级条件）
+                        corr_allow_mm: spec.conditions.corr_allow_a_mm.value,
+                        weld_joint_efficiency: spec.conditions.weld_joint_efficiency.value,
+                        medium: spec.conditions.medium.clone(),
+                        fluid_density_kg_m3: spec
+                            .conditions
+                            .fluid_density_kg_m3
+                            .as_ref()
+                            .map_or(1000.0, |d| d.value),
+                        design_life_years: spec.conditions.design_life_years.unwrap_or(20),
+                        design_pressure_b_mpa: spec
+                            .conditions
+                            .design_pressure_b_mpa
+                            .as_ref()
+                            .map_or(0.0, |p| p.value),
+                        design_temp_b_c: spec
+                            .conditions
+                            .design_temp_b_c
+                            .as_ref()
+                            .map_or(0.0, |t| t.value),
+                        corr_allow_b_mm: spec
+                            .conditions
+                            .corr_allow_b_mm
+                            .as_ref()
+                            .map_or(0.0, |c| c.value),
+                        tech_spec: tech_spec.clone(),
                         ..EquipmentWizardSpec::default()
                     },
                 },
@@ -226,8 +264,10 @@ pub fn plan_spec(spec: &DesignSpec) -> Result<Vec<BuildStep>, BuildFailure> {
             },
         )));
     }
-    // 技术特性表合并（读-改-写）
-    steps.push(BuildStep::MergeMeta);
+    // 技术特性表合并（读-改-写）；非向导型式也在此写入批量技术特性
+    steps.push(BuildStep::MergeMeta {
+        tech_spec: tech_spec.clone(),
+    });
     // 内衬
     if let Some(lining) = spec.lining.clone() {
         steps.push(BuildStep::Dispatch(Box::new(EngineCommand::UpdateLining {
@@ -378,7 +418,7 @@ pub fn run_plan(
                         kind: ReceiptKind::Located,
                     });
                 }
-                BuildStep::MergeMeta => {
+                BuildStep::MergeMeta { tech_spec } => {
                     let Some(tab) = engine.current() else {
                         return Err(BuildFailure::DispatchStalled {
                             step: i,
@@ -387,6 +427,7 @@ pub fn run_plan(
                     };
                     let mut meta = tab.doc.meta.clone();
                     apply_meta_overrides(&mut meta, spec);
+                    crate::wizard::apply_wizard_tech_spec(&mut meta, tech_spec);
                     let _ = engine.try_dispatch(EngineCommand::UpdateProjectMeta { meta });
                     receipts.push(BuildReceipt {
                         step: i,
@@ -508,5 +549,98 @@ fn to_wizard_type(kind: EquipmentKind) -> WizardEquipmentType {
         EquipmentKind::AtmosphericStorageTank | EquipmentKind::SprayTower => {
             WizardEquipmentType::VerticalVessel
         }
+    }
+}
+
+#[cfg(test)]
+mod tech_spec_tests {
+    use super::*;
+    use pv_model::{TechSpecMediumGroup, TechSpecMediumPhase};
+
+    fn batch_spec(kind: EquipmentKind) -> DesignSpec {
+        let mut spec = DesignSpec {
+            kind,
+            ..DesignSpec::default()
+        };
+        spec.identity.equipment_tag = "T-601".to_string();
+        spec.identity.equipment_name = "批量建模技术特性".to_string();
+        spec.shell.di_mm = spec::Sourced::user(1600.0);
+        spec.shell.straight_length_mm = spec::Sourced::user(4000.0);
+        spec.shell.thickness_mm = spec::Sourced::user(14.0);
+        spec.shell.material = spec::Sourced::user("Q345R".to_string());
+        spec.conditions.design_pressure_a_mpa = spec::Sourced::user(1.0);
+        spec.conditions.design_temp_a_c = spec::Sourced::user(120.0);
+        spec.conditions.corr_allow_a_mm = spec::Sourced::user(2.0);
+        spec.conditions.weld_joint_efficiency = spec::Sourced::user(0.85);
+        spec.sync_open_questions();
+        spec
+    }
+
+    #[test]
+    fn batch_plan_writes_tech_spec_for_wizard_and_non_wizard_kinds() -> Result<(), String> {
+        let tech_spec = WizardTechSpec {
+            working_pressure_mpa: Some(0.7),
+            working_temp_c: Some(105.0),
+            medium_phase: Some(TechSpecMediumPhase::LiquidBelowBoilingPoint),
+            tsg21_medium_group: Some(TechSpecMediumGroup::Group1ToxicOrExplosive),
+            leak_test: Some("盛水试漏 48h".to_string()),
+            insulation_material: Some("硅酸铝".to_string()),
+            design_life_note: Some("不含衬里".to_string()),
+            supervision_note: Some("按压力容器设计制造但不属于压力容器".to_string()),
+            filler_info: Some("金属丝网填料".to_string()),
+        };
+        for kind in [
+            EquipmentKind::VerticalVessel,
+            EquipmentKind::FixedHeatExchanger,
+            EquipmentKind::AtmosphericStorageTank,
+            EquipmentKind::SprayTower,
+        ] {
+            let spec = batch_spec(kind);
+            let plan = plan_spec_with_tech_spec(&spec, &tech_spec)
+                .map_err(|e| format!("{kind:?} 计划失败: {e:?}"))?;
+            let mut engine = PvEngine::new();
+            let (tab_idx, _) = run_plan(&mut engine, &plan, &spec)
+                .map_err(|e| format!("{kind:?} 构建失败: {e:?}"))?;
+            let meta = &engine.tabs[tab_idx].doc.meta;
+            assert_eq!(meta.working_pressure_mpa(), Some(0.7));
+            assert_eq!(meta.working_temp_c(), Some(105.0));
+            assert_eq!(
+                meta.medium_phase(),
+                Some(TechSpecMediumPhase::LiquidBelowBoilingPoint)
+            );
+            assert_eq!(
+                meta.tsg21_medium_group(),
+                Some(TechSpecMediumGroup::Group1ToxicOrExplosive)
+            );
+            assert_eq!(meta.leak_test(), Some("盛水试漏 48h"));
+            assert_eq!(meta.insulation_material(), Some("硅酸铝"));
+            assert_eq!(meta.design_life_note(), Some("不含衬里"));
+            assert_eq!(
+                meta.supervision_note(),
+                Some("按压力容器设计制造但不属于压力容器")
+            );
+            assert_eq!(meta.filler_info(), Some("金属丝网填料"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn default_batch_plan_does_not_invent_tech_spec_values() -> Result<(), String> {
+        let spec = batch_spec(EquipmentKind::AtmosphericStorageTank);
+        let plan = plan_spec(&spec).map_err(|e| format!("计划失败: {e:?}"))?;
+        let mut engine = PvEngine::new();
+        let (tab_idx, _) =
+            run_plan(&mut engine, &plan, &spec).map_err(|e| format!("构建失败: {e:?}"))?;
+        let meta = &engine.tabs[tab_idx].doc.meta;
+        assert_eq!(meta.working_pressure_mpa(), None);
+        assert_eq!(meta.working_temp_c(), None);
+        assert_eq!(meta.medium_phase(), None);
+        assert_eq!(meta.tsg21_medium_group(), None);
+        assert_eq!(meta.leak_test(), None);
+        assert_eq!(meta.insulation_material(), None);
+        assert_eq!(meta.design_life_note(), None);
+        assert_eq!(meta.supervision_note(), None);
+        assert_eq!(meta.filler_info(), None);
+        Ok(())
     }
 }

@@ -101,6 +101,70 @@ pub struct EquipmentWizardSpec {
     /// 管程/B 腔独立设计温度（℃，仅换热器型式生效，票1 P4 修复 B 腔误抄 A 腔）
     #[serde(default)]
     pub design_temp_b_c: f64,
+    /// 管程/B 腔独立腐蚀裕量（mm，仅换热器型式生效）
+    #[serde(default)]
+    pub corr_allow_b_mm: f64,
+    /// 技术特性表扩展字段（票2 T6；缺省不覆盖已有项目参数）
+    #[serde(default)]
+    pub tech_spec: WizardTechSpec,
+}
+
+/// 向导与批量建模可录入的技术特性表字段。
+///
+/// `None` 表示规格未断言该字段，合并时保留文档现值；所有写入统一经
+/// [`pv_model::ProjectMeta`] 的 typed accessor，同步中文键与兼容英文键。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct WizardTechSpec {
+    /// 最高工作压力（MPa）
+    pub working_pressure_mpa: Option<f64>,
+    /// 最高工作温度（℃）
+    pub working_temp_c: Option<f64>,
+    /// TSG 21 介质相态
+    pub medium_phase: Option<pv_model::TechSpecMediumPhase>,
+    /// TSG 21 介质分组
+    pub tsg21_medium_group: Option<pv_model::TechSpecMediumGroup>,
+    /// 气密性 / 泄漏试验要求
+    pub leak_test: Option<String>,
+    /// 保温材料
+    pub insulation_material: Option<String>,
+    /// 设计使用年限备注
+    pub design_life_note: Option<String>,
+    /// 监检说明
+    pub supervision_note: Option<String>,
+    /// 填料信息
+    pub filler_info: Option<String>,
+}
+
+/// 仅写入规格明确断言的字段，避免批量建模抹除弹窗已录入值。
+pub(crate) fn apply_wizard_tech_spec(meta: &mut ProjectMeta, tech_spec: &WizardTechSpec) {
+    if let Some(value) = tech_spec.working_pressure_mpa {
+        meta.set_working_pressure_mpa(Some(value));
+    }
+    if let Some(value) = tech_spec.working_temp_c {
+        meta.set_working_temp_c(Some(value));
+    }
+    if let Some(value) = tech_spec.medium_phase {
+        meta.set_medium_phase(Some(value));
+    }
+    if let Some(value) = tech_spec.tsg21_medium_group {
+        meta.set_tsg21_medium_group(Some(value));
+    }
+    if let Some(value) = &tech_spec.leak_test {
+        meta.set_leak_test(Some(value));
+    }
+    if let Some(value) = &tech_spec.insulation_material {
+        meta.set_insulation_material(Some(value));
+    }
+    if let Some(value) = &tech_spec.design_life_note {
+        meta.set_design_life_note(Some(value));
+    }
+    if let Some(value) = &tech_spec.supervision_note {
+        meta.set_supervision_note(Some(value));
+    }
+    if let Some(value) = &tech_spec.filler_info {
+        meta.set_filler_info(Some(value));
+    }
 }
 
 fn default_wizard_corr_allow() -> f64 {
@@ -142,6 +206,8 @@ impl Default for EquipmentWizardSpec {
             lining_thickness_mm: 0.0,
             design_pressure_b_mpa: 0.0,
             design_temp_b_c: 0.0,
+            corr_allow_b_mm: 0.0,
+            tech_spec: WizardTechSpec::default(),
         }
     }
 }
@@ -418,21 +484,13 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             },
             design_temp_a_c: spec.design_temp_c,
             design_temp_b_c: if is_hx { spec.design_temp_b_c } else { 0.0 },
-            // 票1 P4：腐蚀裕量 / 焊接接头系数 / 介质 / 设计寿命写入技术特性表单一真源
-            // （B 腔腐蚀裕量不在本票范围，保持默认 0，由项目参数弹窗按需覆写）
             corr_allow_a_mm: spec.corr_allow_mm,
+            corr_allow_b_mm: if is_hx { spec.corr_allow_b_mm } else { 0.0 },
             weld_joint_efficiency: spec.weld_joint_efficiency,
             medium: spec.medium.clone(),
             fluid_density_kg_m3: spec.fluid_density_kg_m3,
             design_life_years: spec.design_life_years,
-            extra_params: {
-                let mut map = ProjectMeta::default_engineering_extra_params();
-                map.insert(
-                    "保温层厚度(mm)".to_string(),
-                    format!("{:.1}", spec.insulation_thickness_mm),
-                );
-                map
-            },
+            extra_params: ProjectMeta::default_engineering_extra_params(),
             ..ProjectMeta::default()
         },
         lining: LiningSpec {
@@ -449,6 +507,9 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
         checkpoints: Vec::new(),
         next_node_id: 100,
     };
+    doc.meta
+        .set_insulation_thickness_mm(Some(spec.insulation_thickness_mm));
+    apply_wizard_tech_spec(&mut doc.meta, &spec.tech_spec);
 
     let ap_id = doc.alloc_id();
     let mut chain = Vec::new();
@@ -702,4 +763,100 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
         main_chain: chain,
     });
     doc
+}
+
+#[cfg(test)]
+mod tech_spec_tests {
+    use super::*;
+    use pv_model::{TechSpecKey, TechSpecMediumGroup, TechSpecMediumPhase};
+
+    fn populated_spec() -> EquipmentWizardSpec {
+        EquipmentWizardSpec {
+            equipment_type: WizardEquipmentType::FixedHeatExchanger,
+            design_pressure_b_mpa: 1.6,
+            design_temp_b_c: 180.0,
+            corr_allow_b_mm: 3.0,
+            tech_spec: WizardTechSpec {
+                working_pressure_mpa: Some(0.8),
+                working_temp_c: Some(110.0),
+                medium_phase: Some(TechSpecMediumPhase::LiquidBelowBoilingPoint),
+                tsg21_medium_group: Some(TechSpecMediumGroup::Group2General),
+                leak_test: Some("气密性试验 0.9 MPa".to_string()),
+                insulation_material: Some("岩棉".to_string()),
+                design_life_note: Some("不含衬里".to_string()),
+                supervision_note: Some("按压力容器设计制造但不属于压力容器".to_string()),
+                filler_info: Some("陶瓷规整填料 250Y".to_string()),
+            },
+            ..EquipmentWizardSpec::default()
+        }
+    }
+
+    #[test]
+    fn wizard_tech_spec_writes_typed_fields_and_aliases() {
+        let doc = build_wizard_document(&populated_spec());
+        let meta = &doc.meta;
+        assert_eq!(meta.working_pressure_mpa(), Some(0.8));
+        assert_eq!(meta.working_temp_c(), Some(110.0));
+        assert_eq!(
+            meta.medium_phase(),
+            Some(TechSpecMediumPhase::LiquidBelowBoilingPoint)
+        );
+        assert_eq!(
+            meta.tsg21_medium_group(),
+            Some(TechSpecMediumGroup::Group2General)
+        );
+        assert_eq!(meta.leak_test(), Some("气密性试验 0.9 MPa"));
+        assert_eq!(meta.insulation_material(), Some("岩棉"));
+        assert_eq!(meta.design_life_note(), Some("不含衬里"));
+        assert_eq!(
+            meta.supervision_note(),
+            Some("按压力容器设计制造但不属于压力容器")
+        );
+        assert_eq!(meta.filler_info(), Some("陶瓷规整填料 250Y"));
+        for key in TechSpecKey::ALL {
+            assert!(
+                meta.tech_spec_text(*key).is_some(),
+                "键 {} 应同步别名",
+                key.name()
+            );
+        }
+    }
+
+    #[test]
+    fn heat_exchanger_b_chamber_remains_independent() {
+        let spec = populated_spec();
+        let doc = build_wizard_document(&spec);
+        assert!((doc.meta.design_pressure_a_mpa - spec.design_pressure_mpa).abs() < 1e-9);
+        assert!((doc.meta.design_pressure_b_mpa - spec.design_pressure_b_mpa).abs() < 1e-9);
+        assert!((doc.meta.design_temp_a_c - spec.design_temp_c).abs() < 1e-9);
+        assert!((doc.meta.design_temp_b_c - spec.design_temp_b_c).abs() < 1e-9);
+        assert_eq!(doc.meta.corr_allow_b_mm, 3.0);
+
+        let mut vessel = spec;
+        vessel.equipment_type = WizardEquipmentType::HorizontalVessel;
+        let doc = build_wizard_document(&vessel);
+        assert_eq!(doc.meta.design_pressure_b_mpa, 0.0);
+        assert_eq!(doc.meta.design_temp_b_c, 0.0);
+        assert_eq!(doc.meta.corr_allow_b_mm, 0.0);
+    }
+
+    #[test]
+    fn legacy_wizard_json_defaults_new_tech_spec_fields() -> Result<(), String> {
+        let raw = r#"{
+            "equipment_type":"HorizontalVessel",
+            "equipment_tag":"V-1",
+            "equipment_name":"旧向导",
+            "material":"Q345R",
+            "inner_diameter_mm":1600.0,
+            "shell_length_mm":4000.0,
+            "shell_thickness_mm":14.0,
+            "design_pressure_mpa":1.0,
+            "design_temp_c":120.0,
+            "include_supports":true
+        }"#;
+        let spec: EquipmentWizardSpec = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        assert_eq!(spec.tech_spec, WizardTechSpec::default());
+        assert_eq!(spec.corr_allow_b_mm, 0.0);
+        Ok(())
+    }
 }

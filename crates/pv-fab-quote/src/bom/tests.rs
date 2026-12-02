@@ -699,3 +699,192 @@ fn equipment_flange_details_flow_into_bom_remarks() -> Result<(), FabQuoteError>
     }
     Ok(())
 }
+
+/// E2 + P2 BOM 消费闭环测试：垫片径扩、塔内件/视镜/液位计/安全阀/呼吸阀/排净口新字段反映进下料尺寸或备注
+#[test]
+fn bom_reflects_e2_gasket_expand_and_p2_attachment_details() -> Result<(), FabQuoteError> {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    for ap in &mut doc.assemblies {
+        for mc in &mut ap.main_chain {
+            if let MainComponentKind::Gasket {
+                radial_expand_mm, ..
+            } = &mut mc.kind
+            {
+                *radial_expand_mm = 20.0;
+            }
+        }
+    }
+    let sg_id = doc.alloc_id();
+    let lg_id = doc.alloc_id();
+    let sv_id = doc.alloc_id();
+    let dv_id = doc.alloc_id();
+    let ti_id = doc.alloc_id();
+    let host = doc
+        .assemblies
+        .iter_mut()
+        .flat_map(|a| a.main_chain.iter_mut())
+        .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少筒体".to_string()))?;
+    host.attachments.extend([
+        pv_model::Attachment {
+            id: sg_id,
+            name: "SG_TEST".to_string(),
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+            kind: AttachmentKind::SightGlass {
+                glass_kind: pv_model::SightGlassKind::Circular,
+                dn_mm: 100.0,
+                slot_length_mm: 0.0,
+                projection_mm: 900.0,
+                axial_offset_mm: 300.0,
+                angle_deg: 0.0,
+                pn_mpa: 1.6,
+                glass_material: "石英玻璃".to_string(),
+                flange_material: "S31603".to_string(),
+            },
+            visual: Default::default(),
+            mfg: Default::default(),
+        },
+        pv_model::Attachment {
+            id: lg_id,
+            name: "LG_TEST".to_string(),
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+            kind: AttachmentKind::LevelGauge {
+                dn_mm: 25.0,
+                center_distance_mm: 800.0,
+                projection_mm: 920.0,
+                axial_offset_mm: 400.0,
+                angle_deg: 90.0,
+                pn_mpa: 1.6,
+                is_magnetic: true,
+                has_drain_valve: true,
+                has_heat_tracing: true,
+                has_remote_transmitter: true,
+            },
+            visual: Default::default(),
+            mfg: Default::default(),
+        },
+        pv_model::Attachment {
+            id: sv_id,
+            name: "SV_TEST".to_string(),
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+            kind: AttachmentKind::SafetyReliefDevice {
+                device_kind: pv_model::SafetyReliefKind::SafetyValve,
+                dn_mm: 50.0,
+                outlet_dn_mm: 80.0,
+                set_pressure_mpa: 1.6,
+                projection_mm: 950.0,
+                axial_offset_mm: 600.0,
+                angle_deg: 0.0,
+                axial_datum: pv_model::AxialDatum::HeadTangent,
+            },
+            visual: Default::default(),
+            mfg: Default::default(),
+        },
+        pv_model::Attachment {
+            id: dv_id,
+            name: "DV_TEST".to_string(),
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+            kind: AttachmentKind::DrainAndVentSet {
+                dn_mm: 40.0,
+                outlet_dn_mm: 50.0,
+                projection_mm: 920.0,
+                axial_offset_mm: 250.0,
+                angle_deg: 180.0,
+                pn_mpa: 1.6,
+                has_siphon_or_elbow: true,
+                elbow_drop_height_mm: 350.0,
+                has_skirt_sleeve: true,
+                axial_datum: pv_model::AxialDatum::ComponentStart,
+            },
+            visual: Default::default(),
+            mfg: Default::default(),
+        },
+        pv_model::Attachment {
+            id: ti_id,
+            name: "PACK_TEST".to_string(),
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+            kind: AttachmentKind::TowerInternal {
+                internal_kind: TowerInternalKind::StructuredPacking,
+                axial_start_mm: 800.0,
+                layer_count: 1,
+                tray_spacing_mm: 1000.0,
+                layer_thickness_mm: 800.0,
+                diameter_mm: 1200.0,
+                tray_start_no: 1,
+                tray_no_step: 1,
+                support_ring_width_mm: 45.0,
+                support_ring_thickness_mm: 8.0,
+                downcomer_thickness_mm: 0.0,
+                packing_material: "250Y 金属波纹规整".to_string(),
+                packing_bulk_density_kg_m3: 320.0,
+            },
+            visual: Default::default(),
+            mfg: Default::default(),
+        },
+    ]);
+
+    let scene = evaluate_document(&doc);
+    let bom = BomBuilder::build(&doc, &scene, false)?;
+
+    let gasket_row = bom
+        .items
+        .iter()
+        .find(|it| it.category == BomCategory::Gasket)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少垫片行".to_string()))?;
+    assert!(
+        gasket_row.cutting_size.contains("1410/Φ1330"),
+        "垫片径向扩大 +20mm 后 BOM 下料尺寸应体现有效直径: {}",
+        gasket_row.cutting_size
+    );
+
+    let sg_row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == sg_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少视镜行".to_string()))?;
+    assert!(sg_row.remarks.contains("石英玻璃") && sg_row.remarks.contains("S31603"));
+
+    let lg_row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == lg_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少液位计行".to_string()))?;
+    assert!(
+        lg_row.remarks.contains("排污阀")
+            && lg_row.remarks.contains("蒸汽伴热")
+            && lg_row.remarks.contains("远传变送器")
+    );
+
+    let sv_row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == sv_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少安全阀行".to_string()))?;
+    assert!(sv_row.cutting_size.contains("DN50/DN80"));
+    assert!(sv_row.remarks.contains("封头切线"));
+
+    let dv_row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == dv_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少排净口行".to_string()))?;
+    assert!(dv_row.cutting_size.contains("DN40/DN50"));
+    assert!(dv_row.remarks.contains("350mm") && dv_row.remarks.contains("套管"));
+
+    let ti_row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == ti_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少填料行".to_string()))?;
+    assert!(
+        ti_row.remarks.contains("支撑圈W45×T8")
+            && ti_row.remarks.contains("250Y")
+            && ti_row.remarks.contains("320kg/m³")
+    );
+    Ok(())
+}

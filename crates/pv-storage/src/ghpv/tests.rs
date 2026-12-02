@@ -3,8 +3,8 @@
 use super::import::{convert_attachment_node, convert_component_node};
 use super::*;
 use pv_model::{
-    AttachmentKind, LegType, MainComponentKind, NodeId, Orientation, TankRoofKind, TubeBundleKind,
-    TubeLayoutPattern,
+    AttachmentKind, LegType, MainComponentKind, NodeId, Orientation, TankRoofKind,
+    TechSpecMediumGroup, TechSpecMediumPhase, TubeBundleKind, TubeLayoutPattern,
 };
 use std::io::Write;
 use zip::ZipWriter;
@@ -2436,6 +2436,187 @@ fn ghpv_rejects_solidcraft_sc_archive_with_clear_message() -> Result<(), Box<dyn
     assert!(
         msg.contains("SolidCraft") && !msg.contains("缺少根节点 root"),
         "应返回明确的 SolidCraft 格式提示而非缺少 root：{msg}"
+    );
+    Ok(())
+}
+
+/// T0/T1：GHPV 原生英文键经 typed accessor 导入，导出后再次导入值不漂移
+#[test]
+fn tech_spec_ghpv_english_keys_roundtrip_via_accessor() -> Result<(), StorageError> {
+    let mut root_json = document(vec![chain(
+        "筒体1",
+        node(
+            1070,
+            2,
+            "筒体1",
+            "Shell",
+            &[
+                ("f_shelldiameter", "1000"),
+                ("g_shellthickness", "6"),
+                ("h_shelllength", "2200"),
+            ],
+            &[],
+            vec![],
+        ),
+        vec![],
+    )]);
+    root_json["root"]["contrast"] = serde_json::json!({
+        "WorkingPressureA": "0.9",
+        "WorkingTemperatureA": "85",
+        "pwhtA": "需要",
+        "LEAKAGETESTINGA": "气密性试验 0.6MPa",
+        "insumaterialA": "岩棉",
+        "insuthicknessA": "90",
+        "MEDIUMPHASE": "liquid_below_boiling_point",
+        "MEDIUMGROUP": "group2",
+        "DESIGNLIFENOTE": "15年（不含衬里）",
+        "SUPERVISIONNOTE": "按压力容器设计制造，但不属于压力容器",
+        "FILLERINFO": "金属丝网填料",
+        "NDEmethod1A": "RT",
+        "NDEpercent1A": "20%",
+        "NDEstd1A": "NB/T 47013.2-2015",
+        "NDEtechgrd1A": "AB",
+        "NDEaccecrit1A": "II"
+    });
+    let bytes = fixture_zip(root_json)?;
+    let (doc, _) = parse_ghpv_bytes_with_report(&bytes, "T-301")?;
+
+    assert_eq!(doc.meta.working_pressure_mpa(), Some(0.9));
+    assert_eq!(doc.meta.working_temp_c(), Some(85.0));
+    assert_eq!(doc.meta.pwht(), Some("需要"));
+    assert_eq!(doc.meta.leak_test(), Some("气密性试验 0.6MPa"));
+    assert_eq!(doc.meta.insulation_material(), Some("岩棉"));
+    assert_eq!(doc.meta.insulation_thickness_mm(), Some(90.0));
+    assert_eq!(
+        doc.meta.medium_phase(),
+        Some(TechSpecMediumPhase::LiquidBelowBoilingPoint)
+    );
+    assert_eq!(
+        doc.meta.tsg21_medium_group(),
+        Some(TechSpecMediumGroup::Group2General)
+    );
+    assert_eq!(doc.meta.design_life_note(), Some("15年（不含衬里）"));
+    assert_eq!(
+        doc.meta.supervision_note(),
+        Some("按压力容器设计制造，但不属于压力容器")
+    );
+    assert_eq!(doc.meta.filler_info(), Some("金属丝网填料"));
+    let ndt = doc.meta.ndt_requirement().unwrap_or("");
+    assert!(
+        ndt.contains("RT") && ndt.contains("20%"),
+        "NDT 组合键: {ndt}"
+    );
+    assert_eq!(
+        doc.meta.extra_params.get("无损检测").map(String::as_str),
+        Some(ndt),
+        "图纸读取的「无损检测」键应与弹窗键同值"
+    );
+
+    // 标准中文键由 accessor 同步写出，旧消费者无需改动
+    assert_eq!(
+        doc.meta
+            .extra_params
+            .get("工作压力(MPa)")
+            .map(String::as_str),
+        Some("0.9")
+    );
+
+    let exported = export_ghpv_bytes(&doc)?;
+    let (back, _) = parse_ghpv_bytes_with_report(&exported, "T-301")?;
+    assert_eq!(back.meta.working_pressure_mpa(), Some(0.9));
+    assert_eq!(back.meta.working_temp_c(), Some(85.0));
+    assert_eq!(back.meta.pwht(), Some("需要"));
+    assert_eq!(back.meta.leak_test(), Some("气密性试验 0.6MPa"));
+    assert_eq!(back.meta.insulation_material(), Some("岩棉"));
+    assert_eq!(back.meta.insulation_thickness_mm(), Some(90.0));
+    assert_eq!(
+        back.meta.medium_phase(),
+        Some(TechSpecMediumPhase::LiquidBelowBoilingPoint)
+    );
+    assert_eq!(
+        back.meta.tsg21_medium_group(),
+        Some(TechSpecMediumGroup::Group2General)
+    );
+    assert_eq!(back.meta.filler_info(), Some("金属丝网填料"));
+    Ok(())
+}
+
+/// T0/T1：仅有旧中文键的文档（无类型化字段）导出 .ghpv 后，GHPV 英文键有值且回读一致
+#[test]
+fn legacy_chinese_tech_spec_keys_survive_ghpv_export() -> Result<(), StorageError> {
+    let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+    doc.meta.working_pressure_mpa = None;
+    doc.meta.working_temp_c = None;
+    doc.meta.extra_params.remove("无损检测要求");
+    doc.meta
+        .extra_params
+        .insert("工作压力(MPa)".into(), "0.75".into());
+    doc.meta
+        .extra_params
+        .insert("工作温度(℃)".into(), "110".into());
+    doc.meta
+        .extra_params
+        .insert("无损检测".into(), "RT 100% II级".into());
+    doc.meta
+        .extra_params
+        .insert("泄漏试验".into(), "盛水试漏 48h".into());
+    doc.meta
+        .extra_params
+        .insert("保温材料".into(), "岩棉".into());
+    doc.meta
+        .extra_params
+        .insert("设计年限备注".into(), "15年（不含衬里）".into());
+    doc.meta.extra_params.insert(
+        "监检说明".into(),
+        "按压力容器设计制造但不属于压力容器".into(),
+    );
+    doc.meta
+        .extra_params
+        .insert("填料信息".into(), "阶梯环填料".into());
+
+    assert_eq!(doc.meta.working_pressure_mpa(), Some(0.75));
+    assert_eq!(doc.meta.ndt_requirement(), Some("RT 100% II级"));
+
+    let exported = export_ghpv_bytes(&doc)?;
+    let (back, _) = parse_ghpv_bytes_with_report(&exported, "V-401")?;
+    assert_eq!(back.meta.working_pressure_mpa(), Some(0.75));
+    assert_eq!(back.meta.working_temp_c(), Some(110.0));
+    // GHPV 根 contrast 始终携带 NDE 原生字段（schema 骨架默认 RT / 100% /
+    // NB/T 47013.2-2015 / AB / II）。导入时 bridge_ghpv_root_engineering_params
+    // 按规范把多键合并为单一 NDT 键，旧中文键「RT 100% II级」的信息（检测比例与等级）
+    // 被保留并补充了检测标准/验收级别，故回读值是合并后的规范形式而非原样字节串。
+    assert_eq!(
+        back.meta.ndt_requirement(),
+        Some("RT 100% | NB/T 47013.2-2015 AB级 II级合格")
+    );
+    assert!(
+        back.meta
+            .ndt_requirement()
+            .is_some_and(|v| v.contains("RT 100%") && v.contains("II级合格")),
+        "旧中文键的检测比例与等级须在合并后保留"
+    );
+    assert_eq!(back.meta.leak_test(), Some("盛水试漏 48h"));
+    assert_eq!(back.meta.insulation_material(), Some("岩棉"));
+    assert_eq!(back.meta.design_life_note(), Some("15年（不含衬里）"));
+    assert_eq!(
+        back.meta.supervision_note(),
+        Some("按压力容器设计制造但不属于压力容器")
+    );
+    assert_eq!(back.meta.filler_info(), Some("阶梯环填料"));
+    assert_eq!(
+        back.meta
+            .extra_params
+            .get("WorkingPressureA")
+            .map(String::as_str),
+        Some("0.75"),
+        "旧中文键应在导出时写入 GHPV 英文键"
+    );
+    assert_eq!(
+        back.meta
+            .extra_params
+            .get("LEAKAGETESTINGA")
+            .map(String::as_str),
+        Some("盛水试漏 48h")
     );
     Ok(())
 }

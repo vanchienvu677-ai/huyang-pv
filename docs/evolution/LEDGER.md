@@ -330,3 +330,11 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 - **票2-M**（模型与键名先行，T0+T1）：worktree 实施代理运行中，分支 `feat/v240-techspec-model`（基于 `feat/v2.4.0`），范围限 `pv-model/**` + `pv-storage/ghpv/**`；完成标记 `/tmp/pv_v240_done_M`。
 - **票1 独立评审**（补账本缺口）：纯静态评审代理运行中，只读 `feat/v2.4.0` 相对 main 全量 diff，报告写 `/tmp/pv_v240_review_ticket1.md`。
 - 待 M 合入后再并行派 U（弹窗）/D（图纸）/X（导出）/C（下游）/W（向导）五泳道。
+
+### 票2 C 泳道业务影响（T2 下游收口，2026-12-02）
+
+- 计算书、报价、CAPP 与 SW6 中转文件改从 `ProjectMeta` typed accessor 读取真实工作压力与介质相态；设计压力仅用于 TSG 21 图 A-1/A-2 查点，不再顶替工作压力，介质相态不再固定为气体/液化气体。
+- **业务影响：设计压力 ≥ 0.1 MPa 而真实工作压力 < 0.1 MPa 的设备，会由原Ⅱ/Ⅲ类变为不属 TSG 21 管辖**，即通常备注「按压力容器设计制造，但不属于压力容器」。近阈值设备的划类结论、监检证书与制造许可要求须复核；0.099 MPa 与 0.100 MPa 的分界回归已覆盖。
+- 真实工作压力或相态缺失/非法时，计算书与 SW6 显示 TBD，不输出免监检结论；报价第 11~14 列进入待核定；CAPP 生成带 TBD 停工复核项的草稿卡，明确不得按非监检设备签发。
+- CAPP 与报价优先采信技术特性表 NDT/PWHT；未填写时明确标注「按规则推导」，显式要求无法解析时按 TBD 处理，不静默套用或免除。
+- 实现证据：`crates/pv-calc/src/compliance.rs`、`crates/pv-calc/src/strength_report/{mod.rs,render.rs}`、`crates/pv-calc/src/sw6_bridge.rs`、`crates/pv-fab-quote/src/{capp.rs,ndt_pwht.rs,quote14.rs}`；交付包 `pv-engine/delivery_bundle.rs` 按分工归 X 泳道，本包未改。

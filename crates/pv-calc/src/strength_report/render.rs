@@ -72,27 +72,41 @@ impl StrengthReportEngine {
 
         let _ = writeln!(out, "## 二、法定合规划类与试验要求\n");
 
-        // 如实说明取值口径：模型未单独录入工作压力与介质相态（全部调用点以设计压力充当工作压力位、相态固定）
         let _ = writeln!(
             out,
-            "- 说明：模型未单独录入工作压力与介质相态——划类按设计压力作工作压力、相态按气体/液化气体保守取值\n"
+            "- 说明：划类读取技术特性表中的真实工作压力与介质相态；设计压力仅用于图 A-1/A-2 查点，不替代工作压力\n"
         );
+        for warning in &rep.tsg21.warnings {
+            let _ = writeln!(out, "- **划类提示**：{warning}");
+        }
         let _ = writeln!(out, "- **容器类别**：{}", rep.tsg21.category_name);
         let _ = writeln!(
             out,
             "- **法定监检 / 制造许可**：{} | {}",
-            if rep.tsg21.requires_gov_inspection {
+            if rep.tsg21.classification_tbd {
+                "TBD（待划类确认后判定）"
+            } else if rep.tsg21.requires_gov_inspection {
                 "需要监检"
             } else {
                 "免监检"
             },
             rep.tsg21.min_license_level
         );
-        let _ = writeln!(
-            out,
-            "- **推荐 A/B 类焊缝无损检测比例**（NB/T 47013.2~5-2015 《承压设备无损检测》）：{:.0}%",
-            rep.tsg21.recommended_ndt_ratio_pct
-        );
+        if rep.tsg21.classification_tbd {
+            let _ = writeln!(
+                out,
+                "- **推荐 A/B 类焊缝无损检测比例**：TBD（划类输入不完整）"
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "- **推荐 A/B 类焊缝无损检测比例**（NB/T 47013.2~5-2015 《承压设备无损检测》）：{:.0}%",
+                rep.tsg21.recommended_ndt_ratio_pct
+            );
+        }
+        for chamber in &rep.tsg21.chambers {
+            let _ = writeln!(out, "- **划类依据**：{}", chamber.reason);
+        }
         if is_atm {
             let _ = writeln!(
                 out,
@@ -826,5 +840,47 @@ impl StrengthReportEngine {
             ),
             sections,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compliance::MediumHazardGroup;
+    use pv_model::presets::preset_v1101_vertical_ptfe_tank;
+
+    #[test]
+    fn tbd_classification_markdown_does_not_claim_non_supervised() {
+        let mut doc = preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.8;
+        doc.meta.set_working_pressure_mpa(None);
+        doc.meta.set_medium_phase(None);
+
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        assert!(rep.tsg21.classification_tbd);
+
+        let md = StrengthReportEngine::to_markdown(&rep);
+        assert!(md.contains("TBD（待划类确认后判定）"));
+        assert!(md.contains("TBD（划类输入不完整）"));
+        assert!(
+            !md.contains("免监检"),
+            "划类 TBD 时计算书不得出现「免监检」字样:\n{md}"
+        );
+    }
+
+    #[test]
+    fn valid_non_supervised_markdown_still_shows_non_supervised() {
+        let mut doc = preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.08;
+        doc.meta.set_working_pressure_mpa(Some(0.05));
+        doc.meta
+            .set_medium_phase(Some(pv_model::TechSpecMediumPhase::GasOrLiquefiedGas));
+
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        assert!(!rep.tsg21.classification_tbd);
+        assert!(!rep.tsg21.requires_gov_inspection);
+
+        let md = StrengthReportEngine::to_markdown(&rep);
+        assert!(md.contains("免监检"));
     }
 }

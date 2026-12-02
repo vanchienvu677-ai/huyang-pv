@@ -6,8 +6,7 @@ use pv_calc::validation::IssueSeverity;
 use pv_engine::{
     DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, EngineCommand, ExportCommand,
     FabricationDxfOptions, HlrDxfOptions, HlrViewPreset, MeshExportFormat, MeshExportOptions,
-    MeshExportQuality, PvEngine, StepExportMode, StepExportOptions, command_path_fields,
-    export_command_path_fields,
+    MeshExportQuality, PvEngine, StepExportMode, StepExportOptions, export_command_path_fields,
 };
 use pv_fab_quote::PricingProfile;
 use pv_geom::{Aabb, mesh_pair_clearance_mm};
@@ -17,6 +16,9 @@ use pv_viewport::{DisplayMode, StandardView, save_headless_png};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Instant;
+
+#[cfg(test)]
+mod tests;
 
 pub(super) fn dispatch_inner(
     engine: &mut PvEngine,
@@ -435,10 +437,8 @@ pub(super) fn dispatch_inner(
                 .get("command")
                 .ok_or_else(|| (-32602, "缺少 command 参数".to_string()))?;
             // 双命令域解析：纯文档变更原语 → EngineCommand；导出/文件 I/O → ExportCommand
-            if let Ok(cmd) = serde_json::from_value::<EngineCommand>(cmd_val.clone()) {
-                for p in command_path_fields(&cmd) {
-                    resolve_path_for_ctx(ctx, p)?;
-                }
+            if let Ok(mut cmd) = serde_json::from_value::<EngineCommand>(cmd_val.clone()) {
+                canonicalize_engine_command(&mut cmd, ctx)?;
                 touched_node_id = command_target_node_id(&cmd);
                 let outcome = engine
                     .try_dispatch(cmd)
@@ -451,11 +451,9 @@ pub(super) fn dispatch_inner(
                     "scene_revision": outcome.scene_revision,
                 })
             } else {
-                let cmd: ExportCommand = serde_json::from_value(cmd_val.clone())
+                let mut cmd: ExportCommand = serde_json::from_value(cmd_val.clone())
                     .map_err(|e| (-32602, format!("EngineCommand/ExportCommand 解析失败: {e}")))?;
-                for p in export_command_path_fields(&cmd) {
-                    resolve_path_for_ctx(ctx, p)?;
-                }
+                canonicalize_export_command(&mut cmd, ctx)?;
                 let outcome = engine
                     .try_dispatch_export(cmd)
                     .map_err(|err| (-32000, err.to_string()))?;
@@ -492,6 +490,84 @@ fn effective_workspace_root(ctx: &AiToolContext<'_>) -> Result<PathBuf, (i32, St
 fn resolve_path_for_ctx(ctx: &AiToolContext<'_>, raw: &str) -> Result<PathBuf, (i32, String)> {
     let root = effective_workspace_root(ctx)?;
     resolve_workspace_path_in(&root, raw).map_err(|e| (-32002, e))
+}
+
+fn canonicalize_engine_command(
+    cmd: &mut EngineCommand,
+    ctx: &AiToolContext<'_>,
+) -> Result<(), (i32, String)> {
+    match cmd {
+        EngineCommand::LoadReferenceMesh { path, .. } => {
+            *path = resolve_path_for_ctx(ctx, path)?
+                .to_string_lossy()
+                .into_owned();
+        }
+        EngineCommand::CrossCheckSw6 { sw6_json_path } => {
+            *sw6_json_path = resolve_path_for_ctx(ctx, sw6_json_path)?
+                .to_string_lossy()
+                .into_owned();
+        }
+        EngineCommand::BatchTransaction { commands, .. } => {
+            for command in commands {
+                canonicalize_engine_command(command, ctx)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn canonicalize_export_command(
+    cmd: &mut ExportCommand,
+    ctx: &AiToolContext<'_>,
+) -> Result<(), (i32, String)> {
+    let mut paths = export_command_path_fields(cmd)
+        .into_iter()
+        .map(|path| {
+            resolve_path_for_ctx(ctx, path).map(|resolved| resolved.to_string_lossy().into_owned())
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter();
+    let mut next_path = || {
+        paths
+            .next()
+            .ok_or_else(|| (-32000, "导出命令路径字段与归一化结果不一致".to_string()))
+    };
+    match cmd {
+        ExportCommand::SaveDocument { path }
+        | ExportCommand::LoadDocument { path }
+        | ExportCommand::ExportGhpv { path }
+        | ExportCommand::ExportSw6Transfer { path }
+        | ExportCommand::ExportNozzleDataCsv { path }
+        | ExportCommand::ExportStep { path, .. }
+        | ExportCommand::ExportDxf { path, .. }
+        | ExportCommand::ExportDwg { path, .. }
+        | ExportCommand::ExportFabricationDxf { path, .. }
+        | ExportCommand::ExportVisibleProjectionDxf { path, .. }
+        | ExportCommand::ExportMesh { path, .. }
+        | ExportCommand::ExportHlrIsometricDxf { path, .. }
+        | ExportCommand::ExportFeaInp { path, .. }
+        | ExportCommand::ExportPdmsMacro { path, .. }
+        | ExportCommand::ExportHtmlDelivery { path, .. } => {
+            *path = next_path()?;
+        }
+        ExportCommand::ExportFoundationPackage {
+            dxf_path, csv_path, ..
+        } => {
+            *dxf_path = next_path()?;
+            *csv_path = next_path()?;
+        }
+        ExportCommand::ExportDeliveryBundle { output_dir, .. }
+        | ExportCommand::ExportPartDrawings { output_dir, .. } => {
+            *output_dir = next_path()?;
+        }
+        ExportCommand::GenerateCappCard { output_md_path } => {
+            if output_md_path.is_some() {
+                *output_md_path = Some(next_path()?);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn handle_list_commands(args: &Value) -> Result<Value, (i32, String)> {

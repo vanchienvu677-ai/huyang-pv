@@ -33,7 +33,7 @@ pub use export_commands::{
 };
 pub use registry::RegisteredCommand;
 pub use wizard::{
-    BatchNozzleSpec, EquipmentWizardSpec, WIZARD_FIELD_LIMITS, WizardEquipmentType,
+    BatchNozzleSpec, EquipmentWizardSpec, WIZARD_FIELD_LIMITS, WizardEquipmentType, WizardTechSpec,
     effective_wizard_dimensions, parse_nozzle_csv_text, wizard_clamp_warnings,
 };
 
@@ -45,10 +45,11 @@ pub use pv_calc::{
     PIPE_SCHEDULE_TABLE, PipeScheduleRecord, SiloDesignInput, SiloDetailedInput,
     SiloDetailedResult, SiloEngine, StrengthCalcReport, StrengthEstimator, StrengthReportEngine,
     TowerPlatformBatchConfig, TowerWindSeismicEngine, TowerWindSeismicInput,
-    TowerWindSeismicResult, ValidationIssue, check_coil_nozzle_avoidance,
-    default_ladder_width_for_standard, estimate_document_insulation_paint,
-    guardrail_height_for_standard, list_gb150_materials, lookup_flange_mawp_20592,
-    lookup_gb150_material, lookup_pipe_schedule, recommend_nozzle_projection_mm,
+    TowerWindSeismicResult, Tsg21ClassificationResult, ValidationIssue, VesselCategory,
+    check_coil_nozzle_avoidance, default_ladder_width_for_standard,
+    estimate_document_insulation_paint, guardrail_height_for_standard, list_gb150_materials,
+    lookup_flange_mawp_20592, lookup_gb150_material, lookup_pipe_schedule,
+    recommend_nozzle_projection_mm,
 };
 pub use pv_export::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
 pub use pv_export::{
@@ -1656,12 +1657,81 @@ impl PvEngine {
         }
     }
 
+    /// ME-01：穷举校验事务子命令，禁止跨标签页与独立撤销历史操作。
+    /// 新增命令变体时必须显式选择是否允许进入事务，避免默许越界。
+    fn validate_batch_transaction_subcommand(command: &EngineCommand) -> Result<(), &'static str> {
+        match command {
+            EngineCommand::NewEmptyDocument => Err("NewEmptyDocument 会新增并切换标签页"),
+            EngineCommand::OpenPreset { .. } => Err("OpenPreset 会新增并切换标签页"),
+            EngineCommand::GenerateFromWizard { .. } => {
+                Err("GenerateFromWizard 会新增并切换标签页")
+            }
+            EngineCommand::Undo | EngineCommand::Redo => Err("Undo/Redo 会独立改变撤销历史"),
+            EngineCommand::BatchTransaction { .. } => Err("BatchTransaction 不允许嵌套"),
+            EngineCommand::AddAssemblyPoint { .. }
+            | EngineCommand::ToggleOrientation { .. }
+            | EngineCommand::AppendMainComponent { .. }
+            | EngineCommand::UpdateMainComponent { .. }
+            | EngineCommand::AttachToMain { .. }
+            | EngineCommand::DeleteNode { .. }
+            | EngineCommand::FlipEllipticalHead { .. }
+            | EngineCommand::SetPartVisual { .. }
+            | EngineCommand::SetMfgStage { .. }
+            | EngineCommand::UpdateMfgStatus { .. }
+            | EngineCommand::SetWorkMode { .. }
+            | EngineCommand::UpdateLining { .. }
+            | EngineCommand::ToggleStressTubeBundle
+            | EngineCommand::AddReviewNote { .. }
+            | EngineCommand::ToggleNoteResolved { .. }
+            | EngineCommand::SaveCheckpoint { .. }
+            | EngineCommand::RestoreCheckpoint { .. }
+            | EngineCommand::ShowAllParts
+            | EngineCommand::IsolatePart { .. }
+            | EngineCommand::ToggleSubPartVisible { .. }
+            | EngineCommand::IsolateSubPart { .. }
+            | EngineCommand::SetComponentStandard { .. }
+            | EngineCommand::AutoAssignColors
+            | EngineCommand::ComputeQuote { .. }
+            | EngineCommand::UpdatePricingProfile { .. }
+            | EngineCommand::InspectWeldSummary
+            | EngineCommand::BatchAddTowerPlatforms { .. }
+            | EngineCommand::RunStorageTankCalc { .. }
+            | EngineCommand::RunSphereTankCalc { .. }
+            | EngineCommand::RunSiloCalc { .. }
+            | EngineCommand::CrossCheckSw6 { .. }
+            | EngineCommand::RunWoundTubeCalc { .. }
+            | EngineCommand::InsertMainComponent { .. }
+            | EngineCommand::MoveMainComponent { .. }
+            | EngineCommand::DuplicateNode { .. }
+            | EngineCommand::UpdateAttachment { .. }
+            | EngineCommand::UpdateAssemblyPoint { .. }
+            | EngineCommand::DuplicateAssemblyPoint { .. }
+            | EngineCommand::DeleteAssemblyPoint { .. }
+            | EngineCommand::BatchAttachNozzles { .. }
+            | EngineCommand::ApplyNozzleSchedule { .. }
+            | EngineCommand::UpdateProjectMeta { .. }
+            | EngineCommand::UpdateMaterialPreset { .. }
+            | EngineCommand::SetNodeCladAndDesignCond { .. }
+            | EngineCommand::SetMainPartExtraMeta { .. }
+            | EngineCommand::SetMainPlacementOverride { .. }
+            | EngineCommand::SetPlatformDetailSpec { .. }
+            | EngineCommand::UpdateEnterpriseProfile { .. }
+            | EngineCommand::InsertReusableComponent { .. }
+            | EngineCommand::ApplyMaterialToNode { .. }
+            | EngineCommand::ApplyMaterialToAllShells { .. }
+            | EngineCommand::LoadReferenceMesh { .. }
+            | EngineCommand::ToggleReferenceMeshesVisible
+            | EngineCommand::UpdateReferenceMeshPose { .. }
+            | EngineCommand::ClearReferenceMeshes => Ok(()),
+        }
+    }
+
     /// Copy-on-Write 批量原子事务（解耦四第 2 条）
     ///
-    /// 语义：在隔离 `staged` 状态上顺序执行纯内存变更（`EngineCommand` 命令域
-    /// 类型系统层面禁入外部 I/O、不触发重算——staged 期间 `rebuild_scene` 被挂起），
-    /// 全部成功后一次性提交并仅触发 1 次 `rebuild_scene`；任一步失败整体丢弃
-    /// staged（文档/场景/报价缓存/撤销重做栈原样还原），零副作用。
+    /// 语义：固定事务开始时的标签页身份与 active_tab，在隔离 `staged` 状态上顺序
+    /// 执行纯内存变更（staged 期间 `rebuild_scene` 被挂起），全部成功后一次性提交
+    /// 并仅触发 1 次 `rebuild_scene`；任一步失败整体丢弃 staged（原标签页的文档/
+    /// 场景/报价缓存/撤销重做栈原样还原），其他标签页不受影响。
     fn handle_batch_transaction_cow(
         &mut self,
         label: String,
@@ -1670,9 +1740,20 @@ impl PvEngine {
         if commands.is_empty() {
             return Ok(self.ok_outcome(self.status_message.clone()));
         }
-        let Some(tab) = self.current_mut() else {
+        // 先穷举校验整个命令列表，禁止命令即使在有效修改之后也不得产生任何副作用。
+        for (idx, sub) in commands.iter().enumerate() {
+            if let Err(reason) = Self::validate_batch_transaction_subcommand(sub) {
+                let msg = format!("批量事务第 {} 步被拒绝：{reason}", idx + 1);
+                self.status_message = msg.clone();
+                return Err(EngineError::ValidationFailed { message: msg });
+            }
+        }
+        let tab_index = self.active_tab;
+        let active_tab_before = self.active_tab;
+        let Some(tab) = self.tabs.get_mut(tab_index) else {
             return Err(EngineError::NoActiveDocument);
         };
+        let tab_uid = tab.tab_uid;
         let pre_doc = Arc::new(tab.doc.clone());
         let pre_scene = Arc::clone(&tab.scene);
         let pre_quote_cache = tab.quote_cache.clone();
@@ -1687,12 +1768,20 @@ impl PvEngine {
                 break;
             }
         }
-        if let Some(tab) = self.current_mut() {
-            tab.resume_rebuild();
-        }
+        self.active_tab = active_tab_before;
+        let Some(tab) = self
+            .tabs
+            .get_mut(tab_index)
+            .filter(|tab| tab.tab_uid == tab_uid)
+        else {
+            let msg = "批量事务执行期间标签页身份发生变化，已拒绝提交".to_string();
+            self.status_message = msg.clone();
+            return Err(EngineError::ValidationFailed { message: msg });
+        };
+        tab.resume_rebuild();
         if let Some((idx, err)) = first_failure {
-            // CoW 丢弃：staged 期间场景从未重建，此处整体还原零副作用
-            if let Some(tab) = self.current_mut() {
+            // CoW 丢弃：只还原事务开始时的标签页，不读写其他标签页。
+            if let Some(tab) = self.tabs.get_mut(tab_index) {
                 tab.doc = (*pre_doc).clone();
                 tab.scene = pre_scene;
                 tab.quote_cache = pre_quote_cache;
@@ -1704,9 +1793,12 @@ impl PvEngine {
             self.status_message = msg.clone();
             return Err(EngineError::ValidationFailed { message: msg });
         }
-        let changed = self.current().is_some_and(|t| t.doc != *pre_doc);
+        let changed = self
+            .tabs
+            .get(tab_index)
+            .is_some_and(|tab| tab.doc != *pre_doc);
         if changed {
-            if let Some(tab) = self.current_mut() {
+            if let Some(tab) = self.tabs.get_mut(tab_index) {
                 let mut merged_undo = saved_undo;
                 if merged_undo.len() >= 64 {
                     let _ = merged_undo.pop_front();
@@ -1718,7 +1810,7 @@ impl PvEngine {
                 // 全部 Ok 一次性提交：仅触发 1 次 rebuild_scene
                 tab.rebuild_scene();
             }
-        } else if let Some(tab) = self.current_mut() {
+        } else if let Some(tab) = self.tabs.get_mut(tab_index) {
             tab.undo_stack = saved_undo;
             tab.redo_stack = saved_redo;
             tab.undo_coalesce = pre_coalesce;

@@ -2,14 +2,14 @@
 
 use crate::DocumentTab;
 use pv_calc::{
-    MediumHazardGroup, MediumPhase, StrengthCalcReport, StrengthReportEngine,
-    Tsg21ClassificationResult,
+    MediumHazardGroup, StrengthCalcReport, StrengthReportEngine, Tsg21ClassificationResult,
 };
 use pv_export::{
     DwgExportOptions, DwgVersion, DxfExportOptions, ExportBomRow, ExportBomTable,
-    ExportTechSummary, FabricationDxfOptions, HtmlDeliveryOptions, StepExportOptions,
-    export_all_part_drawings, export_dwg_native, export_dxf_r12, export_fabrication_dxf_r12,
-    export_html_delivery_to_file, export_step_ap214,
+    FabricationDxfOptions, HtmlDeliveryOptions, StepExportOptions, export_all_part_drawings,
+    export_dwg_native, export_dxf_r12, export_fabrication_dxf_r12, export_html_delivery_to_file,
+    export_step_ap214, export_tech_spec_csv_to_file, export_tech_spec_docx_to_file,
+    export_tech_spec_xlsx_to_file,
 };
 use pv_fab_quote::{
     BomCategory, CappEngine, CappProcessCard, QuoteEngine, QuoteReport, WeightSource,
@@ -67,20 +67,7 @@ impl DocumentTab {
         };
         let eq_name = &self.doc.meta.equipment_name;
 
-        let tsg = self.classify_tsg21(
-            self.doc.meta.design_pressure_a_mpa,
-            hazard_group,
-            MediumPhase::GasOrLiquefiedGas,
-        );
-        let (st, s20) = self.primary_shell_stresses();
-        let ptest = self.compute_pressure_test(st, s20);
-        let tech = ExportTechSummary {
-            tsg21_category: tsg.category_name.clone(),
-            requires_gov_inspection: tsg.requires_gov_inspection,
-            pressure_test_desc: ptest.describe(),
-            ndt_requirement: format!("{:.0}% RT", tsg.recommended_ndt_ratio_pct),
-            extra_tech_notes: Vec::new(),
-        };
+        let (tsg, tech) = self.build_export_tech_summary();
 
         let quote_rep = QuoteEngine::evaluate(&self.doc, &self.scene, &self.pricing_profile)
             .map_err(|e| format!("生成 14 列报价与 BOM 失败：{e}"))?;
@@ -319,6 +306,46 @@ impl DocumentTab {
             "零依赖浏览器三维交互看图与车间制造进度看板，可直接发给业主或车间班组",
             view_name,
             view_rep.stats.byte_len,
+        ));
+
+        // 7a. 独立技术特性表 Word (.docx) / Excel (.xlsx) / CSV（三格式同源于 accessor 行模型）
+        let tech_docx_name = format!("{safe_tag}_技术特性表.docx");
+        let tech_docx_str = dir.join(&tech_docx_name).to_string_lossy().to_string();
+        let tech_docx_rep =
+            export_tech_spec_docx_to_file(&tech_docx_str, &self.doc, &self.scene, Some(&tech))
+                .map_err(|e| format!("导出技术特性表 Word 失败：{e}"))?;
+        total_bytes += tech_docx_rep.stats.byte_len;
+        entries.push((
+            "技术特性表 (Word .docx)",
+            "设计参数区 + 制造检验要求区全字段，黑白全框线、黑体标题、宋体正文、Times New Roman 数字",
+            tech_docx_name,
+            tech_docx_rep.stats.byte_len,
+        ));
+
+        let tech_xlsx_name = format!("{safe_tag}_技术特性表.xlsx");
+        let tech_xlsx_str = dir.join(&tech_xlsx_name).to_string_lossy().to_string();
+        let tech_xlsx_rep =
+            export_tech_spec_xlsx_to_file(&tech_xlsx_str, &self.doc, &self.scene, Some(&tech))
+                .map_err(|e| format!("导出技术特性表 Excel 失败：{e}"))?;
+        total_bytes += tech_xlsx_rep.stats.byte_len;
+        entries.push((
+            "技术特性表 (Excel .xlsx)",
+            "两区逐行与 Word 同源，单元格全框线，数字采用 Times New Roman 字体",
+            tech_xlsx_name,
+            tech_xlsx_rep.stats.byte_len,
+        ));
+
+        let tech_csv_name = format!("{safe_tag}_技术特性表.csv");
+        let tech_csv_str = dir.join(&tech_csv_name).to_string_lossy().to_string();
+        let tech_csv_rep =
+            export_tech_spec_csv_to_file(&tech_csv_str, &self.doc, &self.scene, Some(&tech))
+                .map_err(|e| format!("导出技术特性表 CSV 失败：{e}"))?;
+        total_bytes += tech_csv_rep.stats.byte_len;
+        entries.push((
+            "技术特性表 (CSV)",
+            "含容器类别、全容积、主体材质、试验要求、净重补列（UTF-8 BOM）",
+            tech_csv_name,
+            tech_csv_rep.stats.byte_len,
         ));
 
         // 8. 原生参数化项目归档文件 (.pvdoc)

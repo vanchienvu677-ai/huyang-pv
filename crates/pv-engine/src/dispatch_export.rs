@@ -10,8 +10,8 @@ use crate::engine_error::EngineError;
 use crate::export_commands::{ExportCommand, validate_export_target};
 
 use pv_calc::{
-    MediumHazardGroup, MediumPhase, SiloDesignInput, SiloEngine, SphericalTankEngine,
-    SphericalTankInput, StorageTankDesignInput, StorageTankEngine, WoundTubeEngine, WoundTubeInput,
+    MediumHazardGroup, SiloDesignInput, SiloEngine, SphericalTankEngine, SphericalTankInput,
+    StorageTankDesignInput, StorageTankEngine, WoundTubeEngine, WoundTubeInput,
 };
 use pv_export::{
     DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, ExportBomTable,
@@ -1146,18 +1146,5 @@ impl PvEngine {
 
 /// 为 STEP/DXF/HTML 导出构造统一的技术特性与法定划类摘要
 fn build_export_tech_summary(tab: &DocumentTab) -> ExportTechSummary {
-    let tsg = tab.classify_tsg21(
-        tab.doc.meta.design_pressure_a_mpa,
-        tab.infer_hazard_group(),
-        MediumPhase::GasOrLiquefiedGas,
-    );
-    let (st, s20) = tab.primary_shell_stresses();
-    let ptest = tab.compute_pressure_test(st, s20);
-    ExportTechSummary {
-        tsg21_category: tsg.category_name,
-        requires_gov_inspection: tsg.requires_gov_inspection,
-        pressure_test_desc: ptest.describe(),
-        ndt_requirement: format!("{:.0}% RT", tsg.recommended_ndt_ratio_pct),
-        extra_tech_notes: Vec::new(),
-    }
+    tab.build_export_tech_summary().1
 }

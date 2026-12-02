@@ -302,7 +302,9 @@ pub(crate) fn compute_equipment_flange_bolt_plan(
         }
         let MainComponentKind::EquipmentFlange {
             inner_diameter_mm,
+            outer_diameter_mm,
             height_mm,
+            bolt_count,
             flipped,
             ..
         } = &chain[i].kind
@@ -326,7 +328,7 @@ pub(crate) fn compute_equipment_flange_bolt_plan(
             ring_t.unwrap_or(h * 0.55)
         };
 
-        // 1. 优先向后扫描相连的垫片 / 管板 / 平盖 / 同径配对设备法兰（窗口扩至 i+4 覆盖 5 件夹管板结构）
+        // 1. 优先向后扫描相连的垫片 / 管板 / 平盖 / 同径或外径与螺栓数匹配的配对设备法兰（窗口扩至 i+4 覆盖 5 件夹管板及浮头异径非标法兰）
         let mut forward_end: Option<f32> = None;
         let mut cursor = h;
         let mut j = i + 1;
@@ -350,10 +352,16 @@ pub(crate) fn compute_equipment_flange_bolt_plan(
                 }
                 MainComponentKind::EquipmentFlange {
                     inner_diameter_mm: d2,
+                    outer_diameter_mm: od2,
                     height_mm: h2,
+                    bolt_count: n2,
                     flipped: fl2,
                     ..
-                } if (*d2 - *inner_diameter_mm).abs() <= 25.0 => {
+                } if (*d2 - *inner_diameter_mm).abs() <= 25.0
+                    || ((*od2 - *outer_diameter_mm).abs() <= 5.0
+                        && *n2 == *bolt_count
+                        && *bolt_count >= 4) =>
+                {
                     let h2_f = *h2 as f32;
                     let mate_ring_t = doc
                         .get_main_extra_meta(chain[j].id)

@@ -5,6 +5,7 @@
 mod capp_strength;
 mod file_io;
 mod tech_quote_bom;
+pub(crate) mod tech_spec_dialog;
 
 /// 仅限 crate 内复用的用户配置目录定位（AI 偏好文件同目录落盘）
 pub(crate) use file_io::recent_files_path;
@@ -17,7 +18,8 @@ pub use file_io::{
 };
 
 use crate::PvStudioApp;
-use egui::Context;
+use crate::dialog_helpers::{DialogAction, cad_modal_dialog, dialog_footer_buttons_ui};
+use egui::{Context, RichText};
 use pv_engine::{
     CappProcessCard, DxfExportOptions, MediumHazardGroup, PricingProfile, QuoteReport,
     StepExportOptions, StrengthCalcReport,
@@ -151,6 +153,36 @@ pub(super) fn clamp_dialog_size(ctx: &Context, w: f32, h: f32) -> [f32; 2] {
 
 /// 渲染当前打开的项目/报价/BOM/CAPP 业务弹窗
 pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bool) {
+    // 技术特性表弹窗的脏数据跟踪：只把文本输入/删除计为编辑，打开首帧不计；
+    // 复用 DialogManager.confirm_discard_dialog 与参数弹窗共用同一确认状态机。
+    if app.dialogs.project_dialog.is_some() {
+        if app.dialogs.project_dialog_was_open {
+            let typed = ctx.input(|i| {
+                i.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::Text(_)
+                            | egui::Event::Paste(_)
+                            | egui::Event::Key {
+                                pressed: true,
+                                key: egui::Key::Backspace | egui::Key::Delete,
+                                ..
+                            }
+                    )
+                })
+            });
+            if typed {
+                app.dialogs.project_dialog_dirty = true;
+            }
+        } else {
+            app.dialogs.project_dialog_was_open = true;
+            app.dialogs.project_dialog_dirty = false;
+        }
+    } else {
+        app.dialogs.project_dialog_was_open = false;
+        app.dialogs.project_dialog_dirty = false;
+    }
+
     let Some(mut dlg) = app.dialogs.project_dialog.take() else {
         return;
     };
@@ -248,10 +280,57 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
             export_hint: String::new(),
         });
     }
+    // Esc / × / 取消 关闭技术特性表前，若表单已编辑则复用统一的丢弃确认。
+    let is_tech_spec = matches!(dlg, ProjectDialog::TechSpecAndMaterial { .. });
+    if is_tech_spec
+        && frame.close_clicked
+        && app.dialogs.project_dialog_dirty
+        && !app.dialogs.confirm_discard_dialog
+    {
+        frame.close_clicked = false;
+        app.dialogs.confirm_discard_dialog = true;
+    }
+    if is_tech_spec && app.dialogs.confirm_discard_dialog {
+        let mut confirm_open = true;
+        let action = cad_modal_dialog(
+            ctx,
+            "pv_overlay_discard_tech_spec",
+            "放弃未保存的修改？",
+            [440.0, 176.0],
+            &mut confirm_open,
+            |ui| {
+                ui.label(
+                    RichText::new("技术特性表有未保存的修改，关闭后将丢失。是否继续？").size(11.8),
+                );
+            },
+            |ui| dialog_footer_buttons_ui(ui, false, false, "放弃修改"),
+        );
+        if !confirm_open {
+            app.dialogs.confirm_discard_dialog = false;
+        } else {
+            match action {
+                Some(DialogAction::ConfirmClose) => {
+                    frame.close_clicked = true;
+                    app.dialogs.project_dialog_dirty = false;
+                    app.dialogs.confirm_discard_dialog = false;
+                }
+                Some(DialogAction::Cancel) => {
+                    app.dialogs.confirm_discard_dialog = false;
+                }
+                _ => {}
+            }
+        }
+    }
+
     if frame.keep_open && !frame.close_clicked {
         app.dialogs.project_dialog = Some(dlg);
-    } else if matches!(dlg, ProjectDialog::ProjectFileIo { .. }) {
-        app.dialogs.pending_after_save_close = None;
+    } else {
+        app.dialogs.project_dialog_was_open = false;
+        app.dialogs.project_dialog_dirty = false;
+        app.dialogs.confirm_discard_dialog = false;
+        if matches!(dlg, ProjectDialog::ProjectFileIo { .. }) {
+            app.dialogs.pending_after_save_close = None;
+        }
     }
 }
 

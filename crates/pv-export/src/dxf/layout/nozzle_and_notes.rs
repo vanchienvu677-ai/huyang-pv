@@ -3,10 +3,8 @@
 use crate::dto::ExportTechSummary;
 use crate::dxf::DrawingLanguage;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
-use pv_calc::build_document_lining_card;
-use pv_model::{
-    AttachmentKind, LiningKind, MainComponentKind, PvDocument, SightGlassKind, TowerInternalKind,
-};
+use pv_calc::{TechReqOptions, assemble_document_tech_reqs};
+use pv_model::{AttachmentKind, MainComponentKind, PvDocument, SightGlassKind, TowerInternalKind};
 use pv_standards::{PipeSeries, find_steel_pipe};
 
 /// - 若模型中显式定义了有效壁厚（`wall_thickness_mm > 0.1`），则以显式壁厚为准。
@@ -742,268 +740,60 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
     refs
 }
 
-/// 判断材料牌号是否属于奥氏体/双相不锈钢（需酸洗钝化与氯离子限制）
-fn is_stainless_material(mat: &str) -> bool {
-    let u = mat.to_ascii_uppercase();
-    u.contains("S304")
-        || u.contains("S316")
-        || u.contains("S321")
-        || u.contains("S310")
-        || u.contains("S2205")
-        || u.contains("304")
-        || u.contains("316")
-        || u.contains("2205")
-        || u.contains("06CR19NI10")
-        || u.contains("022CR17NI12MO2")
-}
-
-/// 判断材料牌号是否属于低温压力容器专用钢
-fn is_low_temp_steel(mat: &str) -> bool {
-    let u = mat.to_ascii_uppercase();
-    u.contains("16MNDR") || u.contains("09MNNIDR") || u.contains("16MNDG") || u.contains("16MND")
-}
-
 /// 按设备类型、材料体系、介质工况与防腐内衬自动拼装国标技术要求条款
 ///
-/// 覆盖 8 大工程分类：通用制造检验、引用标准、设备专有（换热器/塔器/常压储罐/球罐/鞍座/夹套盘管/搅拌）、
-/// 材料专有（不锈钢/复合板/低温钢）、介质专有（湿 H2S / 极高度危害或易爆）、特种防腐内衬、涂装包装运输与扩展注记。
+/// 统一委托 L2 `pv_calc::assemble_document_tech_reqs` 作为单一真源，
+/// 并在第 3 条嵌入当前设备引用的国家/行业标准清单，支持中/英/双语图纸排版与附加项目注记。
 #[must_use]
 pub fn build_equipment_tech_notes(
     doc: &PvDocument,
     tech: Option<&ExportTechSummary>,
     lang: DrawingLanguage,
 ) -> Vec<String> {
-    let note_1 = match lang {
-        DrawingLanguage::English => format!(
-            "1. Fabrication, inspection and acceptance per {} and TSG 21-2016.",
-            doc.meta.design_code
-        ),
-        _ if doc.meta.design_pressure_a_mpa <= 0.0 => format!(
-            "1. 本设备按 {} 制造、检验和验收，制造完毕后进行盛水试漏。",
-            doc.meta.design_code
-        ),
-        _ => format!(
-            "1. 本设备按 {} 及 TSG 21-2016 《固定式压力容器安全技术监察规程》 制造、检验和验收。",
-            doc.meta.design_code
-        ),
-    };
-    let note_2 = match lang {
-        DrawingLanguage::English => {
-            "2. Welding per NB/T 47015-2023; NDT per NB/T 47013.2~5 (UT per NB/T 47013.3-2023)."
-                .to_string()
-        }
-        _ => {
-            "2. 焊接按 NB/T 47015-2023 《压力容器焊接规程》 执行，无损检测按 NB/T 47013.2~5（超声检测按 NB/T 47013.3-2023）执行。".to_string()
-        }
-    };
-    let mut lines = vec![
-        format!("{}:", lang.pick("技术要求", "GENERAL NOTES")),
-        note_1,
-        note_2,
-    ];
-
-    let mut note_no = 3_usize;
+    let mut lines = vec![format!("{}:", lang.pick("技术要求", "GENERAL NOTES"))];
+    let clauses = assemble_document_tech_reqs(doc, &TechReqOptions::default());
     let adopted = collect_document_standard_citations(doc);
-    if !adopted.is_empty() {
-        lines.push(format!("{note_no}. 本图主要采用国家/行业标准："));
+
+    let format_clause = |no: usize, zh: &str, en: &str| match lang {
+        DrawingLanguage::Chinese => format!("{no}. {zh}"),
+        DrawingLanguage::English => format!("{no}. {en}"),
+        DrawingLanguage::Bilingual => format!("{no}. {zh} ({en})"),
+    };
+
+    let mut note_no = 1_usize;
+    let mut citations_inserted = false;
+
+    for clause in &clauses {
+        lines.push(format_clause(note_no, &clause.text_zh, &clause.text_en));
+        note_no += 1;
+
+        // 在第 2 条（焊接与无损检测）之后自动插入当前设备主要引用标准清单
+        if !citations_inserted && clause.id == "GEN-02" && !adopted.is_empty() {
+            lines.push(format!(
+                "{note_no}. {}",
+                lang.pick(
+                    "本图主要采用国家/行业标准：",
+                    "Applicable National / Industry Standards:"
+                )
+            ));
+            for chunk in adopted.chunks(2) {
+                lines.push(format!("   {}", chunk.join("；")));
+            }
+            note_no += 1;
+            citations_inserted = true;
+        }
+    }
+
+    if !citations_inserted && !adopted.is_empty() {
+        lines.push(format!(
+            "{note_no}. {}",
+            lang.pick(
+                "本图主要采用国家/行业标准：",
+                "Applicable National / Industry Standards:"
+            )
+        ));
         for chunk in adopted.chunks(2) {
             lines.push(format!("   {}", chunk.join("；")));
-        }
-        note_no += 1;
-    }
-
-    // 按设备类型、材料体系与附属件自动识别专有技术要求
-    let mut is_hx = false;
-    let mut is_tower = false;
-    let mut is_tank = false;
-    let mut is_sphere = false;
-    let mut has_saddle = false;
-    let mut has_jacket_or_coil = false;
-    let mut has_agitator = false;
-    let mut has_stainless = is_stainless_material(&doc.meta.material_preset.shell_plate);
-    let mut has_clad = doc.meta.material_preset.shell_plate.contains('+');
-    let mut has_low_temp_mat = is_low_temp_steel(&doc.meta.material_preset.shell_plate);
-
-    for ap in &doc.assemblies {
-        for mc in &ap.main_chain {
-            if is_stainless_material(&mc.material) {
-                has_stainless = true;
-            }
-            if mc.material.contains('+') || doc.get_clad(mc.id).enabled {
-                has_clad = true;
-            }
-            if is_low_temp_steel(&mc.material) {
-                has_low_temp_mat = true;
-            }
-            match &mc.kind {
-                MainComponentKind::Tubesheet { .. } => is_hx = true,
-                MainComponentKind::Skirt { .. } => is_tower = true,
-                MainComponentKind::TankBottom { .. } | MainComponentKind::TankRoof { .. } => {
-                    is_tank = true;
-                }
-                MainComponentKind::SphereShell { .. } => is_sphere = true,
-                _ => {}
-            }
-            for att in &mc.attachments {
-                match &att.kind {
-                    AttachmentKind::TubeBundle { .. } => is_hx = true,
-                    AttachmentKind::TowerInternal { .. } => is_tower = true,
-                    AttachmentKind::Saddle { .. } => has_saddle = true,
-                    AttachmentKind::ExternalJacketOrCoil { .. } => has_jacket_or_coil = true,
-                    AttachmentKind::AgitatorAssembly { .. } => has_agitator = true,
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    // 一、设备专有技术要求
-    if is_hx {
-        lines.push(format!(
-            "{note_no}. 换热器管板钻孔、折流板最小厚度及间距、换热管与管板胀焊及壳/管程分级耐压试验按 GB/T 151-2014 执行。"
-        ));
-        note_no += 1;
-    }
-    if is_tower {
-        lines.push(format!(
-            "{note_no}. 塔器制造、铅垂度偏差与裙座基础环平面度按 NB/T 47041-2014 验收，梯台预焊件须在耐压试验前焊妥。"
-        ));
-        note_no += 1;
-    }
-    if is_tank {
-        lines.push(format!(
-            "{note_no}. 常压储罐罐底焊缝采用真空箱法检漏，充水试验及基础沉降观测按 GB 50341-2014 执行。"
-        ));
-        note_no += 1;
-    }
-    if is_sphere {
-        lines.push(format!(
-            "{note_no}. 球形储罐球壳板拼焊、支柱组焊、无损检测及充水沉降试验按 GB/T 12337-2014 执行。"
-        ));
-        note_no += 1;
-    }
-    if has_saddle {
-        lines.push(format!(
-            "{note_no}. 卧式鞍座安装按 NB/T 47065.1-2018 执行，滑动端地脚螺栓应置于长圆孔中部并留出热膨胀间隙。"
-        ));
-        note_no += 1;
-    }
-    if has_jacket_or_coil {
-        lines.push(format!(
-            "{note_no}. 夹套/外半管盘管结构制造按 HG/T 20582-2020 执行，须先对内筒进行耐压试验合格后再焊装外夹套并分级试压。"
-        ));
-        note_no += 1;
-    }
-    if has_agitator {
-        lines.push(format!(
-            "{note_no}. 机械搅拌装置机架安装法兰平面度、搅拌轴径向跳动及空载/水介质试运转按 HG/T 20569-2013 验收。"
-        ));
-        note_no += 1;
-    }
-
-    // 二、材料专有技术要求（不锈钢 / 复合板 / 低温）
-    if has_stainless {
-        lines.push(format!(
-            "{note_no}. 奥氏体不锈钢受压元件制造完毕后须进行酸洗钝化及蓝点法游离铁检验，水压试验用水氯离子含量 <= 25 mg/L，试压后应立即排净并吹干。"
-        ));
-        note_no += 1;
-    }
-    if has_clad {
-        lines.push(format!(
-            "{note_no}. 复合钢板基层、过渡层及复层焊接按 NB/T 47015-2023 执行，耐蚀复层焊缝表面须进行 100% 渗透检测（NB/T 47013.5 I 级合格）。"
-        ));
-        note_no += 1;
-    }
-    let is_low_temp = doc.meta.design_temp_a_c <= -20.0
-        || (doc.meta.design_pressure_b_mpa > 0.0 && doc.meta.design_temp_b_c <= -20.0)
-        || has_low_temp_mat;
-    if is_low_temp {
-        lines.push(format!(
-            "{note_no}. 低温压力容器受压元件及焊缝按 GB/T 150.4-2024 进行低温夏比冲击试验，焊缝表面应打磨圆滑过渡，严禁在受压件表面随意引弧。"
-        ));
-        note_no += 1;
-    }
-
-    // 三、介质与热处理专有技术要求（湿 H2S / 极高度危害或易爆）
-    let medium_upper = doc.meta.medium.to_ascii_uppercase();
-    let media_prop = doc
-        .meta
-        .extra_params
-        .get("介质特性")
-        .map(String::as_str)
-        .unwrap_or("");
-    let is_wet_h2s = medium_upper.contains("H2S")
-        || doc.meta.medium.contains("硫化氢")
-        || media_prop.contains("硫化氢")
-        || media_prop.contains("H2S")
-        || media_prop.contains("应力腐蚀");
-    if is_wet_h2s {
-        lines.push(format!(
-            "{note_no}. 湿硫化氢/应力腐蚀工况受压对接焊缝应进行 100% 射线或超声检测，焊缝及热影响区硬度控制 <= 200 HB，并按工艺评定执行焊后消除应力热处理。"
-        ));
-        note_no += 1;
-    }
-    let is_hazardous_or_explosive = (media_prop.contains("极度")
-        || media_prop.contains("高度")
-        || media_prop.contains("易爆")
-        || (media_prop.contains("有毒") && !media_prop.contains("无毒")))
-        && !media_prop.contains("无毒不易爆");
-    if is_hazardous_or_explosive {
-        lines.push(format!(
-            "{note_no}. 极度/高度危害或易燃易爆介质容器在耐压试验合格后，须按 TSG 21-2016 及 GB/T 150.4-2024 进行气密性试验，保压期间无泄漏为合格。"
-        ));
-        note_no += 1;
-    }
-
-    // 四、特种防腐内衬技术要求（按实际衬里类别与通气孔选配精准输出标准）
-    if let Some(card) = build_document_lining_card(doc) {
-        lines.push(format!(
-            "{note_no}. 防腐内衬钢壳预处理按 HG/T 20678-2023 《化工设备衬里钢壳设计标准》 执行，采用 {}，内焊缝打磨余高 <= {:.1}mm，基体转角 R >= {:.0}mm。",
-            card.lining_system_category,
-            card.surface_prep_gate.max_weld_reinforcement_mm,
-            card.surface_prep_gate.min_internal_corner_radius_r_mm
-        ));
-        note_no += 1;
-        match doc.lining.kind {
-            LiningKind::GlassFlake => {
-                lines.push(format!(
-                    "{note_no}. 玻璃鳞片胶泥内衬严禁在壳体开设通气孔，免除抽真空负压试验。"
-                ));
-                note_no += 1;
-            }
-            LiningKind::Rubber | LiningKind::ButylRubber => {
-                lines.push(format!(
-                    "{note_no}. 橡胶衬里硫化、电火花检验、邵氏硬度及粘结强度验收按 HG/T 20677-2013 《橡胶衬里化工设备设计规范》 执行。"
-                ));
-                note_no += 1;
-            }
-            LiningKind::Ptfe
-            | LiningKind::Pfa
-            | LiningKind::Fep
-            | LiningKind::Po
-            | LiningKind::PpPe => {
-                lines.push(format!(
-                    "{note_no}. 塑料/氟塑料衬里制造与成品电火花、耐温及耐负压检验按 HG/T 4088-2024、HG/T 4089~4092-2022 及 GB/T 23711.1~7-2019 对应条款执行。"
-                ));
-                note_no += 1;
-                if doc.lining.vent_hole {
-                    lines.push(format!(
-                        "{note_no}. 本设备选配衬里检漏通气孔（衬塑管件按 HG/T 20538-2016 要求），在指定位置开设 Φ6 通气孔，涂装时严禁封堵。"
-                    ));
-                    note_no += 1;
-                }
-            }
-            LiningKind::None => {}
-        }
-    }
-
-    // 五、涂装、包装与运输
-    if let Some(paint_std) = doc.meta.extra_params.get("油漆包装运输") {
-        let trimmed = paint_std.trim();
-        if !trimmed.is_empty() {
-            lines.push(format!(
-                "{note_no}. 设备表面除锈涂装、管口封堵、包装与运输按 {trimmed} 执行。"
-            ));
         }
     }
 
@@ -1042,7 +832,7 @@ pub(super) fn draw_tech_notes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pv_model::presets;
+    use pv_model::{LiningKind, presets};
 
     #[test]
     fn equipment_tech_notes_match_exchanger_tower_and_lining_templates() {

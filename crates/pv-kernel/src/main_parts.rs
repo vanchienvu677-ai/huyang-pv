@@ -13,11 +13,119 @@ use crate::mesh_builders::{
 use glam::{Mat4, Quat, Vec3};
 use pv_geom::{CadMesh, PhysicalProps, formulas};
 use pv_model::{
-    AssemblyPoint, MainComponent, MainComponentKind, MainPartExtraMeta,
-    spherical_head_dome_height_mm,
+    AssemblyPoint, AttachmentKind, InternalBaffleKind, MainComponent, MainComponentKind,
+    MainPartExtraMeta, PvDocument, spherical_head_dome_height_mm,
 };
 use std::f32::consts::TAU;
 use std::f64::consts::PI;
+
+/// 管板兼作法兰时的相邻法兰螺栓孔布局与分程隔板槽上下文
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub(crate) struct TubesheetBoltContext {
+    /// 螺栓孔数量
+    pub n_bolts: u32,
+    /// 螺栓节圆半径（mm）
+    pub bcd_r_mm: f32,
+    /// 螺栓通孔半径（mm）
+    pub hole_r_mm: f32,
+    /// 管程分程隔板槽 `(方位角 deg, 是否位于 z=thk 端面, 是否 4 程十字)`
+    pub pass_groove_face: Option<(f32, bool, bool)>,
+}
+
+/// 若管板外径延伸至相邻设备法兰螺栓孔节圆之外（兼作法兰结构），自动解析配对螺栓孔布局与分程隔板槽位置
+pub(crate) fn resolve_tubesheet_bolt_context(
+    doc: &PvDocument,
+    ap: &AssemblyPoint,
+    mc_idx: usize,
+) -> Option<TubesheetBoltContext> {
+    let mc = ap.main_chain.get(mc_idx)?;
+    let MainComponentKind::Tubesheet {
+        outer_diameter_mm, ..
+    } = &mc.kind
+    else {
+        return None;
+    };
+    let ts_r = (*outer_diameter_mm * 0.5) as f32;
+    let chain = &ap.main_chain;
+
+    let mut matched_flange: Option<(u32, f32, f32)> = None;
+    let lo = mc_idx.saturating_sub(2);
+    let hi = (mc_idx + 2).min(chain.len().saturating_sub(1));
+    for idx in lo..=hi {
+        if idx == mc_idx {
+            continue;
+        }
+        if idx.abs_diff(mc_idx) == 2 {
+            let mid = (idx + mc_idx) / 2;
+            if !matches!(
+                chain.get(mid).map(|m| &m.kind),
+                Some(MainComponentKind::Gasket { .. })
+            ) {
+                continue;
+            }
+        }
+        let Some(nbr) = chain.get(idx) else {
+            continue;
+        };
+        if let MainComponentKind::EquipmentFlange {
+            inner_diameter_mm,
+            outer_diameter_mm: flg_od,
+            bolt_count,
+            ..
+        } = &nbr.kind
+        {
+            let ri = (*inner_diameter_mm * 0.5) as f32;
+            let ro = (*flg_od * 0.5) as f32;
+            let (n_bolts, default_bcd_r, default_hole_r) =
+                equipment_flange_bolt_layout(ri, ro, *bolt_count);
+            let meta = doc.get_main_extra_meta(nbr.id);
+            let bcd_r = if meta.flange_bcd_mm > 0.0 {
+                (meta.flange_bcd_mm * 0.5) as f32
+            } else {
+                default_bcd_r
+            };
+            let hole_r = meta
+                .flange_bolt_dia_mm
+                .filter(|v| *v > 0.0)
+                .map(|d| (d as f32 * 0.5 + 1.5).clamp(7.0, 35.0))
+                .unwrap_or(default_hole_r);
+            if n_bolts >= 4 && ts_r >= bcd_r + hole_r + 1.5 {
+                matched_flange = Some((n_bolts, bcd_r, hole_r));
+                break;
+            }
+        }
+    }
+
+    let (n_bolts, bcd_r_mm, hole_r_mm) = matched_flange?;
+
+    let mut pass_groove_face: Option<(f32, bool, bool)> = None;
+    for (idx, item) in chain.iter().enumerate() {
+        for att in &item.attachments {
+            if let AttachmentKind::InternalBaffleOrPipe {
+                baffle_kind: InternalBaffleKind::ChannelPassPartition,
+                angle_deg,
+                ..
+            } = &att.kind
+            {
+                let extra = doc.get_attachment_extra(att.id);
+                let is_four_pass = extra.sub_mode.contains('4') || extra.sub_mode.contains('十');
+                let on_top_face = idx > mc_idx;
+                pass_groove_face = Some((*angle_deg as f32, on_top_face, is_four_pass));
+                break;
+            }
+        }
+        if pass_groove_face.is_some() {
+            break;
+        }
+    }
+
+    Some(TubesheetBoltContext {
+        n_bolts,
+        bcd_r_mm,
+        hole_r_mm,
+        pass_groove_face,
+    })
+}
 
 /// 计算装配点局部坐标系到世界空间的旋转四元数（统一承接标准立/卧/斜及自定义 `AssemblyFrame`）
 pub(crate) fn assembly_frame_quat(ap: &AssemblyPoint) -> Quat {
@@ -141,15 +249,134 @@ pub(crate) fn build_main_component_with_placement(
     mc: &MainComponent,
     end_radial_offset_mm: [f64; 2],
 ) -> (CadMesh, PhysicalProps, bool) {
-    build_main_component_with_meta(mc, end_radial_offset_mm, &MainPartExtraMeta::default())
+    build_main_component_with_meta(
+        mc,
+        end_radial_offset_mm,
+        &MainPartExtraMeta::default(),
+        None,
+    )
 }
 
-/// 生成主构件网格与精确物理属性（消费侧表扩展工艺细部与终点偏心 `[du, dv]`）
+/// 生成主构件网格与精确物理属性（消费侧表扩展工艺细部、管板螺栓孔上下文与终点偏心 `[du, dv]`）
 pub(crate) fn build_main_component_with_meta(
     mc: &MainComponent,
     end_radial_offset_mm: [f64; 2],
     meta: &MainPartExtraMeta,
+    tubesheet_ctx: Option<TubesheetBoltContext>,
 ) -> (CadMesh, PhysicalProps, bool) {
+    if let MainComponentKind::Tubesheet {
+        outer_diameter_mm,
+        thickness_mm,
+        tube_od_mm,
+        hole_count,
+        ..
+    } = &mc.kind
+        && let Some(ctx) = tubesheet_ctx
+    {
+        let rho = mc.density_kg_m3;
+        let r = (*outer_diameter_mm * 0.5) as f32;
+        let thk = (*thickness_mm as f32).max(6.0);
+        let r_core = (ctx.bcd_r_mm - ctx.hole_r_mm - 4.0)
+            .max(r * 0.45)
+            .min(r - 8.0);
+        let mut mesh = make_solid_cylinder(r_core, thk, 48);
+        let bolt_ring = make_perforated_flange_ring(
+            r_core,
+            r,
+            0.0,
+            thk,
+            ctx.bcd_r_mm,
+            ctx.hole_r_mm,
+            ctx.n_bolts,
+            true,
+        );
+        mesh.append_transformed(&bolt_ring, Mat4::IDENTITY);
+
+        // 管程侧密封面台阶（RF / MFM / TG，显式指定于 MainPartExtraMeta 时生成）
+        let facing = meta.tubesheet_facing.trim().to_ascii_uppercase();
+        if matches!(facing.as_str(), "RF" | "MFM" | "TG") {
+            let rf_h = if facing == "RF" { 3.0_f32 } else { 5.0_f32 };
+            let rf_r = (ctx.bcd_r_mm - ctx.hole_r_mm - 2.0).max(r_core * 0.85);
+            let on_top = ctx.pass_groove_face.is_some_and(|(_, top, _)| top);
+            let z_rf = if on_top { thk } else { -rf_h };
+            let rf_disc = make_hollow_frustum(
+                (rf_r - 22.0).max(r_core * 0.65),
+                rf_r,
+                (rf_r - 22.0).max(r_core * 0.65),
+                rf_r,
+                z_rf,
+                z_rf + rf_h,
+                48,
+                true,
+            );
+            mesh.append_transformed(&rf_disc, Mat4::IDENTITY);
+        }
+
+        // 壳程侧对接焊颈（GB/T 151 附录 a~e 焊接缩颈，tubesheet_shell_hub_height_mm > 0 时生成）
+        let mut hub_vol = 0.0_f64;
+        if meta.tubesheet_shell_hub_height_mm > 1.0 {
+            let hub_h = (meta.tubesheet_shell_hub_height_mm as f32).clamp(10.0, 120.0);
+            let hub_ro = (r_core * 0.96).max(60.0);
+            let hub_ri = (hub_ro - 14.0).max(hub_ro * 0.88);
+            let channel_on_top = ctx.pass_groove_face.is_some_and(|(_, top, _)| top);
+            let (hz0, hz1) = if channel_on_top {
+                (-hub_h, 0.0)
+            } else {
+                (thk, thk + hub_h)
+            };
+            let hub = make_hollow_frustum(hub_ri, hub_ro, hub_ri, hub_ro, hz0, hz1, 48, true);
+            mesh.append_transformed(&hub, Mat4::IDENTITY);
+            hub_vol = PI
+                * ((f64::from(hub_ro) / 1000.0).powi(2) - (f64::from(hub_ri) / 1000.0).powi(2))
+                * (f64::from(hub_h) / 1000.0);
+        }
+
+        // 管箱侧端面叠加分程隔板槽轮廓硬边（零 Z-fighting，三维/投影图均清晰可见）
+        if let Some((angle_deg, on_top_face, is_four_pass)) = ctx.pass_groove_face {
+            let z_face = if on_top_face { thk } else { 0.0 };
+            let span = (r_core - 6.0).max(20.0);
+            let half_slot = if meta.tubesheet_groove_width_mm > 2.0 {
+                (meta.tubesheet_groove_width_mm as f32 * 0.5).clamp(4.0, 12.0)
+            } else {
+                6.0_f32
+            };
+            let add_slot = |mesh: &mut CadMesh, ang_rad: f32| {
+                let (s, c) = ang_rad.sin_cos();
+                for dy in [-half_slot, half_slot] {
+                    let p0 = [(-span) * c - dy * s, (-span) * s + dy * c, z_face];
+                    let p1 = [span * c - dy * s, span * s + dy * c, z_face];
+                    mesh.edge_positions.extend_from_slice(&[p0, p1]);
+                }
+            };
+            let base_rad = angle_deg.to_radians();
+            add_slot(&mut mesh, base_rad);
+            if is_four_pass {
+                add_slot(&mut mesh, base_rad + std::f32::consts::FRAC_PI_2);
+            }
+        }
+
+        // 精确扣除管孔 + 周边螺栓通孔体积，并计入可选对接焊颈体积
+        let gross_vol = PI * (*outer_diameter_mm / 2000.0).powi(2) * (*thickness_mm / 1000.0);
+        let tube_holes_vol =
+            f64::from(*hole_count) * PI * (*tube_od_mm / 2000.0).powi(2) * (*thickness_mm / 1000.0);
+        let bolt_holes_vol = f64::from(ctx.n_bolts)
+            * PI
+            * (f64::from(ctx.hole_r_mm) / 1000.0).powi(2)
+            * (*thickness_mm / 1000.0);
+        let solid_vol =
+            (gross_vol - tube_holes_vol - bolt_holes_vol).max(gross_vol * 0.25) + hub_vol;
+        let props = PhysicalProps {
+            weight_kg: solid_vol * rho,
+            solid_volume_m3: solid_vol,
+            internal_volume_m3: 0.0,
+            outer_area_m2: PI * (*outer_diameter_mm / 1000.0) * (*thickness_mm / 1000.0),
+            inner_area_m2: 0.0,
+            cg_offset_mm: *thickness_mm * 0.5,
+            cg_world_mm: [0.0; 3],
+            unfold_length_mm: *outer_diameter_mm,
+        };
+        return (mesh, props, false);
+    }
     if let MainComponentKind::Cone {
         d1_mm,
         d2_mm,

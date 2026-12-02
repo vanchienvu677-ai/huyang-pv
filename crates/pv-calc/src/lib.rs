@@ -21,6 +21,7 @@ pub mod spherical_tank;
 pub mod storage_tank;
 pub mod strength_report;
 pub mod sw6_bridge;
+pub mod tech_req;
 pub mod tower_wind;
 pub mod validation;
 pub mod wound_tube;
@@ -40,10 +41,11 @@ pub use compliance::{
     VesselCategory, infer_medium_hazard_group,
 };
 pub use handbook::{
-    FlangeMatGroup, InsulationPaintEstimate, MaterialPropertyQueryResult, PIPE_SCHEDULE_TABLE,
-    PipeScheduleRecord, estimate_document_insulation_paint, list_gb150_materials,
-    lookup_flange_mawp_20592, lookup_gb150_material, lookup_pipe_schedule,
-    recommend_nozzle_projection_mm,
+    BoltTorqueEstimate, FlangeMatGroup, FlangeMawpAuditItem, InsulationPaintEstimate,
+    MaterialPropertyQueryResult, PIPE_SCHEDULE_TABLE, PipeScheduleRecord,
+    audit_document_flange_mawp, calc_flange_bolt_torque_nm, estimate_document_insulation_paint,
+    list_gb150_materials, lookup_flange_mawp_20592, lookup_flange_mawp_asme_class,
+    lookup_gb150_material, lookup_pipe_schedule, recommend_nozzle_projection_mm,
 };
 pub use ladder_platform::{
     LadderPlatformPlanner, PlannedLadder, PlannedPlatform, TowerPlatformBatchConfig,
@@ -70,6 +72,10 @@ pub use storage_tank::{
 };
 pub use strength_report::{
     ComponentStrengthCheck, NozzleReinforcementCheck, StrengthCalcReport, StrengthReportEngine,
+};
+pub use tech_req::{
+    TechReqCategory, TechReqClause, TechReqOptions, assemble_document_tech_reqs,
+    format_tech_reqs_numbered,
 };
 pub use tower_wind::{TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSeismicResult};
 pub use validation::{DocumentValidator, IssueSeverity, ValidationIssue};

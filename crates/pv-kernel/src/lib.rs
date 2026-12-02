@@ -33,8 +33,8 @@ use cache::{
 };
 use glam::{Mat4, Vec3};
 use main_parts::{
-    assembly_frame_quat, build_clad_inner_mesh, build_main_component_with_meta,
-    build_skirt_chair_mesh,
+    TubesheetBoltContext, assembly_frame_quat, build_clad_inner_mesh,
+    build_main_component_with_meta, build_skirt_chair_mesh, resolve_tubesheet_bolt_context,
 };
 use mesh_builders::{
     compute_equipment_flange_bolt_plan, equipment_flange_bolt_layout,
@@ -516,6 +516,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
         end_radial_offset_mm: [f64; 2],
         extra_meta: pv_model::MainPartExtraMeta,
         eq_bolt_plan: Option<(f32, f32)>,
+        tubesheet_ctx: Option<TubesheetBoltContext>,
         #[cfg_attr(not(feature = "solidcore-brep"), allow(dead_code))]
         use_mc_brep: bool,
         main_fp: (u64, u64),
@@ -618,6 +619,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             let use_mc_brep = false;
 
             let plan_bolt = eq_flange_bolt_plan.get(mc_idx).copied().flatten();
+            let tubesheet_ctx = resolve_tubesheet_bolt_context(doc, ap, mc_idx);
             let main_fp = fingerprint_main_node(
                 doc,
                 mc,
@@ -626,6 +628,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 precision,
                 use_mc_brep,
                 plan_bolt,
+                tubesheet_ctx,
             );
 
             let plan_idx = main_plans.len();
@@ -666,6 +669,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     end_radial_offset_mm: eff_end_radial_offset,
                     extra_meta,
                     eq_bolt_plan: plan_bolt,
+                    tubesheet_ctx,
                     use_mc_brep,
                     main_fp,
                 });
@@ -736,8 +740,12 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
         let has_eccentric_cone = matches!(mc.kind, MainComponentKind::Cone { .. })
             && (task.end_radial_offset_mm[0].abs() > 0.5
                 || task.end_radial_offset_mm[1].abs() > 0.5);
-        let (mut mesh, mut props, is_shell) =
-            build_main_component_with_meta(mc, task.end_radial_offset_mm, &task.extra_meta);
+        let (mut mesh, mut props, is_shell) = build_main_component_with_meta(
+            mc,
+            task.end_radial_offset_mm,
+            &task.extra_meta,
+            task.tubesheet_ctx,
+        );
         #[cfg_attr(not(feature = "solidcore-brep"), allow(unused_mut))]
         let mut node_warnings: Vec<ModelingWarning> = Vec::new();
         #[cfg(feature = "solidcore-brep")]

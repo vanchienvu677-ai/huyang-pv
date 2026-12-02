@@ -16,7 +16,7 @@ fn export_delivery_bundle_creates_complete_archive() -> Result<(), String> {
         MediumHazardGroup::Group2General,
         false,
     )?;
-    assert_eq!(summary.exported_files.len(), 12);
+    assert_eq!(summary.exported_files.len(), 15);
     assert!(summary.total_bytes > 5000);
     let manifest_content = std::fs::read_to_string(&summary.manifest_md_path)
         .map_err(|e| format!("read 交付清单.md failed: {e}"))?;
@@ -30,6 +30,9 @@ fn export_delivery_bundle_creates_complete_archive() -> Result<(), String> {
     assert!(manifest_content.contains("_部件图集"));
     assert!(manifest_content.contains("_制造图.dxf"));
     assert!(manifest_content.contains("_三维装配.stp"));
+    assert!(manifest_content.contains("_技术特性表.docx"));
+    assert!(manifest_content.contains("_技术特性表.xlsx"));
+    assert!(manifest_content.contains("_技术特性表.csv"));
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
@@ -812,10 +815,118 @@ fn cow_batch_transaction_discards_all_side_effects_on_failure() -> Result<(), St
     Ok(())
 }
 
+/// ME-01：事务子命令不得切换/新增标签页或独立操作撤销历史；
+/// 即使禁止命令位于有效修改之后，也必须在任何副作用前整体拒绝。
+#[test]
+fn cow_batch_transaction_rejects_tab_or_history_commands_without_side_effects() -> Result<(), String>
+{
+    let mut engine = PvEngine::new();
+    engine.active_tab = 2;
+    let first_id = engine
+        .current()
+        .ok_or("expected default tab")?
+        .doc
+        .assemblies[0]
+        .main_chain[0]
+        .id;
+    let kind = engine
+        .current()
+        .ok_or("expected default tab")?
+        .doc
+        .assemblies[0]
+        .main_chain[0]
+        .kind
+        .clone();
+    engine
+        .try_dispatch(EngineCommand::UpdateMainComponent {
+            node_id: first_id,
+            name: "临时名称".to_string(),
+            material: "Q345R".to_string(),
+            kind: kind.clone(),
+        })
+        .map_err(|e| format!("准备撤销历史失败：{e:?}"))?;
+    engine
+        .try_dispatch(EngineCommand::UpdateMainComponent {
+            node_id: first_id,
+            name: "第二次临时修改".to_string(),
+            material: "Q345R".to_string(),
+            kind: kind.clone(),
+        })
+        .map_err(|e| format!("准备剩余撤销历史失败：{e:?}"))?;
+    engine
+        .try_dispatch(EngineCommand::Undo)
+        .map_err(|e| format!("准备重做历史失败：{e:?}"))?;
+
+    let active_tab_before = engine.active_tab;
+    let tabs_before: Vec<String> = engine.tabs.iter().map(|tab| format!("{tab:?}")).collect();
+    assert!(
+        engine
+            .current()
+            .is_some_and(|tab| !tab.undo_stack.is_empty())
+    );
+    assert!(
+        engine
+            .current()
+            .is_some_and(|tab| !tab.redo_stack.is_empty())
+    );
+    let valid_edit = EngineCommand::UpdateMainComponent {
+        node_id: first_id,
+        name: "不应留存的名称".to_string(),
+        material: "Q345R".to_string(),
+        kind,
+    };
+    let forbidden_commands = [
+        ("NewEmptyDocument", EngineCommand::NewEmptyDocument),
+        (
+            "OpenPreset",
+            EngineCommand::OpenPreset {
+                key: "3e128".to_string(),
+            },
+        ),
+        (
+            "GenerateFromWizard",
+            EngineCommand::GenerateFromWizard {
+                spec: EquipmentWizardSpec::default(),
+            },
+        ),
+        ("Undo", EngineCommand::Undo),
+        ("Redo", EngineCommand::Redo),
+        (
+            "BatchTransaction",
+            EngineCommand::BatchTransaction {
+                label: "嵌套事务".to_string(),
+                commands: vec![EngineCommand::ShowAllParts],
+            },
+        ),
+    ];
+
+    for (name, forbidden) in forbidden_commands {
+        let err = match engine.try_dispatch(EngineCommand::BatchTransaction {
+            label: "禁止跨标签页事务".to_string(),
+            commands: vec![valid_edit.clone(), forbidden],
+        }) {
+            Ok(_) => return Err(format!("{name} 应被事务拒绝")),
+            Err(err) => err,
+        };
+        assert!(
+            matches!(err, EngineError::ValidationFailed { .. }),
+            "{name} 应返回 ValidationFailed，实际：{err:?}"
+        );
+        assert_eq!(
+            engine.active_tab, active_tab_before,
+            "{name} 改变了活动标签页"
+        );
+        let tabs_after: Vec<String> = engine.tabs.iter().map(|tab| format!("{tab:?}")).collect();
+        assert_eq!(tabs_after, tabs_before, "{name} 造成标签页或历史状态副作用");
+    }
+    Ok(())
+}
+
 /// 解耦四第 2 条：全部成功的 CoW 事务仅入栈 1 次撤销 + 单次 Ctrl+Z 全量还原。
 #[test]
 fn cow_batch_transaction_commits_once_with_single_rebuild() -> Result<(), String> {
     let mut engine = PvEngine::new();
+    engine.active_tab = 1;
     let ids: Vec<NodeId> = engine.current().ok_or("expected tab")?.doc.assemblies[0]
         .main_chain
         .iter()
@@ -823,6 +934,16 @@ fn cow_batch_transaction_commits_once_with_single_rebuild() -> Result<(), String
         .collect();
     let undo_before = engine.current().map(|t| t.undo_stack.len()).unwrap_or(0);
     let revision_before = engine.current().map(|t| t.scene.revision).unwrap_or(0);
+    let active_tab_before = engine.active_tab;
+    let tab_uid_before = engine.current().ok_or("expected tab")?.tab_uid;
+    let pre_doc = engine.current().ok_or("expected tab")?.doc.clone();
+    let other_tabs_before: Vec<String> = engine
+        .tabs
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| *idx != active_tab_before)
+        .map(|(_, tab)| format!("{tab:?}"))
+        .collect();
 
     let real_cmds: Vec<EngineCommand> = ids
         .iter()
@@ -841,8 +962,19 @@ fn cow_batch_transaction_commits_once_with_single_rebuild() -> Result<(), String
     assert!(outcome.ok);
 
     // 单次撤销 + 单次重建（revision 仅前进 1 次）
+    assert_eq!(engine.active_tab, active_tab_before);
     let tab = engine.current().ok_or("expected tab")?;
+    assert_eq!(tab.tab_uid, tab_uid_before);
     assert_eq!(tab.undo_stack.len(), undo_before + 1, "仅 1 步撤销");
+    assert_eq!(tab.redo_stack.len(), 0, "提交后清空重做栈");
+    let other_tabs_after: Vec<String> = engine
+        .tabs
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| *idx != active_tab_before)
+        .map(|(_, tab)| format!("{tab:?}"))
+        .collect();
+    assert_eq!(other_tabs_after, other_tabs_before, "其他标签页不得受影响");
     // scene.revision 为进程级全局计数（并行测试共享），只能断言"提交触发了重建"；
     // "staged 期间零重建 + 提交仅一次"由 failure 用例（revision 原样）与
     // handle_batch_transaction_cow 成功分支仅一次 rebuild_scene 调用的结构性事实共同证明
@@ -858,8 +990,12 @@ fn cow_batch_transaction_commits_once_with_single_rebuild() -> Result<(), String
     }
 
     // 单次 Ctrl+Z 全量还原
-    let _ = engine.try_dispatch(EngineCommand::Undo);
+    engine
+        .try_dispatch(EngineCommand::Undo)
+        .map_err(|e| format!("单次撤销应成功：{e:?}"))?;
     let tab = engine.current().ok_or("expected tab")?;
+    assert_eq!(tab.doc, pre_doc, "一次撤销应还原整个事务");
+    assert_eq!(tab.redo_stack.len(), 1, "撤销后仅保留一次重做");
     for id in &ids {
         assert_ne!(
             tab.doc.find_main(*id).map(|m| m.material.as_str()),

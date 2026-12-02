@@ -4,12 +4,56 @@ use super::{CappWeldsCache, ProjectDialog, ProjectDialogFrameState, StrengthCalc
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
-    CappEngine, IssueSeverity, MediumHazardGroup, QuoteEngine, StrengthReportEngine, WeldClass,
+    CappEngine, ChamberPlotPoint, IssueSeverity, MediumHazardGroup, QuoteEngine,
+    StrengthReportEngine, Tsg21ClassificationResult, VesselCategory, WeldClass,
 };
 use pv_model::policy::csv_escape;
 use pv_ui_kit::theme;
 use std::fmt::Write as _;
 use std::sync::Arc;
+
+/// 生成强度校核 TSG 21 摘要卡副标题；划类未定（TBD）时严禁按「免监检」渲染
+fn strength_tsg21_sub_label(tsg21: &Tsg21ClassificationResult) -> String {
+    if tsg21.classification_tbd {
+        format!("{} · 待补划类参数后判定", tsg21.min_license_level)
+    } else {
+        format!(
+            "{} · {}",
+            tsg21.min_license_level,
+            if tsg21.requires_gov_inspection {
+                "需法定监检"
+            } else {
+                "免监检"
+            }
+        )
+    }
+}
+
+/// 生成强度校核推荐无损检测比例 KPI 数值文案；划类未定（TBD）时输出 TBD 而非 `0% RT/UT`
+fn strength_ndt_value_label(tsg21: &Tsg21ClassificationResult) -> String {
+    if tsg21.classification_tbd {
+        "TBD".to_string()
+    } else {
+        format!("{:.0}% RT/UT", tsg21.recommended_ndt_ratio_pct)
+    }
+}
+
+/// 判断压力腔是否在 TSG 21 图表中跳过打点，并返回对应提示文案
+fn tsg21_chart_skip_label(ch: &ChamberPlotPoint) -> Option<String> {
+    if ch.category == VesselCategory::Invalid {
+        Some(format!(
+            "{}: 划类 TBD，不入图 (p={:.2} MPa, V={:.3} m³)",
+            ch.chamber_name, ch.design_pressure_mpa, ch.volume_m3
+        ))
+    } else if ch.design_pressure_mpa < 0.1 || ch.volume_m3 < 0.03 {
+        Some(format!(
+            "{}: 常压/微容积不入图 (p={:.2} MPa, V={:.3} m³)",
+            ch.chamber_name, ch.design_pressure_mpa, ch.volume_m3
+        ))
+    } else {
+        None
+    }
+}
 
 /// 顶部 KPI 摘要卡片样式与文案
 struct KpiCard<'a> {
@@ -424,15 +468,7 @@ pub(super) fn try_show_capp_strength(
                                     &KpiCard {
                                         title: "TSG 21 容器划类",
                                         value: &rep.tsg21.category_name,
-                                        sub: &format!(
-                                            "{} · {}",
-                                            rep.tsg21.min_license_level,
-                                            if rep.tsg21.requires_gov_inspection {
-                                                "需法定监检"
-                                            } else {
-                                                "免监检"
-                                            }
-                                        ),
+                                        sub: &strength_tsg21_sub_label(&rep.tsg21),
                                         fill: Color32::from_rgb(239, 246, 255),
                                         stroke: Color32::from_rgb(147, 197, 253),
                                         value_color: Color32::from_rgb(29, 78, 216),
@@ -442,10 +478,7 @@ pub(super) fn try_show_capp_strength(
                                     &mut cols[2],
                                     &KpiCard {
                                         title: "推荐无损检测 (NDT)",
-                                        value: &format!(
-                                            "{:.0}% RT/UT",
-                                            rep.tsg21.recommended_ndt_ratio_pct
-                                        ),
+                                        value: &strength_ndt_value_label(&rep.tsg21),
                                         sub: &format!(
                                             "{} · {}",
                                             rep.equipment_tag, rep.design_code
@@ -772,7 +805,7 @@ pub(super) fn try_show_capp_strength(
 fn draw_tsg21_pv_chart(
     ui: &mut egui::Ui,
     hazard_group: MediumHazardGroup,
-    chambers: &[pv_engine::ChamberPlotPoint],
+    chambers: &[ChamberPlotPoint],
 ) {
     let desired = egui::vec2(ui.available_width().clamp(420.0, 860.0), 175.0);
     let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
@@ -939,14 +972,11 @@ fn draw_tsg21_pv_chart(
     let dot_col = Color32::from_rgb(216, 38, 38);
     let cross_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(216, 38, 38, 135));
     for ch in chambers {
-        if ch.design_pressure_mpa < 0.1 || ch.volume_m3 < 0.03 {
+        if let Some(msg) = tsg21_chart_skip_label(ch) {
             painter.text(
                 egui::pos2(plot.right() - 6.0, plot.bottom() - 6.0),
                 egui::Align2::RIGHT_BOTTOM,
-                format!(
-                    "{}: 常压/微容积不入图 (p={:.2} MPa, V={:.3} m³)",
-                    ch.chamber_name, ch.design_pressure_mpa, ch.volume_m3
-                ),
+                msg,
                 egui::FontId::proportional(10.0),
                 theme::TEXT_MUTED,
             );
@@ -986,5 +1016,88 @@ fn draw_tsg21_pv_chart(
             egui::FontId::proportional(10.2),
             dot_col,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_chamber(category: VesselCategory, p_mpa: f64, vol_m3: f64) -> ChamberPlotPoint {
+        ChamberPlotPoint {
+            chamber_name: "壳程主腔".to_string(),
+            chart_id: if category == VesselCategory::Invalid {
+                "TBD".to_string()
+            } else {
+                "图A-2".to_string()
+            },
+            volume_m3: vol_m3,
+            design_pressure_mpa: p_mpa,
+            pv_mpa_m3: p_mpa * vol_m3,
+            category,
+            margin_to_next_class_pct: None,
+            near_boundary_warning: false,
+            reason: "测试用腔体".to_string(),
+        }
+    }
+
+    #[test]
+    fn tbd_kpi_labels_do_not_show_non_supervised_or_zero_ndt() {
+        let tbd = Tsg21ClassificationResult {
+            final_category: VesselCategory::Invalid,
+            category_name: "TBD（划类输入不完整）".to_string(),
+            requires_gov_inspection: false,
+            min_license_level: "TBD（待补真实工作压力与介质相态）".to_string(),
+            recommended_ndt_ratio_pct: 0.0,
+            classification_tbd: true,
+            chambers: vec![make_chamber(VesselCategory::Invalid, 0.0, 0.0)],
+            warnings: vec!["缺少输入".to_string()],
+        };
+        let sub = strength_tsg21_sub_label(&tbd);
+        let ndt = strength_ndt_value_label(&tbd);
+        assert!(sub.contains("TBD"));
+        assert!(!sub.contains("免监检"));
+        assert!(ndt.contains("TBD"));
+        assert!(!ndt.contains("0% RT/UT"));
+
+        let normal = Tsg21ClassificationResult {
+            final_category: VesselCategory::NonSupervised,
+            category_name: "非监检压力容器".to_string(),
+            requires_gov_inspection: false,
+            min_license_level: "无需压力容器制造许可".to_string(),
+            recommended_ndt_ratio_pct: 0.0,
+            classification_tbd: false,
+            chambers: vec![make_chamber(VesselCategory::NonSupervised, 0.05, 1.0)],
+            warnings: Vec::new(),
+        };
+        assert!(strength_tsg21_sub_label(&normal).contains("免监检"));
+        assert_eq!(strength_ndt_value_label(&normal), "0% RT/UT");
+    }
+
+    #[test]
+    fn tsg21_chart_skip_label_separates_invalid_from_non_supervised() {
+        let invalid = make_chamber(VesselCategory::Invalid, 0.0, 0.0);
+        let invalid_msg = tsg21_chart_skip_label(&invalid);
+        assert!(
+            invalid_msg
+                .as_deref()
+                .is_some_and(|s| s.contains("划类 TBD"))
+        );
+        assert!(
+            !invalid_msg
+                .as_deref()
+                .is_some_and(|s| s.contains("常压/微容积"))
+        );
+
+        let non_sup = make_chamber(VesselCategory::NonSupervised, 0.05, 1.0);
+        let non_sup_msg = tsg21_chart_skip_label(&non_sup);
+        assert!(
+            non_sup_msg
+                .as_deref()
+                .is_some_and(|s| s.contains("常压/微容积"))
+        );
+
+        let in_chart = make_chamber(VesselCategory::ClassII, 0.8, 10.0);
+        assert!(tsg21_chart_skip_label(&in_chart).is_none());
     }
 }
