@@ -1,11 +1,16 @@
-//! 12 列化工设备管口方位表、接管规格格式化与国家/行业标准技术要求排版
+//! 12 列化工设备管口方位表、接管规格格式化、国家/行业标准技术要求排版
+//! 与 BOM 非标件注记（消费 `standard_status` 同源口径）
 
-use crate::dto::ExportTechSummary;
+use crate::dto::{ExportBomTable, ExportTechSummary};
 use crate::dxf::DrawingLanguage;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_calc::{TechReqOptions, assemble_document_tech_reqs};
 use pv_model::{AttachmentKind, MainComponentKind, PvDocument, SightGlassKind, TowerInternalKind};
-use pv_standards::{PipeSeries, find_steel_pipe};
+use pv_standards::flange::{FlangeStandard, FlangeType};
+use pv_standards::{
+    PipeSeries, StandardConformance, StandardsCatalog, check_pipe_flange_conformance,
+    find_steel_pipe,
+};
 
 /// - 若模型中显式定义了有效壁厚（`wall_thickness_mm > 0.1`），则以显式壁厚为准。
 pub fn format_pipe_spec(dn_mm: f64, wall_thickness_mm: f64, is_class_series: bool) -> String {
@@ -805,6 +810,9 @@ pub fn build_equipment_tech_notes(
     lines
 }
 
+/// 技术要求绘制（`max_lines` 为第 1 张图幅的行数上限，`usize::MAX` 表示不限；
+/// `has_continuation` 为真时在尾部追加「见第 2 张续图」指引，与超幅拆图联动）
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_tech_notes(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -813,10 +821,13 @@ pub(super) fn draw_tech_notes(
     start_y: f64,
     text_h: f64,
     lang: DrawingLanguage,
+    max_lines: usize,
+    has_continuation: bool,
 ) {
     let lines = build_equipment_tech_notes(doc, tech, lang);
     let step = text_h * 1.65;
-    for (idx, line) in lines.iter().enumerate() {
+    let shown = lines.len().min(max_lines);
+    for (idx, line) in lines[..shown].iter().enumerate() {
         sheet.add_text(
             "PV_TEXT",
             x,
@@ -827,6 +838,234 @@ pub(super) fn draw_tech_notes(
             line,
         );
     }
+    if has_continuation && shown < lines.len() {
+        let hint_y = start_y - step * (shown as f64);
+        sheet.add_text(
+            "PV_TEXT",
+            x,
+            hint_y,
+            text_h * 0.85,
+            0.0,
+            TextAlign::Left,
+            lang.pick(
+                "……（其余技术要求及焊接节点详图见第 2 张续图）",
+                "... (remaining general notes and welding details see sheet 2)",
+            ),
+        );
+    }
+}
+
+// ============================================================================
+// BOM 非标件注记（消费 BomItem.standard_status 同源口径）
+// ============================================================================
+
+/// 单条 BOM 非标件注记（「非标(改自 …)」标准列 + 关键偏差摘要）
+#[derive(Debug, Clone)]
+pub struct NonstandardBomNote {
+    /// 件号（对应 BOM 球标序号）
+    pub item_no: u32,
+    /// 管口位号（如 `N1`；主体非标件为空）
+    pub tag: String,
+    /// 零部件名称
+    pub name: String,
+    /// 「非标(改自 …)」标准列文本（`StandardConformance::format_standard_column()`）
+    pub standard_column: String,
+    /// 关键偏差摘要（`StandardConformance::format_deviation_summary()`）
+    pub deviation_summary: Option<String>,
+}
+
+/// 按附件模型推导管口法兰符合性结论（与 L3 报价 BOM 的 `standard_status` 同一
+/// `pv_standards` 契约函数推导，避免导出层反向依赖同层 L3）
+#[must_use]
+fn derive_nozzle_flange_conformance(
+    flange_spec: &pv_model::NozzleFlangeSpec,
+    dn_mm: f64,
+    pn_mpa: f64,
+    ov: Option<&pv_standards::StandardDimOverride>,
+) -> StandardConformance {
+    let flg_std = if flange_spec.standard.contains("20623A") {
+        FlangeStandard::Hgt20623A_2009
+    } else if flange_spec.standard.contains("20623B") {
+        FlangeStandard::Hgt20623B_2009
+    } else if flange_spec.standard.contains("20615")
+        || flange_spec.standard.contains("9124.2")
+        || (flange_spec.standard.contains("3406") && flange_spec.is_class_series())
+    {
+        FlangeStandard::Hgt20615_2009
+    } else {
+        FlangeStandard::Hgt20592_2009
+    };
+    let flg_type = match flange_spec.flange_type.trim().to_ascii_uppercase().as_str() {
+        "SO" => FlangeType::SlipOn,
+        "PL" => FlangeType::PlateWeld,
+        "BL" => FlangeType::Blind,
+        "IF" => FlangeType::Integral,
+        "SW" => FlangeType::SocketWeld,
+        "TH" => FlangeType::Threaded,
+        "LFSE" => FlangeType::LooseRingWelded,
+        "PJ/SE" => FlangeType::LooseRingFlat,
+        "LWN" => FlangeType::LongWeldNeck,
+        _ => FlangeType::WeldNeck,
+    };
+    let query_p = if flange_spec.is_class_series() {
+        f64::from(flange_spec.class_rating.unwrap_or(150))
+    } else {
+        (pn_mpa * 10.0).round()
+    };
+    let pipe_series_b = matches!(flange_spec.effective_pipe_series(), PipeSeries::SeriesB);
+    let rec = StandardsCatalog::find_flange(flg_std, flg_type, query_p, dn_mm)
+        .or_else(|| StandardsCatalog::find_flange_20592_wn((pn_mpa * 10.0).round(), dn_mm));
+    let std_label = format!(
+        "{} {} {} {} DN{:.0}",
+        flange_spec.full_standard_citation(),
+        flange_spec.flange_type,
+        flange_spec.pressure_display(pn_mpa),
+        flange_spec.facing,
+        dn_mm
+    );
+    check_pipe_flange_conformance(rec, &std_label, ov, pipe_series_b)
+}
+
+/// 收集 BOM 非标件注记：
+/// 1) 逐个管口附件经 `check_pipe_flange_conformance` + 文档级尺寸覆写推导符合性；
+/// 2) 与 BOM 管口明细行（名称含「法兰」且位号匹配）配对，保留改制/带因非标结论；
+/// 3) 主体行「标准号/图号」列已显式带「非标」字样的直接纳入。
+#[must_use]
+pub fn collect_nonstandard_bom_notes(
+    doc: &PvDocument,
+    bom: &ExportBomTable,
+) -> Vec<NonstandardBomNote> {
+    // 位号 -> 法兰符合性结论（附件挂在装配点主构件链上）
+    let mut per_tag: Vec<(String, StandardConformance)> = Vec::new();
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            for att in &mc.attachments {
+                let ov = doc.get_standard_override(att.id);
+                if let AttachmentKind::Nozzle {
+                    dn_mm,
+                    pn_mpa,
+                    is_manhole,
+                    flange_spec,
+                    ..
+                } = &att.kind
+                {
+                    if *is_manhole {
+                        continue;
+                    }
+                    let conf =
+                        derive_nozzle_flange_conformance(flange_spec, *dn_mm, *pn_mpa, ov.as_ref());
+                    if conf.is_non_standard() {
+                        per_tag.push((att.name.clone(), conf));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut notes: Vec<NonstandardBomNote> = Vec::new();
+    for row in &bom.rows {
+        let mut conf_opt: Option<StandardConformance> = None;
+        if let Some(tag) = row.nozzle_tag.as_deref() {
+            // 导出明细表按附件整行成套（接管含法兰），位号匹配即消费该管口法兰符合性
+            conf_opt = per_tag
+                .iter()
+                .find(|(t, _)| t == tag)
+                .map(|(_, c)| c.clone());
+        }
+        if let Some(conf) = conf_opt {
+            // 只注记有信息量的非标：改制件、带偏差或带非标原因；无因「非标(按图)」不产生噪音
+            let meaningful = conf.is_modified() || conf.format_deviation_summary().is_some();
+            if meaningful {
+                notes.push(NonstandardBomNote {
+                    item_no: row.item_no,
+                    tag: row.nozzle_tag.clone().unwrap_or_default(),
+                    name: row.name.clone(),
+                    standard_column: conf.format_standard_column(),
+                    deviation_summary: conf.format_deviation_summary(),
+                });
+            }
+        } else if row.standard_or_drawing.trim().starts_with("非标") {
+            notes.push(NonstandardBomNote {
+                item_no: row.item_no,
+                tag: String::new(),
+                name: row.name.clone(),
+                standard_column: row.standard_or_drawing.trim().to_string(),
+                deviation_summary: None,
+            });
+        }
+    }
+    notes
+}
+
+/// 在 BOM 表上方绘制非标件注记区（逐行：「件N(位号) 名称：非标(改自 …) — 偏差摘要」）
+pub fn draw_nonstandard_notes(
+    sheet: &mut DrawingSheet,
+    notes: &[NonstandardBomNote],
+    x: f64,
+    top_y: f64,
+    w: f64,
+    text_h: f64,
+    lang: DrawingLanguage,
+) {
+    if notes.is_empty() {
+        return;
+    }
+    let step = text_h * 1.65;
+    let title = lang.pick("非标件注记：", "NON-STANDARD ITEM NOTES:");
+    sheet.add_text(
+        "PV_TEXT",
+        x,
+        top_y,
+        text_h * 0.85,
+        0.0,
+        TextAlign::Left,
+        &title,
+    );
+    for (idx, n) in notes.iter().enumerate() {
+        let mut line = format!(
+            "件{}{} {}：{}",
+            n.item_no,
+            if n.tag.is_empty() {
+                String::new()
+            } else {
+                format!("({})", n.tag)
+            },
+            n.name,
+            n.standard_column
+        );
+        if let Some(dev) = &n.deviation_summary {
+            line.push_str(&format!(" — {dev}"));
+        }
+        // 超宽行截断到表宽可容纳字数（按半角折算，中文按 2 计）
+        let max_units = ((w / (text_h * 0.62)).floor() as usize).max(12);
+        line = truncate_mixed_width(&line, max_units);
+        sheet.add_text(
+            "PV_TEXT",
+            x,
+            top_y - step * (idx as f64 + 1.0),
+            text_h * 0.78,
+            0.0,
+            TextAlign::Left,
+            &line,
+        );
+    }
+}
+
+/// 按显示宽度（半角=1、全角=2）截断文本，超出部分以「…」结尾
+#[must_use]
+fn truncate_mixed_width(s: &str, max_units: usize) -> String {
+    let mut units = 0_usize;
+    let mut out = String::new();
+    for ch in s.chars() {
+        let w = if ch.is_ascii() { 1 } else { 2 };
+        if units + w > max_units.saturating_sub(1) {
+            out.push('…');
+            return out;
+        }
+        units += w;
+        out.push(ch);
+    }
+    out
 }
 
 #[cfg(test)]

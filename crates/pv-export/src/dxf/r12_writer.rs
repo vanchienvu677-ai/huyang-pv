@@ -5,7 +5,7 @@
 
 use crate::dxf::DxfTextEncoding;
 use crate::dxf::layers::{STANDARD_LAYERS, STANDARD_LINETYPES, compute_ltscale};
-use crate::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
+use crate::dxf::sheet::{CadLayer, DrawingSheet, Entity2D, LayerId, TextAlign};
 use std::fmt::Write as _;
 
 /// 将 `DrawingSheet` 序列化为严格 AC1009 (AutoCAD R12) DXF 文本流
@@ -40,11 +40,13 @@ pub fn write_r12_dxf(sheet: &DrawingSheet, encoding: DxfTextEncoding) -> (String
     pair(&mut out, 9, "$ACADVER");
     pair(&mut out, 1, "AC1009");
     pair(&mut out, 9, "$DWGCODEPAGE");
+    // R12/AC1009 代码页枚举不存在 "UTF-8" 这个合法值：UTF-8 模式声明 ANSI_936（GBK）
+    // 以保证 CAD 端正常解析中文大字体，实际文本仍为 UTF-8 字节，见 warnings 提示。
     pair(
         &mut out,
         3,
         match encoding {
-            DxfTextEncoding::Utf8 => "UTF-8",
+            DxfTextEncoding::Utf8 => "ANSI_936",
             DxfTextEncoding::AutoCadUnicode => "ANSI_936",
             DxfTextEncoding::AsciiSafe => "ANSI_1252",
         },
@@ -87,16 +89,36 @@ pub fn write_r12_dxf(sheet: &DrawingSheet, encoding: DxfTextEncoding) -> (String
     }
     pair(&mut out, 0, "ENDTAB");
 
-    // 2.2 LAYER 表
+    // 2.2 LAYER 表：内建 14 层 + 图纸驻留表全部自定义层（如经 issue_gate
+    //     `intern_layer` 挂入的 PV_DRAFT 草稿层），保证 CAD 图层管理器零未定义图层告警
+    let custom_layers: Vec<&str> = (0..sheet.layer_table.len())
+        .filter_map(|i| {
+            sheet
+                .layer_table
+                .get(LayerId(u16::try_from(i).unwrap_or(u16::MAX)))
+        })
+        .filter(|n| CadLayer::from_builtin_name(n).is_none())
+        .collect();
     pair(&mut out, 0, "TABLE");
     pair(&mut out, 2, "LAYER");
-    pair_int(&mut out, 70, STANDARD_LAYERS.len() as i32);
+    pair_int(
+        &mut out,
+        70,
+        (STANDARD_LAYERS.len() + custom_layers.len()) as i32,
+    );
     for layer in STANDARD_LAYERS {
         pair(&mut out, 0, "LAYER");
         pair(&mut out, 2, layer.name);
         pair_int(&mut out, 70, 0);
         pair_int(&mut out, 62, i32::from(layer.aci_color));
         pair(&mut out, 6, layer.linetype);
+    }
+    for name in &custom_layers {
+        pair(&mut out, 0, "LAYER");
+        pair(&mut out, 2, name);
+        pair_int(&mut out, 70, 0);
+        pair_int(&mut out, 62, 7); // ACI 白色
+        pair(&mut out, 6, "CONTINUOUS");
     }
     pair(&mut out, 0, "ENDTAB");
 
@@ -264,7 +286,9 @@ pub fn write_r12_dxf(sheet: &DrawingSheet, encoding: DxfTextEncoding) -> (String
     }
     if utf8_nonascii_count > 0 {
         warnings.push(format!(
-            "R12/AC1009 无合法 UTF-8 代码页：有 {utf8_nonascii_count} 处非 ASCII 字符以 UTF-8 原样写入 $DWGCODEPAGE=UTF-8，AutoCAD/中望打开可能乱码；建议改用 AutoCadUnicode"
+            "R12/AC1009 无合法 UTF-8 代码页声明：$DWGCODEPAGE 已按惯例写 ANSI_936（GBK），\
+             但有 {utf8_nonascii_count} 处非 ASCII 文本以 UTF-8 字节原样写出，\
+             旧版 CAD 按代码页解码可能乱码；建议改用 AutoCadUnicode 以获最佳兼容"
         ));
     }
 
