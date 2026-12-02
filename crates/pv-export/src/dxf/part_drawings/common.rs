@@ -1,10 +1,57 @@
-//! 独立部件图共享绘图基元：GB/T 14689 图框与零件标题栏、技术要求文字、邻接法兰螺栓参数提取
+//! 独立部件图共享绘图基元：GB/T 14689 图框与零件标题栏、标题栏附加栏、
+//! 技术要求文字、邻接法兰螺栓参数提取
 //!
-//! 由原 `part_drawings.rs` 机械拆分而来（提交1 纯重构，零行为变化）。
+//! 拆分自原 `part_drawings.rs`；标题栏附加栏（总图号/总图件号/单重/总重/下料尺寸/非标标注）
+//! 为 T3-A2 任务书第 1 条新增。
 
-use crate::dxf::PaperSize;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
+use crate::dxf::{DrawingLanguage, PaperSize};
 use pv_model::{MainComponentKind, PvDocument};
+
+/// 标题栏附加栏文案（按图面语言切换）
+struct TitleBlockLabels {
+    drawing_no: &'static str,
+    material: &'static str,
+    qty_scale: fn(u32, f64) -> String,
+    equipment: &'static str,
+    standard: &'static str,
+    tolerance: &'static str,
+    paper: &'static str,
+}
+
+impl TitleBlockLabels {
+    fn resolve(lang: DrawingLanguage) -> Self {
+        match lang {
+            DrawingLanguage::Chinese => Self {
+                drawing_no: "图号",
+                material: "材料",
+                qty_scale: |q, s| format!("数量: {q} 件  比例 1:{s:.0}"),
+                equipment: "所属设备",
+                standard: "标准",
+                tolerance: "未注公差按 GB/T 1804-m  未注粗糙度 Ra12.5",
+                paper: "图幅",
+            },
+            DrawingLanguage::English => Self {
+                drawing_no: "DWG NO",
+                material: "MATERIAL",
+                qty_scale: |q, s| format!("QTY: {q}  SCALE 1:{s:.0}"),
+                equipment: "EQUIPMENT",
+                standard: "STANDARD",
+                tolerance: "UNNOTED TOL. GB/T 1804-m  UNNOTED Ra12.5",
+                paper: "SHEET",
+            },
+            DrawingLanguage::Bilingual => Self {
+                drawing_no: "图号/DWG NO",
+                material: "材料/MATERIAL",
+                qty_scale: |q, s| format!("数量/QTY: {q}  比例/SCALE 1:{s:.0}"),
+                equipment: "所属设备/EQUIPMENT",
+                standard: "标准/STANDARD",
+                tolerance: "未注公差按 GB/T 1804-m  未注粗糙度 Ra12.5",
+                paper: "图幅/SHEET",
+            },
+        }
+    }
+}
 
 /// 绘制独立零件图标准 GB/T 14689 图框 + 零件图专用标题栏（返回内部可用绘图区 `(x0, y0, x1, y1)`）
 #[allow(clippy::too_many_arguments)]
@@ -17,6 +64,7 @@ pub(super) fn setup_part_sheet_frame(
     material: &str,
     quantity: u32,
     standard_ref: &str,
+    lang: DrawingLanguage,
 ) -> (DrawingSheet, (f64, f64, f64, f64)) {
     let (pw, ph) = paper.dimensions_mm();
     let mut sheet = DrawingSheet::new(pw, ph, scale);
@@ -50,6 +98,7 @@ pub(super) fn setup_part_sheet_frame(
         ty0 + tb_h,
     );
 
+    let lb = TitleBlockLabels::resolve(lang);
     let row_h = tb_h / 4.0;
     sheet.add_text(
         "PV_TEXT",
@@ -67,7 +116,7 @@ pub(super) fn setup_part_sheet_frame(
         th,
         0.0,
         TextAlign::Left,
-        format!("图号: {part_no}"),
+        format!("{}: {part_no}", lb.drawing_no),
     );
     sheet.add_text(
         "PV_TEXT",
@@ -76,7 +125,7 @@ pub(super) fn setup_part_sheet_frame(
         th * 0.9,
         0.0,
         TextAlign::Left,
-        format!("材料: {material}"),
+        format!("{}: {material}", lb.material),
     );
     sheet.add_text(
         "PV_TEXT",
@@ -85,7 +134,7 @@ pub(super) fn setup_part_sheet_frame(
         th * 0.9,
         0.0,
         TextAlign::Left,
-        format!("数量: {quantity} 件  比例 1:{scale:.0}"),
+        (lb.qty_scale)(quantity, scale),
     );
     sheet.add_text(
         "PV_TEXT",
@@ -95,8 +144,8 @@ pub(super) fn setup_part_sheet_frame(
         0.0,
         TextAlign::Left,
         format!(
-            "所属设备: {} {}",
-            doc.meta.equipment_tag, doc.meta.equipment_name
+            "{}: {} {}",
+            lb.equipment, doc.meta.equipment_tag, doc.meta.equipment_name
         ),
     );
     sheet.add_text(
@@ -106,7 +155,7 @@ pub(super) fn setup_part_sheet_frame(
         th * 0.85,
         0.0,
         TextAlign::Left,
-        format!("标准: {standard_ref}"),
+        format!("{}: {standard_ref}", lb.standard),
     );
     sheet.add_text(
         "PV_TEXT",
@@ -115,7 +164,7 @@ pub(super) fn setup_part_sheet_frame(
         th * 0.82,
         0.0,
         TextAlign::Left,
-        "未注公差按 GB/T 1804-m  未注粗糙度 Ra12.5",
+        lb.tolerance,
     );
     sheet.add_text(
         "PV_TEXT",
@@ -124,10 +173,141 @@ pub(super) fn setup_part_sheet_frame(
         th * 0.82,
         0.0,
         TextAlign::Left,
-        format!("图幅: {paper:?}"),
+        format!("{}: {paper:?}", lb.paper),
     );
 
     (sheet, (ix0, iy0, ix1, iy1))
+}
+
+/// 标题栏附加栏内容（归属总图绑定与重量/下料信息，T3-A2 任务书第 1 条）
+pub(super) struct TitleExtension<'a> {
+    /// 所属总图号（设备位号 + 名称）
+    pub master_drawing_no: &'a str,
+    /// 绑定的总图件号
+    pub master_item_no: u32,
+    /// 单件净重（kg）
+    pub unit_weight_kg: f64,
+    /// 总重（kg）
+    pub total_weight_kg: f64,
+    /// 工艺下料尺寸或规格描述
+    pub cutting_size: &'a str,
+    /// 聚合真实数量
+    pub quantity: u32,
+    /// 非标标注（如 `非标(改自 HG/T 20592-2009)`；非标件时非空）
+    pub nonstandard_note: Option<&'a str>,
+}
+
+/// 在标准标题栏正上方追加附加栏（140mm × 14mm）：所属总图号 / 总图件号 / 单重 / 总重 / 下料尺寸 / 非标标注
+///
+/// 附加栏坐标与 [`setup_part_sheet_frame`] 的标题栏定位规则一致（内图框右下角向上偏移），
+/// 因此可在部件图构建完成后独立追加。
+pub(super) fn append_title_extension(
+    sheet: &mut DrawingSheet,
+    paper: PaperSize,
+    scale: f64,
+    lang: DrawingLanguage,
+    ext: &TitleExtension<'_>,
+) {
+    let (pw, _) = paper.dimensions_mm();
+    let w = pw * scale;
+    // 与 setup_part_sheet_frame 相同的内图框右下角
+    let ix1 = w - 10.0 * scale;
+    let iy0 = 10.0 * scale;
+    let tb_h = 42.0 * scale;
+    let tb_w = 140.0 * scale;
+    let tx0 = ix1 - tb_w;
+    let ex_y0 = iy0 + tb_h;
+    let ex_h = 14.0 * scale;
+    let th = 3.0 * scale;
+
+    sheet.add_rect("PV_TABLE", tx0, ex_y0, tb_w, ex_h);
+    // 三列分栏：总图归属 | 重量 | 下料尺寸
+    let col1 = tx0 + 52.0 * scale;
+    let col2 = tx0 + 88.0 * scale;
+    sheet.add_line("PV_TABLE", col1, ex_y0, col1, ex_y0 + ex_h);
+    sheet.add_line("PV_TABLE", col2, ex_y0, col2, ex_y0 + ex_h);
+
+    let (lbl_master, lbl_item, lbl_unit, lbl_total, lbl_cut, lbl_nonstd) = match lang {
+        DrawingLanguage::English => (
+            "MASTER DWG",
+            "ITEM NO",
+            "UNIT kg",
+            "TOTAL kg",
+            "BLANK SIZE",
+            "NON-STD",
+        ),
+        DrawingLanguage::Bilingual => (
+            "所属总图/MASTER",
+            "总图件号/ITEM",
+            "单重 kg",
+            "总重 kg",
+            "下料尺寸/BLANK",
+            "非标/NON-STD",
+        ),
+        DrawingLanguage::Chinese => (
+            "所属总图",
+            "总图件号",
+            "单重 kg",
+            "总重 kg",
+            "下料尺寸",
+            "非标",
+        ),
+    };
+
+    sheet.add_text(
+        "PV_TEXT",
+        tx0 + 2.5 * scale,
+        ex_y0 + ex_h * 0.62,
+        th * 0.88,
+        0.0,
+        TextAlign::Left,
+        format!(
+            "{lbl_master}: {}  {lbl_item}: {:02}",
+            ext.master_drawing_no, ext.master_item_no
+        ),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        col1 + 2.5 * scale,
+        ex_y0 + ex_h * 0.62,
+        th * 0.88,
+        0.0,
+        TextAlign::Left,
+        format!(
+            "{lbl_unit}: {:.1}  {lbl_total}: {:.1}",
+            ext.unit_weight_kg, ext.total_weight_kg
+        ),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        col2 + 2.5 * scale,
+        ex_y0 + ex_h * 0.62,
+        th * 0.88,
+        0.0,
+        TextAlign::Left,
+        format!("{}: {}", lbl_cut, ext.cutting_size),
+    );
+    // 第二行：数量备注与非标标注（非标件强制红字图层警示由 DWG 线宽区分，DXF 层统一 PV_TEXT）
+    sheet.add_text(
+        "PV_TEXT",
+        tx0 + 2.5 * scale,
+        ex_y0 + ex_h * 0.16,
+        th * 0.8,
+        0.0,
+        TextAlign::Left,
+        format!("数量/共 {} 件（同规格合并）", ext.quantity),
+    );
+    if let Some(note) = ext.nonstandard_note {
+        sheet.add_text(
+            "PV_TEXT",
+            col1 + 2.5 * scale,
+            ex_y0 + ex_h * 0.16,
+            th * 0.85,
+            0.0,
+            TextAlign::Left,
+            format!("{lbl_nonstd}: {note}"),
+        );
+    }
 }
 
 pub(super) fn draw_part_notes(

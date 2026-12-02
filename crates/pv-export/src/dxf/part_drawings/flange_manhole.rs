@@ -4,6 +4,7 @@
 
 use std::f64::consts::PI;
 
+use super::PartDrawOverrides;
 use super::common::{draw_part_notes, setup_part_sheet_frame};
 use crate::dxf::PaperSize;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
@@ -17,22 +18,27 @@ pub(super) fn build_flange_part_sheet(
     part_no: &str,
     part_name: &str,
     material: &str,
+    quantity: u32,
     id_mm: f64,
     od_mm: f64,
     thickness_mm: f64,
     facing: &str,
     std_ref: &str,
+    over: &PartDrawOverrides,
 ) -> DrawingSheet {
-    let scale = (od_mm / 160.0).clamp(2.0, 20.0).ceil();
+    let auto_scale = (od_mm / 160.0).clamp(2.0, 20.0).ceil();
+    let paper = over.paper.unwrap_or(PaperSize::A3);
+    let scale = over.forced_scale.unwrap_or(auto_scale);
     let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
-        PaperSize::A3,
+        paper,
         scale,
         doc,
         part_no,
         &format!("{part_name} (部件图)"),
         material,
-        1,
+        quantity,
         std_ref,
+        over.lang,
     );
     let th = 3.0 * scale;
     let r_out = od_mm * 0.5;
@@ -153,6 +159,7 @@ pub(super) fn build_manhole_part_sheet(
     part_no: &str,
     part_name: &str,
     material: &str,
+    quantity: u32,
     is_handhole: bool,
     dn_mm: f64,
     pn_mpa: f64,
@@ -162,6 +169,7 @@ pub(super) fn build_manhole_part_sheet(
     flange_face_fallback: &str,
     open_dir: &str,
     custom_h1_mm: f64,
+    over: &PartDrawOverrides,
 ) -> DrawingSheet {
     let std_opt = if mh_std_hint.trim().is_empty() {
         None
@@ -192,15 +200,17 @@ pub(super) fn build_manhole_part_sheet(
             && face_opt.is_none_or(|facing| r.facing.eq_ignore_ascii_case(facing))
     });
     let Some(rec) = rec else {
+        let paper = over.paper.unwrap_or(PaperSize::A3);
         let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
-            PaperSize::A3,
-            1.0,
+            paper,
+            over.forced_scale.unwrap_or(1.0),
             doc,
             part_no,
             &format!("{part_name} (尺寸待定)"),
             material,
-            1,
+            quantity,
             "标准规格未匹配",
+            over.lang,
         );
         let text_x = (ix0 + ix1) * 0.5;
         let text_y = iy0 + (iy1 - iy0) * 0.68;
@@ -272,15 +282,18 @@ pub(super) fn build_manhole_part_sheet(
     } else {
         "人孔部件详图"
     };
+    let paper = over.paper.unwrap_or(PaperSize::A3);
+    let scale = over.forced_scale.unwrap_or(scale);
     let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
-        PaperSize::A3,
+        paper,
         scale,
         doc,
         part_no,
         &format!("{part_name} ({kind_lbl})"),
         material,
-        1,
+        quantity,
         std_ref,
+        over.lang,
     );
     let th = 3.0 * scale;
     let r_out = od_mm * 0.5;

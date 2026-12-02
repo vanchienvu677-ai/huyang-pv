@@ -4,6 +4,7 @@
 
 use std::f64::consts::PI;
 
+use super::PartDrawOverrides;
 use super::common::{draw_part_notes, setup_part_sheet_frame};
 use crate::dxf::PaperSize;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
@@ -16,22 +17,27 @@ pub(super) fn build_saddle_support_part_sheet(
     part_no: &str,
     part_name: &str,
     material: &str,
+    quantity: u32,
     vessel_od_mm: f64,
     center_height_mm: f64,
     width_mm: f64,
     saddle_angle_deg: f64,
+    over: &PartDrawOverrides,
 ) -> DrawingSheet {
     let span = vessel_od_mm.max(center_height_mm * 1.4).max(800.0);
-    let scale = (span / 180.0).clamp(2.0, 25.0).ceil();
+    let auto_scale = (span / 180.0).clamp(2.0, 25.0).ceil();
+    let paper = over.paper.unwrap_or(PaperSize::A2);
+    let scale = over.forced_scale.unwrap_or(auto_scale);
     let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
-        PaperSize::A2,
+        paper,
         scale,
         doc,
         part_no,
         &format!("{part_name} (鞍式支座部件图)"),
         material,
-        2,
+        quantity,
         "NB/T 47065.1-2018",
+        over.lang,
     );
     let th = 3.2 * scale;
     let r = vessel_od_mm * 0.5;
@@ -214,22 +220,26 @@ pub(super) fn build_vertical_support_part_sheet(
     part_no: &str,
     part_name: &str,
     material: &str,
+    quantity: u32,
     std_label: &str,
     height_mm: f64,
     width_mm: f64,
-    count: u32,
+    over: &PartDrawOverrides,
 ) -> DrawingSheet {
     let span = height_mm.max(width_mm * 2.0).max(400.0);
-    let scale = (span / 160.0).clamp(2.0, 15.0).ceil();
+    let auto_scale = (span / 160.0).clamp(2.0, 15.0).ceil();
+    let paper = over.paper.unwrap_or(PaperSize::A3);
+    let scale = over.forced_scale.unwrap_or(auto_scale);
     let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
-        PaperSize::A3,
+        paper,
         scale,
         doc,
         part_no,
         &format!("{part_name} (支座部件图)"),
         material,
-        count,
+        quantity,
         std_label,
+        over.lang,
     );
     let th = 3.0 * scale;
     let cx = ix0 + (ix1 - ix0) * 0.28;
@@ -317,7 +327,7 @@ pub(super) fn build_vertical_support_part_sheet(
     );
 
     let notes = vec![
-        format!("共 {count} 件均布安装，底板水平度偏差 ≤2mm，安装高度偏差 ±3mm。"),
+        format!("共 {quantity} 件均布安装，底板水平度偏差 ≤2mm，安装高度偏差 ±3mm。"),
         "补强垫板与壳体连续角焊 K=0.7δp，垫板下部开 M10×1 试漏孔。".to_string(),
         "支座与壳体角焊缝 100% MT/PT 检测，按 NB/T 47013 I级合格。".to_string(),
     ];
@@ -338,6 +348,7 @@ pub(super) fn build_skirt_part_sheet(
     part_no: &str,
     part_name: &str,
     material: &str,
+    quantity: u32,
     top_dia_mm: f64,
     bot_dia_mm: f64,
     thickness_mm: f64,
@@ -345,19 +356,23 @@ pub(super) fn build_skirt_part_sheet(
     base_ring_od_mm: f64,
     base_ring_thk_mm: f64,
     anchor_bolt_count: u32,
+    over: &PartDrawOverrides,
 ) -> DrawingSheet {
     let br_od = base_ring_od_mm.max(bot_dia_mm + 2.0 * thickness_mm + 260.0);
     let span = br_od.max(height_mm).max(1200.0);
-    let scale = (span / 210.0).clamp(5.0, 40.0).ceil();
+    let auto_scale = (span / 210.0).clamp(5.0, 40.0).ceil();
+    let paper = over.paper.unwrap_or(PaperSize::A2);
+    let scale = over.forced_scale.unwrap_or(auto_scale);
     let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
-        PaperSize::A2,
+        paper,
         scale,
         doc,
         part_no,
         &format!("{part_name} (塔器裙座部件图)"),
         material,
-        1,
+        quantity,
         "NB/T 47041-2014",
+        over.lang,
     );
     let th = 3.2 * scale;
     let r_top = top_dia_mm * 0.5 + thickness_mm;

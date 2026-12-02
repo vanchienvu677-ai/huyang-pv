@@ -4,8 +4,8 @@
 
 use std::f64::consts::PI;
 
-use super::TubeBundleBrief;
 use super::common::{draw_part_notes, setup_part_sheet_frame};
+use super::{PartDrawOverrides, TubeBundleBrief};
 use crate::dxf::PaperSize;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_model::PvDocument;
@@ -19,22 +19,27 @@ pub(super) fn build_tubesheet_part_sheet(
     part_no: &str,
     part_name: &str,
     material: &str,
+    quantity: u32,
     od_mm: f64,
     thickness_mm: f64,
     bundle: Option<TubeBundleBrief>,
     ts_meta: &pv_model::MainPartExtraMeta,
     adj_bolts: Option<(u32, f64, f64)>,
+    over: &PartDrawOverrides,
 ) -> DrawingSheet {
-    let scale = (od_mm / 220.0).clamp(2.0, 20.0).ceil();
+    let auto_scale = (od_mm / 220.0).clamp(2.0, 20.0).ceil();
+    let paper = over.paper.unwrap_or(PaperSize::A2);
+    let scale = over.forced_scale.unwrap_or(auto_scale);
     let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
-        PaperSize::A2,
+        paper,
         scale,
         doc,
         part_no,
         &format!("{part_name} (管板零件图)"),
         material,
-        2,
+        quantity,
         "GB/T 151-2014",
+        over.lang,
     );
     let th = 3.2 * scale;
     let r_out = od_mm * 0.5;
@@ -269,12 +274,13 @@ pub(super) fn build_baffle_part_sheet(
     part_no: &str,
     part_name: &str,
     material: &str,
+    quantity: u32,
     shell_di_mm: f64,
     tube_od_mm: f64,
     pitch_mm: f64,
     cut_ratio: f64,
     unsupported_span_mm: f64,
-    baffle_count: u32,
+    over: &PartDrawOverrides,
 ) -> DrawingSheet {
     let tol = gb151_hx_tolerance_summary(
         shell_di_mm,
@@ -293,16 +299,19 @@ pub(super) fn build_baffle_part_sheet(
     let y_cut = r * (1.0 - 2.0 * cut);
     let half_chord = (r * r - y_cut * y_cut).max(0.0).sqrt();
 
-    let scale = (baffle_od / 170.0).clamp(2.0, 20.0).ceil();
+    let auto_scale = (baffle_od / 170.0).clamp(2.0, 20.0).ceil();
+    let paper = over.paper.unwrap_or(PaperSize::A3);
+    let scale = over.forced_scale.unwrap_or(auto_scale);
     let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
-        PaperSize::A3,
+        paper,
         scale,
         doc,
         part_no,
         &format!("{part_name} (折流板零件图)"),
         material,
-        baffle_count,
+        quantity,
         "GB/T 151-2014",
+        over.lang,
     );
     let th = 3.0 * scale;
     let cx = ix0 + (ix1 - ix0) * 0.44;
@@ -351,7 +360,7 @@ pub(super) fn build_baffle_part_sheet(
         th * 1.05,
         0.0,
         TextAlign::Center,
-        format!("单弓形折流板  厚 δ={min_thk:.0}mm  共 {baffle_count} 块"),
+        format!("单弓形折流板  厚 δ={min_thk:.0}mm  共 {quantity} 块"),
     );
 
     let notes = vec![
@@ -380,23 +389,28 @@ pub(super) fn build_pass_partition_part_sheet(
     part_no: &str,
     part_name: &str,
     material: &str,
+    quantity: u32,
     channel_di_mm: f64,
     straight_len_mm: f64,
     thickness_mm: f64,
+    over: &PartDrawOverrides,
 ) -> DrawingSheet {
     let w = (channel_di_mm - 4.0).max(160.0);
     let dome_h = (channel_di_mm * 0.25 - 2.0).max(40.0);
     let total_h = straight_len_mm + dome_h;
-    let scale = (total_h.max(w) / 170.0).clamp(2.0, 20.0).ceil();
+    let auto_scale = (total_h.max(w) / 170.0).clamp(2.0, 20.0).ceil();
+    let paper = over.paper.unwrap_or(PaperSize::A3);
+    let scale = over.forced_scale.unwrap_or(auto_scale);
     let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
-        PaperSize::A3,
+        paper,
         scale,
         doc,
         part_no,
         &format!("{part_name} (分程隔板下料图)"),
         material,
-        1,
+        quantity,
         "GB/T 151-2014",
+        over.lang,
     );
     let th = 3.0 * scale;
     let cx = ix0 + (ix1 - ix0) * 0.45;
