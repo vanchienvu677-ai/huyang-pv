@@ -7,8 +7,9 @@
 //! 口径说明：
 //! - 表 4 的判据是**焊缝厚度 δ_PWHT**；调用方传入构件最大名义壁厚属于保守近似
 //!   （对接接头焊缝厚度取较薄侧母材厚度，名义壁厚不小于焊缝厚度，只会更早触发）；
-//! - 本模块为**不焊前预热**口径（门槛最低、最保守）；焊前预热 100℃ 以上的放宽值
-//!   以表 4 原文为准，暂未建模；
+//! - 默认入口 `gb150_pwht_rule` / `gb150_pwht_required` 采用**不焊前预热**最保守口径；
+//!   `gb150_pwht_rule_for(..., Preheated100C)` 提供焊前预热 ≥100℃ 碳钢/普低合金 38mm 放宽骨架，
+//!   其中 `38mm` 具体适用前提尚带 `TODO(溯源)`，待对照 GB/T 150.4-2024 表 4 原刊印件签名核定；
 //! - 本机 GB/T 150.4-2024 原件为扫描件（无可靠文本层），表 4 全表数值暂无法逐行
 //!   签核录入：仅收录此前已人工核对的牌号档位；未收录牌号一律返回
 //!   [`PwhtRule::Unknown`]，由调用方标注"待人工核定"，**严禁回退默认阈值**
@@ -59,6 +60,13 @@ fn has_pwht_token_prefix(haystack: &str, token: &str) -> bool {
     })
 }
 
+/// 起始边界词法匹配（左侧为分隔边界；适用于带 MO 的铬钼牌号根，允许右侧接 `1R`/`VG` 等序号变种）
+fn has_pwht_lead_boundary(haystack: &str, token: &str) -> bool {
+    haystack
+        .match_indices(token)
+        .any(|(idx, _)| is_pwht_grade_boundary(haystack[..idx].chars().next_back()))
+}
+
 /// 精确整字匹配（两端均为非字母数字边界）
 fn has_pwht_exact_token(haystack: &str, token: &str) -> bool {
     haystack.match_indices(token).any(|(idx, _)| {
@@ -90,14 +98,18 @@ pub fn gb150_pwht_rule_for(material: &str, preheat: PwhtPreheatCondition) -> Pwh
         return gb150_pwht_rule_for(base, preheat);
     }
 
-    // 显式排除铁素体/马氏体不锈钢（如 12Cr13 / 1Cr13 / 06Cr13 / S11306 / S41008），防止误入 12Cr 铬钼钢
-    // 待原扫描件逐行签核后再录入对应 Cr13 档位阈值 (TODO(溯源))
+    // 显式排除铁素体/马氏体不锈钢（如 12Cr13 / 2Cr13 / 3Cr13 / 20Cr13 / 1Cr13 / 06Cr13 / S11306 / S41008），
+    // 防止误入 12Cr 铬钼钢；待原扫描件逐行签核后再录入对应 Cr13 档位阈值 (TODO(溯源))
     if has_pwht_exact_token(&m, "12CR13")
         || has_pwht_exact_token(&m, "1CR13")
+        || has_pwht_exact_token(&m, "2CR13")
+        || has_pwht_exact_token(&m, "3CR13")
+        || has_pwht_exact_token(&m, "20CR13")
         || has_pwht_exact_token(&m, "06CR13")
         || has_pwht_exact_token(&m, "S11306")
         || has_pwht_exact_token(&m, "S41008")
         || has_pwht_exact_token(&m, "12CR13AL")
+        || has_pwht_token_prefix(&m, "12CR13")
     {
         return PwhtRule::Unknown;
     }
@@ -120,13 +132,13 @@ pub fn gb150_pwht_rule_for(material: &str, preheat: PwhtPreheatCondition) -> Pwh
         return PwhtRule::AvoidOrProhibited;
     }
 
-    // 珠光体耐热铬钼钢（15CrMoR, 14Cr1MoR, 12Cr2Mo1R, 12Cr1MoVG 等）：精确匹配，防误伤 12Cr13
-    if m.contains("CRMO")
-        || m.contains("14CR1MO")
-        || m.contains("12CR1MO")
-        || m.contains("12CR2MO")
-        || m.contains("12CR5MO")
-        || has_pwht_token_prefix(&m, "15CR")
+    // 珠光体耐热铬钼钢（15CrMoR, 14Cr1MoR, 12Cr2Mo1R, 12Cr1MoVG 等）：精确前词法边界匹配，防误伤 Cr13 变种
+    if has_pwht_lead_boundary(&m, "15CRMO")
+        || has_pwht_lead_boundary(&m, "14CR1MO")
+        || has_pwht_lead_boundary(&m, "12CR1MO")
+        || has_pwht_lead_boundary(&m, "12CR2MO")
+        || has_pwht_lead_boundary(&m, "12CR5MO")
+        || has_pwht_lead_boundary(&m, "08CR2ALMO")
     {
         return PwhtRule::MandatoryAnyThickness;
     }
@@ -151,8 +163,8 @@ pub fn gb150_pwht_rule_for(material: &str, preheat: PwhtPreheatCondition) -> Pwh
         || has_pwht_exact_token(&m, "20II")
         || has_pwht_exact_token(&m, "20III")
         || has_pwht_exact_token(&m, "20")
-        || m.contains("20#")
-        || m.contains("20锻");
+        || has_pwht_token_prefix(&m, "20#")
+        || has_pwht_token_prefix(&m, "20锻");
     if carbon_low_alloy_hit {
         let thk_limit = match preheat {
             PwhtPreheatCondition::NoPreheat => 32.0,
@@ -287,12 +299,15 @@ mod tests {
             PwhtRule::RequiredByThickness(38.0)
         );
 
-        // 2) 马氏体/铁素体 Cr13 不锈钢不得被 contains("12CR") 误判成珠光体铬钼钢 MandatoryAnyThickness
-        for martensitic in ["12Cr13", "1Cr13", "06Cr13", "S41008", "S11306"] {
+        // 2) 马氏体/铁素体 Cr13 不锈钢及非规范子串不得误判成珠光体铬钼钢或碳钢 20#
+        for martensitic in [
+            "12Cr13", "2Cr13", "3Cr13", "20Cr13", "1Cr13", "06Cr13", "S41008", "S11306",
+            "12Cr13Mo", "A20#",
+        ] {
             assert_eq!(
                 gb150_pwht_rule(martensitic),
                 PwhtRule::Unknown,
-                "{martensitic} 不得误匹配为 MandatoryAnyThickness 珠光体铬钼钢"
+                "{martensitic} 不得误匹配为 MandatoryAnyThickness 或 carbon 20#"
             );
         }
         // 真正的 12Cr 铬钼耐热钢继续走 MandatoryAnyThickness

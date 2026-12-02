@@ -100,7 +100,11 @@ impl SiloEngine {
 
         let p_h_max_kpa = (gamma_kn_m3 * r_h / mu) * (1.0 - (-mu * k * h_cyl_m / r_h).exp());
         let p_v_max_kpa = p_h_max_kpa / k;
-        let ch = input.discharge_overpressure_ch.clamp(1.0, 2.5);
+        let ch = if input.discharge_overpressure_ch.is_finite() {
+            input.discharge_overpressure_ch.clamp(1.0, 2.5)
+        } else {
+            1.35
+        };
 
         // 仓壁环向拉力壁厚初算（计入卸料超压放大系数 Ch，MPa）
         let p_h_design_mpa = (p_h_max_kpa * ch) / 1000.0;
@@ -218,7 +222,11 @@ impl SiloEngine {
             equivalent_mass_kg * 9.806_65 * alpha_max * damping_factor_eta2 * 0.65 / 1000.0;
 
         // 4. 强度校核（仓壁、料斗、裙座地脚螺栓——环向受拉计入卸料超压系数 Ch）
-        let ch = input.base.discharge_overpressure_ch.clamp(1.0, 2.5);
+        let ch = if input.base.discharge_overpressure_ch.is_finite() {
+            input.base.discharge_overpressure_ch.clamp(1.0, 2.5)
+        } else {
+            1.35
+        };
         let p_h_design_mpa = (base.max_horizontal_pressure_kpa * ch) / 1000.0;
         let shell_eff_t =
             (input.shell_thickness_mm - input.base.wear_allowance_mm - input.shell_mill_tol_mm)
@@ -362,9 +370,9 @@ impl SiloEngine {
                     FormulaStep {
                         title: "仓壁计算厚度校核".to_string(),
                         symbol_lhs: "δ_c,shell".to_string(),
-                        symbol_rhs: "p_h · D / (2 · [σ] · φ)".to_string(),
+                        symbol_rhs: "C_h · p_h · D / (2 · [σ] · φ)".to_string(),
                         substituted_rhs: format!(
-                            "{:.4} · {:.0} / (2 · {:.1} · 0.85)  [有效厚 {shell_eff_t:.2} mm]",
+                            "{ch:.2} · {:.4} · {:.0} / (2 · {:.1} · 0.85)  [设计侧压 {p_h_design_mpa:.4} MPa, 有效厚 {shell_eff_t:.2} mm]",
                             base.max_horizontal_pressure_kpa / 1000.0,
                             input.base.diameter_mm,
                             input.base.allowable_stress_mpa
@@ -376,9 +384,9 @@ impl SiloEngine {
                     FormulaStep {
                         title: "卸料料斗计算厚度校核".to_string(),
                         symbol_lhs: "δ_c,hop".to_string(),
-                        symbol_rhs: "p_h · D / (2 · [σ] · φ · cos α)".to_string(),
+                        symbol_rhs: "C_h · p_h · D / (2 · [σ] · φ · cos α)".to_string(),
                         substituted_rhs: format!(
-                            "α={:.1}°  [有效厚 {hopper_eff_t:.2} mm]",
+                            "C_h={ch:.2}, p_d={p_h_design_mpa:.4} MPa, α={:.1}°  [有效厚 {hopper_eff_t:.2} mm]",
                             base.hopper_half_angle_deg
                         ),
                         result_value: hopper_req_t,
@@ -738,5 +746,23 @@ mod tests {
         let doc = report.to_word_doc(3);
         assert!(!doc.contains("<script>alert"), "标题载荷未被转义");
         assert!(doc.contains("&lt;script&gt;"), "标题应转义为实体");
+    }
+
+    #[test]
+    fn test_silo_overpressure_ch_and_buckling_disclaimer() {
+        let mut inp = SiloDetailedInput::default();
+        assert!((inp.base.discharge_overpressure_ch - 1.35).abs() < 1e-9);
+        let r_135 = SiloEngine::calculate_detailed(&inp);
+        assert!(!r_135.axial_buckling_checked);
+        assert!(r_135.formula_report.summary_line.contains("TODO(溯源)"));
+        assert!(!r_135.formula_report.summary_line.contains("全部合格"));
+
+        inp.base.discharge_overpressure_ch = 1.0;
+        let r_100 = SiloEngine::calculate_detailed(&inp);
+        let step_135 = &r_135.formula_report.sections[2].steps[1];
+        let step_100 = &r_100.formula_report.sections[2].steps[1];
+        assert!((step_135.result_value / step_100.result_value - 1.35).abs() < 1e-6);
+        assert!(step_135.symbol_rhs.contains("C_h"));
+        assert!(step_135.substituted_rhs.contains("1.35"));
     }
 }

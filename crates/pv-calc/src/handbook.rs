@@ -40,27 +40,16 @@ const fn band8(a: [f64; 8]) -> [Option<f64>; 13] {
 
 const SKELETON_SIGMA_NONE: [Option<f64>; 13] = [None; 13];
 
-/// GB/T 713 / GB/T 24511 按名义壁厚分档计算典型钢板厚度负偏差 `C1`（mm）
+/// 按名义壁厚分档计算典型热轧钢板厚度负偏差 `C1`（mm），统一适用于承压碳钢/低合金板与不锈钢板；
+/// 注：无缝钢管、锻件等不适用本钢板负偏差函数，查表引擎仅对板材调用。
 ///
-/// TODO(溯源): 极端厚板（>100mm）与特种镍基合金板负偏差待对照对应材质产品标准原文复核
+/// TODO(溯源): 极端厚板（>100mm）、超宽钢板细档及特种镍基合金板负偏差待对照 GB/T 713 / GB/T 24511 原文复核
 #[must_use]
-pub fn gb150_plate_negative_tolerance_c1_mm(is_stainless: bool, thickness_mm: f64) -> f64 {
+pub fn gb150_plate_negative_tolerance_c1_mm(_is_stainless: bool, thickness_mm: f64) -> f64 {
     if !thickness_mm.is_finite() || thickness_mm <= 0.0 {
         return 0.3;
     }
-    if is_stainless {
-        // GB/T 24511 热轧不锈钢板常见负偏差：≤15mm 取 0.3，>15~50mm 取 0.5，>50mm 取 0.8
-        if thickness_mm <= 15.0 {
-            0.3
-        } else if thickness_mm <= 50.0 {
-            0.5
-        } else {
-            0.8
-        }
-    } else {
-        // GB/T 713 承压碳钢/低合金热轧钢板典型负偏差：≤50mm 取 0.3，>50mm 按 0.8（具体可订货约定）
-        if thickness_mm <= 50.0 { 0.3 } else { 0.8 }
-    }
+    if thickness_mm <= 50.0 { 0.3 } else { 0.8 }
 }
 
 /// GB/T 150.2-2024 按厚度分组的材料许用应力带
@@ -72,8 +61,28 @@ struct StressThicknessBand {
     thickness_label: &'static str,
     /// 对应 `TEMP_GRID`（20~650℃）的许用应力 `[σ]^t`（MPa），未核准高区留 `None`
     sigma_mpa: [Option<f64>; 13],
-    /// 典型钢板负偏差 C1（mm，0.0 表示锻件等按机加工无负偏差；>0 时可叠加分档计算）
+    /// 典型钢板/管材默认负偏差 C1（mm，0.0 表示锻件等按机加工无负偏差）
     mill_tolerance_mm: f64,
+    /// 该厚度组常温规定下屈服强度 ReL（MPa，TODO(溯源): 待对照 GB/T 150.2-2024 原件按厚度逐档签核）
+    rel_mpa: Option<f64>,
+    /// 该厚度组常温规定塑性延伸强度 Rp0.2（MPa，TODO(溯源): 待对照 GB/T 150.2-2024 原件按厚度逐档签核）
+    rp02_mpa: Option<f64>,
+}
+
+const fn band_with_8pts(
+    max_thickness_mm: f64,
+    thickness_label: &'static str,
+    sigma_8: [f64; 8],
+    mill_tolerance_mm: f64,
+) -> StressThicknessBand {
+    StressThicknessBand {
+        max_thickness_mm,
+        thickness_label,
+        sigma_mpa: band8(sigma_8),
+        mill_tolerance_mm,
+        rel_mpa: None,
+        rp02_mpa: None,
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -83,33 +92,26 @@ struct Gb150MaterialSpec {
     density_kg_m3: f64,
     max_temp_c: f64,
     is_stainless: bool,
-    /// 标准常温规定下屈服强度 ReL（MPa，铁素体/碳钢/低合金）
-    rel_mpa: Option<f64>,
-    /// 标准常温规定塑性延伸强度 Rp0.2（MPa，奥氏体/双相/镍基等）
-    rp02_mpa: Option<f64>,
-    /// 对应 `TEMP_GRID` 的弹性模量 `E^t`（MPa）
-    elastic_modulus_mpa: [f64; 13],
-    /// 对应 `TEMP_GRID` 的平均线膨胀系数 `α`（10^-6 / ℃）
-    thermal_expansion_1e6: [f64; 13],
+    /// 是否为热轧承压钢板（false 表示锻件或无缝钢管，不适用钢板负偏差函数）
+    is_plate: bool,
+    /// 对应 `TEMP_GRID`（20~650℃）的弹性模量 `E^t`（MPa），450~650℃ 留 None + TODO(溯源)
+    elastic_modulus_mpa: [Option<f64>; 13],
+    /// 对应 `TEMP_GRID`（20~650℃）的平均线膨胀系数 `α`（10^-6 / ℃），450~650℃ 留 None + TODO(溯源)
+    thermal_expansion_1e6: [Option<f64>; 13],
     bands: &'static [StressThicknessBand],
 }
 
-// 450~650℃ 为高温骨架外延 TODO(溯源): 待核对 GB/T 150.2-2024 物理特性表
-const CARBON_E_MPA: [f64; 13] = [
+// 450~650℃ 一律留 None + TODO(溯源): 待对照 GB/T 150.2-2024 物理特性原表签核，严禁线性外推
+const CARBON_E_MPA: [Option<f64>; 13] = band8([
     201_000.0, 196_000.0, 193_000.0, 190_000.0, 186_000.0, 181_000.0, 176_000.0, 170_000.0,
-    163_000.0, 155_000.0, 146_000.0, 136_000.0, 125_000.0,
-];
-const CARBON_ALPHA_1E6: [f64; 13] = [
-    11.5, 11.9, 12.2, 12.5, 12.8, 13.1, 13.4, 13.7, 14.0, 14.3, 14.5, 14.7, 14.9,
-];
+]);
+const CARBON_ALPHA_1E6: [Option<f64>; 13] = band8([11.5, 11.9, 12.2, 12.5, 12.8, 13.1, 13.4, 13.7]);
 
-const STAINLESS_E_MPA: [f64; 13] = [
+const STAINLESS_E_MPA: [Option<f64>; 13] = band8([
     195_000.0, 190_000.0, 186_000.0, 183_000.0, 179_000.0, 176_000.0, 172_000.0, 168_000.0,
-    164_000.0, 159_000.0, 155_000.0, 150_000.0, 145_000.0,
-];
-const STAINLESS_ALPHA_1E6: [f64; 13] = [
-    16.0, 16.5, 16.8, 17.1, 17.4, 17.7, 18.0, 18.2, 18.4, 18.6, 18.8, 19.0, 19.2,
-];
+]);
+const STAINLESS_ALPHA_1E6: [Option<f64>; 13] =
+    band8([16.0, 16.5, 16.8, 17.1, 17.4, 17.7, 18.0, 18.2]);
 
 const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
     Gb150MaterialSpec {
@@ -118,35 +120,34 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 475.0,
         is_stainless: false,
-        rel_mpa: Some(345.0),
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[
-            StressThicknessBand {
-                max_thickness_mm: 16.0,
-                thickness_label: "≤16 mm",
-                sigma_mpa: band8([189.0, 189.0, 189.0, 183.0, 172.0, 161.0, 147.0, 133.0]),
-                mill_tolerance_mm: 0.3,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 36.0,
-                thickness_label: ">16~36 mm",
-                sigma_mpa: band8([185.0, 185.0, 183.0, 176.0, 166.0, 155.0, 142.0, 128.0]),
-                mill_tolerance_mm: 0.3,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 60.0,
-                thickness_label: ">36~60 mm",
-                sigma_mpa: band8([181.0, 181.0, 175.0, 168.0, 158.0, 148.0, 136.0, 122.0]),
-                mill_tolerance_mm: 0.3,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 100.0,
-                thickness_label: ">60~100 mm",
-                sigma_mpa: band8([174.0, 174.0, 167.0, 160.0, 151.0, 141.0, 130.0, 117.0]),
-                mill_tolerance_mm: 0.3,
-            },
+            band_with_8pts(
+                16.0,
+                "≤16 mm",
+                [189.0, 189.0, 189.0, 183.0, 172.0, 161.0, 147.0, 133.0],
+                0.3,
+            ),
+            band_with_8pts(
+                36.0,
+                ">16~36 mm",
+                [185.0, 185.0, 183.0, 176.0, 166.0, 155.0, 142.0, 128.0],
+                0.3,
+            ),
+            band_with_8pts(
+                60.0,
+                ">36~60 mm",
+                [181.0, 181.0, 175.0, 168.0, 158.0, 148.0, 136.0, 122.0],
+                0.3,
+            ),
+            band_with_8pts(
+                100.0,
+                ">60~100 mm",
+                [174.0, 174.0, 167.0, 160.0, 151.0, 141.0, 130.0, 117.0],
+                0.3,
+            ),
         ],
     },
     Gb150MaterialSpec {
@@ -155,29 +156,28 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 425.0,
         is_stainless: false,
-        rel_mpa: Some(245.0),
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[
-            StressThicknessBand {
-                max_thickness_mm: 16.0,
-                thickness_label: "≤16 mm",
-                sigma_mpa: band8([148.0, 148.0, 148.0, 140.0, 130.0, 120.0, 111.0, 100.0]),
-                mill_tolerance_mm: 0.3,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 36.0,
-                thickness_label: ">16~36 mm",
-                sigma_mpa: band8([148.0, 148.0, 144.0, 136.0, 126.0, 116.0, 108.0, 97.0]),
-                mill_tolerance_mm: 0.3,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 60.0,
-                thickness_label: ">36~60 mm",
-                sigma_mpa: band8([144.0, 144.0, 138.0, 130.0, 120.0, 111.0, 102.0, 92.0]),
-                mill_tolerance_mm: 0.3,
-            },
+            band_with_8pts(
+                16.0,
+                "≤16 mm",
+                [148.0, 148.0, 148.0, 140.0, 130.0, 120.0, 111.0, 100.0],
+                0.3,
+            ),
+            band_with_8pts(
+                36.0,
+                ">16~36 mm",
+                [148.0, 148.0, 144.0, 136.0, 126.0, 116.0, 108.0, 97.0],
+                0.3,
+            ),
+            band_with_8pts(
+                60.0,
+                ">36~60 mm",
+                [144.0, 144.0, 138.0, 130.0, 120.0, 111.0, 102.0, 92.0],
+                0.3,
+            ),
         ],
     },
     Gb150MaterialSpec {
@@ -186,29 +186,28 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 350.0,
         is_stainless: false,
-        rel_mpa: Some(315.0),
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[
-            StressThicknessBand {
-                max_thickness_mm: 16.0,
-                thickness_label: "≤16 mm",
-                sigma_mpa: band8([181.0, 181.0, 178.0, 170.0, 159.0, 148.0, 135.0, 120.0]),
-                mill_tolerance_mm: 0.3,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 36.0,
-                thickness_label: ">16~36 mm",
-                sigma_mpa: band8([174.0, 174.0, 170.0, 162.0, 152.0, 141.0, 129.0, 115.0]),
-                mill_tolerance_mm: 0.3,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 60.0,
-                thickness_label: ">36~60 mm",
-                sigma_mpa: band8([167.0, 167.0, 162.0, 154.0, 145.0, 135.0, 124.0, 110.0]),
-                mill_tolerance_mm: 0.3,
-            },
+            band_with_8pts(
+                16.0,
+                "≤16 mm",
+                [181.0, 181.0, 178.0, 170.0, 159.0, 148.0, 135.0, 120.0],
+                0.3,
+            ),
+            band_with_8pts(
+                36.0,
+                ">16~36 mm",
+                [174.0, 174.0, 170.0, 162.0, 152.0, 141.0, 129.0, 115.0],
+                0.3,
+            ),
+            band_with_8pts(
+                60.0,
+                ">36~60 mm",
+                [167.0, 167.0, 162.0, 154.0, 145.0, 135.0, 124.0, 110.0],
+                0.3,
+            ),
         ],
     },
     Gb150MaterialSpec {
@@ -217,23 +216,22 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 350.0,
         is_stainless: false,
-        rel_mpa: Some(300.0),
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[
-            StressThicknessBand {
-                max_thickness_mm: 16.0,
-                thickness_label: "≤16 mm",
-                sigma_mpa: band8([163.0, 163.0, 158.0, 152.0, 144.0, 136.0, 125.0, 114.0]),
-                mill_tolerance_mm: 0.3,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 60.0,
-                thickness_label: ">16~60 mm",
-                sigma_mpa: band8([159.0, 159.0, 153.0, 147.0, 139.0, 131.0, 121.0, 110.0]),
-                mill_tolerance_mm: 0.3,
-            },
+            band_with_8pts(
+                16.0,
+                "≤16 mm",
+                [163.0, 163.0, 158.0, 152.0, 144.0, 136.0, 125.0, 114.0],
+                0.3,
+            ),
+            band_with_8pts(
+                60.0,
+                ">16~60 mm",
+                [159.0, 159.0, 153.0, 147.0, 139.0, 131.0, 121.0, 110.0],
+                0.3,
+            ),
         ],
     },
     Gb150MaterialSpec {
@@ -242,23 +240,22 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 400.0,
         is_stainless: false,
-        rel_mpa: Some(370.0),
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[
-            StressThicknessBand {
-                max_thickness_mm: 36.0,
-                thickness_label: "≤36 mm",
-                sigma_mpa: band8([196.0, 196.0, 194.0, 190.0, 182.0, 173.0, 159.0, 144.0]),
-                mill_tolerance_mm: 0.3,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 60.0,
-                thickness_label: ">36~60 mm",
-                sigma_mpa: band8([192.0, 192.0, 189.0, 184.0, 176.0, 167.0, 154.0, 139.0]),
-                mill_tolerance_mm: 0.3,
-            },
+            band_with_8pts(
+                36.0,
+                "≤36 mm",
+                [196.0, 196.0, 194.0, 190.0, 182.0, 173.0, 159.0, 144.0],
+                0.3,
+            ),
+            band_with_8pts(
+                60.0,
+                ">36~60 mm",
+                [192.0, 192.0, 189.0, 184.0, 176.0, 167.0, 154.0, 139.0],
+                0.3,
+            ),
         ],
     },
     Gb150MaterialSpec {
@@ -267,16 +264,15 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7930.0,
         max_temp_c: 600.0,
         is_stainless: true,
-        rel_mpa: None,
-        rp02_mpa: Some(220.0),
+        is_plate: true,
         elastic_modulus_mpa: STAINLESS_E_MPA,
         thermal_expansion_1e6: STAINLESS_ALPHA_1E6,
-        bands: &[StressThicknessBand {
-            max_thickness_mm: 100.0,
-            thickness_label: "≤100 mm",
-            sigma_mpa: band8([137.0, 137.0, 129.0, 121.0, 115.0, 110.0, 105.0, 101.0]),
-            mill_tolerance_mm: 0.3,
-        }],
+        bands: &[band_with_8pts(
+            100.0,
+            "≤100 mm",
+            [137.0, 137.0, 129.0, 121.0, 115.0, 110.0, 105.0, 101.0],
+            0.3,
+        )],
     },
     Gb150MaterialSpec {
         grade: "S30403",
@@ -284,17 +280,15 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7930.0,
         max_temp_c: 425.0,
         is_stainless: true,
-        rel_mpa: None,
-        rp02_mpa: Some(180.0),
+        is_plate: true,
         elastic_modulus_mpa: STAINLESS_E_MPA,
         thermal_expansion_1e6: STAINLESS_ALPHA_1E6,
-        bands: &[StressThicknessBand {
-            max_thickness_mm: 100.0,
-            thickness_label: "≤100 mm",
-            // GB/T 150.2-2024 / GB/T 24511-2017 S30403 (304L) 许用应力低于 S30408 (304)
-            sigma_mpa: band8([118.0, 118.0, 109.0, 100.0, 93.0, 88.0, 84.0, 81.0]),
-            mill_tolerance_mm: 0.3,
-        }],
+        bands: &[/* GB/T 150.2-2024 许用应力 */ band_with_8pts(
+            100.0,
+            "≤100 mm",
+            [118.0, 118.0, 109.0, 100.0, 93.0, 88.0, 84.0, 81.0],
+            0.3,
+        )],
     },
     Gb150MaterialSpec {
         grade: "S31603",
@@ -302,16 +296,15 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7980.0,
         max_temp_c: 450.0,
         is_stainless: true,
-        rel_mpa: None,
-        rp02_mpa: Some(180.0),
+        is_plate: true,
         elastic_modulus_mpa: STAINLESS_E_MPA,
         thermal_expansion_1e6: STAINLESS_ALPHA_1E6,
-        bands: &[StressThicknessBand {
-            max_thickness_mm: 100.0,
-            thickness_label: "≤100 mm",
-            sigma_mpa: band8([120.0, 120.0, 112.0, 105.0, 100.0, 96.0, 92.0, 88.0]),
-            mill_tolerance_mm: 0.3,
-        }],
+        bands: &[band_with_8pts(
+            100.0,
+            "≤100 mm",
+            [120.0, 120.0, 112.0, 105.0, 100.0, 96.0, 92.0, 88.0],
+            0.3,
+        )],
     },
     Gb150MaterialSpec {
         grade: "S32168",
@@ -319,16 +312,15 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7930.0,
         max_temp_c: 600.0,
         is_stainless: true,
-        rel_mpa: None,
-        rp02_mpa: Some(205.0),
+        is_plate: true,
         elastic_modulus_mpa: STAINLESS_E_MPA,
         thermal_expansion_1e6: STAINLESS_ALPHA_1E6,
-        bands: &[StressThicknessBand {
-            max_thickness_mm: 100.0,
-            thickness_label: "≤100 mm",
-            sigma_mpa: band8([137.0, 137.0, 132.0, 127.0, 122.0, 118.0, 114.0, 110.0]),
-            mill_tolerance_mm: 0.3,
-        }],
+        bands: &[band_with_8pts(
+            100.0,
+            "≤100 mm",
+            [137.0, 137.0, 132.0, 127.0, 122.0, 118.0, 114.0, 110.0],
+            0.3,
+        )],
     },
     Gb150MaterialSpec {
         grade: "16MnII",
@@ -336,23 +328,22 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 400.0,
         is_stainless: false,
-        rel_mpa: Some(305.0),
-        rp02_mpa: None,
+        is_plate: false,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[
-            StressThicknessBand {
-                max_thickness_mm: 100.0,
-                thickness_label: "≤100 mm",
-                sigma_mpa: band8([170.0, 170.0, 166.0, 162.0, 153.0, 145.0, 134.0, 122.0]),
-                mill_tolerance_mm: 0.0,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 300.0,
-                thickness_label: ">100~300 mm",
-                sigma_mpa: band8([163.0, 163.0, 159.0, 154.0, 146.0, 138.0, 128.0, 116.0]),
-                mill_tolerance_mm: 0.0,
-            },
+            band_with_8pts(
+                100.0,
+                "≤100 mm",
+                [170.0, 170.0, 166.0, 162.0, 153.0, 145.0, 134.0, 122.0],
+                0.0,
+            ),
+            band_with_8pts(
+                300.0,
+                ">100~300 mm",
+                [163.0, 163.0, 159.0, 154.0, 146.0, 138.0, 128.0, 116.0],
+                0.0,
+            ),
         ],
     },
     Gb150MaterialSpec {
@@ -361,23 +352,22 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 400.0,
         is_stainless: false,
-        rel_mpa: Some(325.0),
-        rp02_mpa: None,
+        is_plate: false,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[
-            StressThicknessBand {
-                max_thickness_mm: 100.0,
-                thickness_label: "≤100 mm",
-                sigma_mpa: band8([170.0, 170.0, 166.0, 162.0, 153.0, 145.0, 134.0, 122.0]),
-                mill_tolerance_mm: 0.0,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 300.0,
-                thickness_label: ">100~300 mm",
-                sigma_mpa: band8([163.0, 163.0, 159.0, 154.0, 146.0, 138.0, 128.0, 116.0]),
-                mill_tolerance_mm: 0.0,
-            },
+            band_with_8pts(
+                100.0,
+                "≤100 mm",
+                [170.0, 170.0, 166.0, 162.0, 153.0, 145.0, 134.0, 122.0],
+                0.0,
+            ),
+            band_with_8pts(
+                300.0,
+                ">100~300 mm",
+                [163.0, 163.0, 159.0, 154.0, 146.0, 138.0, 128.0, 116.0],
+                0.0,
+            ),
         ],
     },
     Gb150MaterialSpec {
@@ -386,16 +376,15 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 425.0,
         is_stainless: false,
-        rel_mpa: Some(245.0),
-        rp02_mpa: None,
+        is_plate: false,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
-        bands: &[StressThicknessBand {
-            max_thickness_mm: 40.0,
-            thickness_label: "≤40 mm",
-            sigma_mpa: band8([130.0, 130.0, 126.0, 122.0, 115.0, 109.0, 100.0, 90.0]),
-            mill_tolerance_mm: 0.5,
-        }],
+        bands: &[band_with_8pts(
+            40.0,
+            "≤40 mm",
+            [130.0, 130.0, 126.0, 122.0, 115.0, 109.0, 100.0, 90.0],
+            0.5,
+        )],
     },
     Gb150MaterialSpec {
         grade: "Q235B",
@@ -403,23 +392,22 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 300.0,
         is_stainless: false,
-        rel_mpa: Some(235.0),
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[
-            StressThicknessBand {
-                max_thickness_mm: 16.0,
-                thickness_label: "≤16 mm",
-                sigma_mpa: band8([113.0, 113.0, 110.0, 106.0, 100.0, 95.0, 85.0, 76.0]),
-                mill_tolerance_mm: 0.3,
-            },
-            StressThicknessBand {
-                max_thickness_mm: 40.0,
-                thickness_label: ">16~40 mm",
-                sigma_mpa: band8([108.0, 108.0, 105.0, 101.0, 95.0, 90.0, 81.0, 72.0]),
-                mill_tolerance_mm: 0.3,
-            },
+            band_with_8pts(
+                16.0,
+                "≤16 mm",
+                [113.0, 113.0, 110.0, 106.0, 100.0, 95.0, 85.0, 76.0],
+                0.3,
+            ),
+            band_with_8pts(
+                40.0,
+                ">16~40 mm",
+                [108.0, 108.0, 105.0, 101.0, 95.0, 90.0, 81.0, 72.0],
+                0.3,
+            ),
         ],
     },
     // --- 以下为新扩容牌号骨架：无本机官方原文许用应力表前一律留 None + TODO(溯源)，严禁编造 ---
@@ -429,8 +417,7 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 550.0,
         is_stainless: false,
-        rel_mpa: None,
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[StressThicknessBand {
@@ -438,6 +425,8 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
             thickness_label: "待查表(骨架)",
             sigma_mpa: SKELETON_SIGMA_NONE,
             mill_tolerance_mm: 0.3,
+            rel_mpa: None,
+            rp02_mpa: None,
         }],
     },
     Gb150MaterialSpec {
@@ -446,8 +435,7 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 550.0,
         is_stainless: false,
-        rel_mpa: None,
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[StressThicknessBand {
@@ -455,6 +443,8 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
             thickness_label: "待查表(骨架)",
             sigma_mpa: SKELETON_SIGMA_NONE,
             mill_tolerance_mm: 0.3,
+            rel_mpa: None,
+            rp02_mpa: None,
         }],
     },
     Gb150MaterialSpec {
@@ -463,8 +453,7 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 400.0,
         is_stainless: false,
-        rel_mpa: None,
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[StressThicknessBand {
@@ -472,6 +461,8 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
             thickness_label: "待查表(骨架)",
             sigma_mpa: SKELETON_SIGMA_NONE,
             mill_tolerance_mm: 0.3,
+            rel_mpa: None,
+            rp02_mpa: None,
         }],
     },
     Gb150MaterialSpec {
@@ -480,8 +471,7 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7800.0,
         max_temp_c: 250.0,
         is_stainless: true,
-        rel_mpa: None,
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: STAINLESS_E_MPA,
         thermal_expansion_1e6: STAINLESS_ALPHA_1E6,
         bands: &[StressThicknessBand {
@@ -489,6 +479,8 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
             thickness_label: "待查表(骨架)",
             sigma_mpa: SKELETON_SIGMA_NONE,
             mill_tolerance_mm: 0.3,
+            rel_mpa: None,
+            rp02_mpa: None,
         }],
     },
     Gb150MaterialSpec {
@@ -497,8 +489,7 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 7850.0,
         max_temp_c: 350.0,
         is_stainless: false,
-        rel_mpa: None,
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: CARBON_E_MPA,
         thermal_expansion_1e6: CARBON_ALPHA_1E6,
         bands: &[StressThicknessBand {
@@ -506,6 +497,8 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
             thickness_label: "待查表(骨架)",
             sigma_mpa: SKELETON_SIGMA_NONE,
             mill_tolerance_mm: 0.3,
+            rel_mpa: None,
+            rp02_mpa: None,
         }],
     },
     Gb150MaterialSpec {
@@ -514,8 +507,7 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
         density_kg_m3: 8000.0,
         max_temp_c: 400.0,
         is_stainless: true,
-        rel_mpa: None,
-        rp02_mpa: None,
+        is_plate: true,
         elastic_modulus_mpa: STAINLESS_E_MPA,
         thermal_expansion_1e6: STAINLESS_ALPHA_1E6,
         bands: &[StressThicknessBand {
@@ -523,6 +515,8 @@ const GB150_MATERIALS: &[Gb150MaterialSpec] = &[
             thickness_label: "待查表(骨架)",
             sigma_mpa: SKELETON_SIGMA_NONE,
             mill_tolerance_mm: 0.3,
+            rel_mpa: None,
+            rp02_mpa: None,
         }],
     },
 ];
@@ -726,15 +720,19 @@ pub fn lookup_gb150_material(
     let (sigma_20_raw, _) = interp_opt_sigma_grid(&band.sigma_mpa, 20.0);
     let (sigma_t_raw, table_temp_top_opt) = interp_opt_sigma_grid(&band.sigma_mpa, temp_c);
     let sigma_t = (sigma_t_raw * 10.0).round() / 10.0;
-    let e_t = interp_temp_grid(&spec.elastic_modulus_mpa, temp_c).round();
-    let alpha_t = (interp_temp_grid(&spec.thermal_expansion_1e6, temp_c) * 100.0).round() / 100.0;
-    let mill_tol_eff = if band.mill_tolerance_mm > 0.0 && thk > 50.0 {
+    let (e_t_raw, e_temp_top_opt) = interp_opt_sigma_grid(&spec.elastic_modulus_mpa, temp_c);
+    let (alpha_t_raw, alpha_temp_top_opt) =
+        interp_opt_sigma_grid(&spec.thermal_expansion_1e6, temp_c);
+    let e_t = e_t_raw.round();
+    let alpha_t = (alpha_t_raw * 100.0).round() / 100.0;
+    // 钢板统一调用分档 C1；无缝钢管与锻件维持对应产品标准默认负偏差，不被钢板 C1 覆写
+    let mill_tol_eff = if spec.is_plate && band.mill_tolerance_mm > 0.0 {
         gb150_plate_negative_tolerance_c1_mm(spec.is_stainless, thk)
     } else {
         band.mill_tolerance_mm
     };
 
-    // 审核 P0-2：越界不外推。温度上限取「材料推荐上限」与「本库温度表有效最高节点」两者较小值；
+    // 审核 P0-2：越界不外推。温度上限取「材料推荐上限」与「本库温度表有效最高节点（含许用应力、弹模、线膨胀系数）」最小值；
     // 厚度超出最后一档分组同样视为未覆盖（上方 band 仅为钳位展示值）。低于 20℃ 按 20℃ 取值属规范常规口径，不计越界。
     // 牌号未命中时不套用回退 Q345R 的越界判断，以免误导。
     let range_violation = if !exact_match {
@@ -757,11 +755,20 @@ pub fn lookup_gb150_material(
                     "{} 仅建标准牌号骨架，许用应力尚未对照 GB/T 150.2-2024 原文逐档签核（TODO(溯源)）",
                     spec.grade
                 )),
-                rel_mpa: spec.rel_mpa,
-                rp02_mpa: spec.rp02_mpa,
+                rel_mpa: band.rel_mpa,
+                rp02_mpa: band.rp02_mpa,
             };
         };
-        let temp_limit_c = spec.max_temp_c.min(table_temp_top);
+        let effective_temp_top = [
+            Some(spec.max_temp_c),
+            Some(table_temp_top),
+            e_temp_top_opt,
+            alpha_temp_top_opt,
+        ]
+        .into_iter()
+        .flatten()
+        .fold(f64::INFINITY, f64::min);
+        let temp_limit_c = effective_temp_top;
         let table_max_thk = spec
             .bands
             .last()
@@ -771,7 +778,7 @@ pub fn lookup_gb150_material(
             violations.push("设计温度非有限数值，无法查表".to_string());
         } else if temp_c > temp_limit_c + 1e-9 {
             violations.push(format!(
-                "设计温度 {temp_c:.0}℃ 超出 {} 许用应力表覆盖上限 {temp_limit_c:.0}℃（材料推荐上限 {:.0}℃，本库温度表至 {table_temp_top:.0}℃），[σ]^t 不得外推",
+                "设计温度 {temp_c:.0}℃ 超出 {} 物理/许用应力表覆盖上限 {temp_limit_c:.0}℃（材料推荐上限 {:.0}℃，本库物性/应力表至 {table_temp_top:.0}℃），[σ]^t 与物性不得外推",
                 spec.grade, spec.max_temp_c
             ));
         }
@@ -803,8 +810,8 @@ pub fn lookup_gb150_material(
         max_temp_c: spec.max_temp_c,
         exact_match,
         range_violation,
-        rel_mpa: spec.rel_mpa,
-        rp02_mpa: spec.rp02_mpa,
+        rel_mpa: band.rel_mpa,
+        rp02_mpa: band.rp02_mpa,
     }
 }
 
@@ -1840,16 +1847,29 @@ mod tests {
         assert_eq!(TEMP_GRID.len(), 13);
         assert_eq!(TEMP_GRID[12], 650.0);
 
+        // 既有 8 节点表覆盖 20~400℃，未签核 ReL / Rp0.2 严禁编造一律为 None
         let q345 = lookup_gb150_material("Q345R", 24.0, 200.0);
         assert!(q345.exact_match);
-        assert_eq!(q345.rel_mpa, Some(345.0));
+        assert!(q345.rel_mpa.is_none());
         assert!(q345.rp02_mpa.is_none());
         assert!(q345.range_violation.is_none());
+        assert!((q345.mill_tolerance_mm - 0.3).abs() < 1e-6);
 
-        let s304 = lookup_gb150_material("S30408", 60.0, 200.0);
-        assert!(s304.exact_match);
-        assert_eq!(s304.rp02_mpa, Some(220.0));
-        assert!((s304.mill_tolerance_mm - 0.8).abs() < 1e-6);
+        // 板材 C1 函数与主查表口径一致；450℃ 超出表覆盖上限禁止外推
+        let s304_20 = lookup_gb150_material("S30408", 20.0, 200.0);
+        assert!(s304_20.rp02_mpa.is_none());
+        assert!(
+            (s304_20.mill_tolerance_mm - gb150_plate_negative_tolerance_c1_mm(true, 20.0)).abs()
+                < 1e-6
+        );
+        let s304_60 = lookup_gb150_material("S30408", 60.0, 200.0);
+        assert!((s304_60.mill_tolerance_mm - 0.8).abs() < 1e-6);
+        let s304_hot = lookup_gb150_material("S30408", 20.0, 450.0);
+        assert!(s304_hot.range_violation.is_some());
+
+        // 20# 无缝钢管不被钢板 C1 逻辑覆写
+        let pipe20 = lookup_gb150_material("20#", 60.0, 200.0);
+        assert!((pipe20.mill_tolerance_mm - 0.5).abs() < 1e-6);
 
         // 新增骨架牌号 15CrMoR 命中牌号但因无原表许用应力必须返回 range_violation 禁放行
         let cr_mo = lookup_gb150_material("15CrMoR", 20.0, 450.0);
