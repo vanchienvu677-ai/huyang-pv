@@ -394,6 +394,10 @@ impl PvStudioApp {
 
     /// 打开设备主材预设弹窗（借鉴 VCAD `mainmt`）
     pub fn open_material_preset_dialog(&mut self) {
+        // 审图只读门禁：主材预设影响新建元件继承与主壳体换材，与几何编辑共用同一闸口
+        if !self.can_mutate_geometry("编辑设备主材预设") {
+            return;
+        }
         if let Some(tab) = self.engine.current() {
             self.dialogs.project_dialog = Some(ProjectDialog::MaterialPresetEditor(
                 tab.doc.meta.material_preset.clone(),
@@ -431,6 +435,11 @@ impl PvStudioApp {
 
     /// 打开完整 14 列报价单 & PricingProfile 在线配置弹窗
     pub fn open_quote14_dialog(&mut self) {
+        // 报价单价属商务数据而非几何：审图模式下按「可改但需确认并在横幅注明」放行
+        // （最终口径待用户裁决，见 docs/evolution/LEDGER.md v2.4.0 升级账）
+        if !self.can_mutate_quote_pricing() {
+            return;
+        }
         if let Some(tab) = self.engine.current() {
             self.dialogs.project_dialog = Some(ProjectDialog::Quote14 {
                 profile: tab.pricing_profile.clone(),

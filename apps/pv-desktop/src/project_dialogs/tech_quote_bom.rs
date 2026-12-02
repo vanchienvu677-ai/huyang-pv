@@ -1235,18 +1235,29 @@ pub(super) fn try_show_tech_quote_bom(
                 },
             );
             if footer_action == Some(true) {
-                cmds.push(
-                    EngineCommand::UpdatePricingProfile {
-                        profile: profile.clone(),
+                match crate::review_mode::quote_apply_policy(app.review.review_mode_active) {
+                    crate::review_mode::QuoteApplyPolicy::ConfirmFirst => {
+                        // 审图模式下报价单价「可改但需确认并在横幅注明」：
+                        // 暂不写入，先弹确认框（确认后才写入并置顶部横幅）
+                        app.dialogs.confirm_review_quote_apply = true;
                     }
-                    .into(),
-                );
-                cmds.push(
-                    EngineCommand::ComputeQuote {
-                        profile_override: Some(profile.clone()),
+                    crate::review_mode::QuoteApplyPolicy::ApplyNow => {
+                        cmds.push(
+                            EngineCommand::UpdatePricingProfile {
+                                profile: profile.clone(),
+                            }
+                            .into(),
+                        );
+                        cmds.push(
+                            EngineCommand::ComputeQuote {
+                                profile_override: Some(profile.clone()),
+                            }
+                            .into(),
+                        );
+                        // 单价已写入文档，不再视为未保存修改
+                        app.dialogs.project_dialog_dirty = false;
                     }
-                    .into(),
-                );
+                }
             }
             if !keep_open {
                 *close_clicked = true;

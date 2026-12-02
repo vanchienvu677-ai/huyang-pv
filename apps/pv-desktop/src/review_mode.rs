@@ -60,6 +60,7 @@ impl PvStudioApp {
         match mode {
             UiWorkMode::Design => {
                 self.review.review_mode_active = false;
+                self.review.quote_price_modified_in_review = false;
                 self.engine.dispatch(EngineCommand::SetWorkMode {
                     mode: WorkMode::Design,
                 });
@@ -78,6 +79,7 @@ impl PvStudioApp {
             }
             UiWorkMode::Workshop => {
                 self.review.review_mode_active = false;
+                self.review.quote_price_modified_in_review = false;
                 self.engine.dispatch(EngineCommand::SetWorkMode {
                     mode: WorkMode::Workshop,
                 });
@@ -94,6 +96,18 @@ impl PvStudioApp {
                 "当前处于审图批注只读模式，已拦截「{action_label}」；如需修改请切换至三维建模设计，或在批注旁点击「AI 试改」"
             );
             return false;
+        }
+        true
+    }
+
+    /// 报价单价编辑闸口：报价单价属商务数据而非几何，审图模式下按
+    /// 「可改但需确认并在横幅注明」先行放行（最终口径待用户裁决，见
+    /// `docs/evolution/LEDGER.md` v2.4.0 升级账）；实际写入在「应用单价并重算」时
+    /// 弹确认并置顶部横幅（见 `project_dialogs::show_project_dialog`）。
+    pub fn can_mutate_quote_pricing(&mut self) -> bool {
+        if self.review.review_mode_active {
+            self.engine.status_message =
+                "审图模式下报价单价可编辑：应用修改前将弹出确认，并在顶部横幅注明".to_string();
         }
         true
     }
@@ -224,5 +238,143 @@ impl PvStudioApp {
         } else if do_revert {
             self.revert_ai_trial_preview();
         }
+    }
+
+    /// 在顶部功能区下方渲染「审图模式下已修改报价单价」常驻提示条（含「知道了」消隐）
+    pub fn show_review_quote_price_banner(&mut self, ui: &mut egui::Ui) {
+        if !self.review.quote_price_modified_in_review {
+            return;
+        }
+        let mut dismiss = false;
+        Frame::new()
+            .fill(Color32::from_rgb(255, 247, 230))
+            .stroke(Stroke::new(1.0, Color32::from_rgb(230, 162, 60)))
+            .inner_margin(Margin::symmetric(10, 4))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(
+                            "审图模式下已修改报价单价：14 列报价已按新单价重算，请与审图基线核对",
+                        )
+                        .size(11.8)
+                        .strong()
+                        .color(Color32::from_rgb(168, 98, 0)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("知道了").clicked() {
+                            dismiss = true;
+                        }
+                    });
+                });
+            });
+        if dismiss {
+            self.review.quote_price_modified_in_review = false;
+        }
+    }
+}
+
+/// 报价单价「应用并重算」在审图模式下的处理策略（最终口径待用户裁决，账本已记录）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuoteApplyPolicy {
+    /// 非审图模式：直接应用单价并重算 14 列报价
+    ApplyNow,
+    /// 审图模式：先弹确认，确认后应用并在顶部横幅注明
+    ConfirmFirst,
+}
+
+/// 报价单价「应用并重算」的审图口径：审图模式下可改但需确认（票4 X5 第 2 条）
+#[must_use]
+pub fn quote_apply_policy(review_active: bool) -> QuoteApplyPolicy {
+    if review_active {
+        QuoteApplyPolicy::ConfirmFirst
+    } else {
+        QuoteApplyPolicy::ApplyNow
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PvStudioApp;
+
+    /// 报价单价闸口：审图模式下放行并提示「可改但需确认」口径；设计模式下静默放行不改写状态栏
+    #[test]
+    fn quote_pricing_gate_passes_with_review_hint() {
+        let mut app = PvStudioApp::new_for_test();
+        app.set_ui_work_mode(UiWorkMode::Review);
+        assert!(
+            app.can_mutate_quote_pricing(),
+            "报价单价闸口在审图模式下应放行（可改但需确认口径）"
+        );
+        assert!(
+            app.engine.status_message.contains("报价单价"),
+            "审图模式下报价闸口应提示确认口径，实际状态栏：{}",
+            app.engine.status_message
+        );
+
+        app.set_ui_work_mode(UiWorkMode::Design);
+        let before = app.engine.status_message.clone();
+        assert!(app.can_mutate_quote_pricing());
+        assert_eq!(
+            app.engine.status_message, before,
+            "设计模式下报价闸口不得改写状态栏"
+        );
+    }
+
+    /// 设备主材预设弹窗在审图模式下被拦截（与几何编辑同一闸口），设计模式下正常打开
+    #[test]
+    fn material_preset_dialog_blocked_in_review_mode() {
+        let mut app = PvStudioApp::new_for_test();
+        app.set_ui_work_mode(UiWorkMode::Review);
+        app.open_material_preset_dialog();
+        assert!(
+            app.dialogs.project_dialog.is_none(),
+            "审图模式下不得打开设备主材预设弹窗"
+        );
+        assert!(
+            app.engine.status_message.contains("已拦截"),
+            "拦截提示应写入状态栏，实际状态栏：{}",
+            app.engine.status_message
+        );
+
+        app.set_ui_work_mode(UiWorkMode::Design);
+        app.open_material_preset_dialog();
+        assert!(
+            app.dialogs.project_dialog.is_some(),
+            "设计模式下设备主材预设弹窗应正常打开"
+        );
+    }
+
+    /// 报价单价「应用并重算」口径：审图模式需先确认，设计模式直接应用
+    #[test]
+    fn quote_apply_policy_requires_confirmation_in_review_mode() {
+        assert_eq!(
+            quote_apply_policy(true),
+            QuoteApplyPolicy::ConfirmFirst,
+            "审图模式下应用报价单价必须先确认"
+        );
+        assert_eq!(
+            quote_apply_policy(false),
+            QuoteApplyPolicy::ApplyNow,
+            "设计模式下应用报价单价直接生效"
+        );
+    }
+
+    /// 审图报价横幅状态：默认隐藏；退出审图模式自动清除
+    #[test]
+    fn review_quote_price_banner_state_clears_when_leaving_review() {
+        let mut app = PvStudioApp::new_for_test();
+        assert!(
+            !app.review.quote_price_modified_in_review,
+            "默认不显示报价修改横幅"
+        );
+        app.set_ui_work_mode(UiWorkMode::Review);
+        app.review.quote_price_modified_in_review = true;
+        app.set_ui_work_mode(UiWorkMode::Design);
+        assert!(
+            !app.review.quote_price_modified_in_review,
+            "退出审图模式应自动清除报价修改横幅状态"
+        );
     }
 }
