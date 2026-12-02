@@ -116,7 +116,7 @@ impl Default for AiModelingState {
                 ],
             }],
             input_draft: String::new(),
-            attach_path_draft: "output/nozzles.csv".to_string(),
+            attach_path_draft: crate::default_output_file_path("nozzles.csv"),
             show_attach_bar: false,
             show_settings: false,
             detached_window: false,
@@ -809,7 +809,7 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                                             )
                                             .frame(false),
                                         )
-                                        .on_hover_text("将本条建模偏差沉淀至本地 output/ai_failures.jsonl，供后续软件优化与回归测试")
+                                        .on_hover_text("将本条建模偏差沉淀至本地日志目录 ai_failures.jsonl，供后续软件优化与回归测试")
                                         .clicked()
                                     {
                                         logged_feedback = Some(format!("{} | {:?}", msg.summary, msg.review_items));

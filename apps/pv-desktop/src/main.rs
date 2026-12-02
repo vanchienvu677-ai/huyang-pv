@@ -1736,6 +1736,27 @@ fn main() -> eframe::Result<()> {
     )
 }
 
+/// 默认导出/落盘文件路径：统一走 AppPaths 标准导出目录（打包 .app 从启动器
+/// 打开时 cwd=`/`，相对 `output/…` 会静默失败，全部默认值必须绝对化）。
+/// `filename` 传空串时返回目录本身（不带尾随分隔符）。
+pub(crate) fn default_output_file_path(filename: &str) -> String {
+    let dir = pv_storage::app_paths::AppPaths::resolve().export_dir;
+    if filename.is_empty() {
+        dir.to_string_lossy().into_owned()
+    } else {
+        dir.join(filename).to_string_lossy().into_owned()
+    }
+}
+
+/// 默认配置文件路径：统一走 AppPaths 标准配置目录
+pub(crate) fn default_config_file_path(filename: &str) -> String {
+    pv_storage::app_paths::AppPaths::resolve()
+        .config_dir
+        .join(filename)
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// 启动时旧相对路径用户数据一次性迁移（架构解耦 Phase 1-2 / AppPaths 兼容层）
 fn migrate_legacy_user_data(paths: &pv_storage::app_paths::AppPaths) {
     use std::path::PathBuf;
