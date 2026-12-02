@@ -176,12 +176,12 @@ pub enum AttachmentKind {
         clip_width_mm: f64,
         /// 预焊件板高（mm）
         clip_height_mm: f64,
-        /// 指定方位角列表（度，高惠「角度表达式」如 `160*200*240*280`）；为空时按 `count` 周向均布。
+        /// 指定方位角列表（度，参考底模「角度表达式」如 `160*200*240*280`）；为空时按 `count` 周向均布。
         /// 非空时 `count` 应等于本列表长度（弹窗提交时保证）
         #[serde(default)]
         azimuths_deg: Vec<f64>,
     },
-    /// 立式容器 A/C 型支腿（NB/T 47065.2，高惠 4.3g）
+    /// 立式容器 A/C 型支腿（NB/T 47065.2，参考底模 4.3g）
     SupportLeg {
         /// 支腿型式（A型角钢/钢管支腿 / C型槽钢重型支腿）
         #[serde(default)]
@@ -200,7 +200,7 @@ pub enum AttachmentKind {
         #[serde(default = "default_true")]
         has_repad: bool,
     },
-    /// 吊耳 / 轴耳 / 顶板吊耳（HG/T 21574，高惠 4.3i / 4.4c-d）
+    /// 吊耳 / 轴耳 / 顶板吊耳（HG/T 21574，参考底模 4.3i / 4.4c-d）
     LiftingLug {
         /// 吊耳型式（板式侧吊耳 / 轴耳 / 塔顶吊耳）
         #[serde(default)]
@@ -255,7 +255,7 @@ pub enum AttachmentKind {
         #[serde(default)]
         flange_material: String,
     },
-    /// 塔盘 / 填料层 / 丝网除沫器（高惠 4.4e-g）
+    /// 塔盘 / 填料层 / 丝网除沫器（参考底模 4.4e-g）
     TowerInternal {
         /// 塔内件类型
         #[serde(default)]
@@ -270,10 +270,10 @@ pub enum AttachmentKind {
         layer_thickness_mm: f64,
         /// 塔内件外径（mm）
         diameter_mm: f64,
-        /// 塔盘起始编号（高惠「起始编号」，第 1 层塔盘的图面编号）
+        /// 塔盘起始编号（参考底模「起始编号」，第 1 层塔盘的图面编号）
         #[serde(default = "default_tray_start_no")]
         tray_start_no: u32,
-        /// 塔盘编号增加值（高惠「编号增加值」，可为负表示自上而下递减编号）
+        /// 塔盘编号增加值（参考底模「编号增加值」，可为负表示自上而下递减编号）
         #[serde(default = "default_tray_no_step")]
         tray_no_step: i32,
         /// 支撑圈宽度 W（mm，塔盘固定圈宽；0 表示未配置不单独建圈）
@@ -961,7 +961,7 @@ impl InternalBaffleKind {
     ];
 }
 
-/// 附属件轴向定位基准（高惠「定位基准」：距起始位置 / 封头切线）
+/// 附属件轴向定位基准（参考底模「定位基准」：距起始位置 / 封头切线）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub enum AxialDatum {
     /// 轴向偏移相对父主构件起点（默认）
@@ -1039,7 +1039,7 @@ impl JacketKind {
     pub const ALL: [Self; 3] = [Self::OverallJacket, Self::HalfPipeCoil, Self::DimpleJacket];
 }
 
-/// 解析高惠「角度表达式」：方位角以 `*` 分隔（也接受 `,` `，` `、` 与空白），如 `160*200*240*280`。
+/// 解析参考底模「角度表达式」：方位角以 `*` 分隔（也接受 `,` `，` `、` 与空白），如 `160*200*240*280`。
 ///
 /// 空串返回空列表（表示按数量均布）；每个角度须为 [0, 360) 内的有限数且互不重复，最多 360 个。
 pub fn parse_azimuth_expression(expr: &str) -> Result<Vec<f64>, String> {
@@ -1065,7 +1065,7 @@ pub fn parse_azimuth_expression(expr: &str) -> Result<Vec<f64>, String> {
     Ok(out)
 }
 
-/// 把方位角列表格式化回高惠「角度表达式」（`*` 分隔，整数不带小数）
+/// 把方位角列表格式化回参考底模「角度表达式」（`*` 分隔，整数不带小数）
 #[must_use]
 pub fn format_azimuth_expression(azimuths_deg: &[f64]) -> String {
     azimuths_deg

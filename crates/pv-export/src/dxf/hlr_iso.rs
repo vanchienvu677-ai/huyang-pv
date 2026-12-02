@@ -1,6 +1,6 @@
 //! 基于 SolidCore `solidcore_ops::hlr` 的真三维 B-Rep 精确消隐等轴测图 / 任意视图投影 DXF 导出
 //!
-//! 全面对标 SolidCraft `hlr.rs`：
+//! 全面对标参考底模`hlr.rs`：
 //! - 直接对真三维 B-Rep 实体与装配刚体位姿计算切向轮廓线（Silhouette）与空间遮挡分段；
 //! - 区分可见实线（`PV_OUTLINE`）与遮挡虚线（`PV_HIDDEN`），保留精确直线与圆弧，二次有理/三次样条高精度采样；
 //! - 使用多线程并发求解并在 GB/T 14689 标准图幅与图框内自动居中排版写出 AC1009 DXF。
