@@ -106,6 +106,8 @@ pub struct DocumentTab {
     /// 撤销栈触顶淘汰标记：push_undo 因 64 步上限丢弃最早撤销步时置位，
     /// 由 `PvEngine::try_dispatch` 统一转成用户可见状态栏提示后复位
     pub(crate) undo_cap_dropped: bool,
+    /// 参考底模图层状态指纹（避免 `GeometryCache` 命中稳态 revision 时遗漏底模位姿/显隐变化）
+    last_ref_mesh_sig: u64,
 }
 
 pub(crate) fn normalize_doc_path_key(path: &str) -> String {
@@ -113,6 +115,28 @@ pub(crate) fn normalize_doc_path_key(path: &str) -> String {
     std::fs::canonicalize(trimmed)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| trimmed.to_string())
+}
+
+fn compute_reference_mesh_signature(layers: &[ReferenceMeshLayer]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    if layers.is_empty() {
+        return 0;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    layers.len().hash(&mut hasher);
+    for layer in layers {
+        layer.name.hash(&mut hasher);
+        layer.source_path.hash(&mut hasher);
+        layer.scale.to_bits().hash(&mut hasher);
+        for v in layer.offset_mm {
+            v.to_bits().hash(&mut hasher);
+        }
+        layer.visible.hash(&mut hasher);
+        layer.alpha.hash(&mut hasher);
+        layer.raw_mesh.vertices.len().hash(&mut hasher);
+        layer.raw_mesh.indices.len().hash(&mut hasher);
+    }
+    hasher.finish() | 1
 }
 
 /// 将已求值 3D 场景中的全部主构件与附属件物理属性回写至 `PvDocument` 计算快照（供 `pv-calc` 等下游单一真源消费）
@@ -182,6 +206,7 @@ impl DocumentTab {
             rebuild_suspend: 0,
             undo_coalesce: None,
             undo_cap_dropped: false,
+            last_ref_mesh_sig: 0,
         }
     }
 
@@ -504,6 +529,7 @@ impl DocumentTab {
             rebuild_suspend: 0,
             undo_coalesce: None,
             undo_cap_dropped: false,
+            last_ref_mesh_sig: 0,
         };
         tab.rebuild_scene();
         tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
@@ -660,6 +686,13 @@ impl DocumentTab {
                 evaluated.total_aabb.union(&part.aabb);
             }
             evaluated.parts.push(part);
+        }
+        let ref_sig = compute_reference_mesh_signature(&self.reference_meshes);
+        if ref_sig != self.last_ref_mesh_sig {
+            if evaluated.revision <= self.scene.revision {
+                evaluated.revision = pv_kernel::next_scene_revision();
+            }
+            self.last_ref_mesh_sig = ref_sig;
         }
         self.scene = Arc::new(evaluated);
         self.quote_cache = None;

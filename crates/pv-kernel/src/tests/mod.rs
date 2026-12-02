@@ -2717,7 +2717,7 @@ fn test_brep_preserves_xy_centroid() {
     doc.assemblies.clear();
     doc.meta
         .extra_params
-        .insert("pv_brep_mode".to_string(), "true".to_string());
+        .insert("__kernel.brep_viewport".to_string(), "true".to_string());
     let cyl_id = 1001;
     let noz_id = 1002;
     doc.assemblies.push(AssemblyPoint {

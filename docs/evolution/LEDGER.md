@@ -419,11 +419,11 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 
 | 编号 | 票 | 泳道分支 | 核心范围 | 状态 | 提交号 | 评审结论 | 测试数 |
 |---|---|---|---|---|---|---|---|
-| T1-A | 票1 | `feat/v250-t1-calc` | NDT解析/14列TBD/特种合金/开孔补强/封头轴耳/软冻结加锁 | 进行中 | — | — | — |
-| T1-B | 票1 | `feat/v250-t1-sec-export` | ExternalMesh白名单/cadrum校验/STEP子件/签发门/pvedb/B-Rep混合/CLI报错 | 进行中 | — | — | — |
-| T1-C | 票1 | `feat/v250-t1-kernel-gpu` | 侧表清删/B-Rep质心/缓存防级联/GPU法线透明/拾取过滤/egui建测 | 进行中 | — | — | — |
-| T1-D | 票1 | `feat/v250-t1-desktop-p0` | 审图命令层只读/弹窗dirty修复/rfd文件框/相对路径清零/清品牌词 | 进行中 | — | — | — |
-| T2-0 | 票2 | `feat/v250-t2-contract` | `StandardConformance` 13类比对 + `ProjectMeta` 前置 + `BomItem` 非标标定 | 待办 | — | — | — |
+| T1-A | 票1 | `feat/v250-t1-calc` | NDT解析/14列TBD/特种合金/开孔补强/封头轴耳/软冻结加锁 | 已合入 feat/v2.5.0 | `f14fe4c` | PASS | 230 (72+130+28) |
+| T1-B | 票1 | `feat/v250-t1-sec-export` | ExternalMesh白名单/cadrum校验/STEP子件/签发门/pvedb/B-Rep混合/CLI报错 | 已合入 feat/v2.5.0 | `13692ad` | PASS | 275 (21+15+79+74+46+40) |
+| T1-C | 票1 | `feat/v250-t1-kernel-gpu` | 侧表清删/B-Rep质心/缓存防级联/GPU法线透明/拾取过滤/egui建测 | 已合入 feat/v2.5.0 | `b2c9c52` | PASS | 147 (67+60+9+11) |
+| T1-D | 票1 | `feat/v250-t1-desktop-p0` | 审图命令层只读/弹窗dirty修复/rfd文件框/相对路径清零/清品牌词 | 已合入 feat/v2.5.0 | `b4c26cf` | PASS | 153 (150+3) |
+| T2-0 | 票2 | `feat/v250-t2-contract` | `StandardConformance` 13类比对 + `ProjectMeta` 前置 + `BomItem` 非标标定 | 进行中 | — | — | — |
 | T2-A | 票2 | `feat/v250-t2-wizard` | 双页签新建前置向导（外压/双腔/7主材/模板）+ 下游构造器自动继承 | 待办 | — | — | — |
 | T2-B | 票2 | `feat/v250-t2-consume` | 修5空壳标准头/垫片锁/裙座原子新建/设备法兰成套/G1·G3·G6·G10消费 | 待办 | — | — | — |
 | T2-C | 票2 | `feat/v250-t2-vcad-bom` | 管口5内附件/人孔Tab3/对称双鞍座/BOM非标高亮与3D聚焦/消7双滚动条 | 待办 | — | — | — |
