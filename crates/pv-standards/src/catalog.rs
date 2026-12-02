@@ -52,7 +52,10 @@ use crate::platform::parser::{load_all_platform_standards, load_platform_standar
 use crate::platform::types::{PlatformStandardItem, SeiPlatformStandard};
 use crate::saddle::tables::SADDLE_STANDARDS;
 use crate::saddle::types::{SaddleIndexKey, SaddleStandardRecord};
-use crate::steel_pipes::{PipeSeries, SteelPipeRecord, find_steel_pipe};
+use crate::steel_pipes::{
+    PipeScheduleSpec, PipeSeries, SteelPipeRecord, find_pipe_schedule_exact, find_steel_pipe,
+    lookup_pipe_od_by_series, lookup_pipe_schedule_wall_mm,
+};
 use crate::structural_steel::{
     StructuralSectionKind, StructuralSectionRecord, find_structural_section,
     select_stiffening_section_by_ix,
@@ -547,6 +550,27 @@ impl StandardsCatalog {
     #[must_use]
     pub fn find_steel_pipe(dn_mm: u32, series: PipeSeries) -> Option<&'static SteelPipeRecord> {
         find_steel_pipe(dn_mm, series)
+    }
+
+    /// GB/T 17395 / ASME B36.10M 钢管 Ia/Ib 外径与 SCH 壁厚精确检索
+    #[inline]
+    #[must_use]
+    pub fn find_pipe_schedule(dn_mm: u32) -> Option<&'static PipeScheduleSpec> {
+        find_pipe_schedule_exact(dn_mm)
+    }
+
+    /// 按 DN 与 A/B 配管系列精确查询钢管外径（mm）
+    #[inline]
+    #[must_use]
+    pub fn lookup_pipe_od_by_series(dn_mm: u32, series: PipeSeries) -> Option<f64> {
+        lookup_pipe_od_by_series(dn_mm, series)
+    }
+
+    /// 按 DN 与 SCH 壁厚代号精确查询壁厚（mm）
+    #[inline]
+    #[must_use]
+    pub fn lookup_pipe_schedule_wall_mm(dn_mm: u32, schedule_code: &str) -> Option<f64> {
+        lookup_pipe_schedule_wall_mm(dn_mm, schedule_code)
     }
 
     /// 防腐衬里（钢衬四氟/衬塑/衬胶）法兰翻边与螺栓加长 ΔL 规格检索

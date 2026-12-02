@@ -1230,6 +1230,7 @@ pub(super) fn flange_spec_from_dialog(
         manhole_facing: manhole_facing.trim().to_string(),
         manhole_h1_mm: manhole_h1_mm.filter(|v| *v > 0.0).unwrap_or(0.0),
         generate_part_drawing,
+        ..Default::default()
     }
 }
 

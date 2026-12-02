@@ -1222,8 +1222,20 @@ impl AttachmentKind {
                         flange_spec.flange_type, flange_spec.facing
                     )
                 };
+                if !flange_spec.pipe_series.trim().is_empty() {
+                    base.push_str(&format!(" {}系列", flange_spec.pipe_series.trim()));
+                }
+                if !flange_spec.pipe_schedule.trim().is_empty() {
+                    base.push_str(&format!(" {}", flange_spec.pipe_schedule.trim()));
+                }
                 if !flange_spec.flange_material.trim().is_empty() {
                     base.push_str(&format!(" [法兰:{}]", flange_spec.flange_material.trim()));
+                }
+                if flange_spec.repad_od_mm > 0.5 || flange_spec.repad_thickness_mm > 0.5 {
+                    base.push_str(&format!(
+                        " 补强圈D2={:.0}×{:.0}",
+                        flange_spec.repad_od_mm, flange_spec.repad_thickness_mm
+                    ));
                 }
                 if flange_spec.internal_projection_mm > 1.0 {
                     base.push_str(&format!(
@@ -1239,6 +1251,9 @@ impl AttachmentKind {
                 }
                 if flange_spec.has_elbow {
                     base.push_str(" +90°弯头");
+                    if !flange_spec.elbow_material.trim().is_empty() {
+                        base.push_str(&format!("({})", flange_spec.elbow_material.trim()));
+                    }
                 }
                 base
             }

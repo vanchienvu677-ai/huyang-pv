@@ -378,3 +378,247 @@ pub fn find_steel_pipe(dn_mm: u32, series: PipeSeries) -> Option<&'static SteelP
                 .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
         })
 }
+
+/// 常用无缝钢管外径（Ia/Ib 系列）与 SCH 壁厚标准条目（GB/T 17395 / ASME B36.10M）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PipeScheduleSpec {
+    /// 公称直径 DN（mm）
+    pub dn_mm: u32,
+    /// Ia / A 系列外径（英制/国际大外径，mm）
+    pub od_ia_mm: f64,
+    /// Ib / B 系列外径（国内公制小外径，mm）
+    pub od_ib_mm: f64,
+    /// SCH20 壁厚（mm）
+    pub sch20_mm: f64,
+    /// SCH40 / STD 壁厚（mm）
+    pub sch40_mm: f64,
+    /// SCH80 / XS 壁厚（mm）
+    pub sch80_mm: f64,
+    /// SCH160 壁厚（mm）
+    pub sch160_mm: f64,
+}
+
+impl PipeScheduleSpec {
+    /// 按钢管系列取对应外径（mm）
+    #[must_use]
+    pub const fn od_for_series(&self, series: PipeSeries) -> f64 {
+        match series {
+            PipeSeries::SeriesA => self.od_ia_mm,
+            PipeSeries::SeriesB => self.od_ib_mm,
+        }
+    }
+
+    /// 按壁厚系列标号取壁厚（mm，支持 SCH20 / SCH40 / STD / SCH80 / XS / SCH160）
+    #[must_use]
+    pub fn wall_for_schedule(&self, schedule_code: &str) -> Option<f64> {
+        let key = schedule_code.trim().to_ascii_uppercase();
+        if key.contains("160") {
+            Some(self.sch160_mm)
+        } else if key.contains("80") || key == "XS" {
+            Some(self.sch80_mm)
+        } else if key.contains("40") || key == "STD" {
+            Some(self.sch40_mm)
+        } else if key.contains("20") {
+            Some(self.sch20_mm)
+        } else {
+            None
+        }
+    }
+}
+
+/// 无缝钢管 Ia/Ib 外径与 SCH20/40/80/160 壁厚标准表（DN15 ~ DN600，GB/T 17395 / ASME B36.10M）
+pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
+    PipeScheduleSpec {
+        dn_mm: 15,
+        od_ia_mm: 21.3,
+        od_ib_mm: 18.0,
+        sch20_mm: 2.11,
+        sch40_mm: 2.77,
+        sch80_mm: 3.73,
+        sch160_mm: 4.78,
+    },
+    PipeScheduleSpec {
+        dn_mm: 20,
+        od_ia_mm: 26.7,
+        od_ib_mm: 25.0,
+        sch20_mm: 2.11,
+        sch40_mm: 2.87,
+        sch80_mm: 3.91,
+        sch160_mm: 5.56,
+    },
+    PipeScheduleSpec {
+        dn_mm: 25,
+        od_ia_mm: 33.4,
+        od_ib_mm: 32.0,
+        sch20_mm: 2.77,
+        sch40_mm: 3.38,
+        sch80_mm: 4.55,
+        sch160_mm: 6.35,
+    },
+    PipeScheduleSpec {
+        dn_mm: 32,
+        od_ia_mm: 42.2,
+        od_ib_mm: 38.0,
+        sch20_mm: 2.77,
+        sch40_mm: 3.56,
+        sch80_mm: 4.85,
+        sch160_mm: 6.35,
+    },
+    PipeScheduleSpec {
+        dn_mm: 40,
+        od_ia_mm: 48.3,
+        od_ib_mm: 45.0,
+        sch20_mm: 2.77,
+        sch40_mm: 3.68,
+        sch80_mm: 5.08,
+        sch160_mm: 7.14,
+    },
+    PipeScheduleSpec {
+        dn_mm: 50,
+        od_ia_mm: 60.3,
+        od_ib_mm: 57.0,
+        sch20_mm: 2.77,
+        sch40_mm: 3.91,
+        sch80_mm: 5.54,
+        sch160_mm: 8.74,
+    },
+    PipeScheduleSpec {
+        dn_mm: 65,
+        od_ia_mm: 73.0,
+        od_ib_mm: 76.0,
+        sch20_mm: 3.05,
+        sch40_mm: 5.16,
+        sch80_mm: 7.01,
+        sch160_mm: 9.53,
+    },
+    PipeScheduleSpec {
+        dn_mm: 80,
+        od_ia_mm: 88.9,
+        od_ib_mm: 89.0,
+        sch20_mm: 3.05,
+        sch40_mm: 5.49,
+        sch80_mm: 7.62,
+        sch160_mm: 11.13,
+    },
+    PipeScheduleSpec {
+        dn_mm: 100,
+        od_ia_mm: 114.3,
+        od_ib_mm: 108.0,
+        sch20_mm: 3.05,
+        sch40_mm: 6.02,
+        sch80_mm: 8.56,
+        sch160_mm: 13.49,
+    },
+    PipeScheduleSpec {
+        dn_mm: 125,
+        od_ia_mm: 141.3,
+        od_ib_mm: 133.0,
+        sch20_mm: 3.40,
+        sch40_mm: 6.55,
+        sch80_mm: 9.53,
+        sch160_mm: 15.88,
+    },
+    PipeScheduleSpec {
+        dn_mm: 150,
+        od_ia_mm: 168.3,
+        od_ib_mm: 159.0,
+        sch20_mm: 3.40,
+        sch40_mm: 7.11,
+        sch80_mm: 10.97,
+        sch160_mm: 18.26,
+    },
+    PipeScheduleSpec {
+        dn_mm: 200,
+        od_ia_mm: 219.1,
+        od_ib_mm: 219.0,
+        sch20_mm: 6.35,
+        sch40_mm: 8.18,
+        sch80_mm: 12.70,
+        sch160_mm: 23.01,
+    },
+    PipeScheduleSpec {
+        dn_mm: 250,
+        od_ia_mm: 273.1,
+        od_ib_mm: 273.0,
+        sch20_mm: 6.35,
+        sch40_mm: 9.27,
+        sch80_mm: 15.09,
+        sch160_mm: 28.58,
+    },
+    PipeScheduleSpec {
+        dn_mm: 300,
+        od_ia_mm: 323.9,
+        od_ib_mm: 325.0,
+        sch20_mm: 6.35,
+        sch40_mm: 10.31,
+        sch80_mm: 17.48,
+        sch160_mm: 33.32,
+    },
+    PipeScheduleSpec {
+        dn_mm: 350,
+        od_ia_mm: 355.6,
+        od_ib_mm: 377.0,
+        sch20_mm: 7.92,
+        sch40_mm: 11.13,
+        sch80_mm: 19.05,
+        sch160_mm: 35.71,
+    },
+    PipeScheduleSpec {
+        dn_mm: 400,
+        od_ia_mm: 406.4,
+        od_ib_mm: 426.0,
+        sch20_mm: 7.92,
+        sch40_mm: 12.70,
+        sch80_mm: 21.44,
+        sch160_mm: 40.49,
+    },
+    PipeScheduleSpec {
+        dn_mm: 450,
+        od_ia_mm: 457.2,
+        od_ib_mm: 480.0,
+        sch20_mm: 7.92,
+        sch40_mm: 14.27,
+        sch80_mm: 23.83,
+        sch160_mm: 45.24,
+    },
+    PipeScheduleSpec {
+        dn_mm: 500,
+        od_ia_mm: 508.0,
+        od_ib_mm: 530.0,
+        sch20_mm: 9.53,
+        sch40_mm: 15.09,
+        sch80_mm: 26.19,
+        sch160_mm: 50.01,
+    },
+    PipeScheduleSpec {
+        dn_mm: 600,
+        od_ia_mm: 610.0,
+        od_ib_mm: 630.0,
+        sch20_mm: 9.53,
+        sch40_mm: 17.48,
+        sch80_mm: 30.96,
+        sch160_mm: 59.54,
+    },
+];
+
+/// 按公称直径精确检索 SCH 壁厚与 Ia/Ib 外径记录（未收录规格返回 `None`）
+#[must_use]
+pub fn find_pipe_schedule_exact(dn_mm: u32) -> Option<&'static PipeScheduleSpec> {
+    PIPE_SCHEDULE_SPECS.iter().find(|r| r.dn_mm == dn_mm)
+}
+
+/// 按公称直径与 A/B 配管系列精确查询标准管外径（mm）
+#[must_use]
+pub fn lookup_pipe_od_by_series(dn_mm: u32, series: PipeSeries) -> Option<f64> {
+    STEEL_PIPE_STANDARDS
+        .iter()
+        .find(|r| r.dn_mm == dn_mm && r.series == series)
+        .map(|r| r.od_mm)
+        .or_else(|| find_pipe_schedule_exact(dn_mm).map(|r| r.od_for_series(series)))
+}
+
+/// 按公称直径与壁厚系列标号（如 `"SCH40"` / `"SCH80"`）精确查询标准壁厚（mm）
+#[must_use]
+pub fn lookup_pipe_schedule_wall_mm(dn_mm: u32, schedule_code: &str) -> Option<f64> {
+    find_pipe_schedule_exact(dn_mm).and_then(|r| r.wall_for_schedule(schedule_code))
+}
