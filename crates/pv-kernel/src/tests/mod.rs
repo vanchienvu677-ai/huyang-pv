@@ -1271,6 +1271,99 @@ fn nozzle_and_equipment_flange_fastener_rules_work_end_to_end() {
     );
 }
 
+#[test]
+fn eccentric_cone_azimuth_shifts_3d_bounding_box_and_invalidates_cache() {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    let cone_id = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .find(|m| matches!(m.kind, MainComponentKind::Cone { .. }))
+        .map(|m| m.id)
+        .unwrap_or(0);
+    assert!(cone_id > 0);
+    let mut cache = GeometryCache::default();
+
+    doc.set_main_extra_meta(
+        cone_id,
+        &pv_model::MainPartExtraMeta {
+            cone_kind: "偏心锥".to_string(),
+            cone_eccentric_azimuth_deg: Some(0.0),
+            ..Default::default()
+        },
+    );
+    let s0 = evaluate_document_cached(&doc, &mut cache);
+    let part0 = s0.parts.iter().find(|p| p.node_id == cone_id);
+    assert!(part0.is_some());
+
+    doc.set_main_extra_meta(
+        cone_id,
+        &pv_model::MainPartExtraMeta {
+            cone_kind: "偏心锥".to_string(),
+            cone_eccentric_azimuth_deg: Some(90.0),
+            ..Default::default()
+        },
+    );
+    let s90 = evaluate_document_cached(&doc, &mut cache);
+    assert!(
+        cache.last_stats().main_misses >= 1,
+        "修改锥壳偏心方位应失效主构件缓存"
+    );
+    let part90 = s90.parts.iter().find(|p| p.node_id == cone_id);
+    assert!(part90.is_some());
+    if let (Some(p0), Some(p90)) = (part0, part90) {
+        let diff = (p0.aabb.max[0] - p90.aabb.max[0]).abs()
+            + (p0.aabb.max[1] - p90.aabb.max[1]).abs()
+            + (p0.aabb.max[2] - p90.aabb.max[2]).abs();
+        assert!(
+            diff > 10.0,
+            "偏心锥 0° 与 90° 应产生不同的空间包围盒，实际差值 {diff}"
+        );
+    }
+}
+
+#[test]
+fn equipment_flange_extra_meta_drives_bolt_length_and_facing_mesh() {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    let pair = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .find(|m| matches!(m.kind, MainComponentKind::EquipmentFlange { .. }))
+        .map(|m| m.id);
+    if let Some(fid) = pair {
+        doc.set_main_extra_meta(
+            fid,
+            &pv_model::MainPartExtraMeta {
+                flange_type_label: "NB/T 47023 长颈对焊 (WN)".to_string(),
+                flange_standard: "NB/T 47023-2012".to_string(),
+                flange_bcd_mm: 1120.0,
+                flange_bolt_dia_mm: Some(30.0),
+                flange_ring_thickness_mm: Some(54.0),
+                flange_neck_height_h2_mm: Some(46.0),
+                flange_straight_height_h1_mm: Some(12.0),
+                flange_facing_d_mm: Some(1060.0),
+                flange_facing_f1_mm: Some(3.0),
+                flange_stud_length_mm: Some(240.0),
+                ..Default::default()
+            },
+        );
+        let scene = evaluate_document(&doc);
+        let fastener = scene.instanced_fasteners.iter().find(|b| b.node_id == fid);
+        if let Some(fb) = fastener {
+            assert!(
+                fb.spec.contains("M30×240"),
+                "3D 紧固件规格应消费侧表螺柱径与标准长度，实际：{}",
+                fb.spec
+            );
+        }
+        assert!(
+            scene.parts.iter().any(|p| p.node_id == fid),
+            "设备法兰网格应正常生成"
+        );
+    }
+}
+
 #[ignore]
 #[test]
 fn perf_baseline_kernel_and_raycast() {

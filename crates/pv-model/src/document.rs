@@ -1018,12 +1018,30 @@ mod hidden_count_tests {
             cone_kind: "双折边".to_string(),
             cone_r1_mm: 80.0,
             cone_r2_mm: 120.0,
-            cone_h1_mm: 40.0,
-            cone_h2_mm: 45.0,
+            cone_h1_mm: Some(40.0),
+            cone_h2_mm: Some(45.0),
+            cone_eccentric_azimuth_deg: Some(90.0),
+            cone_flipped: Some(true),
             flange_type_label: "NB/T 47023 长颈对焊 (WN)".to_string(),
             flange_bcd_mm: 1180.0,
             flange_bolt_spec: "M30".to_string(),
             flange_standard: "NB/T 47023-2012".to_string(),
+            flange_paired_with_gasket: Some(true),
+            flange_gasket_thickness_mm: Some(4.5),
+            flange_bolt_dia_mm: Some(30.0),
+            flange_ring_thickness_mm: Some(58.0),
+            flange_neck_height_h2_mm: Some(62.0),
+            flange_straight_height_h1_mm: Some(14.0),
+            flange_fillet_r_mm: Some(8.0),
+            flange_facing_d_mm: Some(1120.0),
+            flange_facing_f1_mm: Some(2.0),
+            flange_facing_f2_mm: Some(6.0),
+            flange_facing_f3_mm: Some(5.0),
+            flange_stud_length_mm: Some(210.0),
+            cyl_trim_start_len_mm: Some(45.0),
+            cyl_trim_start_thk_mm: Some(12.0),
+            cyl_trim_end_len_mm: Some(60.0),
+            cyl_trim_end_thk_mm: Some(10.0),
         };
         doc.set_main_extra_meta(node_id, &meta);
         assert!(
@@ -1044,6 +1062,70 @@ mod hidden_count_tests {
                 .contains_key(&format!("__main_extra.{node_id}"))
         );
         assert!(doc.get_main_extra_meta(node_id).is_empty());
+        Ok(())
+    }
+
+    /// E7 回归：锥壳直边高度 0 值（无直边）与「未设置」必须可区分——
+    /// ① 新格式 `Some(0.0)` 经文档序列化往返不得丢失；
+    /// ② v2.3 旧格式（数值型 cone_h1_mm）须兼容解析为 `Some`；
+    /// ③ 缺省字段经 `#[serde(default)]` 解析为 `None`（沿用弹窗默认 25 mm）。
+    #[test]
+    fn cone_straight_flange_zero_survives_doc_roundtrip_and_legacy_json() -> Result<(), String> {
+        let mut doc = crate::presets::preset_3e_128_kettle_exchanger();
+        let node_id = doc
+            .assemblies
+            .first()
+            .and_then(|a| a.main_chain.first())
+            .map(|m| m.id)
+            .ok_or_else(|| "preset should have first main component".to_string())?;
+
+        let zero_edge = crate::MainPartExtraMeta {
+            cone_kind: "正锥".to_string(),
+            cone_h1_mm: Some(0.0),
+            cone_h2_mm: Some(0.0),
+            ..Default::default()
+        };
+        assert!(!zero_edge.is_empty(), "锥壳型式非空时侧表键不得被清理");
+        doc.set_main_extra_meta(node_id, &zero_edge);
+        let json = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
+        let restored: crate::PvDocument = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        let meta = restored.get_main_extra_meta(node_id);
+        assert_eq!(
+            meta.cone_h1_mm,
+            Some(0.0),
+            "显式无直边 h1=0 经 .pvdoc 往返不得漂移为 None/默认值"
+        );
+        assert_eq!(meta.cone_h2_mm, Some(0.0));
+
+        // v2.3 旧格式：cone_h1_mm/cone_h2_mm 为数值，不含其余新增字段
+        let legacy_json = r#"{"head_type":"","forming_method":"","thinning_pct":0.0,"shell_kind":"","cone_kind":"双折边","cone_r1_mm":80.0,"cone_r2_mm":120.0,"cone_h1_mm":25.0,"cone_h2_mm":25.0,"flange_type_label":"","flange_bcd_mm":0.0,"flange_bolt_spec":"","flange_standard":""}"#.to_string();
+        let legacy: crate::MainPartExtraMeta =
+            serde_json::from_str(&legacy_json).map_err(|e| e.to_string())?;
+        assert_eq!(
+            legacy.cone_h1_mm,
+            Some(25.0),
+            "旧 .pvdoc 数值型折边字段须兼容解析为 Some"
+        );
+        assert_eq!(legacy.cone_h2_mm, Some(25.0));
+
+        let unset: crate::MainPartExtraMeta =
+            serde_json::from_str("{}").map_err(|e| e.to_string())?;
+        assert_eq!(
+            unset.cone_h1_mm, None,
+            "缺省字段应解析为 None（沿用弹窗默认）"
+        );
+        assert_eq!(unset.cyl_trim_start_len_mm, None);
+        assert_eq!(unset.cyl_trim_end_thk_mm, None);
+        assert_eq!(unset.cone_eccentric_azimuth_deg, None);
+        assert_eq!(unset.cone_flipped, None);
+        assert_eq!(unset.flange_ring_thickness_mm, None);
+        assert_eq!(unset.flange_stud_length_mm, None);
+        assert_eq!(legacy.cyl_trim_start_len_mm, None);
+        assert_eq!(legacy.cyl_trim_end_len_mm, None);
+        assert_eq!(legacy.cone_eccentric_azimuth_deg, None);
+        assert_eq!(legacy.cone_flipped, None);
+        assert_eq!(legacy.flange_ring_thickness_mm, None);
+        assert_eq!(legacy.flange_stud_length_mm, None);
         Ok(())
     }
 }

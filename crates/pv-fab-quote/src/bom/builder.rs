@@ -1,7 +1,9 @@
 //! 标准化 BOM 聚合构建器实现与工艺下料/工艺路线辅助函数
 
 use super::builder_attachments::{AttachmentBomCtx, append_attachment_bom_items};
-use super::helpers::{main_component_cutting_size, main_component_process_route};
+use super::helpers::{
+    main_component_cutting_size, main_component_extra_note_and_route, main_component_process_route,
+};
 use super::{BomBuilder, BomCategory, BomItem, BomSummary, WeightSource};
 use crate::error::FabQuoteError;
 use crate::material::{MaterialGroup, parse_material};
@@ -153,12 +155,32 @@ impl BomBuilder {
                     } => {
                         let dn = inner_diameter_mm.round().max(0.0) as u32;
                         let pn_bar = (pn_mpa * 10.0).round().max(0.0) as u32;
-                        let (src, n_bolts, base_bolt_len) = if let Some(vf) =
-                            StandardsCatalog::find_vessel_flange(
-                                VesselFlangeType::LongWeldNeck,
-                                pn_bar,
-                                dn,
-                            )
+                        let fl_meta = doc.get_main_extra_meta(mc.id);
+                        let preferred_ft = if fl_meta.flange_type_label.contains("甲型")
+                            || fl_meta.flange_standard.contains("47021")
+                        {
+                            Some(VesselFlangeType::TypeAFlatWeld)
+                        } else if fl_meta.flange_type_label.contains("乙型")
+                            || fl_meta.flange_standard.contains("47022")
+                        {
+                            Some(VesselFlangeType::TypeBFlatWeld)
+                        } else if fl_meta.flange_type_label.contains("长颈")
+                            || fl_meta.flange_type_label.contains("WN")
+                            || fl_meta.flange_standard.contains("47023")
+                        {
+                            Some(VesselFlangeType::LongWeldNeck)
+                        } else {
+                            None
+                        };
+                        let vf_hit = preferred_ft
+                            .and_then(|ft| StandardsCatalog::find_vessel_flange(ft, pn_bar, dn))
+                            .or_else(|| {
+                                StandardsCatalog::find_vessel_flange(
+                                    VesselFlangeType::LongWeldNeck,
+                                    pn_bar,
+                                    dn,
+                                )
+                            })
                             .or_else(|| {
                                 StandardsCatalog::find_vessel_flange(
                                     VesselFlangeType::TypeBFlatWeld,
@@ -172,7 +194,8 @@ impl BomBuilder {
                                     pn_bar,
                                     dn,
                                 )
-                            }) {
+                            });
+                        let (src, n_bolts, std_bolt_len) = if let Some(vf) = vf_hit {
                             (
                                 WeightSource::StandardTable {
                                     standard: format!("{} {}", vf.full_standard(), vf.spec_key),
@@ -187,6 +210,10 @@ impl BomBuilder {
                                 height_mm * 1.6,
                             )
                         };
+                        let base_bolt_len = fl_meta
+                            .flange_stud_length_mm
+                            .filter(|v| *v > 0.0)
+                            .unwrap_or(std_bolt_len);
                         total_bolts = total_bolts.saturating_add(n_bolts);
                         let ext = extend_bolts.then(|| {
                             compute_extended_bolt_length(base_bolt_len, doc.lining.thickness_mm, 2)
@@ -270,6 +297,22 @@ impl BomBuilder {
                     )
                 };
                 let main_item_idx = items.len();
+                // 消费主构件侧表扩展参数（筒体削边、锥壳偏心/翻转、法兰细部等）写入 BOM 备注与工序路线
+                let extra_meta = doc.get_main_extra_meta(mc.id);
+                let (extra_note, extra_steps) =
+                    main_component_extra_note_and_route(&mc.kind, &extra_meta);
+                let mut process_route = main_component_process_route(&mc.kind).to_string();
+                for step in extra_steps {
+                    process_route.push('→');
+                    process_route.push_str(step);
+                }
+                let remarks = if extra_note.is_empty() {
+                    mc_remarks
+                } else if mc_remarks.is_empty() {
+                    extra_note
+                } else {
+                    format!("{mc_remarks} {extra_note}")
+                };
                 items.push(BomItem {
                     node_id: mc.id,
                     name: mc.name.clone(),
@@ -289,12 +332,12 @@ impl BomBuilder {
                     outer_area_m2: geom_props.outer_area_m2,
                     inner_area_m2: geom_props.inner_area_m2,
                     internal_volume_m3: geom_props.internal_volume_m3,
-                    process_route: main_component_process_route(&mc.kind).to_string(),
+                    process_route,
                     nozzle_group: None,
                     is_standard_purchased: is_std,
                     bolt_count: bolts,
                     extended_bolt_length_mm: ext_bolt_len,
-                    remarks: mc_remarks,
+                    remarks,
                 });
 
                 // 塔器裙座配地脚螺栓时，独立列出地脚螺栓标准件与螺栓座结构件 BOM 行

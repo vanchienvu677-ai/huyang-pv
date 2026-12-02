@@ -3460,6 +3460,30 @@ fn render_main_extra_meta_rows(
             hovered_hint,
         );
     }
+    if let (Some(l1), Some(d1)) = (
+        extra.cyl_trim_start_len_mm.filter(|v| *v > 0.0),
+        extra.cyl_trim_start_thk_mm.filter(|v| *v > 0.0),
+    ) {
+        glossary_prop_row(
+            ui,
+            "始端削边 (L1 / δ1)",
+            &format!("L1={l1:.0} mm / δ1={d1:.1} mm"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if let (Some(l2), Some(d2)) = (
+        extra.cyl_trim_end_len_mm.filter(|v| *v > 0.0),
+        extra.cyl_trim_end_thk_mm.filter(|v| *v > 0.0),
+    ) {
+        glossary_prop_row(
+            ui,
+            "末端削边 (L2 / δ2)",
+            &format!("L2={l2:.0} mm / δ2={d2:.1} mm"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
     if !extra.cone_kind.trim().is_empty() {
         glossary_prop_row(
             ui,
@@ -3478,11 +3502,33 @@ fn render_main_extra_meta_rows(
             hovered_hint,
         );
     }
-    if extra.cone_h1_mm > 0.0 || extra.cone_h2_mm > 0.0 {
+    let cone_h1 = extra.cone_h1_mm.unwrap_or(0.0);
+    let cone_h2 = extra.cone_h2_mm.unwrap_or(0.0);
+    if cone_h1 > 0.0 || cone_h2 > 0.0 {
         glossary_prop_row(
             ui,
             "直边高度 h1 / h2",
-            &format!("{:.0} / {:.0} mm", extra.cone_h1_mm, extra.cone_h2_mm),
+            &format!("{cone_h1:.0} / {cone_h2:.0} mm"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if let Some(az) = extra.cone_eccentric_azimuth_deg
+        && (extra.cone_kind.contains("偏心") || az.abs() > 0.0)
+    {
+        glossary_prop_row(
+            ui,
+            "偏心方位角",
+            &format!("{az:.0}°"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if extra.cone_flipped.unwrap_or(false) {
+        glossary_prop_row(
+            ui,
+            "锥壳朝向",
+            "上下翻转（大/小端对调）",
             active_hint_key,
             hovered_hint,
         );
@@ -3510,6 +3556,47 @@ fn render_main_extra_meta_rows(
                 extra.flange_bcd_mm,
                 extra.flange_bolt_spec.trim()
             ),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if extra.flange_ring_thickness_mm.is_some_and(|v| v > 0.0)
+        || extra.flange_neck_height_h2_mm.is_some_and(|v| v > 0.0)
+        || extra.flange_straight_height_h1_mm.is_some_and(|v| v > 0.0)
+    {
+        glossary_prop_row(
+            ui,
+            "法兰细部 (δ/h2/h1/R)",
+            &format!(
+                "δ={:.0} / h2={:.0} / h1={:.0} / R={:.0} mm",
+                extra.flange_ring_thickness_mm.unwrap_or(0.0),
+                extra.flange_neck_height_h2_mm.unwrap_or(0.0),
+                extra.flange_straight_height_h1_mm.unwrap_or(0.0),
+                extra.flange_fillet_r_mm.unwrap_or(0.0),
+            ),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if let Some(fd) = extra.flange_facing_d_mm.filter(|v| *v > 0.0) {
+        glossary_prop_row(
+            ui,
+            "密封面细部 (d/f1/f2/f3)",
+            &format!(
+                "d={fd:.0} / f1={:.1} / f2={:.1} / f3={:.1} mm",
+                extra.flange_facing_f1_mm.unwrap_or(0.0),
+                extra.flange_facing_f2_mm.unwrap_or(0.0),
+                extra.flange_facing_f3_mm.unwrap_or(0.0),
+            ),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if let Some(stud_l) = extra.flange_stud_length_mm.filter(|v| *v > 0.0) {
+        glossary_prop_row(
+            ui,
+            "螺柱标准长度 L",
+            &format!("{stud_l:.0} mm"),
             active_hint_key,
             hovered_hint,
         );

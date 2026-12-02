@@ -114,6 +114,14 @@ pub enum ActiveDialog {
         thickness_mm: f64,
         length_mm: f64,
         shell_kind: String,
+        /// 始端削边长度 L1（mm，0 = 未削边）
+        trim_l1_mm: f64,
+        /// 始端削边后对接厚度 δ1（mm，0 = 未削边）
+        trim_d1_mm: f64,
+        /// 末端削边长度 L2（mm，0 = 未削边）
+        trim_l2_mm: f64,
+        /// 末端削边后对接厚度 δ2（mm，0 = 未削边）
+        trim_d2_mm: f64,
         clad: CladSpec,
         design_cond: ComponentDesignCondition,
     },
@@ -131,8 +139,12 @@ pub enum ActiveDialog {
         r2_mm: f64,
         h1_mm: f64,
         h2_mm: f64,
+        /// 偏心锥偏心方位角 θ（°）
+        eccentric_azimuth_deg: f64,
+        /// 锥壳上下/左右翻转标记
+        flipped: bool,
     },
-    /// 设备法兰对话框（NB/T 47021~47023 标准型式选型 + 配对法兰与螺柱自动算长）
+    /// 设备法兰对话框（NB/T 47021~47023 标准型式选型 + 细部尺寸 + 配对法兰与螺柱自动算长）
     EquipmentFlange {
         edit_id: Option<NodeId>,
         name: String,
@@ -148,6 +160,24 @@ pub enum ActiveDialog {
         paired_with_gasket: bool,
         gasket_thickness_mm: f64,
         bolt_dia_mm: f64,
+        /// 法兰盘厚度 δ / C（mm）
+        ring_thickness_mm: f64,
+        /// 锥颈高度 h2（mm）
+        neck_height_h2_mm: f64,
+        /// 直边/焊接端高度 h1（mm）
+        straight_height_h1_mm: f64,
+        /// 过渡圆弧半径 R（mm）
+        fillet_r_mm: f64,
+        /// 密封面外径 d（mm）
+        facing_d_mm: f64,
+        /// 密封面突台高度 f1（mm）
+        facing_f1_mm: f64,
+        /// 凹凸/榫槽面凸台/榫高 f2（mm）
+        facing_f2_mm: f64,
+        /// 凹凸/榫槽面凹槽深 f3（mm）
+        facing_f3_mm: f64,
+        /// 配对螺柱标准长度 L（mm）
+        stud_length_mm: f64,
     },
     /// 球形 / 碟形 / 球冠形封头三段式参数对话框（GB/T 25198）
     SphericalDishedHead {
@@ -969,6 +999,108 @@ pub(super) fn vessel_flange_type_label(ft: VesselFlangeType) -> &'static str {
         VesselFlangeType::TypeAFlatWeld => "NB/T 47021 甲型平焊 (A)",
         VesselFlangeType::TypeBFlatWeld => "NB/T 47022 乙型平焊 (B)",
         VesselFlangeType::LongWeldNeck => "NB/T 47023 长颈对焊 (WN)",
+    }
+}
+
+/// 由持久化的设备法兰型式标签 / 执行标准代号反查 NB/T 47021~47023 型式
+/// （E5 二次编辑反建还原用，命中优先级：标准代号 > 中文型式名）
+#[must_use]
+pub(super) fn vessel_flange_type_from_stored_label(
+    type_label: &str,
+    standard: &str,
+) -> Option<VesselFlangeType> {
+    let combined = format!("{type_label} {standard}");
+    if combined.contains("47021") {
+        Some(VesselFlangeType::TypeAFlatWeld)
+    } else if combined.contains("47022") {
+        Some(VesselFlangeType::TypeBFlatWeld)
+    } else if combined.contains("47023") || combined.contains("长颈") || combined.contains("WN") {
+        Some(VesselFlangeType::LongWeldNeck)
+    } else if combined.contains("甲型") || combined.contains("(A)") {
+        Some(VesselFlangeType::TypeAFlatWeld)
+    } else if combined.contains("乙型") || combined.contains("(B)") {
+        Some(VesselFlangeType::TypeBFlatWeld)
+    } else {
+        None
+    }
+}
+
+/// 设备法兰细部尺寸默认值集合（由 NB/T 47021~47023 标准表与几何参数联合派生）
+pub(super) struct VesselFlangeDetailDefaults {
+    pub ring_thickness_mm: f64,
+    pub neck_height_h2_mm: f64,
+    pub straight_height_h1_mm: f64,
+    pub fillet_r_mm: f64,
+    pub facing_d_mm: f64,
+    pub facing_f1_mm: f64,
+    pub facing_f2_mm: f64,
+    pub facing_f3_mm: f64,
+    pub stud_length_mm: f64,
+}
+
+/// 计算设备法兰细部尺寸与配对螺柱默认标准长度（用于新建初始化、反建兜底与按国标同步）
+#[allow(clippy::too_many_arguments)]
+pub(super) fn vessel_flange_detail_defaults(
+    flange_type: VesselFlangeType,
+    di_mm: f64,
+    do_mm: f64,
+    height_mm: f64,
+    facing: &str,
+    pn_mpa: f64,
+    gasket_thickness_mm: f64,
+    bolt_dia_mm: f64,
+) -> VesselFlangeDetailDefaults {
+    let pn_bar = (pn_mpa * 10.0).round() as u32;
+    let dn_u32 = di_mm.round() as u32;
+    let std_vf = StandardsCatalog::find_vessel_flange(flange_type, pn_bar, dn_u32);
+    let ring_thickness_mm = std_vf
+        .map(|vf| vf.thickness_c)
+        .unwrap_or((height_mm * 0.45).max(20.0));
+    let rem_h = (height_mm - ring_thickness_mm).max(0.0);
+    let straight_height_h1_mm = match flange_type {
+        VesselFlangeType::LongWeldNeck if rem_h > 10.0 => (rem_h * 0.25).clamp(8.0, 25.0).round(),
+        _ => 0.0,
+    };
+    let neck_height_h2_mm = (rem_h - straight_height_h1_mm).max(0.0).round();
+    let fillet_r_mm = match flange_type {
+        VesselFlangeType::LongWeldNeck => 8.0,
+        VesselFlangeType::TypeBFlatWeld => 6.0,
+        VesselFlangeType::TypeAFlatWeld => 4.0,
+    };
+    let facing_d_mm = std_vf
+        .map(|vf| vf.rf_dia_d)
+        .unwrap_or_else(|| (di_mm + (do_mm - di_mm) * 0.48).round());
+    let facing_f1_mm = std_vf.map(|vf| vf.rf_height_f1).unwrap_or(2.0);
+    let (facing_f2_mm, facing_f3_mm) = std_vf
+        .map(|vf| {
+            let (_, _, _, _, f2, f3) = vf.mfm_tg_interface_dims();
+            (f2, f3)
+        })
+        .unwrap_or((5.0, 4.0));
+    let stud_length_mm = std_vf
+        .map(|vf| {
+            vf.recommended_stud(facing, gasket_thickness_mm)
+                .standard_length_mm
+        })
+        .unwrap_or_else(|| {
+            StandardsCatalog::calc_nbt47027_stud(
+                bolt_dia_mm,
+                ring_thickness_mm,
+                gasket_thickness_mm,
+                0.0,
+            )
+            .standard_length_mm
+        });
+    VesselFlangeDetailDefaults {
+        ring_thickness_mm,
+        neck_height_h2_mm,
+        straight_height_h1_mm,
+        fillet_r_mm,
+        facing_d_mm,
+        facing_f1_mm,
+        facing_f2_mm,
+        facing_f3_mm,
+        stud_length_mm,
     }
 }
 

@@ -564,3 +564,364 @@ fn from_attachment_covers_all_26_variants() {
         );
     }
 }
+
+/// 构造带单个附加主构件的最小文档（供反建 + 回填往返测试复用）
+fn doc_with_main(mc: &MainComponent) -> pv_model::PvDocument {
+    let mut doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+    doc.assemblies[0].main_chain.push(mc.clone());
+    doc
+}
+
+/// E7 回归：锥壳直边高度存 0（无直边）再二次编辑不得漂移为默认 25 mm；
+/// 侧表缺失时仍回落弹窗默认 25 mm。
+#[test]
+fn cone_zero_straight_flange_survives_reopen_without_drift() {
+    let cone = MainComponent {
+        id: 9101,
+        name: "锥壳变径段".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cone {
+            d1_mm: 1400.0,
+            d2_mm: 1000.0,
+            thickness_mm: 14.0,
+            length_mm: 1000.0,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    };
+
+    // 侧表记录显式 0 值（无直边）
+    let mut doc = doc_with_main(&cone);
+    doc.set_main_extra_meta(
+        cone.id,
+        &pv_model::MainPartExtraMeta {
+            cone_kind: "双折边".to_string(),
+            cone_r1_mm: 80.0,
+            cone_r2_mm: 120.0,
+            cone_h1_mm: Some(0.0),
+            cone_h2_mm: Some(0.0),
+            ..Default::default()
+        },
+    );
+    let mut dlg = ActiveDialog::from_main_component(&cone);
+    dlg.hydrate_from_doc(&doc);
+    assert!(
+        matches!(
+            dlg,
+            ActiveDialog::Cone {
+                edit_id: Some(_),
+                ..
+            }
+        ),
+        "锥壳主构件应反建为锥壳编辑弹窗: {dlg:?}"
+    );
+    if let ActiveDialog::Cone {
+        cone_kind,
+        r1_mm,
+        r2_mm,
+        h1_mm,
+        h2_mm,
+        ..
+    } = &dlg
+    {
+        assert_eq!(*h1_mm, 0.0, "显式无直边 h1=0 二次打开不得漂移为默认 25");
+        assert_eq!(*h2_mm, 0.0, "显式无直边 h2=0 二次打开不得漂移为默认 25");
+        assert_eq!(*r1_mm, 80.0);
+        assert_eq!(*r2_mm, 120.0);
+        assert_eq!(cone_kind, "双折边");
+    }
+
+    // 侧表缺失：回落弹窗默认 25 mm（旧行为保持）
+    let doc_no_meta = doc_with_main(&cone);
+    let mut dlg_default = ActiveDialog::from_main_component(&cone);
+    dlg_default.hydrate_from_doc(&doc_no_meta);
+    assert!(
+        matches!(
+            dlg_default,
+            ActiveDialog::Cone {
+                edit_id: Some(_),
+                ..
+            }
+        ),
+        "锥壳主构件应反建为锥壳编辑弹窗: {dlg_default:?}"
+    );
+    if let ActiveDialog::Cone { h1_mm, h2_mm, .. } = &dlg_default {
+        assert_eq!(*h1_mm, 25.0, "侧表缺失时应回落默认直边高 25");
+        assert_eq!(*h2_mm, 25.0);
+    }
+}
+
+/// E5 回归：设备法兰二次编辑须从侧表还原标准型式与配对垫片参数，
+/// 不得退化为按几何反推；侧表缺失时仍按几何反推兜底。
+#[test]
+fn equipment_flange_reopen_restores_stored_type_gasket_and_bolt() {
+    // 几何反推结果与侧表持久化型式（乙型平焊 B）不同：
+    // 反建还原必须以侧表为准，证明不再走几何反推
+    let flange = MainComponent {
+        id: 9201,
+        name: "设备法兰".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::EquipmentFlange {
+            inner_diameter_mm: 1000.0,
+            outer_diameter_mm: 1130.0,
+            height_mm: 100.0,
+            bolt_count: 36,
+            facing: "RF".to_string(),
+            pn_mpa: 1.6,
+            flipped: false,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    };
+    let mut doc = doc_with_main(&flange);
+    doc.set_main_extra_meta(
+        flange.id,
+        &pv_model::MainPartExtraMeta {
+            flange_type_label: "NB/T 47022 乙型平焊 (B)".to_string(),
+            flange_standard: "NB/T 47022-2012".to_string(),
+            flange_bcd_mm: 1080.0,
+            flange_bolt_spec: "M27".to_string(),
+            flange_bolt_dia_mm: Some(27.0),
+            flange_gasket_thickness_mm: Some(3.2),
+            flange_paired_with_gasket: Some(true),
+            flange_ring_thickness_mm: Some(46.0),
+            flange_neck_height_h2_mm: Some(38.0),
+            flange_straight_height_h1_mm: Some(12.0),
+            flange_fillet_r_mm: Some(6.0),
+            flange_facing_d_mm: Some(1070.0),
+            flange_facing_f1_mm: Some(2.5),
+            flange_facing_f2_mm: Some(6.0),
+            flange_facing_f3_mm: Some(5.0),
+            flange_stud_length_mm: Some(190.0),
+            ..Default::default()
+        },
+    );
+
+    let mut dlg = ActiveDialog::from_main_component(&flange);
+    dlg.hydrate_from_doc(&doc);
+    assert!(
+        matches!(
+            dlg,
+            ActiveDialog::EquipmentFlange {
+                edit_id: Some(_),
+                ..
+            }
+        ),
+        "设备法兰主构件应反建为设备法兰编辑弹窗: {dlg:?}"
+    );
+    if let ActiveDialog::EquipmentFlange {
+        flange_type,
+        bolt_dia_mm,
+        gasket_thickness_mm,
+        paired_with_gasket,
+        ring_thickness_mm,
+        neck_height_h2_mm,
+        straight_height_h1_mm,
+        fillet_r_mm,
+        facing_d_mm,
+        facing_f1_mm,
+        facing_f2_mm,
+        facing_f3_mm,
+        stud_length_mm,
+        ..
+    } = &dlg
+    {
+        assert_eq!(
+            *flange_type,
+            VesselFlangeType::TypeBFlatWeld,
+            "侧表持久化的乙型平焊不得被几何反推改写"
+        );
+        assert_eq!(*bolt_dia_mm, 27.0, "螺柱径应取侧表持久值而非标准表回退");
+        assert_eq!(
+            *gasket_thickness_mm, 3.2,
+            "垫片厚应取侧表持久值而非默认 4.5"
+        );
+        assert!(*paired_with_gasket, "配对垫片标记应从侧表还原");
+        assert_eq!(*ring_thickness_mm, 46.0);
+        assert_eq!(*neck_height_h2_mm, 38.0);
+        assert_eq!(*straight_height_h1_mm, 12.0);
+        assert_eq!(*fillet_r_mm, 6.0);
+        assert_eq!(*facing_d_mm, 1070.0);
+        assert_eq!(*facing_f1_mm, 2.5);
+        assert_eq!(*facing_f2_mm, 6.0);
+        assert_eq!(*facing_f3_mm, 5.0);
+        assert_eq!(*stud_length_mm, 190.0);
+    }
+
+    // 侧表缺失：保持既有兜底行为（几何反推 + 标准表螺栓径）
+    let doc_no_meta = doc_with_main(&flange);
+    let mut dlg_fallback = ActiveDialog::from_main_component(&flange);
+    dlg_fallback.hydrate_from_doc(&doc_no_meta);
+    assert!(
+        matches!(
+            dlg_fallback,
+            ActiveDialog::EquipmentFlange {
+                edit_id: Some(_),
+                ..
+            }
+        ),
+        "设备法兰主构件应反建为设备法兰编辑弹窗: {dlg_fallback:?}"
+    );
+    if let ActiveDialog::EquipmentFlange {
+        flange_type,
+        bolt_dia_mm,
+        paired_with_gasket,
+        ..
+    } = &dlg_fallback
+    {
+        let inferred = infer_vessel_flange_type(1.6, 1000.0, 1130.0, 100.0);
+        assert_eq!(
+            *flange_type, inferred,
+            "侧表缺失时按几何反推兜底（与生产同款推断函数一致）"
+        );
+        assert!(*bolt_dia_mm > 0.0);
+        assert!(!*paired_with_gasket, "侧表缺失时配对垫片标记默认未勾选");
+    }
+}
+
+/// P1① 回归：筒体削边 L1/δ1/L2/δ2 从侧表还原到编辑弹窗；未配置端保持 0
+#[test]
+fn cylinder_trim_params_restore_from_side_table() {
+    let cyl = MainComponent {
+        id: 9301,
+        name: "筒节".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 1200.0,
+            thickness_mm: 14.0,
+            length_mm: 1800.0,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    };
+    let mut doc = doc_with_main(&cyl);
+    doc.set_main_extra_meta(
+        cyl.id,
+        &pv_model::MainPartExtraMeta {
+            shell_kind: "卷制筒体".to_string(),
+            cyl_trim_start_len_mm: Some(45.0),
+            cyl_trim_start_thk_mm: Some(12.0),
+            ..Default::default()
+        },
+    );
+
+    let mut dlg = ActiveDialog::from_main_component(&cyl);
+    dlg.hydrate_from_doc(&doc);
+    assert!(
+        matches!(
+            dlg,
+            ActiveDialog::Cylinder {
+                edit_id: Some(_),
+                ..
+            }
+        ),
+        "筒体主构件应反建为筒体编辑弹窗: {dlg:?}"
+    );
+    if let ActiveDialog::Cylinder {
+        shell_kind,
+        trim_l1_mm,
+        trim_d1_mm,
+        trim_l2_mm,
+        trim_d2_mm,
+        ..
+    } = &dlg
+    {
+        assert_eq!(shell_kind, "卷制筒体");
+        assert_eq!(*trim_l1_mm, 45.0, "始端削边长度应从侧表还原");
+        assert_eq!(*trim_d1_mm, 12.0, "始端削边厚度应从侧表还原");
+        assert_eq!(*trim_l2_mm, 0.0, "未配置末端削边应保持 0");
+        assert_eq!(*trim_d2_mm, 0.0, "未配置末端削边应保持 0");
+    }
+
+    // 经文档序列化往返后再反建，削边参数仍保持一致
+    let json = serde_json::to_string(&doc).ok();
+    assert!(json.is_some(), "文档序列化不应失败");
+    if let Some(j) = json
+        && let Ok(restored) = serde_json::from_str::<pv_model::PvDocument>(&j)
+    {
+        let mut dlg2 = ActiveDialog::from_main_component(&cyl);
+        dlg2.hydrate_from_doc(&restored);
+        if let ActiveDialog::Cylinder {
+            trim_l1_mm,
+            trim_d1_mm,
+            trim_l2_mm,
+            trim_d2_mm,
+            ..
+        } = &dlg2
+        {
+            assert_eq!(*trim_l1_mm, 45.0);
+            assert_eq!(*trim_d1_mm, 12.0);
+            assert_eq!(*trim_l2_mm, 0.0);
+            assert_eq!(*trim_d2_mm, 0.0);
+        }
+    }
+}
+
+/// P1② 回归：锥壳偏心方位角与上下翻转朝向经文档往返后从侧表精确还原
+#[test]
+fn cone_eccentric_azimuth_and_flip_restore_from_side_table() {
+    let cone = MainComponent {
+        id: 9302,
+        name: "偏心锥壳".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cone {
+            d1_mm: 1000.0,
+            d2_mm: 1600.0,
+            thickness_mm: 14.0,
+            length_mm: 900.0,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    };
+    let mut doc = doc_with_main(&cone);
+    doc.set_main_extra_meta(
+        cone.id,
+        &pv_model::MainPartExtraMeta {
+            cone_kind: "偏心带折边".to_string(),
+            cone_r1_mm: 80.0,
+            cone_r2_mm: 120.0,
+            cone_h1_mm: Some(0.0),
+            cone_h2_mm: Some(25.0),
+            cone_eccentric_azimuth_deg: Some(180.0),
+            cone_flipped: Some(true),
+            ..Default::default()
+        },
+    );
+
+    if let Ok(json) = serde_json::to_string(&doc)
+        && let Ok(restored) = serde_json::from_str::<pv_model::PvDocument>(&json)
+    {
+        let mut dlg = ActiveDialog::from_main_component(&cone);
+        dlg.hydrate_from_doc(&restored);
+        assert!(matches!(
+            dlg,
+            ActiveDialog::Cone {
+                edit_id: Some(_),
+                ..
+            }
+        ));
+        if let ActiveDialog::Cone {
+            cone_kind,
+            eccentric_azimuth_deg,
+            flipped,
+            h1_mm,
+            h2_mm,
+            ..
+        } = &dlg
+        {
+            assert_eq!(cone_kind, "偏心带折边");
+            assert_eq!(*eccentric_azimuth_deg, 180.0);
+            assert!(*flipped);
+            assert_eq!(*h1_mm, 0.0);
+            assert_eq!(*h2_mm, 25.0);
+        }
+    }
+}

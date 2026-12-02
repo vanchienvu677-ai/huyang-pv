@@ -33,7 +33,7 @@ use cache::{
 };
 use glam::{Mat4, Vec3};
 use main_parts::{
-    assembly_frame_quat, build_clad_inner_mesh, build_main_component_with_placement,
+    assembly_frame_quat, build_clad_inner_mesh, build_main_component_with_meta,
     build_skirt_chair_mesh,
 };
 use mesh_builders::{
@@ -514,6 +514,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
         local_to_world: Mat4,
         explode_offset_mm: Vec3,
         end_radial_offset_mm: [f64; 2],
+        extra_meta: pv_model::MainPartExtraMeta,
         eq_bolt_plan: Option<(f32, f32)>,
         #[cfg_attr(not(feature = "solidcore-brep"), allow(dead_code))]
         use_mc_brep: bool,
@@ -637,13 +638,33 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 Some(MainSlot::Hit(mc.id))
             } else {
                 stats.main_misses += 1;
+                let extra_meta = doc.get_main_extra_meta(mc.id);
+                // 偏心锥（未手工覆写三维偏置时）根据侧表偏心方位角自动计算一侧平齐的末端偏移
+                let eff_end_radial_offset = if placement.end_radial_offset_mm[0].abs() > 0.5
+                    || placement.end_radial_offset_mm[1].abs() > 0.5
+                {
+                    placement.end_radial_offset_mm
+                } else if let MainComponentKind::Cone { d1_mm, d2_mm, .. } = &mc.kind
+                    && (extra_meta.cone_kind.contains("偏心")
+                        || extra_meta.cone_eccentric_azimuth_deg.is_some())
+                {
+                    let dr = 0.5 * (*d1_mm - *d2_mm);
+                    let az = extra_meta
+                        .cone_eccentric_azimuth_deg
+                        .unwrap_or(0.0)
+                        .to_radians();
+                    [dr * az.cos(), dr * az.sin()]
+                } else {
+                    placement.end_radial_offset_mm
+                };
                 main_miss_tasks.push(MainMissTask {
                     plan_idx,
                     mc,
                     axis_dir,
                     local_to_world,
                     explode_offset_mm,
-                    end_radial_offset_mm: placement.end_radial_offset_mm,
+                    end_radial_offset_mm: eff_end_radial_offset,
+                    extra_meta,
                     eq_bolt_plan: plan_bolt,
                     use_mc_brep,
                     main_fp,
@@ -716,7 +737,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             && (task.end_radial_offset_mm[0].abs() > 0.5
                 || task.end_radial_offset_mm[1].abs() > 0.5);
         let (mut mesh, mut props, is_shell) =
-            build_main_component_with_placement(mc, task.end_radial_offset_mm);
+            build_main_component_with_meta(mc, task.end_radial_offset_mm, &task.extra_meta);
         #[cfg_attr(not(feature = "solidcore-brep"), allow(unused_mut))]
         let mut node_warnings: Vec<ModelingWarning> = Vec::new();
         #[cfg(feature = "solidcore-brep")]
@@ -893,7 +914,13 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
         {
             let ri = (*inner_diameter_mm * 0.5) as f32;
             let ro = (*outer_diameter_mm * 0.5) as f32;
-            let (n_bolts, bcd_r, hole_r) = equipment_flange_bolt_layout(ri, ro, *bolt_count);
+            let (n_bolts, default_bcd_r, hole_r) =
+                equipment_flange_bolt_layout(ri, ro, *bolt_count);
+            let bcd_r = if task.extra_meta.flange_bcd_mm > 0.0 {
+                (task.extra_meta.flange_bcd_mm * 0.5) as f32
+            } else {
+                default_bcd_r
+            };
             let pn_bar = (*pn_mpa * 10.0).round().max(2.0) as u32;
             let dn_u32 = inner_diameter_mm.round().max(100.0) as u32;
             let std_vf = pv_standards::StandardsCatalog::find_vessel_flange(
@@ -918,7 +945,12 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             let hole_dia_mm = std_vf
                 .map(|vf| vf.bolt_hole_dia as f32)
                 .unwrap_or(hole_r * 2.0);
-            let bolt_dia_mm = infer_standard_metric_dia_from_hole_mm(hole_dia_mm);
+            let bolt_dia_mm = task
+                .extra_meta
+                .flange_bolt_dia_mm
+                .filter(|v| *v > 0.0)
+                .map(|v| v.round().clamp(12.0, 80.0) as u32)
+                .unwrap_or_else(|| infer_standard_metric_dia_from_hole_mm(hole_dia_mm));
             let grip_span = (grip_z1 - grip_z0).abs().max(16.0);
             let lining_extra = if doc.lining.extend_bolts && doc.lining.kind != LiningKind::None {
                 doc.lining.thickness_mm * 2.0
@@ -931,17 +963,23 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 0.0,
                 lining_extra,
             );
+            let eff_stud_len = task
+                .extra_meta
+                .flange_stud_length_mm
+                .filter(|v| *v > 0.0)
+                .map(|l| l + lining_extra)
+                .unwrap_or(stud_calc.standard_length_mm);
             let bolt_unit = make_standard_stud_bolt_assembly_with_len(
                 stud_calc.bolt_dia_mm,
                 grip_z0,
                 grip_z1,
                 true,
                 false,
-                Some(stud_calc.standard_length_mm as f32),
+                Some(eff_stud_len as f32),
             );
             let bolt_spec_label = format!(
                 "{} M{}×{:.0} (重型六角螺母) ×{n_bolts}",
-                stud_calc.standard, stud_calc.bolt_dia_mm, stud_calc.standard_length_mm
+                stud_calc.standard, stud_calc.bolt_dia_mm, eff_stud_len
             );
             let radial_explode = (ro * 0.48).clamp(150.0, 420.0);
             let unit_aabb = bolt_unit.compute_aabb();

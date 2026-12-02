@@ -290,6 +290,8 @@ pub(crate) fn fingerprint_main_node(
     h.feed_serializable(&clad);
     let placement = doc.get_main_placement(mc.id);
     h.feed_serializable(&placement);
+    let extra_meta = doc.get_main_extra_meta(mc.id);
+    h.feed_serializable(&extra_meta);
     h.feed_serializable(&doc.lining);
     h.feed_serializable(&eq_bolt_plan);
     h.feed_opt_str(lookup_subhide(doc, mc.id));

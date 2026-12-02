@@ -912,6 +912,10 @@ pub(super) fn try_show_main_part_dialog(
             thickness_mm,
             length_mm,
             shell_kind,
+            trim_l1_mm,
+            trim_d1_mm,
+            trim_l2_mm,
+            trim_d2_mm,
             clad,
             design_cond,
         } => {
@@ -1068,7 +1072,20 @@ pub(super) fn try_show_main_part_dialog(
                                 });
                                 ui.add_space(4.0);
                                 gh_group_box(ui, "始/末端不等厚对焊削边（GB/T 150.4-2024）", |ui| {
-                                    for (end_lbl, adj_opt) in [("始端对接", &adj_thicknesses.0), ("末端对接", &adj_thicknesses.1)] {
+                                    for (end_lbl, adj_opt, l_sel, d_sel) in [
+                                        (
+                                            "始端对接",
+                                            &adj_thicknesses.0,
+                                            &mut *trim_l1_mm,
+                                            &mut *trim_d1_mm,
+                                        ),
+                                        (
+                                            "末端对接",
+                                            &adj_thicknesses.1,
+                                            &mut *trim_l2_mm,
+                                            &mut *trim_d2_mm,
+                                        ),
+                                    ] {
                                         if let Some((adj_name, adj_t)) = adj_opt {
                                             let diff = (*thickness_mm - *adj_t).abs();
                                             let min_t = (*thickness_mm).min(*adj_t);
@@ -1098,12 +1115,37 @@ pub(super) fn try_show_main_part_dialog(
                                                         .clicked()
                                                     {
                                                         *thickness_mm = *adj_t;
+                                                        *l_sel = 0.0;
+                                                        *d_sel = 0.0;
                                                     }
+                                                }
+                                                // P1①：本筒体更厚时一键填入推荐削边值（1:3 斜度）
+                                                if need_taper
+                                                    && *thickness_mm > *adj_t
+                                                    && cyl_invalid_reason.is_none()
+                                                    && ui
+                                                        .small_button(format!("推荐削边 L{rec_len:.0}/δ{adj_t:.0}"))
+                                                        .on_hover_text("按 GB/T 150.4 1:3 斜度自动填入削边长度与削薄后对接厚度")
+                                                        .clicked()
+                                                {
+                                                    *l_sel = rec_len;
+                                                    *d_sel = *adj_t;
                                                 }
                                             });
                                         } else {
                                             ui.label(RichText::new(format!("{end_lbl}：无相邻承压壳体")).size(10.2).color(theme::TEXT_MUTED));
                                         }
+                                        // 可编辑削边参数（写入侧表供 BOM 下料与工艺消费）
+                                        Grid::new(format!("cyl_trim_{end_lbl}"))
+                                            .num_columns(4)
+                                            .spacing([8.0, 3.0])
+                                            .show(ui, |ui| {
+                                                ui.label(RichText::new(format!("{end_lbl}削边 L/δ:")).size(10.5));
+                                                ui.add(egui::DragValue::new(l_sel).range(0.0..=3000.0).speed(5.0).suffix("mm"));
+                                                ui.label("/");
+                                                ui.add(egui::DragValue::new(d_sel).range(0.0..=200.0).speed(0.5).suffix("mm"));
+                                                ui.end_row();
+                                            });
                                     }
                                 });
                             });
@@ -1238,12 +1280,18 @@ pub(super) fn try_show_main_part_dialog(
                     clad: clad.clone(),
                     design_cond: design_cond.clone(),
                 });
+                let mut cyl_meta = edit_id
+                    .and_then(|id| app.engine.current().map(|t| t.doc.get_main_extra_meta(id)))
+                    .unwrap_or_default();
+                cyl_meta.shell_kind = shell_kind.clone();
+                // P1①：削边参数 0 = 未削边，落库为 None 不占侧表
+                cyl_meta.cyl_trim_start_len_mm = (*trim_l1_mm > 0.0).then_some(*trim_l1_mm);
+                cyl_meta.cyl_trim_start_thk_mm = (*trim_d1_mm > 0.0).then_some(*trim_d1_mm);
+                cyl_meta.cyl_trim_end_len_mm = (*trim_l2_mm > 0.0).then_some(*trim_l2_mm);
+                cyl_meta.cyl_trim_end_thk_mm = (*trim_d2_mm > 0.0).then_some(*trim_d2_mm);
                 extra_cmds.push(EngineCommand::SetMainPartExtraMeta {
                     node_id: edit_id.unwrap_or(0),
-                    meta: pv_model::MainPartExtraMeta {
-                        shell_kind: shell_kind.clone(),
-                        ..Default::default()
-                    },
+                    meta: cyl_meta,
                 });
                 if act == DialogAction::ConfirmClose {
                     close_clicked = true;

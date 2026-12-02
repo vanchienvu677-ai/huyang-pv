@@ -310,8 +310,21 @@ pub(crate) fn compute_equipment_flange_bolt_plan(
             continue;
         };
         let h = *height_mm as f32;
-        let ring_lo = if *flipped { h * 0.45 } else { 0.0 };
-        let ring_hi = if *flipped { h } else { h * 0.55 };
+        let ring_t = doc
+            .get_main_extra_meta(chain[i].id)
+            .flange_ring_thickness_mm
+            .filter(|v| *v > 0.0)
+            .map(|v| (v as f32).clamp(12.0, h * 0.92));
+        let ring_lo = if *flipped {
+            ring_t.map(|t| (h - t).max(0.0)).unwrap_or(h * 0.45)
+        } else {
+            0.0
+        };
+        let ring_hi = if *flipped {
+            h
+        } else {
+            ring_t.unwrap_or(h * 0.55)
+        };
 
         // 1. 优先向后扫描相连的垫片 / 管板 / 平盖 / 同径配对设备法兰（窗口扩至 i+4 覆盖 5 件夹管板结构）
         let mut forward_end: Option<f32> = None;
@@ -342,7 +355,16 @@ pub(crate) fn compute_equipment_flange_bolt_plan(
                     ..
                 } if (*d2 - *inner_diameter_mm).abs() <= 25.0 => {
                     let h2_f = *h2 as f32;
-                    let mate_ring_hi = if *fl2 { h2_f } else { h2_f * 0.55 };
+                    let mate_ring_t = doc
+                        .get_main_extra_meta(chain[j].id)
+                        .flange_ring_thickness_mm
+                        .filter(|v| *v > 0.0)
+                        .map(|v| (v as f32).clamp(12.0, h2_f * 0.92));
+                    let mate_ring_hi = if *fl2 {
+                        h2_f
+                    } else {
+                        mate_ring_t.unwrap_or(h2_f * 0.55)
+                    };
                     forward_end = Some(cursor + mate_ring_hi);
                     claimed[j] = true;
                     break;
