@@ -255,19 +255,19 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 
 | 编号 | 内容 | 状态 | 分支 | 提交 | 评审结论 | 测试数 |
 |---|---|---|---|---|---|---|
-| E0 | 全元件往返门禁（13+27 类字段级 diff=∅，穷举防漏） | 进行中 | feat/v240-e0gate | — | — | — |
-| E1 | 编辑不再重置密度（UpdateMain/UpdateAttachment 查询点取实际厚度与设计温度） | 待办 | feat/v240-mainparts | — | — | — |
-| E2 | 垫片径向扩展、吊耳 5 个吊装细部落模型 | 待办 | feat/v240-mainparts(B) / feat/v240-internal-parts(C) | — | — | — |
-| E3 | SetPartVisual 颜色/显隐进撤销栈 | 待办 | feat/v240-wizard-entry | — | — | — |
-| E4 | 装配点三姿态+自定义坐标基、参考底模位姿、主构件偏心覆写编辑入口 | 待办 | feat/v240-wizard-entry | — | — | — |
-| E5 | 设备法兰反建还原扩展字段且提交不再覆写 MainPartExtraMeta | 待办 | feat/v240-mainparts | — | — | — |
-| E6 | 构造子件双击跳页签、就地修改扩面、命令面板注册编辑入口 | 待办 | feat/v240-wizard-entry | — | — | — |
-| E7 | 锥壳折边 0 值往返、CustomPart 反建与更新回归 | 待办 | feat/v240-mainparts(A) / feat/v240-internal-parts(C) | — | — | — |
-| P0 | 参数缺口总账 docs/ELEMENT_PARAMETER_COVERAGE.md | 进行中 | feat/v240-e0gate | — | — | — |
-| P1 | 主构件细部字段（筒体削边/锥壳偏心翻转/法兰细部/垫片标准/管板连接/膨胀节代号/平盖型式） | 待办 | feat/v240-mainparts | — | — | — |
-| P2 | 附属件细部字段（接管 SCH/补强圈覆写、鞍座/支腿/耳座分项、塔内件/视镜/液位计等） | 待办 | feat/v240-nozzle-supports / feat/v240-internal-parts | — | — | — |
-| P3 | 平台/梯子细部参数接入内核与出图 | 待办 | feat/v240-internal-parts | — | — | — |
-| P4 | 向导扩参 + clamp 单一真源 + 超限提示 + B 腔独立 | 待办 | feat/v240-wizard-entry | — | — | — |
+| E0 | 全元件往返门禁（13+27 类字段级 diff=∅，穷举防漏） | 进行中（工位 4 个改动文件未提交，无提交） | feat/v240-e0gate | — | 未评审 | — |
+| E1 | 编辑不再重置密度（UpdateMain/UpdateAttachment 查询点取实际厚度与设计温度） | 主构件侧已提交待评审；附属件侧进行中（未提交） | feat/v240-mainparts / feat/v240-nozzle-supports | d8e4154（主构件侧） | 未评审 | — |
+| E2 | 垫片径向扩展、吊耳 5 个吊装细部落模型 | 吊耳侧已提交待评审；垫片侧进行中（未提交） | feat/v240-nozzle-supports / feat/v240-internal-parts | d6c7d14（吊耳） | 未评审 | — |
+| E3 | SetPartVisual 颜色/显隐进撤销栈 | 已提交待评审 | feat/v240-wizard-entry | 32749a1 | 评审中断（磁盘满） | +2 |
+| E4 | 装配点三姿态+自定义坐标基、参考底模位姿、主构件偏心覆写编辑入口 | 已提交待评审（底模位姿不进撤销栈，提交说明已注明） | feat/v240-wizard-entry | 4b20bae / 23d38ef / ef008dd | 评审中断 | +3 |
+| E5 | 设备法兰反建还原扩展字段且提交不再覆写 MainPartExtraMeta | 已提交待评审 | feat/v240-mainparts | a795998 | 未评审 | — |
+| E6 | 构造子件双击跳页签、就地修改扩面、命令面板注册编辑入口 | 已提交待评审 | feat/v240-wizard-entry | 9758736 / ae3c997 / 7ee8bf8 | 评审中断 | 0 |
+| E7 | 锥壳折边 0 值往返、CustomPart 反建与更新回归 | 锥壳侧已提交待评审；CustomPart 回归进行中（未提交） | feat/v240-mainparts / feat/v240-internal-parts | efac379（锥壳） | 未评审 | — |
+| P0 | 参数缺口总账 docs/ELEMENT_PARAMETER_COVERAGE.md | 进行中（未提交） | feat/v240-e0gate | — | — | — |
+| P1 | 主构件细部字段（筒体削边/锥壳偏心翻转/法兰细部/垫片标准/管板连接/膨胀节代号/平盖型式） | 进行中（工位 10 个未提交文件） | feat/v240-mainparts | — | — | — |
+| P2 | 附属件细部字段（接管 SCH/补强圈覆写、鞍座/支腿/耳座分项、塔内件/视镜/液位计等） | 进行中（接管支座 2 个 / 内件侧未提交） | feat/v240-nozzle-supports / feat/v240-internal-parts | — | — | — |
+| P3 | 平台/梯子细部参数接入内核与出图 | 进行中（未提交） | feat/v240-internal-parts | — | — | — |
+| P4 | 向导扩参 + clamp 单一真源 + 超限提示 + B 腔独立 | 已提交待评审 | feat/v240-wizard-entry | 9e8a459 | 评审中断 | +4 |
 | T0~T6 | 技术特性表全链路（键名访问层/扩字段/划类收口/弹窗/图纸两区/导出/向导） | 待办 | （票2） | — | — | — |
 | S0~S7 | 标准件数据补全（覆盖总账/企标/许用应力/PWHT/核准翻旗/复核/引用/原件清单） | 待办 | （票3） | — | — | — |
 | X1~X5 | 高影响修复（快捷计算假设/导入预检/命令 id/相对路径/审图门禁） | 待办 | （票4） | — | — | — |
@@ -281,3 +281,21 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
   `../huyang-pv-v240-wizard-entry`（D：E3/E4/E6/P4）。
 - 纪律：多代理并行（每包独立评审）；构建位 `mkdir /tmp/pv_build_slot.lock` + pgrep 双判据，`CARGO_TARGET_DIR` 共用主仓 target；
   禁 push / PR / 合并 main / tag；main@78cf82d 已含示意图缩放与报价弹窗固定页脚，不重做。
+
+### 票1 中断记录（2026-12-02 08:30，主会话核实；平台已把票1 标为 completed，但实际只完成一部分）
+
+**实况**：五泳道并行开工后磁盘两次写满（ENOSPC），G/A/B/C 四个实施代理与 D 泳道的评审代理全部中断；D 泳道先行完成。
+**尚无任何工作包合入 `feat/v2.4.0`**（集成分支仅有本账的 docs 提交 `476bb18`）。各包真实状态见上表；接手要点：
+
+- `feat/v240-wizard-entry`（D，工作区干净）：8 个提交已过四件套（自述），**独立评审未完成**——接手先评审，通过后合入。
+- `feat/v240-mainparts`（A）：E5 / E7 / E1 三个提交已落；工作区另有 10 个未提交文件（P1 进行中）——先 `git diff` 看清再续，禁止丢弃。
+- `feat/v240-nozzle-supports`（B）：E2 吊耳提交已落；2 个未提交文件（E1 附属件侧 / P2）。
+- `feat/v240-e0gate`（G）：E0 门禁与 P0 文档均在未提交改动里（4 个文件）。
+- `feat/v240-internal-parts`（C）：31 个未提交文件、尚无提交（E2 垫片 / CustomPart / P2 内件 / P3）——量最大、最需先保全：接手先 `cargo check -p …` 验编译，能过就按包拆成提交。
+
+**根因与教训（后续票必须遵守）**：
+1. **无人值守运行中总控不得在子代理还在运行时结束回合**——回合一结束平台即把该票标为 completed（本次实证）。派发子代理后必须用前台轮询保持回合存活（`until [ -f /tmp/pv_v240_done_<包> ]; do sleep 30; done`，单次 Bash 上限 10 分钟，超时续轮询），子代理结束时 `touch` 标记文件并把汇报写入 `/tmp/pv_v240_report_<包>.md`。
+2. **磁盘**：开工前 `df -h /`，可用 < 20G 先清理（各工位本地 `target/`、主仓 `target/debug/incremental`；仍不足再清 `target/debug/build`，等同冷编译约 10 分钟）。本次主仓 target 涨到 29G（`debug/build` 21G：多工位各自一套产物长期累积）。
+3. **共享 target 的跨工位增量缓存污染**：不同工位同 crate 定义不一致时出现「不可能的编译错误」，已清理 incremental；后续所有 cargo（含 `git commit` 触发的 pre-commit）统一 `export CARGO_TARGET_DIR=…/huyang-pv/target CARGO_INCREMENTAL=0`，遇到怪异编译错误先 touch 本工位改过的 crate 源文件再判断。
+4. **构建位死锁**：代理被 ENOSPC 杀死后锁未释放（本次已复位）。取锁前判据照旧：锁存在、无 cargo/rustc、超 15 分钟即可 rmdir。
+5. **闲时票配额**：票2、票3 创建时返回「idle-time task quota is used up」，尚未入队；票4 已入队。
