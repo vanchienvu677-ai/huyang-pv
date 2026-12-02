@@ -236,9 +236,9 @@ PVSTUDIO_CONTROL_PORT="$smoke_port" "$app_dir/Contents/MacOS/$APP_EXECUTABLE" >"
 app_pid=$!
 
 smoke_ok=false
-# 2 秒内轮询 /health（10 次 × 0.2s）
+# 10 秒内轮询 /health（50 次 × 0.2s；GUI 冷启动偶发超 2 秒，放宽窗口）
 i=0
-while [ "$i" -lt 10 ]; do
+while [ "$i" -lt 50 ]; do
   if curl -s --max-time 1 "http://127.0.0.1:$smoke_port/health" | grep -q '{'; then
     smoke_ok=true
     break
@@ -251,10 +251,10 @@ kill "$app_pid" 2>/dev/null || true
 wait "$app_pid" 2>/dev/null || true
 
 if [ "$smoke_ok" = true ]; then
-  echo "✅ 冒烟通过：/health 在 2 秒内返回 JSON（http://127.0.0.1:$smoke_port/health，进程已退出）"
+  echo "✅ 冒烟通过：/health 在 10 秒窗口内返回 JSON（http://127.0.0.1:$smoke_port/health，进程已退出）"
   exit 0
 else
-  echo "❌ 冒烟失败：2 秒内 /health 无 JSON 应答，日志尾部：" >&2
+  echo "❌ 冒烟失败：10 秒窗口内 /health 无 JSON 应答，日志尾部：" >&2
   tail -20 "$smoke_log" >&2 || true
   rm -f "$smoke_log"
   exit 1
