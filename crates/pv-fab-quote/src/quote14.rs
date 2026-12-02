@@ -903,6 +903,40 @@ mod tests {
                 "未知材料不得回退碳钢，第 {col} 列必须为 TBD"
             );
         }
+
+        // 附属件（及独立法兰）未知牌号同样禁止静默回退碳钢或沿用接管材质分组
+        let mut doc3 = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc3);
+        if let Some(ap) = doc3.assemblies.first_mut()
+            && let Some(mc) = ap.main_chain.first_mut()
+        {
+            mc.material = "Q345R".to_string();
+            for att in &mut mc.attachments {
+                if let pv_model::AttachmentKind::Nozzle { flange_spec, .. } = &mut att.kind {
+                    flange_spec.flange_material = "UNKNOWN_FORGE_ALLOY".to_string();
+                }
+            }
+            if let Some(first_att) = mc.attachments.first_mut() {
+                first_att.material = "UNKNOWN_ATT_ALLOY".to_string();
+                first_att.density_kg_m3 = 0.0;
+            }
+        }
+        let scene3 = evaluate_document(&doc3);
+        let report3 = Quote14Engine::evaluate(&doc3, &scene3, &test_fixture_profile())?;
+        assert!(
+            report3.bom.items.iter().any(|it| matches!(
+                it.material_group,
+                crate::material::MaterialGroup::UnknownMaterial(ref g)
+                    if g == "UNKNOWN_ATT_ALLOY" || g == "UNKNOWN_FORGE_ALLOY"
+            )),
+            "未知附属件与独立法兰材料必须保留 UnknownMaterial 而非回退碳钢/接管材料"
+        );
+        for col in [1, 4, 6, 9, 12, 13, 14] {
+            assert!(
+                report3.column_is_tbd(col),
+                "未知附属件/法兰材料时第 {col} 列必须为 TBD"
+            );
+        }
         Ok(())
     }
 }

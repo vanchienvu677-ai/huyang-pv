@@ -1472,6 +1472,10 @@ mod tests {
         assert!((cl150 - 1.96).abs() < 1e-3);
         assert!(lookup_flange_mawp_asme_class(FlangeMatGroup::CarbonSteel3E0, 125, 20.0).is_none());
         assert!(
+            lookup_flange_mawp_asme_class(FlangeMatGroup::CarbonSteel3E0, 150, 450.0).is_none(),
+            "ASME Class 法兰超过 400℃ 上限不得静默钳位"
+        );
+        assert!(
             lookup_flange_mawp_20592_checked(FlangeMatGroup::CarbonSteel3E0, 16, 450.0).is_none(),
             "超过 400℃ 上限的法兰 MAWP 不得静默钳位"
         );
