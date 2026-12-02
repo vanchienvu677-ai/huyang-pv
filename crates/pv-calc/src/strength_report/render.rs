@@ -83,7 +83,9 @@ impl StrengthReportEngine {
         let _ = writeln!(
             out,
             "- **法定监检 / 制造许可**：{} | {}",
-            if rep.tsg21.requires_gov_inspection {
+            if rep.tsg21.classification_tbd {
+                "TBD（待划类确认后判定）"
+            } else if rep.tsg21.requires_gov_inspection {
                 "需要监检"
             } else {
                 "免监检"
@@ -838,5 +840,47 @@ impl StrengthReportEngine {
             ),
             sections,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compliance::MediumHazardGroup;
+    use pv_model::presets::preset_v1101_vertical_ptfe_tank;
+
+    #[test]
+    fn tbd_classification_markdown_does_not_claim_non_supervised() {
+        let mut doc = preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.8;
+        doc.meta.set_working_pressure_mpa(None);
+        doc.meta.set_medium_phase(None);
+
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        assert!(rep.tsg21.classification_tbd);
+
+        let md = StrengthReportEngine::to_markdown(&rep);
+        assert!(md.contains("TBD（待划类确认后判定）"));
+        assert!(md.contains("TBD（划类输入不完整）"));
+        assert!(
+            !md.contains("免监检"),
+            "划类 TBD 时计算书不得出现「免监检」字样:\n{md}"
+        );
+    }
+
+    #[test]
+    fn valid_non_supervised_markdown_still_shows_non_supervised() {
+        let mut doc = preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.08;
+        doc.meta.set_working_pressure_mpa(Some(0.05));
+        doc.meta
+            .set_medium_phase(Some(pv_model::TechSpecMediumPhase::GasOrLiquefiedGas));
+
+        let rep = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        assert!(!rep.tsg21.classification_tbd);
+        assert!(!rep.tsg21.requires_gov_inspection);
+
+        let md = StrengthReportEngine::to_markdown(&rep);
+        assert!(md.contains("免监检"));
     }
 }
