@@ -23,6 +23,7 @@
 //!   16. U 形管换热器弯管区最小弯曲半径节点（GB/T 151-2014）
 //!   17. M12/M16 接地螺栓与 NPT 丝扣管嘴焊接节点（HG/T 20583-2020 / HG/T 20675）
 
+use crate::dxf::WeldNodeLibraryOptions;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_model::{AttachmentKind, LiningKind, MainComponentKind, PvDocument, TubeBundleKind};
 use pv_standards::StandardsCatalog;
@@ -222,11 +223,11 @@ pub fn select_welding_details_for_doc(doc: &PvDocument) -> Vec<WeldingDetailKind
 /// 将 0-based 详图序号转为国标罗马数字局部放大索引（`I`..`XVII`）
 #[must_use]
 pub fn roman_detail_index(idx: usize) -> &'static str {
-    const ROMAN: [&str; 17] = [
+    const ROMAN: [&str; 24] = [
         "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV",
-        "XV", "XVI", "XVII",
+        "XV", "XVI", "XVII", "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV",
     ];
-    ROMAN.get(idx).copied().unwrap_or("XVIII")
+    ROMAN.get(idx).copied().unwrap_or("XXV")
 }
 
 /// 首个匹配人孔/手孔的真实标准参数摘要（驱动详图 15 按实际螺栓数与启闭机构绘制）
@@ -403,6 +404,47 @@ pub fn extract_welding_detail_params(doc: &PvDocument) -> WeldingDetailParams {
 /// 每行最多排 3 张详图卡，超过 3 张时自动向上生长多行，保证水平总宽不溢出；
 /// 自动标注 `I处放大`、`II处放大`... 与主视图局部放大索引圈一一对应；
 /// 返回详图区占用的水平总宽度（模型空间 mm）。
+/// 按节点库开关过滤详图清单：`None` 表示全量保留（兼容旧调用）；
+/// `Some(lib)` 时按「坡口系列 / 管板节点 / 补强圈与通气孔 / 衬里翻边 / 结构节点」五组开关裁剪，
+/// 与 GB/T 985.1（坡口系列）、GB/T 151（管板节点）、NB/T 11025（补强圈与通气孔）、
+/// HG/T 20678（衬里翻边）、HG/T 20583（结构节点）分组一一对应。
+#[must_use]
+pub fn filter_details_by_library(
+    details: &[WeldingDetailKind],
+    lib: &WeldNodeLibraryOptions,
+) -> Vec<WeldingDetailKind> {
+    // 总开关关闭：仅保留模型自动挂接的最小集（对接坡口 + 接管节点 + 接地板）
+    if !lib.enabled {
+        return details
+            .iter()
+            .copied()
+            .filter(|kind| {
+                matches!(
+                    *kind,
+                    WeldingDetailKind::AbButtWeld
+                        | WeldingDetailKind::NozzleShellWeld { .. }
+                        | WeldingDetailKind::GroundingLug
+                )
+            })
+            .collect();
+    }
+    details
+        .iter()
+        .copied()
+        .filter(|kind| match *kind {
+            WeldingDetailKind::AbButtWeld | WeldingDetailKind::UnequalThicknessTaperWeld => {
+                lib.groove_series
+            }
+            WeldingDetailKind::TubesheetShellTubeWeld | WeldingDetailKind::UtubeBendZoneDetail => {
+                lib.tubesheet_grooves
+            }
+            WeldingDetailKind::NozzleShellWeld { has_repad } => !has_repad || lib.repad_vent_hole,
+            WeldingDetailKind::LiningFlangeFlare { .. } => lib.lining_flare,
+            _ => lib.structure_nodes,
+        })
+        .collect()
+}
+
 pub fn draw_standard_welding_details(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -410,8 +452,13 @@ pub fn draw_standard_welding_details(
     origin_y: f64,
     scale: f64,
     text_h: f64,
+    lib: Option<&WeldNodeLibraryOptions>,
 ) -> f64 {
-    let details = select_welding_details_for_doc(doc);
+    let all_details = select_welding_details_for_doc(doc);
+    let details = match lib {
+        Some(l) => filter_details_by_library(&all_details, l),
+        None => all_details,
+    };
     let params = extract_welding_detail_params(doc);
     let card_w = 52.0 * scale;
     let card_h = 34.0 * scale;
@@ -2051,7 +2098,7 @@ mod tests {
         }));
 
         let mut sheet = DrawingSheet::new(841.0, 594.0, 20.0);
-        let used_w = draw_standard_welding_details(&mut sheet, &utube, 0.0, 0.0, 20.0, 70.0);
+        let used_w = draw_standard_welding_details(&mut sheet, &utube, 0.0, 0.0, 20.0, 70.0, None);
         assert!(used_w > 0.0);
         assert!(!sheet.entities.is_empty());
     }
@@ -2073,7 +2120,7 @@ mod tests {
         let thin_params = extract_welding_detail_params(&thin_doc);
         assert!((thin_params.shell_thickness_mm - 12.0).abs() < 0.1);
         let mut thin_sheet = DrawingSheet::new(841.0, 594.0, 20.0);
-        draw_standard_welding_details(&mut thin_sheet, &thin_doc, 0.0, 0.0, 20.0, 70.0);
+        draw_standard_welding_details(&mut thin_sheet, &thin_doc, 0.0, 0.0, 20.0, 70.0, None);
         let thin_texts: Vec<&str> = thin_sheet
             .entities
             .iter()
@@ -2094,7 +2141,7 @@ mod tests {
             }
         }
         let mut thick_sheet = DrawingSheet::new(841.0, 594.0, 20.0);
-        draw_standard_welding_details(&mut thick_sheet, &thick_doc, 0.0, 0.0, 20.0, 70.0);
+        draw_standard_welding_details(&mut thick_sheet, &thick_doc, 0.0, 0.0, 20.0, 70.0, None);
         let thick_texts: Vec<&str> = thick_sheet
             .entities
             .iter()
