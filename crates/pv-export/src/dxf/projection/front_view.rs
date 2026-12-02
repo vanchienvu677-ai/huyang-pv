@@ -8,8 +8,9 @@ use super::{
 use crate::dto::ExportBomTable;
 use crate::dxf::details::{WeldingDetailKind, roman_detail_index, select_welding_details_for_doc};
 use crate::dxf::layout::NativeDimensionSpec;
-use crate::dxf::layout::symbols::draw_elevation_symbol;
+use crate::dxf::layout::symbols::{draw_elevation_symbol, draw_roughness_symbol};
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
+use crate::dxf::{BalloonOrder, DimAndBalloonStyle};
 use pv_model::{AttachmentKind, LiningKind, MainComponentKind, Orientation, PvDocument};
 use std::f64::consts::PI;
 
@@ -25,6 +26,7 @@ pub(super) fn project_assembly_front_view(
     text_h: f64,
     plan: Option<&BreakViewPlan>,
     native_dims: &mut Vec<NativeDimensionSpec>,
+    dim_style: &DimAndBalloonStyle,
 ) {
     let is_vertical = matches!(ap.orientation, Orientation::Vertical);
     let total_len: f64 = ap
@@ -151,6 +153,27 @@ pub(super) fn project_assembly_front_view(
                     r1i,
                     r2i,
                 );
+                // 折边锥壳半顶角原生标注（外轮廓斜线与轴线夹角，评审 P2-6：Angular 分支此前无产出点）
+                if is_primary {
+                    let r1o = r1i + thickness_mm;
+                    let r2o = r2i + thickness_mm;
+                    let d_r = r1o - r2o;
+                    if d_r.abs() > 1.0 && *length_mm > 1.0 {
+                        // 外轮廓斜线与轴线的交点（虚拟锥顶）：r(t)=r1o+t·(r2o−r1o)=0
+                        let t_apex = r1o / d_r;
+                        let (vx, vy) = to_xy(cursor + t_apex * length_mm, 0.0);
+                        let (p1x, p1y) = to_xy(cursor, r1o);
+                        let (ax, ay) = to_xy(cursor + length_mm, 0.0);
+                        let (apx, apy) = to_xy(cursor + length_mm * 0.5, r1o * 0.42);
+                        let half_angle_deg = (d_r.abs() / length_mm).atan().to_degrees();
+                        native_dims.push(NativeDimensionSpec::Angular {
+                            line1: [[vx, vy], [p1x, p1y]],
+                            line2: [[vx, vy], [ax, ay]],
+                            arc_point: [apx, apy],
+                            text: format!("{half_angle_deg:.1}°"),
+                        });
+                    }
+                }
             }
             MainComponentKind::EllipticalHead {
                 inner_diameter_mm,
@@ -284,6 +307,14 @@ pub(super) fn project_assembly_front_view(
                 let (cx, cy) = to_xy(cursor + inner_diameter_mm * 0.5, 0.0);
                 sheet.add_circle("PV_OUTLINE", cx, cy, ro);
                 sheet.add_circle("PV_HIDDEN", cx, cy, inner_diameter_mm * 0.5);
+                // 圆形特征半径原生标注直出（评审 P2-6：Radius 分支此前无产出点）
+                if is_primary {
+                    native_dims.push(NativeDimensionSpec::Radius {
+                        center: [cx, cy],
+                        point: [cx + ro, cy],
+                        text: format!("R{ro:.0}"),
+                    });
+                }
             }
             MainComponentKind::Skirt {
                 top_diameter_mm,
@@ -1551,6 +1582,10 @@ pub(super) fn project_assembly_front_view(
                             let (f0x, f0y) = to_xy(z_n - r_out_p * 1.6, r1);
                             let (f1x, f1y) = to_xy(z_n + r_out_p * 1.6, r1);
                             sheet.add_line("PV_OUTLINE", f0x, f0y, f1x, f1y);
+                            // GB/T 131 法兰密封面（机加工面）表面粗糙度符号：
+                            // HG/T 20592 突面密封面 Ra3.2 为常规要求（TODO(溯源): 逐 DN 复核 Ra 档位）
+                            let (gfx, gfy) = to_xy(z_n + r_out_p * 1.6 + 14.0, r1 + sign * 4.0);
+                            draw_roughness_symbol(sheet, gfx, gfy, text_h * 0.62, Some("Ra3.2"));
                         }
                         let (tx, ty) = to_xy(z_n, r1 + sign * (text_h * 1.6));
                         sheet.add_text(
@@ -1720,22 +1755,62 @@ pub(super) fn project_assembly_front_view(
         return;
     }
 
-    // 动态件号指引线（GB/T 4458.2：严格同步 BOM 真实序号 + 左右分侧防重叠阶梯排布）
+    // 动态件号指引线（GB/T 4458.2：严格同步 BOM 真实序号 + 按 balloon_order 排序规则布排）
     part_balloons.sort_by(|a, b| a.0.total_cmp(&b.0));
     let rail_r = max_od * 0.5 + text_h * 4.4;
     let min_balloon_gap = (text_h * 2.6).max(80.0);
-    let mut side_groups: [Vec<(f64, f64, u32)>; 2] = [Vec::new(), Vec::new()];
-    for (idx, &entry) in part_balloons.iter().take(20).enumerate() {
-        side_groups[idx % 2].push(entry);
-    }
-    for (g_idx, group) in side_groups.iter().enumerate() {
-        let side = if g_idx == 0 { 1.0 } else { -1.0 };
-        let anchors: Vec<(f64, u32)> = group.iter().map(|&(z, _, id)| (z, id)).collect();
-        let solved = resolve_balloon_positions(&anchors, min_balloon_gap);
-        for (orig, &(label_z, item_no)) in group.iter().zip(solved.iter()) {
-            let (px, py) = to_xy(orig.0, side * orig.1);
-            let (tx, ty) = to_xy(label_z, side * rail_r);
-            sheet.add_leader_balloon(px, py, tx, ty, text_h * 0.85, format!("{item_no}"));
+    let taken: Vec<(f64, f64, u32)> = part_balloons.iter().take(20).copied().collect();
+    // 件号排序规则（DimAndBalloonStyle.balloon_order）：
+    // ByCategory 左右分侧交替防重叠；Clockwise 右侧自下而上、左侧自上而下（绕设备顺时针）；
+    // BottomToTop 不分侧、全部引至右侧齐排轨自下而上逐级排序
+    // 出图比例由字高关系反推（text_h = dim_style.text_height_mm × scale）
+    let draw_scale = text_h / dim_style.text_height_mm.max(0.1);
+    let leader_len = dim_style.leader_len_mm.max(1.0) * draw_scale;
+    let arrow_len = dim_style.arrow_len_mm.max(0.0) * draw_scale;
+    let draw_balloon_side =
+        |sheet: &mut DrawingSheet, group: &[(f64, f64, u32)], side: f64, reverse_left: bool| {
+            let anchors: Vec<(f64, u32)> = group.iter().map(|&(z, _, id)| (z, id)).collect();
+            let mut solved = resolve_balloon_positions(&anchors, min_balloon_gap);
+            if reverse_left {
+                // 顺时针绕设备：左侧标签列自上而下分配（布局列仍升序）
+                solved.reverse();
+            }
+            for (orig, &(label_z, item_no)) in group.iter().zip(solved.iter()) {
+                let (px, py) = to_xy(orig.0, side * orig.1);
+                let (mut tx, mut ty) = to_xy(label_z, side * rail_r);
+                // 引线水平基准段长度（DimAndBalloonStyle.leader_len_mm）真实生效：
+                // 引线起点到落点距离不足该值时沿原方向外推
+                let (dx0, dy0) = (tx - px, ty - py);
+                let d0 = (dx0 * dx0 + dy0 * dy0).sqrt();
+                if d0 > 1e-6 && d0 < leader_len {
+                    let k = leader_len / d0;
+                    tx = px + dx0 * k;
+                    ty = py + dy0 * k;
+                }
+                // GB/T 4458.4 实心箭头（长度 = DimAndBalloonStyle.arrow_len_mm），指向被注件
+                draw_leader_arrow(sheet, px, py, tx, ty, arrow_len);
+                sheet.add_leader_balloon(px, py, tx, ty, text_h * 0.85, format!("{item_no}"));
+            }
+        };
+    match dim_style.balloon_order {
+        BalloonOrder::BottomToTop => {
+            draw_balloon_side(sheet, &taken, 1.0, false);
+        }
+        BalloonOrder::Clockwise => {
+            let mut side_groups: [Vec<(f64, f64, u32)>; 2] = [Vec::new(), Vec::new()];
+            for (idx, &entry) in taken.iter().enumerate() {
+                side_groups[idx % 2].push(entry);
+            }
+            draw_balloon_side(sheet, &side_groups[0], 1.0, false);
+            draw_balloon_side(sheet, &side_groups[1], -1.0, true);
+        }
+        BalloonOrder::ByCategory => {
+            let mut side_groups: [Vec<(f64, f64, u32)>; 2] = [Vec::new(), Vec::new()];
+            for (idx, &entry) in taken.iter().enumerate() {
+                side_groups[idx % 2].push(entry);
+            }
+            draw_balloon_side(sheet, &side_groups[0], 1.0, false);
+            draw_balloon_side(sheet, &side_groups[1], -1.0, false);
         }
     }
 
@@ -1768,13 +1843,19 @@ pub(super) fn project_assembly_front_view(
     }
 
     // 超长设备断开缩短画法：断开区间两端绘双折线断开符号（HG/T 20580）
+    // 立式轴向落 y、符号横跨壳体中轴；卧式轴向经 map_z 落 x、符号竖直居中（评审 P2-5）
     if let Some(p) = plan
         && is_primary
     {
         let br = max_od * 0.5;
         for zb in [p.break_start_mm, p.break_end_mm] {
-            let by = center_y - half_len + map_z(zb);
-            draw_break_symbol(sheet, center_x, by, br, is_vertical, text_h);
+            if is_vertical {
+                let by = center_y - half_len + map_z(zb);
+                draw_break_symbol(sheet, center_x, by, br, true, text_h);
+            } else {
+                let bx = center_x - half_len + map_z(zb);
+                draw_break_symbol(sheet, bx, center_y, br, false, text_h);
+            }
         }
         let note_y = if is_vertical {
             center_y - half_len + map_z(0.5 * (p.break_start_mm + p.break_end_mm))
@@ -1926,47 +2007,87 @@ pub(super) fn project_assembly_front_view(
     );
 }
 
+/// 件号引线实心箭头（GB/T 4458.4 机械实心箭头）
+///
+/// `(tip_x, tip_y)` 为箭头尖（指向被注件），`(tail_x, tail_y)` 为引线落点方向参考；
+/// 长度由 `DimAndBalloonStyle.arrow_len_mm` 控制（评审 P2-2：样式字段真实生效）。
+fn draw_leader_arrow(
+    sheet: &mut DrawingSheet,
+    tip_x: f64,
+    tip_y: f64,
+    tail_x: f64,
+    tail_y: f64,
+    len: f64,
+) {
+    if len <= 0.0 {
+        return;
+    }
+    let dx = tip_x - tail_x;
+    let dy = tip_y - tail_y;
+    let d = (dx * dx + dy * dy).sqrt();
+    if d < 1e-6 {
+        return;
+    }
+    let (ux, uy) = (dx / d, dy / d);
+    let (nx, ny) = (-uy, ux);
+    let (base_x, base_y) = (tip_x - ux * len, tip_y - uy * len);
+    let half = len * 0.22;
+    sheet.add_polyline(
+        "PV_DIM",
+        vec![
+            (tip_x, tip_y),
+            (base_x + nx * half, base_y + ny * half),
+            (base_x - nx * half, base_y - ny * half),
+        ],
+        true,
+    );
+}
+
 /// 断开缩短画法双折线符号（HG/T 20580）：横跨筒体的两条平行锯齿折线
+///
+/// 立式：符号以壳体中轴 `(cx, cy)` 对称水平横跨直径 `[cx−r, cx+r]`，
+/// 两条折线沿法向（竖直）分开 1.8·h；卧式：符号竖直横跨直径，两线沿法向（水平）分开。
+/// 基点一律取中轴，两线沿**法向**错开（评审 P2-5：沿自身方向平移会导致两线几乎重叠）。
 fn draw_break_symbol(
     sheet: &mut DrawingSheet,
-    center_x: f64,
-    y: f64,
+    cx: f64,
+    cy: f64,
     radius: f64,
     is_vertical: bool,
     text_h: f64,
 ) {
-    let draw_pair = |sheet: &mut DrawingSheet, base: (f64, f64), dir: (f64, f64), span: f64| {
-        // 垂直于主轴方向的锯齿折线：三段式 Z 形，两条平行错开 text_h
-        let off = |k: f64| (dir.0 * k, dir.1 * k);
-        let tooth = span * 0.08;
-        let (bx, by) = base;
-        for sign in [-1.0_f64, 1.0] {
-            let shift = off(sign * text_h * 0.7);
-            let (sx, sy) = (
-                bx - dir.0 * span * 0.5 + shift.0,
-                by - dir.1 * span * 0.5 + shift.1,
-            );
-            let (m1x, m1y) = (sx + dir.0 * span * 0.25, sy + dir.1 * span * 0.25);
-            let (m2x, m2y) = (sx + dir.0 * span * 0.5, sy + dir.1 * span * 0.5);
-            let (m3x, m3y) = (sx + dir.0 * span * 0.75, sy + dir.1 * span * 0.75);
-            let (ex, ey) = (sx + dir.0 * span, sy + dir.1 * span);
-            sheet.add_polyline(
-                "PV_OUTLINE",
-                vec![
-                    (sx, sy),
-                    (m1x + tooth * dir.1, m1y - tooth * dir.0),
-                    (m2x, m2y),
-                    (m3x - tooth * dir.1, m3y + tooth * dir.0),
-                    (ex, ey),
-                ],
-                false,
-            );
-        }
-    };
-    if is_vertical {
-        draw_pair(sheet, (center_x - radius, y), (1.0, 0.0), radius * 2.0);
+    // dir = 折线延伸方向（横跨筒体直径）；n = 单位法向；两线沿 n 对称分开 gap
+    let (dir, gap) = if is_vertical {
+        ((1.0_f64, 0.0_f64), text_h * 0.9)
     } else {
-        draw_pair(sheet, (center_x, y - radius), (0.0, 1.0), radius * 2.0);
+        ((0.0_f64, 1.0_f64), text_h * 0.9)
+    };
+    let tooth = radius * 0.08;
+    for sign in [-1.0_f64, 1.0] {
+        let (nx, ny) = (dir.1 * sign * gap, -dir.0 * sign * gap);
+        let (sx, sy) = (cx - dir.0 * radius + nx, cy - dir.1 * radius + ny);
+        let (qx, qy) = (
+            cx - dir.0 * radius * 0.5 + nx,
+            cy - dir.1 * radius * 0.5 + ny,
+        );
+        let (mx, my) = (cx + nx, cy + ny);
+        let (rx, ry) = (
+            cx + dir.0 * radius * 0.5 + nx,
+            cy + dir.1 * radius * 0.5 + ny,
+        );
+        let (ex, ey) = (cx + dir.0 * radius + nx, cy + dir.1 * radius + ny);
+        // Z 形锯齿：1/4 与 3/4 处沿法向偏 ±tooth（三段式五点折线）
+        sheet.add_polyline(
+            "PV_OUTLINE",
+            vec![
+                (sx, sy),
+                (qx + dir.1 * tooth, qy - dir.0 * tooth),
+                (mx, my),
+                (rx - dir.1 * tooth, ry + dir.0 * tooth),
+                (ex, ey),
+            ],
+            false,
+        );
     }
 }
 

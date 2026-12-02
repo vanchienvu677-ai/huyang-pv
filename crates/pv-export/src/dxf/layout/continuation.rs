@@ -7,13 +7,14 @@ use super::draw_bom_column;
 use crate::dto::{ExportBomTable, ExportTechSummary};
 use crate::dxf::details::{WeldingDetailKind, draw_standard_welding_details};
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
-use crate::dxf::{DrawingLanguage, DxfExportOptions};
+use crate::dxf::{DrawingLanguage, DxfExportOptions, PaperSize};
 use pv_model::PvDocument;
 
 /// 绘制第 2 张续图（含外框、内框、简版标题栏「共 2 张 第 2 张」、
 /// 焊接节点详图区、BOM 续表与完整技术要求区）
 ///
-/// `remaining_rows` 为第 1 张 BOM 未画完的剩余行数（从行尾截取续表）。
+/// `remaining_rows` 为第 1 张 BOM 未画完的剩余行数（从行尾截取续表）；
+/// `paper` 为第 1 张图幅，图框边距随 `options.title_block_style` 与幅面分档取值（GB/T 14689.1）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_continuation_sheet(
     sheet: &mut DrawingSheet,
@@ -30,9 +31,12 @@ pub(super) fn draw_continuation_sheet(
     text_h: f64,
     details_list: &[WeldingDetailKind],
     lang: DrawingLanguage,
+    paper: PaperSize,
 ) {
-    let m_l = 25.0 * scale;
-    let m_b = 10.0 * scale;
+    // 图框边距与第 1 张同风格（同 title_block_style，其余三边 c 按幅面分档，评审 P3-4）
+    let (m_l_mm, m_b_mm) = options.title_block_style.margins_mm_for(paper);
+    let m_l = m_l_mm * scale;
+    let m_b = m_b_mm * scale;
     let ix0 = origin_x + m_l;
     let iy0 = origin_y + m_b;
     let ix1 = origin_x + frame_w - m_l;
@@ -40,7 +44,7 @@ pub(super) fn draw_continuation_sheet(
     let inner_w = ix1 - ix0;
     let inner_h = iy1 - iy0;
 
-    // 1. 外框 + 内框（GB/T 14689 留装订边，与第 1 张同风格）
+    // 1. 外框 + 内框（GB/T 14689 图框，与第 1 张同风格）
     sheet.add_rect("PV_FRAME", origin_x, origin_y, frame_w, frame_h);
     sheet.add_rect("PV_FRAME", ix0, iy0, inner_w, inner_h);
 

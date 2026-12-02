@@ -62,4 +62,43 @@ impl NativeDimensionSpec {
             | Self::Angular { text, .. } => text,
         }
     }
+
+    /// 对标注全部定义点坐标应用同一仿射映射（尺寸线通过点/弧线通过点/线段端点一并变换）
+    ///
+    /// 图纸空间 1:1 模式下以 `f = 1/scale` 调用，使标注与缩放后几何严格对齐；
+    /// 覆写文本为真实毫米值，保持 DIMLFAC 测量比例还原口径不变。
+    pub fn map_points(&mut self, f: impl Fn([f64; 2]) -> [f64; 2]) {
+        match self {
+            Self::Linear {
+                p1, p2, line_point, ..
+            } => {
+                *p1 = f(*p1);
+                *p2 = f(*p2);
+                *line_point = f(*line_point);
+            }
+            Self::Diameter {
+                center,
+                chord_point,
+                ..
+            } => {
+                *center = f(*center);
+                *chord_point = f(*chord_point);
+            }
+            Self::Radius { center, point, .. } => {
+                *center = f(*center);
+                *point = f(*point);
+            }
+            Self::Angular {
+                line1,
+                line2,
+                arc_point,
+                ..
+            } => {
+                for p in line1.iter_mut().chain(line2.iter_mut()) {
+                    *p = f(*p);
+                }
+                *arc_point = f(*arc_point);
+            }
+        }
+    }
 }

@@ -56,6 +56,11 @@ pub struct EngineeringSheetBuild {
     pub sheet: DrawingSheet,
     /// 原生 DWG 尺寸标注语义（线性/直径/半径/角度，坐标为模型空间毫米）
     pub native_dims: Vec<NativeDimensionSpec>,
+    /// DIMLFAC 测量比例因子（显示值 = 原生标注几何测量值 × 本因子 = 覆写文本真实值）
+    ///
+    /// 默认（模型空间 1:1 放大图框）为 1.0；图纸空间 1:1 缩实体模式下等于出图比例
+    /// 分母 `scale`，供 DWG 写出端写入 DIMSTYLE `DIMLFAC`。
+    pub paper_dimlfac: f64,
 }
 
 /// 组装完整 2D 工程图纸并登记原生 DWG 尺寸标注语义
@@ -104,15 +109,15 @@ pub fn build_engineering_sheet_with_meta(
     let lang = options.language;
     let notes_lines = build_equipment_tech_notes(doc, tech, lang);
     let details_list = select_welding_details_for_doc(doc);
-    let (binding_mm_pre, side_mm_pre) = options.title_block_style.margins_mm();
+    let (binding_mm_pre, side_mm_pre) = options.title_block_style.margins_mm_for(paper);
     let inner_h_mm = ph - binding_mm_pre - side_mm_pre;
     let notes_step = text_h * 1.65;
     let notes_capacity = ((inner_h_mm * scale * 0.5 / notes_step).floor() as usize).max(8);
     let needs_continuation = notes_lines.len() > notes_capacity || details_list.len() > 12;
 
-    // 1. GB/T 14689 图框（边距按图框模板：装订边 25mm / 紧凑 10mm，其余三边 10mm）
+    // 1. GB/T 14689.1 图框（装订边 a=25 / 紧凑 10mm；其余三边 c 按 A0/A1=10、A2~A4=5 分档）
     sheet.add_rect("PV_FRAME", 0.0, 0.0, frame_w, frame_h);
-    let (binding_mm, side_mm) = options.title_block_style.margins_mm();
+    let (binding_mm, side_mm) = options.title_block_style.margins_mm_for(paper);
     let ix0 = binding_mm * scale;
     let iy0 = side_mm * scale;
     let ix1 = frame_w - side_mm * scale;
@@ -218,6 +223,7 @@ pub fn build_engineering_sheet_with_meta(
             text_h,
             break_plan.as_ref(),
             &mut native_dims,
+            &options.dim_style,
         );
 
         let mid_cx = ix0 + draw_area_w * 0.72;
@@ -293,6 +299,7 @@ pub fn build_engineering_sheet_with_meta(
             text_h,
             break_plan.as_ref(),
             &mut native_dims,
+            &options.dim_style,
         );
 
         if options.include_nozzle_orientation_view {
@@ -388,6 +395,7 @@ pub fn build_engineering_sheet_with_meta(
             text_h,
             &details_list,
             lang,
+            paper,
         );
     }
 
@@ -400,12 +408,18 @@ pub fn build_engineering_sheet_with_meta(
     crate::sei_gate::draw_sketch_watermark(&mut sheet, &gate, frame_w, frame_h, text_h * 3.2);
 
     // 10. 图纸空间 1:1 模式：整体把实体缩放回纸面毫米（图框不缩放，
-    //     标注文字保持真实毫米内容，原生 DWG 尺寸标注经 DIMLFAC 还原测量值）
+    //     标注文字保持真实毫米内容，原生 DWG 尺寸标注随同一变换并对齐 DIMLFAC）
+    let mut paper_dimlfac = 1.0_f64;
     if options.scale_mode == DrawingScaleMode::Paper1To1ScaledEntityWithDimlfac {
-        apply_paper_space_1to1(&mut sheet);
+        apply_paper_space_1to1(&mut sheet, &mut native_dims);
+        paper_dimlfac = scale;
     }
 
-    Ok(EngineeringSheetBuild { sheet, native_dims })
+    Ok(EngineeringSheetBuild {
+        sheet,
+        native_dims,
+        paper_dimlfac,
+    })
 }
 
 fn select_paper_and_scale(
@@ -466,10 +480,19 @@ fn select_paper_and_scale(
 }
 
 /// 图纸空间 1:1 模式整体变换：全部实体坐标与包络除以比例分母，
+/// 原生标注定义点随同一变换（评审 P2-4：否则 DWG 原生 DIMENSION 与几何错位 scale 倍），
 /// 图框保持纸面毫米，标注文字内容仍为真实毫米值（配合原生 DWG `DIMLFAC`）。
-fn apply_paper_space_1to1(sheet: &mut DrawingSheet) {
+/// 变换后 `sheet.scale` 归一为 1.0，写出端 `$LTSCALE`/`linetype_scale` 随之取图纸 1:1。
+fn apply_paper_space_1to1(sheet: &mut DrawingSheet, native_dims: &mut [NativeDimensionSpec]) {
     let inv = 1.0 / sheet.scale.max(1.0);
     let scale_pt = |(x, y): (f64, f64)| (x * inv, y * inv);
+    for dim in native_dims.iter_mut() {
+        dim.map_points(|p| {
+            let (x, y) = scale_pt((p[0], p[1]));
+            [x, y]
+        });
+    }
+    sheet.scale = 1.0;
     for entity in &mut sheet.entities {
         match entity {
             crate::dxf::sheet::Entity2D::Line { x1, y1, x2, y2, .. } => {
@@ -537,16 +560,42 @@ fn draw_title_block(
         .sei_gate
         .as_ref()
         .map_or_else(crate::sei_gate::SeiComplianceGate::unsigned, Clone::clone);
-    crate::dxf::sei::draw_signature_column(
-        &mut *sheet,
-        &signer,
-        x,
-        y,
-        70.0 * scale,
-        h,
-        text_h,
-        lang,
-    );
+    if options.title_block_style == TitleBlockStyle::ChemicalDesignDualSign {
+        // 化工双签署图框：上段为设计单位一级签署（SEC-28 签署列），
+        // 下段为制造单位二级签署简式行（制造设计/制造校核/制造审核空签署格）
+        let upper_h = h * 0.62;
+        crate::dxf::sei::draw_signature_column(
+            &mut *sheet,
+            &signer,
+            x,
+            y,
+            70.0 * scale,
+            upper_h,
+            text_h,
+            lang,
+        );
+        draw_dual_sign_stage2(
+            sheet,
+            x,
+            y + upper_h,
+            70.0 * scale,
+            h - upper_h,
+            scale,
+            text_h,
+            lang,
+        );
+    } else {
+        crate::dxf::sei::draw_signature_column(
+            &mut *sheet,
+            &signer,
+            x,
+            y,
+            70.0 * scale,
+            h,
+            text_h,
+            lang,
+        );
+    }
 
     // SEC-28：特种设备设计许可编号 + SHA-256 存证校验（位于签字区下方通栏）
     let trace = signer.traceability_lines(lang);
@@ -573,15 +622,28 @@ fn draw_title_block(
         TextAlign::Center,
         &doc.meta.company_name,
     );
+    let bilingual = options.title_block_style == TitleBlockStyle::BilingualExport;
     sheet.add_text(
         "PV_TEXT",
         split_x + (w - 70.0 * scale) * 0.5,
-        row1_y + 6.0 * scale,
+        row2_y + if bilingual { 11.5 } else { 7.0 } * scale,
         title_h,
         0.0,
         TextAlign::Center,
         format!("{} {}", doc.meta.equipment_tag, doc.meta.equipment_name),
     );
+    if bilingual {
+        // 双语出口图框：设备名行下方加英文总装图标题行（纯图形布局表述，非标准数值）
+        sheet.add_text(
+            "PV_TEXT",
+            split_x + (w - 70.0 * scale) * 0.5,
+            row2_y + 3.0 * scale,
+            text_h * 0.55,
+            0.0,
+            TextAlign::Center,
+            "GENERAL ASSEMBLY DRAWING",
+        );
+    }
     let meta_line = match lang {
         DrawingLanguage::Chinese => format!(
             "比例 1:{scale:.0} | 净重 {:.0}kg | 水压重 {:.0}kg",
@@ -605,6 +667,54 @@ fn draw_title_block(
         TextAlign::Left,
         meta_line,
     );
+}
+
+/// 化工双签署图框第二级签署行（制造单位版）：制造设计 / 制造校核 / 制造审核三格空签署栏
+///
+/// 纯图形布局（栏目文字 + 空签署线 + 分隔竖线），签署内容由制造厂填记，无标准数值编造。
+#[allow(clippy::too_many_arguments)]
+fn draw_dual_sign_stage2(
+    sheet: &mut DrawingSheet,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    scale: f64,
+    text_h: f64,
+    lang: DrawingLanguage,
+) {
+    // 与上段（设计单位签署）之间的水平分隔线
+    sheet.add_line("PV_TABLE", x, y, x + w, y);
+    let roles: [&str; 3] = match lang {
+        DrawingLanguage::Chinese => ["制造设计", "制造校核", "制造审核"],
+        DrawingLanguage::English => ["Fab. Designer", "Fab. Checker", "Fab. Inspector"],
+        DrawingLanguage::Bilingual => ["制造设计", "制造校核", "制造审核"],
+    };
+    let col = w / 3.0;
+    for (i, role) in roles.iter().enumerate() {
+        let cell_x = x + col * i as f64;
+        let cx = cell_x + col * 0.5;
+        sheet.add_text(
+            "PV_TABLE",
+            cx,
+            y + h * 0.68,
+            text_h * 0.58,
+            0.0,
+            TextAlign::Center,
+            *role,
+        );
+        // 空签署线（留给制造厂手签/盖章）
+        sheet.add_line(
+            "PV_TABLE",
+            cell_x + 5.0 * scale,
+            y + h * 0.26,
+            cell_x + col - 5.0 * scale,
+            y + h * 0.26,
+        );
+        if i > 0 {
+            sheet.add_line("PV_TABLE", cell_x, y, cell_x, y + h);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1896,18 +2006,485 @@ mod tests {
             "总图非标件注记区应写出「非标(改自 …)」文本"
         );
 
-        // 3) issue_gate 草稿水印 intern_layer 的 PV_DRAFT 自定义层进入 LAYER 表
+        // 3) issue_gate 草稿水印 intern_layer 的 PV_DRAFT 自定义层必须写入 LAYER 表段
+        //    （评审 P2-7：解析 TABLES 段的 LAYER 表断言，而非全文 contains——
+        //     ENTITIES 段图层引用在无 LAYER 表的旧实现下同样含该词，判别力不足）
         let ctx = crate::issue_gate::ExportComplianceContext::draft(None);
         ctx.enforce_sheet(&mut sheet)?;
         let (dxf_text, _) = crate::dxf::r12_writer::write_r12_dxf(&sheet, DxfTextEncoding::Utf8);
+        // LAYER 表段 = 表头「2\nLAYER」之后至首个「ENDTAB」
+        let layer_table_body = dxf_text
+            .split("2\nLAYER")
+            .nth(1)
+            .and_then(|seg| seg.split("ENDTAB").next())
+            .unwrap_or("");
         assert!(
-            dxf_text.contains("PV_DRAFT"),
-            "DXF 必须写出 PV_DRAFT 草稿水印图层"
+            !layer_table_body.is_empty(),
+            "DXF 必须存在 LAYER 表段（TABLES 结构完整性）"
         );
         assert!(
-            dxf_text.contains("ENTITIES") && dxf_text.contains("LAYER"),
-            "DXF 结构完整性校验"
+            layer_table_body.contains("PV_DRAFT"),
+            "DXF LAYER 表段内必须存在 PV_DRAFT 层定义（LAYER 表修复回退时此断言必须变红）"
+        );
+        assert!(dxf_text.contains("ENTITIES"), "DXF 结构完整性校验");
+        Ok(())
+    }
+
+    /// 评审 P2-4 回归：图纸空间 1:1 模式下原生标注定义点随整体变换、
+    /// 出图比例归一（写出端 LTSCALE 自动取 1）且 DIMLFAC 因子等于比例分母
+    #[test]
+    fn paper_1to1_transforms_native_dims_coords_and_ltscale() -> Result<(), ExportError> {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let bom = ExportBomTable::from_document_and_scene(&doc, &scene);
+        let base_opts = DxfExportOptions {
+            paper_size: Some(PaperSize::A1),
+            forced_scale: Some(20.0),
+            encoding: DxfTextEncoding::Utf8,
+            ..Default::default()
+        };
+        let model_build = build_engineering_sheet_with_meta(&doc, &scene, &bom, None, &base_opts)?;
+        assert!(
+            !model_build.native_dims.is_empty(),
+            "默认模式应产出原生标注"
+        );
+        let mut paper_opts = base_opts.clone();
+        paper_opts.scale_mode = DrawingScaleMode::Paper1To1ScaledEntityWithDimlfac;
+        let paper_build = build_engineering_sheet_with_meta(&doc, &scene, &bom, None, &paper_opts)?;
+        assert_eq!(
+            model_build.native_dims.len(),
+            paper_build.native_dims.len(),
+            "两种模式标注条数应一致"
+        );
+        for (m, p) in model_build.native_dims.iter().zip(&paper_build.native_dims) {
+            assert!(
+                matches!(
+                    (m, p),
+                    (
+                        NativeDimensionSpec::Linear { .. },
+                        NativeDimensionSpec::Linear { .. }
+                    ) | (
+                        NativeDimensionSpec::Diameter { .. },
+                        NativeDimensionSpec::Diameter { .. }
+                    ) | (
+                        NativeDimensionSpec::Radius { .. },
+                        NativeDimensionSpec::Radius { .. }
+                    ) | (
+                        NativeDimensionSpec::Angular { .. },
+                        NativeDimensionSpec::Angular { .. }
+                    )
+                ),
+                "条目类型应逐条对应"
+            );
+            if let (
+                NativeDimensionSpec::Linear {
+                    p1: m1,
+                    p2: m2,
+                    line_point: ml,
+                    ..
+                },
+                NativeDimensionSpec::Linear {
+                    p1: c1,
+                    p2: c2,
+                    line_point: cl,
+                    ..
+                },
+            ) = (m, p)
+            {
+                for (mm, pp) in [(m1, c1), (m2, c2), (ml, cl)] {
+                    for k in 0..2 {
+                        let expect = mm[k] / 20.0;
+                        assert!(
+                            (expect - pp[k]).abs() < 5e-3 * expect.abs().max(1.0),
+                            "1:1 模式标注坐标应缩为 1/scale: 期望 {expect} 实际 {}",
+                            pp[k]
+                        );
+                    }
+                }
+            }
+        }
+        // 出图比例归一：写出端 $LTSCALE / linetype_scale 随 sheet.scale 取 1
+        assert!((model_build.sheet.scale - 20.0).abs() < 1e-9);
+        assert!(
+            (paper_build.sheet.scale - 1.0).abs() < 1e-9,
+            "图纸 1:1 模式 sheet.scale 应归一为 1（LTSCALE 取 1）"
+        );
+        // DIMLFAC 因子 = 比例分母（默认模式为 1）
+        assert!((paper_build.paper_dimlfac - 20.0).abs() < 1e-9);
+        assert!((model_build.paper_dimlfac - 1.0).abs() < 1e-9);
+        Ok(())
+    }
+
+    /// 评审 P2-5 回归：断开双折线符号以壳体中轴对称横跨直径、两线沿法向分开
+    #[test]
+    fn break_symbol_spans_shell_symmetrically_with_separated_pair() -> Result<(), ExportError> {
+        use pv_geom::drafting::Entity2D;
+        let doc = tower_with_many_nozzles();
+        let scene = evaluate_document(&doc);
+        let build = build_engineering_sheet_with_meta(
+            &doc,
+            &scene,
+            &ExportBomTable::from_document_and_scene(&doc, &scene),
+            None,
+            &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
+                ..Default::default()
+            },
+        )?;
+        let sheet = &build.sheet;
+        // 断开符号为 PV_OUTLINE 上 5 点折线（两个断开位置 × 两条平行线）
+        let breaks: Vec<&Vec<(f64, f64)>> = sheet
+            .entities
+            .iter()
+            .filter_map(|e| match e {
+                Entity2D::Polyline {
+                    layer,
+                    points,
+                    closed,
+                    ..
+                } if *layer == "PV_OUTLINE" && !*closed && points.len() == 5 => Some(points),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            breaks.len() >= 4,
+            "断开符号应产出至少 4 条五点折线（2 位置 × 2 平行线），实际 {}",
+            breaks.len()
+        );
+        // 立式：折线以中轴对称水平横跨直径（模型空间坐标，跨度 ≈ max_od 真实毫米），
+        // 且同位置两线沿法向（竖直）分开 ≈1.8·h
+        let xs: Vec<f64> = breaks
+            .iter()
+            .flat_map(|pts| pts.iter().map(|p| p.0))
+            .collect();
+        let span_x = xs.iter().cloned().fold(f64::MIN, f64::max)
+            - xs.iter().cloned().fold(f64::MAX, f64::min);
+        let max_od = measure_primary_envelope(&doc).max_shell_od_mm;
+        let expect_span = max_od;
+        assert!(
+            (span_x - expect_span).abs() < expect_span * 0.12,
+            "断开折线应横跨筒体直径: x 跨度 {span_x} 期望 ≈{expect_span}"
+        );
+        // 两两成对：按起点 y 分组，同 x 起点折线应对（y 相差 ≈1.8·h·scale）
+        let mut paired = 0_usize;
+        for a in &breaks {
+            for b in &breaks {
+                if std::ptr::eq(*a, *b) {
+                    continue;
+                }
+                let dy = (a[0].1 - b[0].1).abs();
+                if (a[0].0 - b[0].0).abs() < 1.0 && dy > 1.0 {
+                    paired += 1;
+                }
+            }
+        }
+        assert!(
+            paired >= 4,
+            "每个断开位置应有一对沿法向分开的平行折线，配对计数 {paired}"
         );
         Ok(())
+    }
+
+    /// 评审 P2-2 回归：balloon_order 三种规则产生不同的件号布排输出
+    #[test]
+    fn balloon_order_rules_produce_distinct_layouts() -> Result<(), ExportError> {
+        use pv_geom::drafting::Entity2D;
+        let doc = tower_with_many_nozzles();
+        let scene = evaluate_document(&doc);
+        let bom = ExportBomTable::from_document_and_scene(&doc, &scene);
+        let mut ball_x = Vec::new();
+        for order in [
+            crate::dxf::BalloonOrder::ByCategory,
+            crate::dxf::BalloonOrder::Clockwise,
+            crate::dxf::BalloonOrder::BottomToTop,
+        ] {
+            let build = build_engineering_sheet_with_meta(
+                &doc,
+                &scene,
+                &bom,
+                None,
+                &DxfExportOptions {
+                    encoding: DxfTextEncoding::Utf8,
+                    dim_style: crate::dxf::DimAndBalloonStyle {
+                        balloon_order: order,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )?;
+            // 收集件号气球数字文本（单字符数字文本且位于 PV_DIM 层）
+            let sig: Vec<(f64, f64)> = build
+                .sheet
+                .entities
+                .iter()
+                .filter_map(|e| match e {
+                    Entity2D::Text {
+                        layer,
+                        x,
+                        y,
+                        content,
+                        ..
+                    } if *layer == "PV_DIM"
+                        && content.len() <= 2
+                        && content.chars().all(|c| c.is_ascii_digit()) =>
+                    {
+                        Some((*x, *y))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(sig.len() >= 8, "规则 {order:?} 应产出足够件号气球");
+            ball_x.push((order, sig));
+        }
+        // 三规则两两不同（布排位置序列差异）
+        for i in 0..ball_x.len() {
+            for j in (i + 1)..ball_x.len() {
+                let (a, b) = (&ball_x[i].1, &ball_x[j].1);
+                let diff = a
+                    .iter()
+                    .zip(b.iter())
+                    .any(|(pa, pb)| (pa.1 - pb.1).abs() > 1.0 || (pa.0 - pb.0).abs() > 1.0);
+                assert!(
+                    diff,
+                    "balloon_order {:?} 与 {:?} 的件号布排必须不同",
+                    ball_x[i].0, ball_x[j].0
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// 评审 P2-3：双语出口图框与化工双签署图框的端到端渲染差异
+    #[test]
+    fn title_block_styles_render_bilingual_and_dual_sign_content() -> Result<(), ExportError> {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let bom = ExportBomTable::from_document_and_scene(&doc, &scene);
+        let texts_of = |style: TitleBlockStyle| -> Result<String, ExportError> {
+            let build = build_engineering_sheet_with_meta(
+                &doc,
+                &scene,
+                &bom,
+                None,
+                &DxfExportOptions {
+                    encoding: DxfTextEncoding::Utf8,
+                    title_block_style: style,
+                    ..Default::default()
+                },
+            )?;
+            Ok(build
+                .sheet
+                .entities
+                .iter()
+                .filter_map(|e| match e {
+                    pv_geom::drafting::Entity2D::Text { content, .. } => Some(content.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n"))
+        };
+        let plain = texts_of(TitleBlockStyle::GbStandardBinding)?;
+        let bilingual = texts_of(TitleBlockStyle::BilingualExport)?;
+        let dual_sign = texts_of(TitleBlockStyle::ChemicalDesignDualSign)?;
+        assert!(
+            bilingual.contains("GENERAL ASSEMBLY DRAWING"),
+            "双语出口图框应写出英文总装图标题行"
+        );
+        assert!(
+            !plain.contains("GENERAL ASSEMBLY DRAWING"),
+            "默认图框不应出现英文标题行"
+        );
+        assert!(
+            dual_sign.contains("制造校核") && dual_sign.contains("制造审核"),
+            "化工双签署图框应含制造单位二级签署行"
+        );
+        assert!(!plain.contains("制造审核"), "默认图框不应出现二级签署行");
+        Ok(())
+    }
+
+    /// 评审 P2-6 回归：球壳半径与锥壳半顶角进入原生标注清单（Radius / Angular 直出）
+    #[test]
+    fn sphere_and_cone_register_radius_and_angular_native_dims() -> Result<(), ExportError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        // 塔顶加一段球壳（圆形特征）与锥壳变径段（角度特征）
+        use pv_model::MainComponentKind;
+        if let Some(ap) = doc.assemblies.first_mut() {
+            ap.main_chain.push(pv_model::MainComponent {
+                id: 990_001,
+                name: "过渡锥段".to_string(),
+                kind: MainComponentKind::Cone {
+                    d1_mm: 1200.0,
+                    d2_mm: 800.0,
+                    thickness_mm: 12.0,
+                    length_mm: 900.0,
+                },
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                visual: pv_model::PartVisual::rgb(180, 180, 180),
+                mfg: pv_model::MfgStatus::default(),
+                attachments: Vec::new(),
+            });
+            ap.main_chain.push(pv_model::MainComponent {
+                id: 990_002,
+                name: "球顶封头".to_string(),
+                kind: MainComponentKind::SphereShell {
+                    inner_diameter_mm: 800.0,
+                    thickness_mm: 10.0,
+                    petal_bands: 3,
+                },
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                visual: pv_model::PartVisual::rgb(180, 180, 180),
+                mfg: pv_model::MfgStatus::default(),
+                attachments: Vec::new(),
+            });
+        }
+        let scene = evaluate_document(&doc);
+        let build = build_engineering_sheet_with_meta(
+            &doc,
+            &scene,
+            &ExportBomTable::from_document_and_scene(&doc, &scene),
+            None,
+            &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
+                ..Default::default()
+            },
+        )?;
+        assert!(
+            build
+                .native_dims
+                .iter()
+                .any(|d| matches!(d, NativeDimensionSpec::Radius { .. })),
+            "球壳应注册 Radius 原生标注"
+        );
+        assert!(
+            build
+                .native_dims
+                .iter()
+                .any(|d| matches!(d, NativeDimensionSpec::Angular { .. })),
+            "锥壳应注册 Angular 原生标注"
+        );
+        assert!(
+            build
+                .native_dims
+                .iter()
+                .any(|d| matches!(d, NativeDimensionSpec::Linear { .. })),
+            "既有线性标注不回归"
+        );
+        Ok(())
+    }
+
+    /// 评审 P2-1：GB/T 324 焊接符号 / A-A 剖切符号 / 粗糙度符号端到端挂图
+    #[test]
+    fn symbols_are_attached_to_details_and_front_view() -> Result<(), ExportError> {
+        use pv_geom::drafting::Entity2D;
+        // U 型管换热器：含管板断面卡（A-A + 管板加工面粗糙度）与焊缝类卡（GB/T 324 符号）
+        let doc = presets::preset_u_tube_exchanger();
+        let scene = evaluate_document(&doc);
+        let build = build_engineering_sheet_with_meta(
+            &doc,
+            &scene,
+            &ExportBomTable::from_document_and_scene(&doc, &scene),
+            None,
+            &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
+                ..Default::default()
+            },
+        )?;
+        let sheet = &build.sheet;
+        let texts: Vec<String> = sheet
+            .entities
+            .iter()
+            .filter_map(|e| match e {
+                Entity2D::Text { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        let joined = texts.join("\n");
+        // 1) 焊接符号：焊缝类详图卡挂 GB/T 324 符号（尾部注记 + PV_WELD 层图元）
+        assert!(
+            joined.contains("GB/T 324"),
+            "焊缝类详图卡应挂 GB/T 324 焊接符号尾注"
+        );
+        let weld_prims = sheet
+            .entities
+            .iter()
+            .filter(|e| match e {
+                Entity2D::Line { layer, .. }
+                | Entity2D::Polyline { layer, .. }
+                | Entity2D::Arc { layer, .. } => *layer == "PV_WELD",
+                _ => false,
+            })
+            .count();
+        assert!(weld_prims >= 6, "焊接符号图元应成组落图，实际 {weld_prims}");
+        // 2) 剖切符号：管板 / U 型管断面卡挂 A-A（预置设备含换热器时必有管板卡）
+        if joined.contains("A-A") {
+            // 满足即可：存在 A-A 剖切标注文本
+        } else {
+            return Err(ExportError::InvalidParameter(
+                "预置设备应挂管板断面卡并产出 A-A 剖切符号".to_string(),
+            ));
+        }
+        // 3) 粗糙度符号：法兰密封面 / 管板加工面挂 Ra 值文本
+        assert!(
+            joined.contains("Ra3.2"),
+            "机加工面应挂 GB/T 131 粗糙度符号(Ra3.2)"
+        );
+        Ok(())
+    }
+
+    /// 评审 P3-1 / P3-2：图框边距按幅面分档（A0/A1 c=10，A2~A4 c=5）；自动候选序列由小到大
+    #[test]
+    fn frame_margins_follow_paper_grade_and_auto_candidates_ascending() {
+        // GB/T 14689.1 分档：留装订边 a=25；c：A0/A1=10、A2~A4=5
+        assert_eq!(
+            TitleBlockStyle::GbStandardBinding.margins_mm_for(PaperSize::A0),
+            (25.0, 10.0)
+        );
+        assert_eq!(
+            TitleBlockStyle::GbStandardBinding.margins_mm_for(PaperSize::A1),
+            (25.0, 10.0)
+        );
+        assert_eq!(
+            TitleBlockStyle::GbStandardBinding.margins_mm_for(PaperSize::A2),
+            (25.0, 5.0)
+        );
+        assert_eq!(
+            TitleBlockStyle::GbStandardBinding.margins_mm_for(PaperSize::A3),
+            (25.0, 5.0)
+        );
+        assert_eq!(
+            TitleBlockStyle::GbStandardBinding.margins_mm_for(PaperSize::A4),
+            (25.0, 5.0)
+        );
+        // 加长幅按短边所属基本幅面归档
+        assert_eq!(
+            TitleBlockStyle::GbStandardBinding.margins_mm_for(PaperSize::A0PlusHalf),
+            (25.0, 10.0)
+        );
+        assert_eq!(
+            TitleBlockStyle::GbStandardBinding.margins_mm_for(PaperSize::A2PlusHalf),
+            (25.0, 5.0)
+        );
+        // 无装订边紧凑模板仍四边 10
+        assert_eq!(
+            TitleBlockStyle::GbCompactNoBinding.margins_mm_for(PaperSize::A2),
+            (10.0, 10.0)
+        );
+        // 自动候选序列按图幅面积严格递增，且最小幅面 A4 在首位（自动匹配可选中最小幅面）
+        let seq = PaperSize::auto_candidates();
+        assert_eq!(seq[0], PaperSize::A4);
+        for w in seq.windows(2) {
+            let (aw, ah) = w[0].dimensions_mm();
+            let (bw, bh) = w[1].dimensions_mm();
+            assert!(
+                aw * ah < bw * bh,
+                "自动候选序列应按面积由小到大: {}×{} 需 < {}×{}",
+                aw,
+                ah,
+                bw,
+                bh
+            );
+        }
     }
 }

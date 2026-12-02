@@ -22,7 +22,7 @@ use acadrust::entities::{
     Arc, Circle, Dimension, Line, LwPolyline, MText,
     dimension::{DimensionAngular2Ln, DimensionDiameter, DimensionLinear, DimensionRadius},
 };
-use acadrust::tables::{Layer, LineType, LineTypeElement};
+use acadrust::tables::{DimStyle, Layer, LineType, LineTypeElement};
 use acadrust::types::{Color, Vector2, Vector3};
 use pv_kernel::EvaluatedScene;
 use pv_model::PvDocument;
@@ -217,6 +217,7 @@ fn export_dwg_to_file_inner(
         path,
         &build.sheet,
         &build.native_dims,
+        build.paper_dimlfac,
         options.version,
         options.verify_roundtrip,
     )?;
@@ -229,15 +230,26 @@ fn export_dwg_to_file_inner(
 /// - 图层：内建 14 层 + 图纸驻留表全部自定义层（含 `PV_DRAFT`），颜色/线型对齐 DXF 图层表；
 /// - 图元：Line / Circle / Arc / LwPolyline / MText（绑定 `PV_CN` 中文样式）；
 /// - 标注：`native_dims` 产出原生可编辑 `DIMENSION`（线性 / 直径 / 半径 / 角度），
-///   文字覆盖为真实毫米值（图纸空间 1:1 模式下与 DIMLFAC 语义一致）。
+///   文字覆盖为真实毫米值；`paper_dimlfac` 写入 `PV_GB` 标注样式的 `DIMLFAC` 字段
+///   （图纸空间 1:1 模式下显示值 = 几何测量 × DIMLFAC = 覆写文本，口径一致，评审 P2-4）；
 fn sheet_to_cad_document(
     sheet: &DrawingSheet,
     native_dims: &[NativeDimensionSpec],
+    paper_dimlfac: f64,
     version: DwgVersion,
 ) -> (acadrust::CadDocument, Vec<String>) {
     let mut cad = acadrust::CadDocument::new();
     cad.version = version.to_acadrust();
     let mut warnings = Vec::new();
+
+    // 0. DIMSTYLE 表：PV_GB 标注样式承载 DIMLFAC 测量比例（1:1 缩实体模式的显示还原口径）
+    if (paper_dimlfac - 1.0).abs() > 1e-9 {
+        let mut ds = DimStyle::new("PV_GB");
+        ds.dimlfac = paper_dimlfac.max(1e-6);
+        if let Err(e) = cad.dim_styles.add(ds) {
+            warnings.push(format!("DWG 标注样式表添加 PV_GB 失败: {e}"));
+        }
+    }
 
     // 1. 线型表（CadDocument::new 已预建 CONTINUOUS/ByLayer/ByBlock，避免重名重复添加）
     for lt in STANDARD_LINETYPES {
@@ -385,8 +397,17 @@ fn sheet_to_cad_document(
     }
 
     // 5. 原生 DIMENSION 映射（线性 / 直径 / 半径 / 角度，文字覆盖真实毫米值）
+    let dim_style_name = if (paper_dimlfac - 1.0).abs() > 1e-9 {
+        "PV_GB"
+    } else {
+        "Standard"
+    };
     for spec in native_dims {
         let v3 = |p: [f64; 2]| Vector3::new(p[0], p[1], 0.0);
+        let bind_style = |base: &mut acadrust::entities::dimension::DimensionBase| {
+            // DIMLFAC 承载样式挂接（评审 P2-4：显示值 = 测量 × DIMLFAC = 覆写文本）
+            base.style_name = dim_style_name.to_string();
+        };
         let ent = match spec {
             NativeDimensionSpec::Linear {
                 p1,
@@ -399,6 +420,7 @@ fn sheet_to_cad_document(
                 d.rotation = rotation_deg.to_radians();
                 d.definition_point = v3(*line_point);
                 d.base = d.base.clone().with_text(text.as_str());
+                bind_style(&mut d.base);
                 acadrust::EntityType::Dimension(Box::new(Dimension::Linear(d)))
             }
             NativeDimensionSpec::Diameter {
@@ -408,6 +430,7 @@ fn sheet_to_cad_document(
             } => {
                 let mut d = DimensionDiameter::new(v3(*chord_point), v3(*center));
                 d.base = d.base.clone().with_text(text.as_str());
+                bind_style(&mut d.base);
                 acadrust::EntityType::Dimension(Box::new(Dimension::Diameter(d)))
             }
             NativeDimensionSpec::Radius {
@@ -417,6 +440,7 @@ fn sheet_to_cad_document(
             } => {
                 let mut d = DimensionRadius::new(v3(*center), v3(*point));
                 d.base = d.base.clone().with_text(text.as_str());
+                bind_style(&mut d.base);
                 acadrust::EntityType::Dimension(Box::new(Dimension::Radius(d)))
             }
             NativeDimensionSpec::Angular {
@@ -433,6 +457,7 @@ fn sheet_to_cad_document(
                 d.definition_point = v3(line2[1]);
                 d.dimension_arc = v3(*arc_point);
                 d.base = d.base.clone().with_text(text.as_str());
+                bind_style(&mut d.base);
                 acadrust::EntityType::Dimension(Box::new(Dimension::Angular2Ln(d)))
             }
         };
@@ -451,19 +476,23 @@ pub(crate) fn write_sheet_to_dwg_file(
     version: DwgVersion,
     verify_roundtrip: bool,
 ) -> Result<ExportReport, ExportError> {
-    write_sheet_with_dims_to_dwg_file(path, sheet, &[], version, verify_roundtrip)
+    write_sheet_with_dims_to_dwg_file(path, sheet, &[], 1.0, version, verify_roundtrip)
 }
 
 /// 带原生标注清单的 DWG 原子写出（总图用；部件图后续接入同一路径）
+///
+/// `paper_dimlfac` 为 DIMLFAC 测量比例因子：图纸空间 1:1 缩实体模式下等于出图比例分母
+/// （显示值 = 几何测量 × DIMLFAC = 覆写文本真实值），默认 1.0。
 pub(crate) fn write_sheet_with_dims_to_dwg_file(
     path: impl AsRef<Path>,
     sheet: &DrawingSheet,
     native_dims: &[NativeDimensionSpec],
+    paper_dimlfac: f64,
     version: DwgVersion,
     verify_roundtrip: bool,
 ) -> Result<ExportReport, ExportError> {
     let source_entity_count = sheet.entities.len();
-    let (cad_doc, mut warnings) = sheet_to_cad_document(sheet, native_dims, version);
+    let (cad_doc, mut warnings) = sheet_to_cad_document(sheet, native_dims, paper_dimlfac, version);
 
     let path_ref = path.as_ref();
     if let Some(parent) = path_ref.parent()
@@ -575,6 +604,58 @@ mod tests {
         );
         let _ = std::fs::remove_file(&out_path);
         Ok(())
+    }
+
+    /// 评审 P2-6：线性/直径/半径/角度四类原生 DIMENSION 全部可直出；
+    /// 评审 P2-4：非 1:1 模式 DIMLFAC 因子经 PV_GB 标注样式落表
+    #[test]
+    fn sheet_to_cad_document_maps_all_four_dimension_kinds_and_dimlfac_style() {
+        let sheet = DrawingSheet::new(420.0, 297.0, 1.0);
+        let dims = vec![
+            NativeDimensionSpec::Linear {
+                p1: [10.0, 10.0],
+                p2: [110.0, 10.0],
+                line_point: [60.0, 24.0],
+                rotation_deg: 0.0,
+                text: "100".to_string(),
+            },
+            NativeDimensionSpec::Diameter {
+                center: [200.0, 60.0],
+                chord_point: [230.0, 60.0],
+                text: "Φ60".to_string(),
+            },
+            NativeDimensionSpec::Radius {
+                center: [200.0, 180.0],
+                point: [230.0, 180.0],
+                text: "R30".to_string(),
+            },
+            NativeDimensionSpec::Angular {
+                line1: [[300.0, 20.0], [360.0, 20.0]],
+                line2: [[300.0, 20.0], [300.0, 80.0]],
+                arc_point: [340.0, 46.0],
+                text: "90.0°".to_string(),
+            },
+        ];
+        let (cad, warnings) = sheet_to_cad_document(&sheet, &dims, 20.0, DwgVersion::default());
+        assert!(
+            warnings.is_empty(),
+            "四类标注映射不应产生告警: {warnings:?}"
+        );
+        let dim_cnt = cad
+            .entities()
+            .filter(|e| matches!(e, acadrust::EntityType::Dimension(_)))
+            .count();
+        assert_eq!(
+            dim_cnt, 4,
+            "线性/直径/半径/角度四类应全部映射为原生 DIMENSION"
+        );
+        // DIMLFAC 承载样式落表且因子正确
+        let ds = cad.dim_styles.get("PV_GB");
+        assert!(ds.is_some(), "非 1:1 模式应落 PV_GB 标注样式(DIMLFAC)");
+        assert!(
+            (ds.map(|d| d.dimlfac).unwrap_or(0.0) - 20.0).abs() < 1e-9,
+            "PV_GB.DIMLFAC 应等于出图比例分母 20"
+        );
     }
 
     #[test]

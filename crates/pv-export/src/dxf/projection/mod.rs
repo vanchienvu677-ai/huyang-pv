@@ -229,7 +229,8 @@ pub(super) fn lookup_bom_item_no(bom: &crate::dto::ExportBomTable, name: &str) -
 
 /// 在图纸上绘制主视图（支持多装配点组合设备，首装配点中心位于 `(center_x, center_y)`）
 ///
-/// `plan` 为可选断开缩短映射；`native_dims` 同步登记原生 DWG 尺寸标注语义
+/// `plan` 为可选断开缩短映射；`native_dims` 同步登记原生 DWG 尺寸标注语义；
+/// `dim_style` 提供尺寸标注与件号引线样式（箭头/引线长度与排序规则）。
 #[allow(clippy::too_many_arguments)]
 pub fn project_front_view(
     sheet: &mut DrawingSheet,
@@ -240,6 +241,7 @@ pub fn project_front_view(
     text_h: f64,
     plan: Option<&BreakViewPlan>,
     native_dims: &mut Vec<NativeDimensionSpec>,
+    dim_style: &crate::dxf::DimAndBalloonStyle,
 ) {
     let Some(first_ap) = doc.assemblies.first() else {
         return;
@@ -268,6 +270,7 @@ pub fn project_front_view(
             text_h,
             plan,
             native_dims,
+            dim_style,
         );
     }
 }
