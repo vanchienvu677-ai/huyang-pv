@@ -636,6 +636,28 @@ pub fn export_all_part_drawings(
     )
 }
 
+/// 批量导出全部独立部件图并同步执行签发/水印合规门禁（覆盖 DXF 与原生 DWG）
+pub fn export_all_part_drawings_with_compliance(
+    output_dir: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    encoding: DxfTextEncoding,
+    also_export_dwg: bool,
+    dwg_version: DwgVersion,
+    compliance: &crate::issue_gate::ExportComplianceContext,
+) -> Result<PartDrawingBundleReport, ExportError> {
+    export_selected_part_drawings_with_compliance(
+        output_dir,
+        doc,
+        scene,
+        encoding,
+        also_export_dwg,
+        dwg_version,
+        None,
+        compliance,
+    )
+}
+
 /// 按勾选的零件图号列表导出独立部件图（`selected_part_nos == None` 时导出全部）
 pub fn export_selected_part_drawings(
     output_dir: impl AsRef<Path>,
@@ -646,19 +668,92 @@ pub fn export_selected_part_drawings(
     dwg_version: DwgVersion,
     selected_part_nos: Option<&[String]>,
 ) -> Result<PartDrawingBundleReport, ExportError> {
-    let dir = output_dir.as_ref();
-    std::fs::create_dir_all(dir)
-        .map_err(|e| ExportError::Io(format!("创建部件图导出目录失败: {e}")))?;
+    export_selected_part_drawings_inner(
+        output_dir,
+        doc,
+        scene,
+        encoding,
+        also_export_dwg,
+        dwg_version,
+        selected_part_nos,
+        None,
+    )
+}
 
-    let entries: Vec<PartDrawingEntry> = collect_part_drawings(doc, scene)
+/// 按勾选的零件图号列表导出独立部件图并同步执行 `ExportComplianceContext` 门禁（覆盖 DXF 与原生 DWG）
+#[allow(clippy::too_many_arguments)]
+pub fn export_selected_part_drawings_with_compliance(
+    output_dir: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    encoding: DxfTextEncoding,
+    also_export_dwg: bool,
+    dwg_version: DwgVersion,
+    selected_part_nos: Option<&[String]>,
+    compliance: &crate::issue_gate::ExportComplianceContext,
+) -> Result<PartDrawingBundleReport, ExportError> {
+    export_selected_part_drawings_inner(
+        output_dir,
+        doc,
+        scene,
+        encoding,
+        also_export_dwg,
+        dwg_version,
+        selected_part_nos,
+        Some(compliance),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn export_selected_part_drawings_inner(
+    output_dir: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    encoding: DxfTextEncoding,
+    also_export_dwg: bool,
+    dwg_version: DwgVersion,
+    selected_part_nos: Option<&[String]>,
+    compliance: Option<&crate::issue_gate::ExportComplianceContext>,
+) -> Result<PartDrawingBundleReport, ExportError> {
+    let dir = output_dir.as_ref();
+    let mut entries: Vec<PartDrawingEntry> = collect_part_drawings(doc, scene)
         .into_iter()
         .filter(|e| match selected_part_nos {
             Some(list) => list.iter().any(|p| p == &e.part_no),
             None => true,
         })
         .collect();
-    let mut files = Vec::with_capacity(entries.len());
+
+    // 落盘前对全部图页执行签发/水印合规校验；任一拦截则零产物直接返回
     let mut warnings = Vec::new();
+    if let Some(ctx) = compliance {
+        let mut draft_cnt = 0_usize;
+        let mut sketch_cnt = 0_usize;
+        for entry in &mut entries {
+            let outcome = ctx.enforce_sheet(&mut entry.sheet)?;
+            if outcome.draft_watermark_stamped {
+                draft_cnt += 1;
+            }
+            if outcome.sketch_watermark_stamped {
+                sketch_cnt += 1;
+            }
+        }
+        if draft_cnt > 0 {
+            warnings.push(format!(
+                "检测到未闭环 TBD/待定项，已对 {draft_cnt} 张独立部件图（DXF/DWG）加盖草稿水印"
+            ));
+        }
+        if sketch_cnt > 0 {
+            warnings.push(format!(
+                "未满足四级审签，已对 {sketch_cnt} 张独立部件图（DXF/DWG）加盖非施工图提示水印"
+            ));
+        }
+    }
+
+    std::fs::create_dir_all(dir)
+        .map_err(|e| ExportError::Io(format!("创建部件图导出目录失败: {e}")))?;
+
+    let mut files = Vec::with_capacity(entries.len());
 
     for entry in entries {
         let stem = format!("{}_{}", entry.part_no, entry.kind.file_slug());
@@ -2980,6 +3075,38 @@ mod tests {
         assert!(
             texts.iter().any(|t| t.contains("450×350")),
             "应标注 450×350 长圆规格"
+        );
+    }
+
+    #[test]
+    fn part_drawings_compliance_blocks_both_dxf_and_dwg_on_tbd() {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        if let Some(ap) = doc.assemblies.first_mut()
+            && let Some(mc) = ap.main_chain.first_mut()
+        {
+            mc.material = "牌号待定".to_string();
+        }
+        let scene = evaluate_document(&doc);
+        let dir =
+            std::env::temp_dir().join(format!("huyang_pv_part_gate_blk_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let formal = crate::issue_gate::ExportComplianceContext::formal(
+            crate::sei_gate::SeiComplianceGate::sample_fully_signed(),
+            None,
+        );
+        let res = export_all_part_drawings_with_compliance(
+            &dir,
+            &doc,
+            &scene,
+            DxfTextEncoding::AutoCadUnicode,
+            true,
+            DwgVersion::R2018,
+            &formal,
+        );
+        assert!(res.is_err(), "含中文待定的部件图集正式签发必须拦截");
+        assert!(
+            !dir.exists(),
+            "部件图集被前置合规拦截后不应遗留 DWG/DXF 目录或脏产物"
         );
     }
 }

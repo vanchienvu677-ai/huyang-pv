@@ -87,7 +87,14 @@ struct InstIn {
 fn vs_instanced(in: InstIn) -> SolidOut {
     let model = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
     let wp = (model * vec4<f32>(in.position, 1.0)).xyz + part.explode_offset.xyz;
-    let n3 = mat3x3<f32>(in.m0.xyz, in.m1.xyz, in.m2.xyz) * in.normal;
+    // 用三列长度平方倒数变换法线，避免非均匀实例缩放引起法线倾斜
+    let c0 = in.m0.xyz;
+    let c1 = in.m1.xyz;
+    let c2 = in.m2.xyz;
+    let d0 = max(dot(c0, c0), 1e-12);
+    let d1 = max(dot(c1, c1), 1e-12);
+    let d2 = max(dot(c2, c2), 1e-12);
+    let n3 = mat3x3<f32>(c0 / d0, c1 / d1, c2 / d2) * in.normal;
     var out: SolidOut;
     out.clip_pos = frame.view_proj * vec4<f32>(wp, 1.0);
     out.world_pos = wp;

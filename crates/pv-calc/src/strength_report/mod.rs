@@ -505,14 +505,15 @@ impl StrengthReportEngine {
                                 (
                                     m,
                                     format!(
-                                        "碟形封头(THA): M={m:.3}, δ = p·Di·M / (2[σ]^tφ - 0.5p)"
+                                        "碟形封头(THA): M={m:.3}, δ = p·Ri·M / (2[σ]^tφ - 0.5p)"
                                     ),
                                 )
                             }
                             SphericalHeadKind::SphericalCap => (
+                                // TODO(溯源): 球冠形封头无 GB/T 150.3 原表 Q 系数，禁止静默通过
                                 q_factor,
                                 format!(
-                                    "球冠形封头(SDH): Q={q_factor:.2}, δ = p·Ri·Q / (2[σ]^tφ - 0.5p)"
+                                    "⚠ 球冠形封头(SDH)缺少 GB/T 150.3 原表 Q 系数，待人工复核: Q={q_factor:.2}, δ = p·Ri·Q / (2[σ]^tφ - 0.5p)"
                                 ),
                             ),
                         };
@@ -531,9 +532,7 @@ impl StrengthReportEngine {
                             1.0
                         };
                         let calc = match head_kind {
-                            SphericalHeadKind::Torispherical => {
-                                (p * inner_diameter_mm * factor_m) / denom
-                            }
+                            SphericalHeadKind::Torispherical => (p * ri * factor_m) / denom,
                             SphericalHeadKind::SphericalCap => (p * ri * q_factor) / denom,
                             SphericalHeadKind::Hemispherical => (p * ri) / denom,
                         };
@@ -543,8 +542,7 @@ impl StrengthReportEngine {
                         let eff = (*thickness_mm - c1 - c2).max(0.0);
                         let mawp = match head_kind {
                             SphericalHeadKind::Torispherical => {
-                                (2.0 * st * phi * eff)
-                                    / (inner_diameter_mm * factor_m + 0.5 * eff).max(1.0)
+                                (2.0 * st * phi * eff) / (ri * factor_m + 0.5 * eff).max(1.0)
                             }
                             SphericalHeadKind::SphericalCap => {
                                 (2.0 * st * phi * eff) / (ri * q_factor + 0.5 * eff).max(1.0)
@@ -553,7 +551,9 @@ impl StrengthReportEngine {
                                 (2.0 * st * phi * eff) / (ri + 0.5 * eff).max(1.0)
                             }
                         };
-                        let passed = formula_invalid_note.is_none() && eff + 1e-6 >= calc;
+                        let passed = !matches!(head_kind, SphericalHeadKind::SphericalCap)
+                            && formula_invalid_note.is_none()
+                            && eff + 1e-6 >= calc;
                         let formula_note = match &formula_invalid_note {
                             Some(n) => format!("⚠ {n}；{formula_desc}"),
                             None => formula_desc,
@@ -776,8 +776,11 @@ impl StrengthReportEngine {
                         }
                         if let AttachmentKind::Nozzle {
                             dn_mm,
+                            projection_mm,
                             wall_thickness_mm,
                             has_repad,
+                            is_manhole,
+                            ref flange_spec,
                             ..
                         } = att.kind
                         {
@@ -801,8 +804,23 @@ impl StrengthReportEngine {
                                 noz_exact && noz_range.is_none(),
                             );
                             let fr = (noz_st / shell_sigma.max(1.0)).min(1.0);
-                            // GB/T 150.3-2024 第 6 章：开孔有效直径 d = 接管内径 + 2*C2
-                            let d_op = dn_mm.max(15.0) + 2.0 * c2;
+                            // GB/T 150.3-2024 第 6 章：真实接管内径 + 2*C2，斜插管按 1/sin(α) 修正长轴
+                            let (r_in_mm, r_out_mm) = flange_spec.effective_pipe_radii_mm(
+                                dn_mm,
+                                wall_thickness_mm,
+                                is_manhole,
+                            );
+                            let pipe_od = r_out_mm * 2.0;
+                            let pipe_id = (pipe_od - 2.0 * wall_thickness_mm)
+                                .max(r_in_mm * 2.0)
+                                .max(2.0);
+                            let sin_tilt = flange_spec
+                                .tilt_angle_deg
+                                .to_radians()
+                                .sin()
+                                .abs()
+                                .max(0.25);
+                            let d_op = (pipe_id + 2.0 * c2) / sin_tilt;
                             let noz_raw_denom = 2.0 * noz_st - p;
                             let noz_formula_invalid =
                                 !noz_raw_denom.is_finite() || noz_raw_denom <= 0.0;
@@ -823,14 +841,30 @@ impl StrengthReportEngine {
                             let a1 = ((b_width - d_op) * (shell_eff_t - shell_calc_t)
                                 - 2.0 * noz_eff_t * (shell_eff_t - shell_calc_t) * (1.0 - fr))
                                 .max(0.0);
-                            let h1 = (d_op * noz_eff_t).max(0.0).sqrt().min(2.5 * shell_eff_t);
+                            let h1 = (d_op * noz_eff_t)
+                                .max(0.0)
+                                .sqrt()
+                                .min(2.5 * shell_eff_t)
+                                .min(2.5 * noz_eff_t)
+                                .min(projection_mm.max(0.0));
                             let a2 = (2.0 * h1 * (noz_eff_t - noz_calc_t) * fr).max(0.0);
                             let leg = shell_eff_t.min(noz_eff_t).max(4.0) * 0.7;
                             let a3 = leg * leg;
+                            let (_pad_id, pad_od, pad_thk) =
+                                flange_spec.effective_repad_dims_mm(dn_mm, pipe_od, mc_nom_thk);
+                            let repad_mat = if flange_spec.repad_material.trim().is_empty() {
+                                att.material.as_str()
+                            } else {
+                                flange_spec.repad_material.as_str()
+                            };
+                            let repad_q =
+                                crate::handbook::lookup_gb150_material(repad_mat, pad_thk, temp_c);
+                            let fr_pad = (repad_q.sigma_t_mpa / shell_sigma.max(1.0)).min(1.0);
+                            let repad_mat_ok = !has_repad
+                                || (repad_q.exact_match && repad_q.range_violation.is_none());
                             let ae = if has_repad {
-                                let pad_w = (0.35 * d_op).max(40.0);
-                                let pad_t = shell_eff_t.clamp(6.0, 16.0);
-                                2.0 * pad_w * pad_t * fr
+                                let pad_w = ((pad_od - pipe_od) * 0.5).max(0.0);
+                                2.0 * pad_w * pad_thk * fr_pad
                             } else {
                                 0.0
                             };
@@ -839,25 +873,35 @@ impl StrengthReportEngine {
                             let opening_ratio = d_op / shell_chk.calc_diameter_mm.max(1.0);
                             let is_oversized_opening = opening_ratio > 0.5;
                             let needs_repad = is_oversized_opening || self_avail + 1e-6 < req_a;
-                            let passed = mat_exact
+                            let passed = !is_external
+                                && mat_exact
                                 && noz_exact
+                                && repad_mat_ok
                                 && mat_range.is_none()
                                 && noz_range.is_none()
                                 && !shell_formula_invalid
                                 && !noz_formula_invalid
                                 && !is_oversized_opening
                                 && (total_avail + 1e-6 >= req_a);
-                            let std_basis = if is_oversized_opening {
+                            let std_basis = if is_external {
+                                "GB/T 150.3-2024 第6章 外压开孔补强（待图算法专项复核）"
+                            } else if is_oversized_opening {
                                 "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章（超出 d/Di≤0.5 适用上限） / JB 4732-1995 《钢制压力容器—分析设计标准》"
                             } else if has_repad {
                                 "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章 开孔补强 / NB/T 11025-2022 《补强圈》"
                             } else {
                                 "GB/T 150.3-2024 《压力容器 第3部分：设计》 第6章 开孔和开孔补强（等面积法）"
                             };
-                            let note = if !noz_exact {
+                            let note = if is_external {
+                                "⚠ 外压工况：GB/T 150.3-2024 外压开孔补强须按外压图算法专项复核，当前版本不予静默放行".to_string()
+                            } else if !noz_exact {
                                 "⚠ 接管材料牌号未命中 GB/T 150.2 标准表，禁止静默按默认钢种放行（待核实许用应力 TBD）".to_string()
                             } else if !mat_exact {
                                 "⚠ 所属壳体材料牌号未命中 GB/T 150.2 标准表，禁止静默按默认钢种放行（待核实许用应力 TBD）".to_string()
+                            } else if !repad_mat_ok {
+                                format!(
+                                    "⚠ 补强圈材料「{repad_mat}」未命中 GB/T 150.2 标准表或超温超厚，开孔补强未校核"
+                                )
                             } else if let Some(reason) = &noz_range {
                                 format!("⚠ 接管材料：{reason}，开孔补强未校核")
                             } else if let Some(reason) = &mat_range {
@@ -974,7 +1018,8 @@ impl StrengthReportEngine {
         // 审核 A4：塔器风震为近似公式未校核（tw.passed=None），不视作「已校核合格」；
         // 审核 P0-3：外压弹性初算未按 GB/T 150.3 图算法校核（normative_check=None），
         // 同样不视作「已校核合格」——all_passed 如实反映「尚有未校核项须人工复核」。
-        let all_passed = components.iter().all(|c| c.passed)
+        let all_passed = unchecked_components.is_empty()
+            && components.iter().all(|c| c.passed)
             && (is_atmospheric || nozzle_checks.iter().all(|n| n.passed))
             && vacuum_check
                 .as_ref()
@@ -1006,5 +1051,252 @@ impl StrengthReportEngine {
             all_passed,
             unchecked_components,
         }
+    }
+}
+
+#[cfg(test)]
+mod t1a_tests {
+    use super::*;
+    use pv_model::{NozzleFlangeSpec, presets};
+
+    #[test]
+    fn test_opening_reinf_real_id_h1_repad_and_external_pressure() {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.6;
+        doc.meta.design_temp_a_c = 100.0;
+        doc.meta.corr_allow_a_mm = 1.0;
+
+        if let Some(ap) = doc.assemblies.first_mut()
+            && let Some(cyl) = ap
+                .main_chain
+                .iter_mut()
+                .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+            && let Some(template) = cyl
+                .attachments
+                .iter()
+                .find(|a| matches!(a.kind, AttachmentKind::Nozzle { .. }))
+                .cloned()
+        {
+            // 1) 正交、足够外伸、标准补强圈对照组
+            let mut n90 = template.clone();
+            n90.id = 990_000;
+            n90.name = "N-T1A-90".to_string();
+            n90.material = "S30408".to_string();
+            n90.density_kg_m3 = 7930.0;
+            n90.kind = AttachmentKind::Nozzle {
+                dn_mm: 100.0,
+                projection_mm: 200.0,
+                wall_thickness_mm: 6.0,
+                axial_offset_mm: 400.0,
+                angle_deg: 0.0,
+                has_repad: true,
+                pn_mpa: 1.6,
+                is_manhole: false,
+                flange_spec: NozzleFlangeSpec {
+                    pipe_series: "A".to_string(),
+                    tilt_angle_deg: 90.0,
+                    repad_od_mm: 260.0,
+                    repad_thickness_mm: 10.0,
+                    repad_material: "Q245R".to_string(),
+                    ..Default::default()
+                },
+            };
+            cyl.attachments.push(n90);
+
+            // 2) 斜插 60° + 短外伸 8mm + 独立厚补强圈 16mm
+            let mut n60 = template.clone();
+            n60.id = 990_001;
+            n60.name = "N-T1A-60".to_string();
+            n60.material = "S30408".to_string();
+            n60.density_kg_m3 = 7930.0;
+            n60.kind = AttachmentKind::Nozzle {
+                dn_mm: 100.0,
+                projection_mm: 8.0,
+                wall_thickness_mm: 6.0,
+                axial_offset_mm: 600.0,
+                angle_deg: 90.0,
+                has_repad: true,
+                pn_mpa: 1.6,
+                is_manhole: false,
+                flange_spec: NozzleFlangeSpec {
+                    pipe_series: "A".to_string(),
+                    tilt_angle_deg: 60.0,
+                    repad_od_mm: 260.0,
+                    repad_thickness_mm: 16.0,
+                    repad_material: "Q245R".to_string(),
+                    ..Default::default()
+                },
+            };
+            cyl.attachments.push(n60);
+
+            // 3) 未知补强圈材料不得放行
+            let mut n_bad = template;
+            n_bad.id = 990_002;
+            n_bad.name = "N-T1A-BADPAD".to_string();
+            n_bad.material = "S30408".to_string();
+            n_bad.density_kg_m3 = 7930.0;
+            n_bad.kind = AttachmentKind::Nozzle {
+                dn_mm: 100.0,
+                projection_mm: 200.0,
+                wall_thickness_mm: 6.0,
+                axial_offset_mm: 800.0,
+                angle_deg: 180.0,
+                has_repad: true,
+                pn_mpa: 1.6,
+                is_manhole: false,
+                flange_spec: NozzleFlangeSpec {
+                    pipe_series: "A".to_string(),
+                    tilt_angle_deg: 90.0,
+                    repad_od_mm: 260.0,
+                    repad_thickness_mm: 10.0,
+                    repad_material: "UNKNOWN-PAD-MAT".to_string(),
+                    ..Default::default()
+                },
+            };
+            cyl.attachments.push(n_bad);
+        }
+
+        let rpt = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        let n90 = rpt
+            .nozzle_checks
+            .iter()
+            .find(|n| n.nozzle_tag == "N-T1A-90");
+        let n60 = rpt
+            .nozzle_checks
+            .iter()
+            .find(|n| n.nozzle_tag == "N-T1A-60");
+        let nbad = rpt
+            .nozzle_checks
+            .iter()
+            .find(|n| n.nozzle_tag == "N-T1A-BADPAD");
+        assert!(n90.is_some() && n60.is_some() && nbad.is_some());
+        if let (Some(c90), Some(c60), Some(cbad)) = (n90, n60, nbad) {
+            // (1) 斜插 60° 放大 d_op ≈ 1/sin(60°) = 1.1547 倍，所需补强面积显著高于正交 90°
+            assert!(
+                c60.required_area_mm2 > c90.required_area_mm2 * 1.12,
+                "斜插 60° 应放大所需面积：c60={}, c90={}",
+                c60.required_area_mm2,
+                c90.required_area_mm2
+            );
+            // (2) 短外伸 8mm 限制 h1，A2 必须小于长外伸对照组
+            assert!(
+                c60.nozzle_excess_a2_mm2 < c90.nozzle_excess_a2_mm2,
+                "外伸 8mm 应截断 h1：c60_a2={}, c90_a2={}",
+                c60.nozzle_excess_a2_mm2,
+                c90.nozzle_excess_a2_mm2
+            );
+            // (3) 补强圈面积严格随模型 pad_thickness (16mm vs 10mm) 与真实外径变化，而非硬编码估算
+            assert!(
+                (c60.repad_area_ae_mm2 / c90.repad_area_ae_mm2 - 1.6).abs() < 0.05,
+                "补强圈 Ae 应随真实厚度 16/10 比例变化：c60_ae={}, c90_ae={}",
+                c60.repad_area_ae_mm2,
+                c90.repad_area_ae_mm2
+            );
+            // (4) 未知补强圈材料不得通过
+            assert!(!cbad.passed);
+            assert!(cbad.note.contains("补强圈材料"));
+        }
+
+        // 外压工况不得静默通过
+        doc.meta.design_pressure_a_mpa = -0.1;
+        let ext_rpt = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        let ext_noz = ext_rpt
+            .nozzle_checks
+            .iter()
+            .find(|n| n.nozzle_tag == "N-T1A-60");
+        assert!(ext_noz.is_some());
+        if let Some(n) = ext_noz {
+            assert!(!n.passed);
+            assert!(n.note.contains("外压"));
+        }
+        assert!(!ext_rpt.all_passed);
+    }
+
+    #[test]
+    fn test_torispherical_uses_ri_and_all_passed_rejects_unchecked() {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.6;
+        if let Some(base_mc) = doc
+            .assemblies
+            .first()
+            .and_then(|ap| ap.main_chain.first())
+            .cloned()
+        {
+            // 对照 1：Ri = 1000 == Di
+            let mut tha_eq = base_mc.clone();
+            tha_eq.id = 990_010;
+            tha_eq.name = "碟形封头-Ri1000".to_string();
+            tha_eq.material = "Q345R".to_string();
+            tha_eq.density_kg_m3 = 7850.0;
+            tha_eq.kind = MainComponentKind::SphericalDishedHead {
+                head_kind: SphericalHeadKind::Torispherical,
+                inner_diameter_mm: 1000.0,
+                thickness_mm: 12.0,
+                crown_radius_mm: 1000.0,
+                knuckle_radius_mm: 100.0,
+                straight_flange_mm: 25.0,
+                flipped: false,
+                standard: String::new(),
+            };
+            tha_eq.attachments.clear();
+
+            // 对照 2：Ri = 1200 != Di (1000)，按 GB/T 150.3 分子用 Ri 而非 Di，且 M 随 √(Ri/r) 更大
+            let mut tha_ri = tha_eq.clone();
+            tha_ri.id = 990_011;
+            tha_ri.name = "碟形封头-Ri1200".to_string();
+            tha_ri.kind = MainComponentKind::SphericalDishedHead {
+                head_kind: SphericalHeadKind::Torispherical,
+                inner_diameter_mm: 1000.0,
+                thickness_mm: 12.0,
+                crown_radius_mm: 1200.0,
+                knuckle_radius_mm: 100.0,
+                straight_flange_mm: 25.0,
+                flipped: false,
+                standard: String::new(),
+            };
+
+            if let Some(ap) = doc.assemblies.first_mut() {
+                ap.main_chain.push(tha_eq);
+                ap.main_chain.push(tha_ri);
+            }
+        }
+        let rpt = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        let c_eq = rpt.components.iter().find(|c| c.name == "碟形封头-Ri1000");
+        let c_ri = rpt.components.iter().find(|c| c.name == "碟形封头-Ri1200");
+        assert!(c_eq.is_some() && c_ri.is_some());
+        if let (Some(eq), Some(ri)) = (c_eq, c_ri) {
+            assert!(ri.formula_note.contains("p·Ri·M"));
+            assert!(
+                ri.calculated_thickness_mm > eq.calculated_thickness_mm * 1.20,
+                "碟形封头必须使用 Ri 而非 Di：ri_calc={}, di_calc={}",
+                ri.calculated_thickness_mm,
+                eq.calculated_thickness_mm
+            );
+        }
+
+        // 含未校核元件（如平盖）时 all_passed 必须为 false
+        if let Some(base_mc) = doc
+            .assemblies
+            .first()
+            .and_then(|ap| ap.main_chain.first())
+            .cloned()
+        {
+            let mut fc_mc = base_mc;
+            fc_mc.id = 990_003;
+            fc_mc.name = "未校核平盖".to_string();
+            fc_mc.material = "Q345R".to_string();
+            fc_mc.density_kg_m3 = 7850.0;
+            fc_mc.kind = MainComponentKind::FlatCover {
+                outer_diameter_mm: 1050.0,
+                thickness_mm: 30.0,
+            };
+            fc_mc.attachments.clear();
+            if let Some(ap) = doc.assemblies.first_mut() {
+                ap.main_chain.push(fc_mc);
+            }
+        }
+        let rpt2 = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
+        assert!(!rpt2.unchecked_components.is_empty());
+        assert!(!rpt2.all_passed);
     }
 }

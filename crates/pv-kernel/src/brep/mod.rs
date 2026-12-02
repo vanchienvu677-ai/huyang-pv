@@ -13,6 +13,7 @@ pub mod tess;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use eval::build_main_component_brep_with_cg;
 pub use eval::{
     attachment_is_complex_nozzle, build_main_component_brep, build_nozzle_brep_meshes,
     mc_has_complex_nozzle,

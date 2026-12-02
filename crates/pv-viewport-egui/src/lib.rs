@@ -11,10 +11,12 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2,
 };
 use glam::Vec3;
-use pv_kernel::{EvaluatedScene, pick_ray_with_clip_equations};
+use pv_kernel::{EvaluatedScene, PickFilter, pick_ray_with_filter};
 use pv_model::{NodeId, WorkMode};
 use pv_ui_kit::theme;
-use pv_viewport::{MeasurementPair, NavigationPreset, StandardView, ViewCubeStyle, ViewportState};
+use pv_viewport::{
+    IsolateMode, MeasurementPair, NavigationPreset, StandardView, ViewCubeStyle, ViewportState,
+};
 use pv_viewport_gpu::CadViewportCallback;
 use std::sync::Arc;
 
@@ -81,8 +83,10 @@ pub fn show_cad_viewport(
     } else {
         Vec::new()
     };
+    let iso_pill_rect = view_cube_iso_pill_rect(cube_rect);
     let pointer_in_cube = response.hover_pos().is_some_and(|p| {
         cube_rect.expand(4.0).contains(p)
+            || iso_pill_rect.contains(p)
             || home_rect.contains(p)
             || view_dock_rect.is_some_and(|dr| dr.contains(p))
             || hud_chips.iter().any(|c| c.rect.contains(p))
@@ -176,29 +180,25 @@ pub fn show_cad_viewport(
 
         let pick_camera = vp_state.camera;
         let pick_clip_eqs = vp_state.active_clip_equations(&scene.total_aabb);
-        let pick_explode = vp_state.explode_factor;
-        let pick_bundle_pull = vp_state.bundle_pull_factor;
+        let stage_explode_factors = {
+            let f = build_pick_filter(vp_state);
+            (f.explode_factors_by_stage, f.bundle_pull_factor)
+        };
 
-        let pick_at = |pos: Pos2| {
+        let pick_at = |vp: &ViewportState, pos: Pos2| {
             let ndc_x = ((pos.x - rect.left()) / rect.width().max(1.0)) * 2.0 - 1.0;
             let ndc_y = 1.0 - ((pos.y - rect.top()) / rect.height().max(1.0)) * 2.0;
             let aspect = rect.width() / rect.height().max(1.0);
             let (ray_o, ray_d) = pick_camera.screen_ray(ndc_x, ndc_y, aspect);
-            pick_ray_with_clip_equations(
-                &scene,
-                ray_o,
-                ray_d,
-                pick_explode,
-                pick_bundle_pull,
-                &pick_clip_eqs,
-            )
+            let filter = build_pick_filter(vp);
+            pick_ray_with_filter(&scene, ray_o, ray_d, &pick_clip_eqs, &filter)
         };
 
         // 左键单击：测量模式记录表面点，常规模式执行 CPU 射线精确拾取（点空白区清空选中）
         if response.clicked_by(PointerButton::Primary)
             && let Some(pos) = response.interact_pointer_pos()
         {
-            if let Some(hit) = pick_at(pos) {
+            if let Some(hit) = pick_at(vp_state, pos) {
                 if vp_state.measure_mode {
                     if let Some(start) = vp_state.pending_measure_start.take() {
                         let pair = MeasurementPair {
@@ -233,7 +233,7 @@ pub fn show_cad_viewport(
         // 左键双击：直接打开命中构件的参数设置弹窗（对齐高惠手册 4.2 节）
         if response.double_clicked_by(PointerButton::Primary)
             && let Some(pos) = response.interact_pointer_pos()
-            && let Some(hit) = pick_at(pos)
+            && let Some(hit) = pick_at(vp_state, pos)
         {
             events.picked_node = Some(hit.node_id);
             events.double_clicked_node = Some(hit.node_id);
@@ -243,7 +243,7 @@ pub fn show_cad_viewport(
         if response.clicked_by(PointerButton::Secondary)
             && let Some(pos) = response.interact_pointer_pos()
         {
-            let hit_id = pick_at(pos).map(|h| h.node_id);
+            let hit_id = pick_at(vp_state, pos).map(|h| h.node_id);
             if let Some(id) = hit_id {
                 events.picked_node = Some(id);
             }
@@ -268,8 +268,10 @@ pub fn show_cad_viewport(
             let aspect = rect.width() / rect.height().max(1.0);
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             scene.revision.hash(&mut hasher);
-            pick_explode.to_bits().hash(&mut hasher);
-            pick_bundle_pull.to_bits().hash(&mut hasher);
+            for factor in stage_explode_factors.0 {
+                factor.to_bits().hash(&mut hasher);
+            }
+            stage_explode_factors.1.to_bits().hash(&mut hasher);
             rect.left().to_bits().hash(&mut hasher);
             rect.top().to_bits().hash(&mut hasher);
             rect.width().to_bits().hash(&mut hasher);
@@ -289,7 +291,7 @@ pub fn show_cad_viewport(
             let hit_pt = match cached {
                 Some(c) if c.key == key && c.hpos_bits == hpos_bits => c.hit_pt,
                 _ => {
-                    let pt = pick_at(hpos).map(|h| h.point_mm);
+                    let pt = pick_at(vp_state, hpos).map(|h| h.point_mm);
                     ui.data_mut(|d| {
                         d.insert_temp(
                             cache_id,
@@ -702,17 +704,18 @@ pub fn show_cad_viewport(
                     galley,
                     Color32::BLACK,
                 );
-                if let Some(tid) = note.target_node {
-                    let pin_resp = ui
-                        .interact(
-                            pin_rect,
-                            ui.scope_id().with(("note_pin", note.id)),
-                            Sense::click(),
-                        )
-                        .on_hover_text(format!("[{}] {}", note.author, note.content));
-                    if pin_resp.clicked() {
+                let pin_resp = ui
+                    .interact(
+                        pin_rect,
+                        ui.scope_id().with(("note_pin", note.id)),
+                        Sense::click(),
+                    )
+                    .on_hover_text(format!("[{}] {}", note.author, note.content));
+                if pin_resp.clicked() {
+                    if let Some(tid) = note.target_node {
                         events.picked_node = Some(tid);
                     }
+                    events.clear_selection = false;
                 }
             }
         }
@@ -1732,10 +1735,7 @@ fn draw_interactive_view_cube(
     }
 
     // ViewCube 顶部药丸按钮：一键切换至经典等轴测视角 (ISO)
-    let iso_pill_rect = Rect::from_center_size(
-        pos2(cube_rect.center().x, cube_rect.top() - 1.0),
-        Vec2::new(54.0, 16.0),
-    );
+    let iso_pill_rect = view_cube_iso_pill_rect(cube_rect);
     let iso_resp = ui
         .interact(
             iso_pill_rect,
@@ -2053,5 +2053,309 @@ fn draw_and_handle_design_hud(
                 }
             }
         }
+    }
+}
+
+/// ViewCube 顶部 ISO 轴测药丸按钮的精确屏幕命中框
+#[inline]
+fn view_cube_iso_pill_rect(cube_rect: Rect) -> Rect {
+    Rect::from_center_size(
+        pos2(cube_rect.center().x, cube_rect.top() - 1.0),
+        Vec2::new(54.0, 16.0),
+    )
+}
+
+/// 由 `ViewportState` 构造与 GPU 渲染管线同源的 CPU 拾取过滤器
+fn build_pick_filter(vp_state: &ViewportState) -> PickFilter<'_> {
+    let isolate_visible_nodes =
+        if vp_state.isolate.active && vp_state.isolate.mode == IsolateMode::Hidden {
+            Some(vp_state.isolate.targets.as_slice())
+        } else {
+            None
+        };
+    PickFilter {
+        isolate_visible_nodes,
+        show_fasteners_gaskets: vp_state.show_fasteners_gaskets,
+        explode_factors_by_stage: [
+            vp_state.effective_explode_for_stage(0),
+            vp_state.effective_explode_for_stage(1),
+            vp_state.effective_explode_for_stage(2),
+            vp_state.effective_explode_for_stage(3),
+            vp_state.effective_explode_for_stage(4),
+        ],
+        bundle_pull_factor: vp_state.effective_bundle_pull(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_geom::PhysicalProps;
+    use pv_kernel::RenderPart;
+    use pv_model::{MfgStage, PartVisual, ReviewNote};
+    use pv_viewport::AssemblyAnimMode;
+
+    fn make_unit_box_scene(node_id: NodeId) -> Arc<EvaluatedScene> {
+        let mesh = pv_geom::CadMesh::default();
+        let mut scene = EvaluatedScene::default();
+        scene.parts.push(RenderPart {
+            node_id,
+            sub_part_key: None,
+            name: "测试筒体".to_string(),
+            type_label: "筒体".to_string(),
+            spec: String::new(),
+            is_shell: true,
+            visual: PartVisual::default(),
+            mfg_stage: MfgStage::NotStarted,
+            explode_offset_mm: Vec3::ZERO,
+            bundle_pull_offset_mm: Vec3::ZERO,
+            mesh: mesh.into(),
+            aabb: pv_geom::Aabb {
+                min: [-100.0, -100.0, -100.0],
+                max: [100.0, 100.0, 100.0],
+            },
+            props: PhysicalProps::default(),
+            nozzle_label: None,
+        });
+        scene.total_aabb = pv_geom::Aabb {
+            min: [-100.0, -100.0, -100.0],
+            max: [100.0, 100.0, 100.0],
+        };
+        Arc::new(scene)
+    }
+
+    fn run_headless_click(
+        vp_state: &mut ViewportState,
+        scene: Arc<EvaluatedScene>,
+        notes: &[ReviewNote],
+        click_pos: Option<Pos2>,
+    ) -> ViewportEvents {
+        let ctx = egui::Context::default();
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)));
+        let mut run_frame = |events: Vec<egui::Event>| -> ViewportEvents {
+            let mut out = ViewportEvents::default();
+            let input = egui::RawInput {
+                screen_rect,
+                events,
+                ..Default::default()
+            };
+            let mut full_output = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    out = show_cad_viewport(
+                        ui,
+                        Arc::clone(&scene),
+                        vp_state,
+                        WorkMode::Design,
+                        None,
+                        (0, 0),
+                        notes,
+                    );
+                });
+            });
+            full_output.textures_delta.clear();
+            out
+        };
+
+        // 第一帧预热控件布局与 HitTest 树，使后续帧交互坐标生效
+        let warmup = run_frame(Vec::new());
+        let Some(pos) = click_pos else {
+            return warmup;
+        };
+        let _ = run_frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        run_frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ])
+    }
+
+    #[test]
+    fn test_iso_pill_rect_is_above_cube_and_non_empty() {
+        let cube_rect = Rect::from_min_size(pos2(680.0, 32.0), Vec2::new(84.0, 84.0));
+        let pill = view_cube_iso_pill_rect(cube_rect);
+        assert!(pill.width() >= 50.0 && pill.height() >= 14.0);
+        // 药丸顶部突出 cube_rect.expand(4.0) 之外，必须由独立命中区覆盖
+        assert!(pill.top() < cube_rect.expand(4.0).top());
+    }
+
+    #[test]
+    fn test_build_pick_filter_respects_isolate_hidden_and_fasteners() {
+        let mut vp = ViewportState::default();
+        vp.isolate.active = true;
+        vp.isolate.mode = IsolateMode::Hidden;
+        vp.isolate.targets = vec![42, 99];
+        vp.show_fasteners_gaskets = false;
+
+        let filter = build_pick_filter(&vp);
+        assert_eq!(filter.isolate_visible_nodes, Some([42_u64, 99].as_slice()));
+        assert!(!filter.show_fasteners_gaskets);
+    }
+
+    #[test]
+    fn test_build_pick_filter_ghost_isolate_keeps_all_pickable() {
+        let mut vp = ViewportState::default();
+        vp.isolate.active = true;
+        vp.isolate.mode = IsolateMode::GhostTransparent;
+        vp.isolate.targets = vec![42];
+
+        let filter = build_pick_filter(&vp);
+        assert_eq!(filter.isolate_visible_nodes, None);
+    }
+
+    #[test]
+    fn test_build_pick_filter_staged_assembly_explode_and_bundle_pull() {
+        let mut vp = ViewportState::default();
+        vp.assembly_anim.mode = AssemblyAnimMode::StagedAssembly;
+        vp.assembly_anim.progress = 0.5;
+        vp.bundle_pull_factor = 0.25;
+
+        let filter = build_pick_filter(&vp);
+        assert_eq!(
+            filter.explode_factors_by_stage[0],
+            vp.effective_explode_for_stage(0)
+        );
+        assert_eq!(
+            filter.explode_factors_by_stage[4],
+            vp.effective_explode_for_stage(4)
+        );
+        assert!((filter.bundle_pull_factor - vp.effective_bundle_pull()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_headless_viewport_empty_click_sets_clear_selection() {
+        let mut vp = ViewportState::default();
+        let scene = Arc::new(EvaluatedScene::default());
+        let events = run_headless_click(&mut vp, scene, &[], Some(pos2(200.0, 300.0)));
+        assert!(events.clear_selection, "空白区域单击应触发清空选中");
+        assert_eq!(events.picked_node, None);
+    }
+
+    #[test]
+    fn test_headless_viewport_iso_pill_click_does_not_clear_selection() {
+        let mut vp = ViewportState::default();
+        let scene = Arc::new(EvaluatedScene::default());
+        // 在 CentralPanel 默认 8px margin 下，rect=[8..792, 8..592]
+        // view_cube_rect=(w=96,h=96, right=792-18=774, top=8+24=32) => x=678..774, y=32..128
+        // iso_pill_rect 位于 [x=698..766, y=10..26]，其中 y=14 完全在 cube_rect.expand(4) (top=28) 之上
+        let iso_top_pos = pos2(732.0, 14.0);
+        let events = run_headless_click(&mut vp, scene, &[], Some(iso_top_pos));
+        assert_eq!(
+            events.view_cube_clicked,
+            Some(StandardView::Isometric),
+            "点击 ISO 药丸顶部突出区应真实触发等轴测视角切换"
+        );
+        assert!(
+            !events.clear_selection,
+            "点击 ISO 轴测药丸顶部越界区不得穿透触发 clear_selection"
+        );
+    }
+
+    #[test]
+    fn test_headless_viewport_home_button_does_not_clear_selection() {
+        let mut vp = ViewportState::default();
+        let scene = Arc::new(EvaluatedScene::default());
+        // home_rect 中心大约在 cube_rect.left() - 12 = 682 - 12 = 670, top + 12 = 44
+        let home_pos = pos2(670.0, 44.0);
+        let events = run_headless_click(&mut vp, scene, &[], Some(home_pos));
+        assert!(
+            !events.clear_selection,
+            "点击 ViewCube 主页按钮不得穿透触发 clear_selection"
+        );
+    }
+
+    #[test]
+    fn test_headless_viewport_note_pin_click_clears_clear_selection_flag() {
+        let mut vp = ViewportState {
+            show_review_notes: true,
+            ..Default::default()
+        };
+        vp.camera.target = Vec3::ZERO;
+        let scene = make_unit_box_scene(777);
+        let note = ReviewNote {
+            id: 1,
+            author: "校核".to_string(),
+            content: "检查焊缝".to_string(),
+            target_node: Some(777),
+            resolved: false,
+        };
+        // 先跑一帧让布局稳定
+        let _ = run_headless_click(
+            &mut vp,
+            Arc::clone(&scene),
+            std::slice::from_ref(&note),
+            None,
+        );
+        // target=(0,0,0) 投影在画面中心 (400, 300)，pin_rect 以 pos2(sx, sy - 22.0) 为中心
+        let pin_pos = pos2(400.0, 278.0);
+        let events = run_headless_click(&mut vp, Arc::clone(&scene), &[note], Some(pin_pos));
+        assert_eq!(events.picked_node, Some(777), "点击批注图钉应选中目标节点");
+        assert!(
+            !events.clear_selection,
+            "点击批注图钉时必须强制置 clear_selection = false"
+        );
+
+        // 全局无绑定节点（target_node == None）图钉点击同样不得误触发 clear_selection
+        let global_note = ReviewNote {
+            id: 2,
+            author: "工艺".to_string(),
+            content: "整机核对".to_string(),
+            target_node: None,
+            resolved: false,
+        };
+        let events_global = run_headless_click(&mut vp, scene, &[global_note], Some(pin_pos));
+        assert_eq!(events_global.picked_node, None);
+        assert!(
+            !events_global.clear_selection,
+            "点击无目标节点批注图钉也不得穿透触发 clear_selection"
+        );
+    }
+
+    #[test]
+    fn test_headless_viewport_hud_chips_layout_without_overlap() {
+        let ctx = egui::Context::default();
+        let mut vp = ViewportState::default();
+        vp.camera.orthographic = true;
+        vp.explode_factor = 0.5;
+        vp.bundle_pull_factor = 0.4;
+        let scene = make_unit_box_scene(1);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+            ..Default::default()
+        };
+        let mut full_output = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let chips = layout_design_hud_chips(
+                    ui.painter(),
+                    Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)),
+                    &scene,
+                    &vp,
+                );
+                assert!(
+                    chips.len() >= 3,
+                    "开启正交/爆炸/抽芯时应排布至少 3 个 HUD 胶囊"
+                );
+                for pair in chips.windows(2) {
+                    assert!(
+                        !pair[0].rect.intersects(pair[1].rect),
+                        "相邻 HUD 胶囊不得重叠: {:?} vs {:?}",
+                        pair[0].rect,
+                        pair[1].rect
+                    );
+                }
+            });
+        });
+        full_output.textures_delta.clear();
     }
 }

@@ -16,7 +16,9 @@
 
 use crate::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
 use crate::error::ExportError;
+use crate::sei_gate::{SKETCH_WATERMARK_TEXT, SeiComplianceGate, draw_sketch_watermark};
 use pv_geom::drafting::{BuiltinLayer, CadLayer, LayerId};
+use std::path::Path;
 
 /// 草稿水印图层名（非内建 14 层，经 `DrawingSheet.layer_table` 驻留表登记，
 /// R12 写出器按实体引用自动补发 LAYER 表项）
@@ -232,6 +234,327 @@ pub fn enforce_issue_gate(
     }
 }
 
+/// 统一出图合规门禁执行结果（串联 `issue_gate` + `sei_gate`）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComplianceCheckOutcome {
+    /// 是否为完整四级签署蓝图
+    pub sei_is_blueprint: bool,
+    /// 本次是否新叠加了未闭环草稿水印（`PV_DRAFT`）
+    pub draft_watermark_stamped: bool,
+    /// 本次是否新叠加了缺签草图防伪水印（`PV_WATERMARK`）
+    pub sketch_watermark_stamped: bool,
+    /// 扫描到的未闭环待定项数量
+    pub unclosed_count: usize,
+}
+
+/// 统一签发合规上下文（串联 `issue_gate` TBD 闭环检查与 `sei_gate` 四级责任签署检查）
+#[derive(Debug, Clone)]
+pub struct ExportComplianceContext {
+    pub intent: IssueIntent,
+    pub sei_gate: SeiComplianceGate,
+    pub exemption: Option<IssueExemption>,
+}
+
+impl Default for ExportComplianceContext {
+    fn default() -> Self {
+        Self::draft(None)
+    }
+}
+
+impl ExportComplianceContext {
+    /// 构造草稿导出合规上下文（默认未签署时自动加盖缺签水印，含 TBD 时加盖草稿水印）
+    #[must_use]
+    pub fn draft(sei_gate: Option<SeiComplianceGate>) -> Self {
+        Self {
+            intent: IssueIntent::Draft,
+            sei_gate: sei_gate.unwrap_or_else(SeiComplianceGate::unsigned),
+            exemption: None,
+        }
+    }
+
+    /// 构造正式签发合规上下文（缺四级签署或含未闭环 TBD 且无豁免时直接拦截）
+    #[must_use]
+    pub fn formal(sei_gate: SeiComplianceGate, exemption: Option<IssueExemption>) -> Self {
+        Self {
+            intent: IssueIntent::FormalIssue,
+            sei_gate,
+            exemption,
+        }
+    }
+
+    /// 正式签发前置校验（含四级签署完整性检查）
+    pub fn check_formal_preconditions(&self) -> Result<(), ExportError> {
+        if self.intent == IssueIntent::FormalIssue && !self.sei_gate.is_blueprint() {
+            let missing = self
+                .sei_gate
+                .missing_roles()
+                .iter()
+                .map(|r| r.label_zh())
+                .collect::<Vec<_>>()
+                .join("、");
+            return Err(ExportError::IssueGateBlocked(format!(
+                "正式签发被拦截：未满足 SEC-28 法定施工蓝图条件（许可有效={}，缺失签署=[{}]）",
+                self.sei_gate.has_valid_license(),
+                missing
+            )));
+        }
+        Ok(())
+    }
+
+    /// 检查文本或参数字段中是否含未闭环标记（排除既有水印文字本身，兼容 AutoCAD `\U+XXXX` 编码）
+    #[must_use]
+    pub fn scan_text_unclosed_count(text: &str) -> usize {
+        let mut count = 0_usize;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            let decoded = decode_autocad_unicode_escapes(trimmed);
+            if trimmed.contains(DRAFT_WATERMARK_TEXT)
+                || trimmed.contains(SKETCH_WATERMARK_TEXT)
+                || decoded.contains(DRAFT_WATERMARK_TEXT)
+                || decoded.contains(SKETCH_WATERMARK_TEXT)
+            {
+                continue;
+            }
+            if UNCLOSED_MARKERS
+                .iter()
+                .any(|m| trimmed.contains(m) || decoded.contains(m))
+            {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// 检查非 DXF 文本载体（如 DWG 伴随 BOM/技术参数）是否在正式签发路径含未闭环项
+    pub fn check_text_fields(&self, fields: &[&str]) -> Result<(), ExportError> {
+        self.check_formal_preconditions()?;
+        if self.intent == IssueIntent::FormalIssue && self.exemption.is_none() {
+            let unclosed: usize = fields
+                .iter()
+                .map(|s| Self::scan_text_unclosed_count(s))
+                .sum();
+            if unclosed > 0 {
+                return Err(ExportError::IssueGateBlocked(format!(
+                    "正式签发被拦截：检测到 {unclosed} 处未闭环 TBD/待定项"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// 对内存 `DrawingSheet` 执行双门禁校验（`issue_gate` + `sei_gate`）
+    pub fn enforce_sheet(
+        &self,
+        sheet: &mut DrawingSheet,
+    ) -> Result<ComplianceCheckOutcome, ExportError> {
+        self.check_formal_preconditions()?;
+        let unclosed_count = scan_unclosed_items(sheet).len();
+        let issue_outcome = enforce_issue_gate(sheet, self.intent, self.exemption)?;
+        let sei_is_blueprint = self.sei_gate.is_blueprint();
+        let mut sketch_watermark_stamped = false;
+        if !sei_is_blueprint {
+            let already_sketch = sheet.entities.iter().any(|e| match e {
+                Entity2D::Text { content, .. } => content.contains(SKETCH_WATERMARK_TEXT),
+                _ => false,
+            });
+            if !already_sketch {
+                let (w, h) = (
+                    sheet.paper_width_mm.max(420.0),
+                    sheet.paper_height_mm.max(297.0),
+                );
+                let text_h = (w.min(h) * 0.055).clamp(6.0, 40.0);
+                draw_sketch_watermark(sheet, &self.sei_gate, w, h, text_h);
+                sketch_watermark_stamped = true;
+            }
+        }
+        Ok(ComplianceCheckOutcome {
+            sei_is_blueprint,
+            draft_watermark_stamped: issue_outcome.draft_watermark_stamped,
+            sketch_watermark_stamped,
+            unclosed_count,
+        })
+    }
+
+    /// 对 DXF R12 字符串执行双门禁校验并在草稿模式下按需注入 `PV_DRAFT` / `PV_WATERMARK` 水印实体
+    pub fn enforce_dxf_text(
+        &self,
+        dxf_text: &str,
+    ) -> Result<(String, ComplianceCheckOutcome), ExportError> {
+        self.check_formal_preconditions()?;
+        let unclosed_count = Self::scan_text_unclosed_count(dxf_text);
+        if self.intent == IssueIntent::FormalIssue && unclosed_count > 0 && self.exemption.is_none()
+        {
+            return Err(ExportError::IssueGateBlocked(format!(
+                "正式签发被拦截：图纸含 {unclosed_count} 处未闭环 TBD/待定项"
+            )));
+        }
+
+        let sei_is_blueprint = self.sei_gate.is_blueprint();
+        let decoded_all = decode_autocad_unicode_escapes(dxf_text);
+        let draft_ascii = encode_dxf_unicode_ascii(DRAFT_WATERMARK_TEXT);
+        let sketch_ascii = encode_dxf_unicode_ascii(SKETCH_WATERMARK_TEXT);
+
+        let has_draft_wm = dxf_text.contains(DRAFT_WATERMARK_TEXT)
+            || dxf_text.contains(&draft_ascii)
+            || decoded_all.contains(DRAFT_WATERMARK_TEXT);
+        let has_sketch_wm = dxf_text.contains(SKETCH_WATERMARK_TEXT)
+            || dxf_text.contains(&sketch_ascii)
+            || decoded_all.contains(SKETCH_WATERMARK_TEXT);
+
+        let need_draft = self.intent == IssueIntent::Draft && unclosed_count > 0 && !has_draft_wm;
+        let need_sketch = !sei_is_blueprint && !has_sketch_wm;
+
+        if !need_draft && !need_sketch {
+            return Ok((
+                dxf_text.to_string(),
+                ComplianceCheckOutcome {
+                    sei_is_blueprint,
+                    draft_watermark_stamped: false,
+                    sketch_watermark_stamped: false,
+                    unclosed_count,
+                },
+            ));
+        }
+
+        let mut injected = String::new();
+        if need_draft {
+            injected.push_str(&format_dxf_watermark_text(
+                DRAFT_LAYER_NAME,
+                &draft_ascii,
+                210.0,
+                148.0,
+                16.0,
+                30.0,
+            ));
+        }
+        if need_sketch {
+            injected.push_str(&format_dxf_watermark_text(
+                BuiltinLayer::Watermark.name(),
+                &sketch_ascii,
+                210.0,
+                110.0,
+                14.0,
+                30.0,
+            ));
+        }
+
+        let updated = inject_before_last_endsec(dxf_text, &injected);
+        Ok((
+            updated,
+            ComplianceCheckOutcome {
+                sei_is_blueprint,
+                draft_watermark_stamped: need_draft,
+                sketch_watermark_stamped: need_sketch,
+                unclosed_count,
+            },
+        ))
+    }
+
+    /// 对磁盘上的 DXF 文件执行双门禁校验；正式签发被拦截时自动删除文件确保不留脏产物
+    pub fn enforce_dxf_file(&self, path: &Path) -> Result<ComplianceCheckOutcome, ExportError> {
+        let bytes = std::fs::read(path)?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        match self.enforce_dxf_text(&text) {
+            Ok((updated, outcome)) => {
+                if outcome.draft_watermark_stamped || outcome.sketch_watermark_stamped {
+                    std::fs::write(path, updated.as_bytes())?;
+                }
+                Ok(outcome)
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(path);
+                Err(err)
+            }
+        }
+    }
+}
+
+fn encode_dxf_unicode_ascii(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch.is_ascii() {
+            out.push(ch);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "\\U+{:04X}", ch as u32);
+        }
+    }
+    out
+}
+
+fn format_dxf_watermark_text(
+    layer: &str,
+    text: &str,
+    x: f64,
+    y: f64,
+    height: f64,
+    angle_deg: f64,
+) -> String {
+    format!(
+        "0\nTEXT\n8\n{layer}\n10\n{x:.2}\n20\n{y:.2}\n30\n0.0\n40\n{height:.2}\n50\n{angle_deg:.1}\n1\n{text}\n72\n1\n11\n{x:.2}\n21\n{y:.2}\n31\n0.0\n"
+    )
+}
+
+fn inject_before_last_endsec(dxf: &str, entities_snippet: &str) -> String {
+    if let Some(pos) = dxf.rfind("0\r\nENDSEC") {
+        let mut out = String::with_capacity(dxf.len() + entities_snippet.len() + 8);
+        out.push_str(&dxf[..pos]);
+        out.push_str(&entities_snippet.replace('\n', "\r\n"));
+        out.push_str(&dxf[pos..]);
+        out
+    } else if let Some(pos) = dxf.rfind("0\nENDSEC") {
+        let mut out = String::with_capacity(dxf.len() + entities_snippet.len() + 8);
+        out.push_str(&dxf[..pos]);
+        out.push_str(entities_snippet);
+        out.push_str(&dxf[pos..]);
+        out
+    } else {
+        let mut out = dxf.to_string();
+        out.push_str(entities_snippet);
+        out
+    }
+}
+
+/// 将 AutoCAD DXF `\U+XXXX` 转义还原为 Unicode 字符串以便兼容匹配中文未闭环标记
+fn decode_autocad_unicode_escapes(input: &str) -> String {
+    if !input.contains("\\U+") && !input.contains("\\u+") {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && matches!(chars.peek(), Some('U' | 'u')) {
+            let mut lookahead = chars.clone();
+            let u_ch = lookahead.next();
+            let plus = lookahead.next();
+            let mut hex_str = String::with_capacity(4);
+            let mut hex_ok = u_ch.is_some() && plus == Some('+');
+            if hex_ok {
+                for _ in 0..4 {
+                    if let Some(hc) = lookahead.next()
+                        && hc.is_ascii_hexdigit()
+                    {
+                        hex_str.push(hc);
+                    } else {
+                        hex_ok = false;
+                        break;
+                    }
+                }
+            }
+            if hex_ok
+                && let Ok(code) = u32::from_str_radix(&hex_str, 16)
+                && let Some(decoded) = char::from_u32(code)
+            {
+                out.push(decoded);
+                chars = lookahead;
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,5 +699,25 @@ mod tests {
             "TBD（待录单价）",
         );
         assert_eq!(scan_unclosed_items(&sheet).len(), 4);
+    }
+
+    #[test]
+    fn autocad_unicode_escaped_markers_are_detected_by_issue_gate() -> Result<(), ExportError> {
+        let escaped_tbd = encode_dxf_unicode_ascii("壁厚待定（请人工补录）");
+        assert!(escaped_tbd.contains("\\U+5F85\\U+5B9A"));
+        assert_eq!(
+            ExportComplianceContext::scan_text_unclosed_count(&escaped_tbd),
+            1
+        );
+
+        let formal =
+            ExportComplianceContext::formal(SeiComplianceGate::sample_fully_signed(), None);
+        assert!(formal.enforce_dxf_text(&escaped_tbd).is_err());
+
+        let draft = ExportComplianceContext::draft(None);
+        let (stamped, out) = draft.enforce_dxf_text(&escaped_tbd)?;
+        assert!(out.draft_watermark_stamped);
+        assert!(stamped.contains(DRAFT_LAYER_NAME));
+        Ok(())
     }
 }

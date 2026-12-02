@@ -720,3 +720,31 @@ fn drc_mawp_blocks_underrated_flange_at_design_temp() {
         "超压法兰必须触发 [DRC-MAWP] Error 门禁：{issues:?}"
     );
 }
+
+#[test]
+fn sec08_head_unknown_material_or_over_temp_warns_without_fallback() {
+    let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+    if let Some(ap) = doc.assemblies.first_mut()
+        && let Some(head) = ap
+            .main_chain
+            .iter_mut()
+            .find(|m| matches!(m.kind, MainComponentKind::EllipticalHead { .. }))
+    {
+        head.material = "UNKNOWN-HEAD-MAT".to_string();
+    }
+    let issues = DocumentValidator::validate(&doc);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.title.contains("[SEC-08]") && i.message.contains("禁止静默回退")),
+        "未知封头材料必须触发 [SEC-08] 告警：{issues:?}"
+    );
+
+    let mut over_temp_doc = presets::preset_v1101_vertical_ptfe_tank();
+    over_temp_doc.meta.design_temp_a_c = 450.0;
+    let ot_issues = DocumentValidator::validate(&over_temp_doc);
+    assert!(
+        ot_issues.iter().any(|i| i.title.contains("[SEC-08]")),
+        "Q345R 超过 400℃ 温限时必须触发 [SEC-08] 告警：{ot_issues:?}"
+    );
+}

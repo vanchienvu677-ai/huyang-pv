@@ -261,8 +261,10 @@ pub(crate) fn validate_export_target(cmd: &ExportCommand) -> Result<(), EngineEr
             }
             Ok(())
         }
-        ExportCommand::ExportFoundationPackage { dxf_path, .. } => {
-            if dxf_path.trim().is_empty() {
+        ExportCommand::ExportFoundationPackage {
+            dxf_path, csv_path, ..
+        } => {
+            if dxf_path.trim().is_empty() || csv_path.trim().is_empty() {
                 return bad("导出");
             }
             Ok(())
@@ -279,9 +281,32 @@ pub(crate) fn validate_export_target(cmd: &ExportCommand) -> Result<(), EngineEr
 }
 
 pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
+    fn attachment_kind_paths(kind: &pv_model::AttachmentKind) -> Vec<&str> {
+        match kind {
+            pv_model::AttachmentKind::CustomPart {
+                shape: pv_model::CustomPartShape::ExternalMesh { mesh_path, .. },
+                ..
+            } => vec![mesh_path.as_str()],
+            _ => Vec::new(),
+        }
+    }
+
     match cmd {
         EngineCommand::LoadReferenceMesh { path, .. } => vec![path.as_str()],
         EngineCommand::CrossCheckSw6 { sw6_json_path } => vec![sw6_json_path.as_str()],
+        EngineCommand::AttachToMain { kind, .. } | EngineCommand::UpdateAttachment { kind, .. } => {
+            attachment_kind_paths(kind)
+        }
+        EngineCommand::InsertReusableComponent { item, .. } => match &item.payload {
+            pv_model::ReusableComponentPayload::Main { .. } => Vec::new(),
+            pv_model::ReusableComponentPayload::Attachment { kind, .. } => {
+                attachment_kind_paths(kind)
+            }
+            pv_model::ReusableComponentPayload::Composite { attachments, .. } => attachments
+                .iter()
+                .flat_map(|member| attachment_kind_paths(&member.kind))
+                .collect(),
+        },
         EngineCommand::BatchTransaction { commands, .. } => {
             commands.iter().flat_map(command_path_fields).collect()
         }
@@ -291,7 +316,6 @@ pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
         | EngineCommand::ToggleOrientation { .. }
         | EngineCommand::AppendMainComponent { .. }
         | EngineCommand::UpdateMainComponent { .. }
-        | EngineCommand::AttachToMain { .. }
         | EngineCommand::DeleteNode { .. }
         | EngineCommand::FlipEllipticalHead { .. }
         | EngineCommand::SetPartVisual { .. }
@@ -321,7 +345,6 @@ pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
         | EngineCommand::InsertMainComponent { .. }
         | EngineCommand::MoveMainComponent { .. }
         | EngineCommand::DuplicateNode { .. }
-        | EngineCommand::UpdateAttachment { .. }
         | EngineCommand::UpdateAssemblyPoint { .. }
         | EngineCommand::DuplicateAssemblyPoint { .. }
         | EngineCommand::DeleteAssemblyPoint { .. }
@@ -335,7 +358,6 @@ pub fn command_path_fields(cmd: &EngineCommand) -> Vec<&str> {
         | EngineCommand::SetPlatformDetailSpec { .. }
         | EngineCommand::SetMainPlacementOverride { .. }
         | EngineCommand::UpdateEnterpriseProfile { .. }
-        | EngineCommand::InsertReusableComponent { .. }
         | EngineCommand::ApplyMaterialToNode { .. }
         | EngineCommand::ApplyMaterialToAllShells { .. }
         | EngineCommand::ToggleReferenceMeshesVisible
