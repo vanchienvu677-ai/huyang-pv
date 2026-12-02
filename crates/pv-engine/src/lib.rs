@@ -181,6 +181,8 @@ pub struct PvEngine {
     pub last_sw6_sheet: Option<pv_calc::sw6_bridge::CrossCheckSheet>,
     /// 新建未命名文档自增计数
     untitled_counter: usize,
+    /// 批量事务子命令派发嵌套深度（>0 时触顶提示只在最外层统一结算）
+    batch_dispatch_depth: usize,
 }
 
 impl Default for PvEngine {
@@ -208,6 +210,7 @@ impl PvEngine {
                     .to_string(),
             last_sw6_sheet: None,
             untitled_counter: 1,
+            batch_dispatch_depth: 0,
         }
     }
 
@@ -355,6 +358,7 @@ impl PvEngine {
             if mutated {
                 if saved_undo.len() >= 64 {
                     let _ = saved_undo.pop_front();
+                    tab.undo_cap_dropped = true;
                 }
                 saved_undo.push_back(pre_doc);
                 tab.redo_stack.clear();
@@ -411,6 +415,28 @@ impl PvEngine {
     /// 一致的失败文案写入 `status_message`。调用方按错误变体分流，**不得**再以
     /// 中文子串猜测失败原因。
     pub fn try_dispatch(&mut self, cmd: EngineCommand) -> Result<CommandOutcome, EngineError> {
+        let result = self.try_dispatch_inner(cmd);
+        if self.batch_dispatch_depth == 0 {
+            self.report_undo_cap_hint();
+        }
+        result
+    }
+
+    /// 撤销栈触顶（64 步）的用户可见提示：本轮命令曾因触顶淘汰最早撤销步时，
+    /// 改写状态栏告知用户（票4 杂项：撤销 64 步触顶无提示）
+    fn report_undo_cap_hint(&mut self) {
+        if let Some(tab) = self.current_mut()
+            && tab.undo_cap_dropped
+        {
+            tab.undo_cap_dropped = false;
+            self.status_message =
+                "撤销历史已达 64 步上限：最早的撤销步已自动移出；如需长期回溯请先保存「方案快照」"
+                    .to_string();
+        }
+    }
+
+    /// `try_dispatch` 的命令分派主体（触顶提示由外层包装统一结算）
+    fn try_dispatch_inner(&mut self, cmd: EngineCommand) -> Result<CommandOutcome, EngineError> {
         match cmd {
             EngineCommand::NewEmptyDocument => {
                 let doc = presets::empty_document(self.untitled_counter);
@@ -1762,22 +1788,30 @@ impl PvEngine {
         let saved_redo = std::mem::take(&mut tab.redo_stack);
         tab.suspend_rebuild();
         let mut first_failure: Option<(usize, EngineError)> = None;
+        // 嵌套派发期间不结算触顶提示（由最外层 try_dispatch 统一提示一次）
+        self.batch_dispatch_depth += 1;
         for (idx, sub) in commands.iter().enumerate() {
             if let Err(err) = self.try_dispatch(sub.clone()) {
                 first_failure = Some((idx, err));
                 break;
             }
         }
+        self.batch_dispatch_depth -= 1;
         self.active_tab = active_tab_before;
         let Some(tab) = self
             .tabs
             .get_mut(tab_index)
             .filter(|tab| tab.tab_uid == tab_uid)
         else {
+            // 子命令派发产生的触顶标记无效：事务最终撤销栈以下方合并/还原结果为准
+            if let Some(tab) = self.tabs.get_mut(tab_index) {
+                tab.undo_cap_dropped = false;
+            }
             let msg = "批量事务执行期间标签页身份发生变化，已拒绝提交".to_string();
             self.status_message = msg.clone();
             return Err(EngineError::ValidationFailed { message: msg });
         };
+        tab.undo_cap_dropped = false;
         tab.resume_rebuild();
         if let Some((idx, err)) = first_failure {
             // CoW 丢弃：只还原事务开始时的标签页，不读写其他标签页。
@@ -1802,6 +1836,7 @@ impl PvEngine {
                 let mut merged_undo = saved_undo;
                 if merged_undo.len() >= 64 {
                     let _ = merged_undo.pop_front();
+                    tab.undo_cap_dropped = true;
                 }
                 merged_undo.push_back(pre_doc);
                 tab.undo_stack = merged_undo;

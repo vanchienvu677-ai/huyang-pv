@@ -1565,3 +1565,74 @@ fn update_main_component_preserves_custom_density_and_recomputes_on_material_cha
     );
     Ok(())
 }
+
+/// 撤销栈 64 步触顶：第 65 步入栈时淘汰最早撤销步并给出用户可见状态栏提示（票4 杂项）
+#[test]
+fn undo_stack_cap_surfaces_status_hint_at_64_steps() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    // 未触顶阶段（前 64 步）不得误报触顶提示
+    for _ in 0..64 {
+        engine.dispatch(EngineCommand::AddAssemblyPoint {
+            origin_mm: [0.0, 2600.0, 0.0],
+            orientation: Orientation::Horizontal,
+        });
+    }
+    let tab = engine.current().ok_or("default tab after 64 steps")?;
+    assert_eq!(
+        tab.undo_depth(),
+        64,
+        "连续 64 步编辑后撤销栈应保持在 64 步上限内"
+    );
+    assert!(
+        !engine.status_message.contains("64 步上限"),
+        "未触顶不得出现触顶提示，实际状态栏：{}",
+        engine.status_message
+    );
+
+    // 第 65 步触顶：淘汰最早撤销步并改写状态栏提示
+    engine.dispatch(EngineCommand::AddAssemblyPoint {
+        origin_mm: [0.0, 2700.0, 0.0],
+        orientation: Orientation::Horizontal,
+    });
+    let tab = engine.current().ok_or("default tab after 65 steps")?;
+    assert_eq!(tab.undo_depth(), 64, "触顶后撤销栈深度应稳定在 64 步");
+    assert!(
+        engine.status_message.contains("64 步上限"),
+        "第 65 步触顶应给出用户可见提示，实际状态栏：{}",
+        engine.status_message
+    );
+    assert!(
+        engine.status_message.contains("方案快照"),
+        "触顶提示应给出「方案快照」长期回溯建议"
+    );
+    Ok(())
+}
+
+/// 批量事务合并撤销步同样受 64 步上限约束并给出触顶提示（票4 杂项）
+#[test]
+fn batch_transaction_undo_cap_surfaces_status_hint() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    for i in 0..65 {
+        engine.dispatch(EngineCommand::BatchTransaction {
+            label: format!("事务 #{i}"),
+            commands: vec![EngineCommand::AddAssemblyPoint {
+                origin_mm: [0.0, 1000.0 + f64::from(i), 0.0],
+                orientation: Orientation::Horizontal,
+            }],
+        });
+    }
+    let tab = engine
+        .current()
+        .ok_or("default tab after batch transactions")?;
+    assert_eq!(
+        tab.undo_depth(),
+        64,
+        "65 个批量事务后撤销栈应合并稳定在 64 步上限"
+    );
+    assert!(
+        engine.status_message.contains("64 步上限"),
+        "批量事务触顶同样应给出用户可见提示，实际状态栏：{}",
+        engine.status_message
+    );
+    Ok(())
+}
