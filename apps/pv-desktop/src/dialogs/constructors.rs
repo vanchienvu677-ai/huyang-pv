@@ -133,6 +133,8 @@ impl ActiveDialog {
                 r2_mm,
                 h1_mm,
                 h2_mm,
+                eccentric_azimuth_deg,
+                flipped,
                 ..
             } => {
                 let extra = doc.get_main_extra_meta(*id);
@@ -151,6 +153,12 @@ impl ActiveDialog {
                 }
                 if let Some(v) = extra.cone_h2_mm {
                     *h2_mm = v;
+                }
+                if let Some(az) = extra.cone_eccentric_azimuth_deg {
+                    *eccentric_azimuth_deg = az;
+                }
+                if let Some(f) = extra.cone_flipped {
+                    *flipped = f;
                 }
             }
             Self::EquipmentFlange {
@@ -437,6 +445,8 @@ impl ActiveDialog {
             r2_mm: 0.0,
             h1_mm: 25.0,
             h2_mm: 25.0,
+            eccentric_azimuth_deg: 0.0,
+            flipped: false,
         }
     }
 

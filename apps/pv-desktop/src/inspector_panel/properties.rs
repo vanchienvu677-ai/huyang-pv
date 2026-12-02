@@ -3513,6 +3513,26 @@ fn render_main_extra_meta_rows(
             hovered_hint,
         );
     }
+    if let Some(az) = extra.cone_eccentric_azimuth_deg
+        && (extra.cone_kind.contains("偏心") || az.abs() > 0.0)
+    {
+        glossary_prop_row(
+            ui,
+            "偏心方位角",
+            &format!("{az:.0}°"),
+            active_hint_key,
+            hovered_hint,
+        );
+    }
+    if extra.cone_flipped.unwrap_or(false) {
+        glossary_prop_row(
+            ui,
+            "锥壳朝向",
+            "上下翻转（大/小端对调）",
+            active_hint_key,
+            hovered_hint,
+        );
+    }
     if !extra.flange_type_label.trim().is_empty() || !extra.flange_standard.trim().is_empty() {
         glossary_prop_row(
             ui,

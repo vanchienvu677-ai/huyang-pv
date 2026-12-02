@@ -608,3 +608,45 @@ fn cylinder_trim_spec_flows_into_bom_remarks_and_route() -> Result<(), FabQuoteE
     );
     Ok(())
 }
+
+/// P1②：锥壳偏心方位与上下翻转流向 BOM 备注与压制折边工序
+#[test]
+fn cone_eccentric_azimuth_and_flip_flow_into_bom() -> Result<(), FabQuoteError> {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    let cone_id = doc
+        .assemblies
+        .iter()
+        .flat_map(|a| a.main_chain.iter())
+        .find(|m| matches!(m.kind, MainComponentKind::Cone { .. }))
+        .map(|m| m.id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要锥壳".to_string()))?;
+    doc.set_main_extra_meta(
+        cone_id,
+        &pv_model::MainPartExtraMeta {
+            cone_kind: "偏心带折边".to_string(),
+            cone_r1_mm: 60.0,
+            cone_r2_mm: 100.0,
+            cone_eccentric_azimuth_deg: Some(90.0),
+            cone_flipped: Some(true),
+            ..Default::default()
+        },
+    );
+    let scene = evaluate_document(&doc);
+    let bom = BomBuilder::build(&doc, &scene, false)?;
+    let row = bom
+        .items
+        .iter()
+        .find(|it| it.node_id == cone_id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("缺少锥壳 BOM 行".to_string()))?;
+    assert!(
+        row.remarks.contains("偏心方位90°") && row.remarks.contains("上下翻转"),
+        "锥壳 BOM 备注应含偏心方位与翻转标记，实际：{}",
+        row.remarks
+    );
+    assert!(
+        row.process_route.ends_with("→压制折边"),
+        "折边锥壳应追加压制折边工序，实际：{}",
+        row.process_route
+    );
+    Ok(())
+}

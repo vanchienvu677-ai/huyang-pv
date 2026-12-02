@@ -33,7 +33,7 @@ use cache::{
 };
 use glam::{Mat4, Vec3};
 use main_parts::{
-    assembly_frame_quat, build_clad_inner_mesh, build_main_component_with_placement,
+    assembly_frame_quat, build_clad_inner_mesh, build_main_component_with_meta,
     build_skirt_chair_mesh,
 };
 use mesh_builders::{
@@ -514,6 +514,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
         local_to_world: Mat4,
         explode_offset_mm: Vec3,
         end_radial_offset_mm: [f64; 2],
+        extra_meta: pv_model::MainPartExtraMeta,
         eq_bolt_plan: Option<(f32, f32)>,
         #[cfg_attr(not(feature = "solidcore-brep"), allow(dead_code))]
         use_mc_brep: bool,
@@ -637,13 +638,33 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 Some(MainSlot::Hit(mc.id))
             } else {
                 stats.main_misses += 1;
+                let extra_meta = doc.get_main_extra_meta(mc.id);
+                // 偏心锥（未手工覆写三维偏置时）根据侧表偏心方位角自动计算一侧平齐的末端偏移
+                let eff_end_radial_offset = if placement.end_radial_offset_mm[0].abs() > 0.5
+                    || placement.end_radial_offset_mm[1].abs() > 0.5
+                {
+                    placement.end_radial_offset_mm
+                } else if let MainComponentKind::Cone { d1_mm, d2_mm, .. } = &mc.kind
+                    && (extra_meta.cone_kind.contains("偏心")
+                        || extra_meta.cone_eccentric_azimuth_deg.is_some())
+                {
+                    let dr = 0.5 * (*d1_mm - *d2_mm);
+                    let az = extra_meta
+                        .cone_eccentric_azimuth_deg
+                        .unwrap_or(0.0)
+                        .to_radians();
+                    [dr * az.cos(), dr * az.sin()]
+                } else {
+                    placement.end_radial_offset_mm
+                };
                 main_miss_tasks.push(MainMissTask {
                     plan_idx,
                     mc,
                     axis_dir,
                     local_to_world,
                     explode_offset_mm,
-                    end_radial_offset_mm: placement.end_radial_offset_mm,
+                    end_radial_offset_mm: eff_end_radial_offset,
+                    extra_meta,
                     eq_bolt_plan: plan_bolt,
                     use_mc_brep,
                     main_fp,
@@ -716,7 +737,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             && (task.end_radial_offset_mm[0].abs() > 0.5
                 || task.end_radial_offset_mm[1].abs() > 0.5);
         let (mut mesh, mut props, is_shell) =
-            build_main_component_with_placement(mc, task.end_radial_offset_mm);
+            build_main_component_with_meta(mc, task.end_radial_offset_mm, &task.extra_meta);
         #[cfg_attr(not(feature = "solidcore-brep"), allow(unused_mut))]
         let mut node_warnings: Vec<ModelingWarning> = Vec::new();
         #[cfg(feature = "solidcore-brep")]

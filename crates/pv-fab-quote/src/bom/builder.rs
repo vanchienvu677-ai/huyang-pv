@@ -2,7 +2,7 @@
 
 use super::builder_attachments::{AttachmentBomCtx, append_attachment_bom_items};
 use super::helpers::{
-    cylinder_trim_note, main_component_cutting_size, main_component_process_route,
+    main_component_cutting_size, main_component_extra_note_and_route, main_component_process_route,
 };
 use super::{BomBuilder, BomCategory, BomItem, BomSummary, WeightSource};
 use crate::error::FabQuoteError;
@@ -272,20 +272,21 @@ impl BomBuilder {
                     )
                 };
                 let main_item_idx = items.len();
-                // P1①：筒体不等厚对焊削边（GB/T 150.4）写入 BOM 备注并追加削边工序
-                let trim_note = cylinder_trim_note(&doc.get_main_extra_meta(mc.id));
-                let route = main_component_process_route(&mc.kind);
-                let process_route = if trim_note.is_empty() {
-                    route.to_string()
-                } else {
-                    format!("{route}→削边")
-                };
-                let remarks = if trim_note.is_empty() {
+                // 消费主构件侧表扩展参数（筒体削边、锥壳偏心/翻转、法兰细部等）写入 BOM 备注与工序路线
+                let extra_meta = doc.get_main_extra_meta(mc.id);
+                let (extra_note, extra_steps) =
+                    main_component_extra_note_and_route(&mc.kind, &extra_meta);
+                let mut process_route = main_component_process_route(&mc.kind).to_string();
+                for step in extra_steps {
+                    process_route.push('→');
+                    process_route.push_str(step);
+                }
+                let remarks = if extra_note.is_empty() {
                     mc_remarks
                 } else if mc_remarks.is_empty() {
-                    trim_note
+                    extra_note
                 } else {
-                    format!("{mc_remarks} {trim_note}")
+                    format!("{mc_remarks} {extra_note}")
                 };
                 items.push(BomItem {
                     node_id: mc.id,

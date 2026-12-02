@@ -105,6 +105,10 @@ pub enum ActiveDialog {
         r2_mm: f64,
         h1_mm: f64,
         h2_mm: f64,
+        /// 偏心锥偏心方位角 θ（°）
+        eccentric_azimuth_deg: f64,
+        /// 锥壳上下/左右翻转标记
+        flipped: bool,
     },
     /// 设备法兰对话框（NB/T 47021~47023 标准型式选型 + 配对法兰与螺柱自动算长）
     EquipmentFlange {

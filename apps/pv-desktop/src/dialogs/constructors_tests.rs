@@ -835,3 +835,66 @@ fn cylinder_trim_params_restore_from_side_table() {
         }
     }
 }
+
+/// P1② 回归：锥壳偏心方位角与上下翻转朝向经文档往返后从侧表精确还原
+#[test]
+fn cone_eccentric_azimuth_and_flip_restore_from_side_table() {
+    let cone = MainComponent {
+        id: 9302,
+        name: "偏心锥壳".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cone {
+            d1_mm: 1000.0,
+            d2_mm: 1600.0,
+            thickness_mm: 14.0,
+            length_mm: 900.0,
+        },
+        visual: PartVisual::default(),
+        mfg: MfgStatus::default(),
+        attachments: Vec::new(),
+    };
+    let mut doc = doc_with_main(&cone);
+    doc.set_main_extra_meta(
+        cone.id,
+        &pv_model::MainPartExtraMeta {
+            cone_kind: "偏心带折边".to_string(),
+            cone_r1_mm: 80.0,
+            cone_r2_mm: 120.0,
+            cone_h1_mm: Some(0.0),
+            cone_h2_mm: Some(25.0),
+            cone_eccentric_azimuth_deg: Some(180.0),
+            cone_flipped: Some(true),
+            ..Default::default()
+        },
+    );
+
+    if let Ok(json) = serde_json::to_string(&doc)
+        && let Ok(restored) = serde_json::from_str::<pv_model::PvDocument>(&json)
+    {
+        let mut dlg = ActiveDialog::from_main_component(&cone);
+        dlg.hydrate_from_doc(&restored);
+        assert!(matches!(
+            dlg,
+            ActiveDialog::Cone {
+                edit_id: Some(_),
+                ..
+            }
+        ));
+        if let ActiveDialog::Cone {
+            cone_kind,
+            eccentric_azimuth_deg,
+            flipped,
+            h1_mm,
+            h2_mm,
+            ..
+        } = &dlg
+        {
+            assert_eq!(cone_kind, "偏心带折边");
+            assert_eq!(*eccentric_azimuth_deg, 180.0);
+            assert!(*flipped);
+            assert_eq!(*h1_mm, 0.0);
+            assert_eq!(*h2_mm, 25.0);
+        }
+    }
+}

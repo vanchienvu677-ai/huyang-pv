@@ -1077,6 +1077,12 @@ pub struct MainPartExtraMeta {
     /// 锥壳大端直边高度 h2（mm；`None` = 未设置沿用弹窗默认，`Some(0.0)` = 用户显式选择无直边，往返不得漂移为默认值）
     #[serde(default)]
     pub cone_h2_mm: Option<f64>,
+    /// 锥壳偏心方位角 θ（度，0°~360°；`None` = 正锥同心或未配置）
+    #[serde(default)]
+    pub cone_eccentric_azimuth_deg: Option<f64>,
+    /// 锥壳上下/左右翻转朝向标记（`None` = 默认正放）
+    #[serde(default)]
+    pub cone_flipped: Option<bool>,
     /// 设备法兰型式标签（"长颈对焊(WN)" / "乙型平焊" / "甲型平焊"）
     #[serde(default)]
     pub flange_type_label: String,
@@ -1125,6 +1131,8 @@ impl MainPartExtraMeta {
             && self.cone_r2_mm <= 0.0
             && self.cone_h1_mm.is_none_or(|v| v <= 0.0)
             && self.cone_h2_mm.is_none_or(|v| v <= 0.0)
+            && self.cone_eccentric_azimuth_deg.is_none()
+            && !self.cone_flipped.unwrap_or(false)
             && self.flange_type_label.trim().is_empty()
             && self.flange_bcd_mm <= 0.0
             && self.flange_bolt_spec.trim().is_empty()

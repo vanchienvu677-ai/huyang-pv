@@ -1020,6 +1020,8 @@ mod hidden_count_tests {
             cone_r2_mm: 120.0,
             cone_h1_mm: Some(40.0),
             cone_h2_mm: Some(45.0),
+            cone_eccentric_azimuth_deg: Some(90.0),
+            cone_flipped: Some(true),
             flange_type_label: "NB/T 47023 长颈对焊 (WN)".to_string(),
             flange_bcd_mm: 1180.0,
             flange_bolt_spec: "M30".to_string(),
@@ -1105,8 +1107,12 @@ mod hidden_count_tests {
         );
         assert_eq!(unset.cyl_trim_start_len_mm, None);
         assert_eq!(unset.cyl_trim_end_thk_mm, None);
+        assert_eq!(unset.cone_eccentric_azimuth_deg, None);
+        assert_eq!(unset.cone_flipped, None);
         assert_eq!(legacy.cyl_trim_start_len_mm, None);
         assert_eq!(legacy.cyl_trim_end_len_mm, None);
+        assert_eq!(legacy.cone_eccentric_azimuth_deg, None);
+        assert_eq!(legacy.cone_flipped, None);
         Ok(())
     }
 }

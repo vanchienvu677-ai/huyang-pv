@@ -37,6 +37,8 @@ pub(super) fn try_show_cone_or_flange_dialog(
             r2_mm,
             h1_mm,
             h2_mm,
+            eccentric_azimuth_deg,
+            flipped,
         } => {
             let cone_ui_id = egui::Id::NULL.with("pv_cone_gh_ui");
             let mut cone_tab = ctx
@@ -82,7 +84,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 ctx,
                 "pv_dlg_cone",
                 "锥壳变径段 (GB/T 150.3-2024)",
-                [670.0, 485.0],
+                [670.0, 520.0],
                 &mut keep_open,
                 |ui| {
                     gh_tab_bar(ui, &mut cone_tab, &["几何信息", "折边与材料规范"]);
@@ -93,7 +95,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             if cone_tab == 0 {
                                 gh_group_box(ui, "锥壳类型与几何尺寸", |ui| {
                                     ui.horizontal_wrapped(|ui| {
-                                        for lbl in ["正锥", "偏心锥", "单折边", "双折边"] {
+                                        for lbl in ["正锥", "偏心锥", "偏心带折边", "单折边", "双折边"] {
                                             ui.radio_value(cone_kind, lbl.to_string(), lbl);
                                         }
                                     });
@@ -116,8 +118,32 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                             ui.add(egui::DragValue::new(d1_mm).range(150.0..=10000.0).speed(10.0).suffix("mm"));
                                             ui.label("→");
                                             ui.add(egui::DragValue::new(d2_mm).range(150.0..=10000.0).speed(10.0).suffix("mm"));
-                                            if ui.small_button("⇄ 反向").on_hover_text("对调锥壳起点与终点内径 (d1↔d2)").clicked() {
+                                            if ui.small_button("⇄ 反向").on_hover_text("对调锥壳起点与终点内径 (d1↔d2) 并同步翻转标志").clicked() {
                                                 std::mem::swap(d1_mm, d2_mm);
+                                                *flipped = !*flipped;
+                                            }
+                                        });
+                                        ui.end_row();
+                                        ui.label("朝向翻转:");
+                                        if ui.checkbox(flipped, "上下翻转（大/小端对调）").changed() {
+                                            std::mem::swap(d1_mm, d2_mm);
+                                        }
+                                        ui.end_row();
+                                        let is_eccentric = cone_kind.contains("偏心");
+                                        ui.label("偏心方位角 θ(°):");
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.add_enabled(
+                                                is_eccentric,
+                                                egui::DragValue::new(eccentric_azimuth_deg)
+                                                    .range(0.0..=360.0)
+                                                    .speed(5.0)
+                                                    .suffix("°"),
+                                            );
+                                            for deg in [0.0_f64, 90.0, 180.0, 270.0] {
+                                                let active = is_eccentric && (*eccentric_azimuth_deg - deg).abs() < 0.5;
+                                                if ui.add_enabled(is_eccentric, egui::Button::selectable(active, format!("{deg:.0}°"))).clicked() {
+                                                    *eccentric_azimuth_deg = deg;
+                                                }
                                             }
                                         });
                                         ui.end_row();
@@ -218,8 +244,14 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         *length_mm * 0.5
                     };
                     crate::dialog_helpers::cad_result_card(ui, "查询结果 (GB/T 150.3)", |ui| {
+                        let ecc_lbl = if cone_kind.contains("偏心") {
+                            format!(" | 偏心{:.0}°", *eccentric_azimuth_deg)
+                        } else {
+                            String::new()
+                        };
+                        let flip_lbl = if *flipped { " | 翻转" } else { "" };
                         ui.label(format!(
-                            "类型：{cone_kind} | 净重 {:.1} kg | 内容积 {:.3} m³ | 外面积 {:.2} m² | 质心 {:.1} mm | α={half_apex_deg:.1}°",
+                            "类型：{cone_kind}{ecc_lbl}{flip_lbl} | 净重 {:.1} kg | 内容积 {:.3} m³ | 外面积 {:.2} m² | 质心 {:.1} mm | α={half_apex_deg:.1}°",
                             sv * cone_rho, iv, oa, cone_cg_z
                         ));
                         let status_color = if cone_ok { theme::WORKSHOP_GREEN } else { Color32::from_rgb(198, 46, 46) };
@@ -272,16 +304,21 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         visual: PartVisual::rgba(198, 92, 205, 175),
                     }
                 });
+                let mut cone_meta = edit_id
+                    .and_then(|id| app.engine.current().map(|t| t.doc.get_main_extra_meta(id)))
+                    .unwrap_or_default();
+                cone_meta.cone_kind = cone_kind.clone();
+                cone_meta.cone_r1_mm = *r1_mm;
+                cone_meta.cone_r2_mm = *r2_mm;
+                cone_meta.cone_h1_mm = Some(*h1_mm);
+                cone_meta.cone_h2_mm = Some(*h2_mm);
+                cone_meta.cone_eccentric_azimuth_deg = cone_kind
+                    .contains("偏心")
+                    .then_some(eccentric_azimuth_deg.rem_euclid(360.0));
+                cone_meta.cone_flipped = (*flipped).then_some(true);
                 extra_cmds.push(EngineCommand::SetMainPartExtraMeta {
                     node_id: edit_id.unwrap_or(0),
-                    meta: pv_model::MainPartExtraMeta {
-                        cone_kind: cone_kind.clone(),
-                        cone_r1_mm: *r1_mm,
-                        cone_r2_mm: *r2_mm,
-                        cone_h1_mm: Some(*h1_mm),
-                        cone_h2_mm: Some(*h2_mm),
-                        ..Default::default()
-                    },
+                    meta: cone_meta,
                 });
                 if act == DialogAction::ConfirmClose {
                     close_clicked = true;

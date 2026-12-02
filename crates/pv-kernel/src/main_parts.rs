@@ -12,7 +12,10 @@ use crate::mesh_builders::{
 };
 use glam::{Mat4, Quat, Vec3};
 use pv_geom::{CadMesh, PhysicalProps, formulas};
-use pv_model::{AssemblyPoint, MainComponent, MainComponentKind, spherical_head_dome_height_mm};
+use pv_model::{
+    AssemblyPoint, MainComponent, MainComponentKind, MainPartExtraMeta,
+    spherical_head_dome_height_mm,
+};
 use std::f32::consts::TAU;
 use std::f64::consts::PI;
 
@@ -133,9 +136,19 @@ pub(crate) fn build_clad_inner_mesh(mc: &MainComponent, clad_thk_mm: f64) -> Opt
 }
 
 /// 生成主构件网格与精确物理属性（支持斜接偏心锥壳的终点偏心 `[du, dv]`）
+#[allow(dead_code)]
 pub(crate) fn build_main_component_with_placement(
     mc: &MainComponent,
     end_radial_offset_mm: [f64; 2],
+) -> (CadMesh, PhysicalProps, bool) {
+    build_main_component_with_meta(mc, end_radial_offset_mm, &MainPartExtraMeta::default())
+}
+
+/// 生成主构件网格与精确物理属性（消费侧表扩展工艺细部与终点偏心 `[du, dv]`）
+pub(crate) fn build_main_component_with_meta(
+    mc: &MainComponent,
+    end_radial_offset_mm: [f64; 2],
+    _meta: &MainPartExtraMeta,
 ) -> (CadMesh, PhysicalProps, bool) {
     if let MainComponentKind::Cone {
         d1_mm,

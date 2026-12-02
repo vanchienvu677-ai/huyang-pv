@@ -724,6 +724,8 @@ impl ActiveDialog {
                 r2_mm: 0.0,
                 h1_mm: 25.0,
                 h2_mm: 25.0,
+                eccentric_azimuth_deg: 0.0,
+                flipped: false,
             },
             MainComponentKind::EquipmentFlange {
                 inner_diameter_mm,

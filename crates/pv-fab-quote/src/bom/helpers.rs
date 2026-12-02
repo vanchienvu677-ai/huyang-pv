@@ -21,6 +21,47 @@ pub(super) fn cylinder_trim_note(meta: &MainPartExtraMeta) -> String {
     parts.join(" ")
 }
 
+/// 根据主构件类型与侧表扩展参数生成 BOM 备注片段及需追加的制造工序列表
+#[must_use]
+pub(super) fn main_component_extra_note_and_route(
+    kind: &MainComponentKind,
+    meta: &MainPartExtraMeta,
+) -> (String, Vec<&'static str>) {
+    let mut notes: Vec<String> = Vec::new();
+    let mut extra_steps: Vec<&'static str> = Vec::new();
+    match kind {
+        MainComponentKind::Cylinder { .. } => {
+            let trim = cylinder_trim_note(meta);
+            if !trim.is_empty() {
+                notes.push(trim);
+                extra_steps.push("削边");
+            }
+        }
+        MainComponentKind::Cone { .. } => {
+            if !meta.cone_kind.trim().is_empty() {
+                notes.push(meta.cone_kind.trim().to_string());
+            }
+            if meta.cone_r1_mm > 0.0 || meta.cone_r2_mm > 0.0 {
+                notes.push(format!(
+                    "折边r{:.0}/R{:.0}",
+                    meta.cone_r1_mm, meta.cone_r2_mm
+                ));
+                extra_steps.push("压制折边");
+            }
+            if let Some(az) = meta.cone_eccentric_azimuth_deg
+                && (meta.cone_kind.contains("偏心") || az.abs() > 0.0)
+            {
+                notes.push(format!("偏心方位{az:.0}°"));
+            }
+            if meta.cone_flipped.unwrap_or(false) {
+                notes.push("上下翻转".to_string());
+            }
+        }
+        _ => {}
+    }
+    (notes.join(" "), extra_steps)
+}
+
 /// 根据主构件几何类型与展开长计算工艺下料尺寸文本（对齐高惠手册第 14/23 页）
 pub(super) fn main_component_cutting_size(kind: &MainComponentKind, unfold_len_mm: f64) -> String {
     match kind {
