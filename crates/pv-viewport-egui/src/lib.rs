@@ -2131,44 +2131,54 @@ mod tests {
         click_pos: Option<Pos2>,
     ) -> ViewportEvents {
         let ctx = egui::Context::default();
-        let mut out = ViewportEvents::default();
-        let raw_events = match click_pos {
-            Some(pos) => vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-                egui::Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            None => Vec::new(),
-        };
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
-            events: raw_events,
-            ..Default::default()
-        };
-        let _ = ctx.run_ui(input, |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                out = show_cad_viewport(
-                    ui,
-                    Arc::clone(&scene),
-                    vp_state,
-                    WorkMode::Design,
-                    None,
-                    (0, 0),
-                    notes,
-                );
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)));
+        let mut run_frame = |events: Vec<egui::Event>| -> ViewportEvents {
+            let mut out = ViewportEvents::default();
+            let input = egui::RawInput {
+                screen_rect,
+                events,
+                ..Default::default()
+            };
+            let mut full_output = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    out = show_cad_viewport(
+                        ui,
+                        Arc::clone(&scene),
+                        vp_state,
+                        WorkMode::Design,
+                        None,
+                        (0, 0),
+                        notes,
+                    );
+                });
             });
-        });
-        out
+            full_output.textures_delta.clear();
+            out
+        };
+
+        // 第一帧预热控件布局与 HitTest 树，使后续帧交互坐标生效
+        let warmup = run_frame(Vec::new());
+        let Some(pos) = click_pos else {
+            return warmup;
+        };
+        let _ = run_frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        run_frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ])
     }
 
     #[test]
@@ -2263,7 +2273,10 @@ mod tests {
 
     #[test]
     fn test_headless_viewport_note_pin_click_clears_clear_selection_flag() {
-        let mut vp = ViewportState::default();
+        let mut vp = ViewportState {
+            show_review_notes: true,
+            ..Default::default()
+        };
         vp.camera.target = Vec3::ZERO;
         let scene = make_unit_box_scene(777);
         let note = ReviewNote {
@@ -2280,8 +2293,8 @@ mod tests {
             std::slice::from_ref(&note),
             None,
         );
-        // target=(0,0,0) 投影在画面中心 (400, 300)，pin_rect 位于 pos2(sx + 10..+90, sy - 24 - 20..sy - 24)
-        let pin_pos = pos2(430.0, 266.0);
+        // target=(0,0,0) 投影在画面中心 (400, 300)，pin_rect 以 pos2(sx, sy - 22.0) 为中心
+        let pin_pos = pos2(400.0, 278.0);
         let events = run_headless_click(&mut vp, scene, &[note], Some(pin_pos));
         assert_eq!(events.picked_node, Some(777), "点击批注图钉应选中目标节点");
         assert!(
@@ -2302,7 +2315,7 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
             ..Default::default()
         };
-        let _ = ctx.run_ui(input, |ui| {
+        let mut full_output = ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let chips = layout_design_hud_chips(
                     ui.painter(),
@@ -2324,5 +2337,6 @@ mod tests {
                 }
             });
         });
+        full_output.textures_delta.clear();
     }
 }
