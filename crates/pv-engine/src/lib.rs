@@ -33,7 +33,7 @@ pub use export_commands::{
 };
 pub use registry::RegisteredCommand;
 pub use wizard::{
-    BatchNozzleSpec, EquipmentWizardSpec, WIZARD_FIELD_LIMITS, WizardEquipmentType,
+    BatchNozzleSpec, EquipmentWizardSpec, WIZARD_FIELD_LIMITS, WizardEquipmentType, WizardTechSpec,
     effective_wizard_dimensions, parse_nozzle_csv_text, wizard_clamp_warnings,
 };
 
