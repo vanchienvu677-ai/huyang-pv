@@ -1,25 +1,42 @@
 //! GB/T 14689 图幅/比例自动选择与四大工程表格（标题栏、BOM、设计数据表、管口表、技术要求）排版
 
+mod continuation;
+mod native_dims;
 mod nozzle_and_notes;
+pub mod symbols;
 
+pub use native_dims::NativeDimensionSpec;
 use nozzle_and_notes::draw_tech_notes;
 pub use nozzle_and_notes::{
-    NozzleTableRow, build_equipment_tech_notes, draw_nozzle_table, format_pipe_spec,
+    NonstandardBomNote, NozzleTableRow, build_equipment_tech_notes, collect_nonstandard_bom_notes,
+    draw_nonstandard_notes, draw_nozzle_table, format_pipe_spec,
+};
+pub use symbols::{
+    WeldBasicSymbol, draw_elevation_symbol, draw_roughness_symbol, draw_section_symbol,
+    draw_weld_symbol,
 };
 
 use crate::dto::{ExportBomTable, ExportTechSummary};
-use crate::dxf::details::draw_standard_welding_details;
+use crate::dxf::details::{draw_standard_welding_details, select_welding_details_for_doc};
 use crate::dxf::projection::{
-    AnchorBoltTemplateSpec, measure_primary_envelope, project_anchor_bolt_template_view,
-    project_front_view, project_nozzle_orientation_view, project_unfold_plate_layout,
+    AnchorBoltTemplateSpec, decide_break_view_plan, measure_primary_envelope,
+    project_anchor_bolt_template_view, project_front_view, project_nozzle_orientation_view,
+    project_unfold_plate_layout,
 };
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
-use crate::dxf::{DrawingLanguage, DxfExportOptions, PaperSize};
+use crate::dxf::{
+    DrawingLanguage, DrawingScaleMode, DxfExportOptions, PaperOrientation, PaperSize,
+    TitleBlockStyle,
+};
 use crate::error::ExportError;
 use pv_kernel::EvaluatedScene;
 use pv_model::{AttachmentKind, LiningKind, MainComponentKind, PvDocument};
 
-const STANDARD_SCALES: [f64; 10] = [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0];
+/// GB/T 14689 出图比例序列（含常用「必要时」档位，1:X 分母）
+pub const STANDARD_SCALES: [f64; 10] = [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0];
+
+/// 任务书要求覆盖的最小比例序列（1:5 ~ 1:100，全部包含于 [`STANDARD_SCALES`]）
+pub const REQUIRED_SCALE_SERIES: [f64; 8] = [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 50.0, 100.0];
 
 /// 自动匹配图幅与出图比例并组装完整 2D 工程图纸 `DrawingSheet`
 pub fn build_engineering_sheet(
@@ -29,6 +46,26 @@ pub fn build_engineering_sheet(
     tech: Option<&ExportTechSummary>,
     options: &DxfExportOptions,
 ) -> Result<DrawingSheet, ExportError> {
+    Ok(build_engineering_sheet_with_meta(doc, scene, bom, tech, options)?.sheet)
+}
+
+/// 带 DWG 原生标注语义的完整图纸构建结果
+#[derive(Debug, Clone)]
+pub struct EngineeringSheetBuild {
+    /// 2D 图纸（超幅内容自动并排第 2 张续图）
+    pub sheet: DrawingSheet,
+    /// 原生 DWG 尺寸标注语义（线性/直径/半径/角度，坐标为模型空间毫米）
+    pub native_dims: Vec<NativeDimensionSpec>,
+}
+
+/// 组装完整 2D 工程图纸并登记原生 DWG 尺寸标注语义
+pub fn build_engineering_sheet_with_meta(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    bom: &ExportBomTable,
+    tech: Option<&ExportTechSummary>,
+    options: &DxfExportOptions,
+) -> Result<EngineeringSheetBuild, ExportError> {
     if doc.assemblies.is_empty() {
         return Err(ExportError::EmptyScene(
             "当前文档无任何装配点，无法生成 DXF 工程图".to_string(),
@@ -37,29 +74,59 @@ pub fn build_engineering_sheet(
 
     let env = measure_primary_envelope(doc);
     let (paper, scale) = select_paper_and_scale(&env, options)?;
-    let (pw, ph) = paper.dimensions_mm();
+    // 图幅方向：横放保持 (宽, 高)，竖放按 GB/T 14689 允许口径宽高互换
+    let (pw, ph) = match options.orientation {
+        PaperOrientation::Landscape => paper.dimensions_mm(),
+        PaperOrientation::Portrait => {
+            let (w, h) = paper.dimensions_mm();
+            (h, w)
+        }
+    };
     let mut sheet = DrawingSheet::new(pw, ph, scale);
 
-    // 模型空间 1:1 实体 + 放大 scale 倍图框
+    // 模型空间 1:1 实体 + 放大 scale 倍图框（Paper1To1 模式在末尾整体变换到图纸空间）
     let frame_w = pw * scale;
     let frame_h = ph * scale;
-    let text_h = 3.5 * scale;
+    let text_h = options.dim_style.text_height_mm.max(1.8) * scale;
     let title_h = 5.0 * scale;
+    let mut native_dims = Vec::new();
 
-    // 1. GB/T 14689 图框（外框 0..W, 0..H；左侧装订边 25mm，其余三边 10mm）
+    // 超长设备断开缩短画法判定（L/D > 阈值默认 8.0 或手动开启）
+    let break_plan = decide_break_view_plan(
+        env.axial_length_mm,
+        env.max_shell_od_mm,
+        options.break_view.force_enabled,
+        options.break_view.auto_ld_ratio,
+        options.break_view.keep_ratio,
+    );
+
+    // 多页续图预算：技术要求行数 / 焊接详图卡数超出单幅容量时自动拆第 2 张续图
+    let lang = options.language;
+    let notes_lines = build_equipment_tech_notes(doc, tech, lang);
+    let details_list = select_welding_details_for_doc(doc);
+    let (binding_mm_pre, side_mm_pre) = options.title_block_style.margins_mm();
+    let inner_h_mm = ph - binding_mm_pre - side_mm_pre;
+    let notes_step = text_h * 1.65;
+    let notes_capacity = ((inner_h_mm * scale * 0.5 / notes_step).floor() as usize).max(8);
+    let needs_continuation = notes_lines.len() > notes_capacity || details_list.len() > 12;
+
+    // 1. GB/T 14689 图框（边距按图框模板：装订边 25mm / 紧凑 10mm，其余三边 10mm）
     sheet.add_rect("PV_FRAME", 0.0, 0.0, frame_w, frame_h);
-    let ix0 = 25.0 * scale;
-    let iy0 = 10.0 * scale;
-    let ix1 = frame_w - 10.0 * scale;
-    let iy1 = frame_h - 10.0 * scale;
+    let (binding_mm, side_mm) = options.title_block_style.margins_mm();
+    let ix0 = binding_mm * scale;
+    let iy0 = side_mm * scale;
+    let ix1 = frame_w - side_mm * scale;
+    let iy1 = frame_h - side_mm * scale;
     sheet.add_rect("PV_FRAME", ix0, iy0, ix1 - ix0, iy1 - iy0);
 
-    // 2. 右下角标题栏（GB/T 10609.1：180 × 56 mm）
+    // 2. 右下角标题栏（GB/T 10609.1：180 × 56 mm；化工双签署模板加高至 64mm）
     let tb_w = 180.0 * scale;
-    let tb_h = 56.0 * scale;
+    let tb_h = match options.title_block_style {
+        TitleBlockStyle::ChemicalDesignDualSign => 64.0,
+        _ => 56.0,
+    } * scale;
     let tb_x = ix1 - tb_w;
     let tb_y = iy0;
-    let lang = options.language;
     draw_title_block(
         &mut sheet, doc, scene, scale, tb_x, tb_y, tb_w, tb_h, text_h, title_h, lang, options,
     );
@@ -82,7 +149,7 @@ pub fn build_engineering_sheet(
         (signer_for_layout.traceability_lines(lang).len() as f64 + 1.0) * (text_h * 0.62);
     let bom_base_y = tb_y + tb_h + trace_h_reserve;
     let bom_avail_h = (noz_bot_y - 6.0 * scale - bom_base_y).max(32.0 * scale);
-    let (bom_top_y, used_bom_continuation) = draw_bom_table(
+    let (bom_top_y, used_bom_continuation, bom_drawn) = draw_bom_table(
         &mut sheet,
         bom,
         tb_x,
@@ -94,6 +161,20 @@ pub fn build_engineering_sheet(
         lang,
         options.separate_nozzle_bom,
     );
+
+    // 5.1 非标件注记（消费 BomItem.standard_status 口径：非标(改自…) + 关键偏差明细）
+    let nonstandard_notes = collect_nonstandard_bom_notes(doc, bom);
+    if !nonstandard_notes.is_empty() {
+        draw_nonstandard_notes(
+            &mut sheet,
+            &nonstandard_notes,
+            tb_x,
+            bom_top_y + 4.0 * scale,
+            tb_w,
+            text_h,
+            lang,
+        );
+    }
 
     // 6. 左侧/中部绘图区布局（立式高塔采用左主视 + 中列上下方位图/地脚模板/技术要求，杜绝视图重叠）
     let right_reserved_x = if used_bom_continuation {
@@ -128,7 +209,16 @@ pub fn build_engineering_sheet(
     if env.is_vertical {
         let front_cx = ix0 + draw_area_w * 0.25;
         let front_cy = iy0 + draw_area_h * 0.52;
-        project_front_view(&mut sheet, doc, bom, front_cx, front_cy, text_h);
+        project_front_view(
+            &mut sheet,
+            doc,
+            bom,
+            front_cx,
+            front_cy,
+            text_h,
+            break_plan.as_ref(),
+            &mut native_dims,
+        );
 
         let mid_cx = ix0 + draw_area_w * 0.72;
         if options.include_nozzle_orientation_view {
@@ -140,6 +230,7 @@ pub fn build_engineering_sheet(
                 noz_cy,
                 env.max_shell_od_mm * 0.5,
                 text_h,
+                options.dim_style.show_orientation_symbol,
             );
         }
 
@@ -162,19 +253,47 @@ pub fn build_engineering_sheet(
         } else {
             (ix0 + draw_area_w * 0.46, iy0 + draw_area_h * 0.24)
         };
-        draw_tech_notes(&mut sheet, doc, tech, notes_x, notes_y, text_h, lang);
-        let _ = draw_standard_welding_details(
+        // 超幅续图：第 1 张只保留限量技术要求 + 续图指引，详图移至第 2 张
+        let first_sheet_note_limit = if needs_continuation {
+            notes_capacity.max(4)
+        } else {
+            usize::MAX
+        };
+        draw_tech_notes(
             &mut sheet,
             doc,
-            ix0 + draw_area_w * 0.46,
-            iy0 + 6.0 * scale,
-            scale,
+            tech,
+            notes_x,
+            notes_y,
             text_h,
+            lang,
+            first_sheet_note_limit,
+            needs_continuation,
         );
+        if !needs_continuation {
+            let _ = draw_standard_welding_details(
+                &mut sheet,
+                doc,
+                ix0 + draw_area_w * 0.46,
+                iy0 + 6.0 * scale,
+                scale,
+                text_h,
+                Some(&options.weld_node_library),
+            );
+        }
     } else {
         let front_cx = ix0 + draw_area_w * 0.44;
         let front_cy = iy0 + draw_area_h * 0.62;
-        project_front_view(&mut sheet, doc, bom, front_cx, front_cy, text_h);
+        project_front_view(
+            &mut sheet,
+            doc,
+            bom,
+            front_cx,
+            front_cy,
+            text_h,
+            break_plan.as_ref(),
+            &mut native_dims,
+        );
 
         if options.include_nozzle_orientation_view {
             let noz_cx = ix0 + draw_area_w * 0.22;
@@ -186,6 +305,7 @@ pub fn build_engineering_sheet(
                 noz_cy,
                 env.max_shell_od_mm * 0.5,
                 text_h,
+                options.dim_style.show_orientation_symbol,
             );
         }
 
@@ -204,14 +324,17 @@ pub fn build_engineering_sheet(
             project_anchor_bolt_template_view(&mut sheet, tpl_cx, tpl_cy, &spec, text_h);
         }
 
-        let _ = draw_standard_welding_details(
-            &mut sheet,
-            doc,
-            ix0 + draw_area_w * 0.44,
-            iy0 + 6.0 * scale,
-            scale,
-            text_h,
-        );
+        if !needs_continuation {
+            let _ = draw_standard_welding_details(
+                &mut sheet,
+                doc,
+                ix0 + draw_area_w * 0.44,
+                iy0 + 6.0 * scale,
+                scale,
+                text_h,
+                Some(&options.weld_node_library),
+            );
+        }
 
         let notes_x = if noz_bot_y - bom_top_y > 45.0 * scale {
             tb_x
@@ -223,12 +346,49 @@ pub fn build_engineering_sheet(
         } else {
             iy0 + 55.0 * scale
         };
-        draw_tech_notes(&mut sheet, doc, tech, notes_x, notes_y, text_h, lang);
+        let first_sheet_note_limit = if needs_continuation {
+            notes_capacity.max(4)
+        } else {
+            usize::MAX
+        };
+        draw_tech_notes(
+            &mut sheet,
+            doc,
+            tech,
+            notes_x,
+            notes_y,
+            text_h,
+            lang,
+            first_sheet_note_limit,
+            needs_continuation,
+        );
     }
 
     // 8. 可选展开排板图（置于图幅右侧外独立参考区，不与总图图框重叠）
     if options.include_unfold_sheet {
         project_unfold_plate_layout(&mut sheet, doc, scene, frame_w + 40.0 * scale, iy0, text_h);
+    }
+
+    // 8.1 超幅自动拆第 2 张续图（详图 + BOM 续表 + 完整技术要求），
+    //     与第 1 张并排落位、共用一个 DXF 文件；第 1 张图幅尺寸保持不变。
+    if needs_continuation {
+        let remaining_rows = bom.rows.len().saturating_sub(bom_drawn);
+        continuation::draw_continuation_sheet(
+            &mut sheet,
+            doc,
+            bom,
+            tech,
+            options,
+            remaining_rows,
+            frame_w + 40.0 * scale,
+            iy0,
+            frame_w,
+            frame_h,
+            scale,
+            text_h,
+            &details_list,
+            lang,
+        );
     }
 
     // 9. SEC-28 防伪水印（最后叠加，确保位于所有图元之上）
@@ -239,7 +399,13 @@ pub fn build_engineering_sheet(
         .map_or_else(crate::sei_gate::SeiComplianceGate::unsigned, Clone::clone);
     crate::sei_gate::draw_sketch_watermark(&mut sheet, &gate, frame_w, frame_h, text_h * 3.2);
 
-    Ok(sheet)
+    // 10. 图纸空间 1:1 模式：整体把实体缩放回纸面毫米（图框不缩放，
+    //     标注文字保持真实毫米内容，原生 DWG 尺寸标注经 DIMLFAC 还原测量值）
+    if options.scale_mode == DrawingScaleMode::Paper1To1ScaledEntityWithDimlfac {
+        apply_paper_space_1to1(&mut sheet);
+    }
+
+    Ok(EngineeringSheetBuild { sheet, native_dims })
 }
 
 fn select_paper_and_scale(
@@ -266,16 +432,19 @@ fn select_paper_and_scale(
         return Ok((paper, scale));
     }
 
-    let papers: &[PaperSize] = match options.paper_size {
-        Some(PaperSize::A3) => &[PaperSize::A3],
-        Some(PaperSize::A2) => &[PaperSize::A2],
-        Some(PaperSize::A1) => &[PaperSize::A1],
-        Some(PaperSize::A0) => &[PaperSize::A0],
-        None => &[PaperSize::A2, PaperSize::A1, PaperSize::A0],
+    // 用户指定图幅时只在该幅面（含竖放互换后的有效绘图区）内选比例；
+    // 未指定时按 GB/T 14689 基本幅面 + 加长幅由小到大自动匹配
+    let papers: Vec<PaperSize> = match options.paper_size {
+        Some(p) => vec![p],
+        None => PaperSize::auto_candidates().to_vec(),
     };
 
-    for &paper in papers {
-        let (pw, ph) = paper.dimensions_mm();
+    for &paper in &papers {
+        let (pw_raw, ph_raw) = paper.dimensions_mm();
+        let (pw, ph) = match options.orientation {
+            PaperOrientation::Landscape => (pw_raw, ph_raw),
+            PaperOrientation::Portrait => (ph_raw, pw_raw),
+        };
         let usable_w = (pw - 220.0).max(160.0);
         let usable_h = (ph - 40.0).max(160.0);
         for &scale in &STANDARD_SCALES {
@@ -294,6 +463,48 @@ fn select_paper_and_scale(
         options.paper_size.unwrap_or(PaperSize::A0),
         options.forced_scale.unwrap_or(100.0),
     ))
+}
+
+/// 图纸空间 1:1 模式整体变换：全部实体坐标与包络除以比例分母，
+/// 图框保持纸面毫米，标注文字内容仍为真实毫米值（配合原生 DWG `DIMLFAC`）。
+fn apply_paper_space_1to1(sheet: &mut DrawingSheet) {
+    let inv = 1.0 / sheet.scale.max(1.0);
+    let scale_pt = |(x, y): (f64, f64)| (x * inv, y * inv);
+    for entity in &mut sheet.entities {
+        match entity {
+            crate::dxf::sheet::Entity2D::Line { x1, y1, x2, y2, .. } => {
+                *x1 *= inv;
+                *y1 *= inv;
+                *x2 *= inv;
+                *y2 *= inv;
+            }
+            crate::dxf::sheet::Entity2D::Circle { cx, cy, radius, .. } => {
+                *cx *= inv;
+                *cy *= inv;
+                *radius *= inv;
+            }
+            crate::dxf::sheet::Entity2D::Arc { cx, cy, radius, .. } => {
+                *cx *= inv;
+                *cy *= inv;
+                *radius *= inv;
+            }
+            crate::dxf::sheet::Entity2D::Polyline { points, .. } => {
+                for pt in points.iter_mut() {
+                    *pt = scale_pt(*pt);
+                }
+            }
+            crate::dxf::sheet::Entity2D::Text { x, y, height, .. } => {
+                *x *= inv;
+                *y *= inv;
+                // 字高随图纸空间缩放，保证纸面字高恒为样式值
+                *height *= inv;
+            }
+        }
+    }
+    sheet.extents.min_x *= inv;
+    sheet.extents.min_y *= inv;
+    sheet.extents.max_x *= inv;
+    sheet.extents.max_y *= inv;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -408,8 +619,8 @@ fn draw_bom_table(
     max_col_height: f64,
     lang: DrawingLanguage,
     separate_nozzle_bom: bool,
-) -> (f64, bool) {
-    // 借鉴高惠/VCAD 习惯：支持将「主体零部件明细表」与「管口成套明细表」拆分为左右两张独立表
+) -> (f64, bool, usize) {
+    // 参考同类化工 CAD 软件习惯：支持将「主体零部件明细表」与「管口成套明细表」拆分为左右两张独立表
     if separate_nozzle_bom {
         let (main_bom, noz_bom) = bom.split_main_and_nozzle();
         if !main_bom.rows.is_empty() && !noz_bom.rows.is_empty() {
@@ -467,7 +678,7 @@ fn draw_bom_table(
                 lang,
                 true,
             );
-            return (top_y, true);
+            return (top_y, true, main_shown + noz_shown);
         }
     }
 
@@ -552,10 +763,10 @@ fn draw_bom_table(
             lang,
             false,
         );
-        return (top_y, true);
+        return (top_y, true, primary_cnt + cont_cnt);
     }
 
-    (top_y, false)
+    (top_y, false, primary_cnt)
 }
 
 /// 自适应格式化明细表单重/总重：小件（<1kg）保留 3 位小数，中件（<10kg）2 位，大件 1 位
@@ -883,7 +1094,7 @@ fn draw_design_data_table(
             format!("{:.0}", meta.design_temp_a_c)
         }),
     ));
-    // 工作压力 / 温度统一走 M 泳道 typed accessor（兼容旧中文键与 GHPV 英文键）
+    // 工作压力 / 温度统一走 M 泳道 typed accessor（兼容旧中文键与英文键）
     rows.push((
         lang.pick("最高工作压力 (MPa)", "Working Press. (MPa)"),
         Some(
@@ -944,7 +1155,7 @@ fn draw_design_data_table(
         lang.pick("容器类别", "Vessel Category"),
         Some(vessel_category_label(category_raw, lang)),
     ));
-    // MAWP 无 typed 字段：按弹窗/高惠可能写入的键名回退；未录入显示占位，不虚构数值
+    // MAWP 无 typed 字段：按弹窗可能写入的键名回退；未录入显示占位，不虚构数值
     rows.push((
         lang.pick("MAWP (MPa)", "MAWP (MPa)"),
         Some(
@@ -1132,7 +1343,7 @@ fn draw_design_data_table(
             rows.push((lang.pick(label_zh, label_en), Some(val)));
         }
     }
-    // 高惠四级签署链与 SEC-28 门禁互补：此处呈报签署状态便于图审前核对
+    // 四级签署链与 SEC-28 门禁互补：此处呈报签署状态便于图审前核对
     if let Some(desc) = design_extra_text(meta, &["dwgdescription"]) {
         let signers = [
             ("dwgdesign", "设计"),
@@ -1215,6 +1426,125 @@ mod tests {
     use pv_kernel::evaluate_document;
     use pv_model::{TechSpecKey, TechSpecMediumGroup, TechSpecMediumPhase, presets};
 
+    /// 必过 TDD：扩充图幅（A4 + 5 种 GB/T 14689 加长幅）、横竖方向尺寸互换与比例序列覆盖
+    #[test]
+    fn test_extended_paper_sizes_and_portrait_dimensions() -> Result<(), ExportError> {
+        // 1. GB/T 14689-2008 表 1 基本幅面 + 加长幅横向尺寸
+        assert_eq!(PaperSize::A4.dimensions_mm(), (297.0, 210.0));
+        assert_eq!(PaperSize::A0.dimensions_mm(), (1189.0, 841.0));
+        assert_eq!(PaperSize::A0PlusQuarter.dimensions_mm(), (1486.0, 841.0));
+        assert_eq!(PaperSize::A0PlusHalf.dimensions_mm(), (1783.0, 841.0));
+        assert_eq!(PaperSize::A1PlusHalf.dimensions_mm(), (1261.0, 594.0));
+        assert_eq!(PaperSize::A2PlusHalf.dimensions_mm(), (891.0, 420.0));
+        assert_eq!(PaperSize::A3PlusHalf.dimensions_mm(), (630.0, 297.0));
+
+        // 2. 任务书要求的最小比例序列 1:5 ~ 1:100 必须全部覆盖
+        for s in REQUIRED_SCALE_SERIES {
+            assert!(
+                STANDARD_SCALES.iter().any(|v| (v - s).abs() < 1e-9),
+                "比例序列缺少 1:{s}"
+            );
+        }
+
+        // 3. 竖放方向：A1 横放 841×594，竖放应为 594×841（图纸尺寸宽高互换）
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let landscape = build_engineering_sheet(
+            &doc,
+            &scene,
+            &ExportBomTable::from_document_and_scene(&doc, &scene),
+            None,
+            &DxfExportOptions {
+                paper_size: Some(PaperSize::A1),
+                forced_scale: Some(10.0),
+                encoding: DxfTextEncoding::Utf8,
+                ..Default::default()
+            },
+        )?;
+        assert!((landscape.paper_width_mm - 841.0).abs() < 1e-6);
+        assert!((landscape.paper_height_mm - 594.0).abs() < 1e-6);
+
+        let portrait = build_engineering_sheet(
+            &doc,
+            &scene,
+            &ExportBomTable::from_document_and_scene(&doc, &scene),
+            None,
+            &DxfExportOptions {
+                paper_size: Some(PaperSize::A1),
+                forced_scale: Some(10.0),
+                encoding: DxfTextEncoding::Utf8,
+                orientation: PaperOrientation::Portrait,
+                ..Default::default()
+            },
+        )?;
+        assert!(
+            (portrait.paper_width_mm - 594.0).abs() < 1e-6,
+            "竖放宽度应为 A1 短边"
+        );
+        assert!(
+            (portrait.paper_height_mm - 841.0).abs() < 1e-6,
+            "竖放高度应为 A1 长边"
+        );
+
+        // 4. 加长幅 A0+1/2 可被指定并按真实尺寸落图
+        let extended = build_engineering_sheet(
+            &doc,
+            &scene,
+            &ExportBomTable::from_document_and_scene(&doc, &scene),
+            None,
+            &DxfExportOptions {
+                paper_size: Some(PaperSize::A0PlusHalf),
+                forced_scale: Some(10.0),
+                encoding: DxfTextEncoding::Utf8,
+                ..Default::default()
+            },
+        )?;
+        assert!((extended.paper_width_mm - 1783.0).abs() < 1e-6);
+        assert!((extended.paper_height_mm - 841.0).abs() < 1e-6);
+
+        // 5. 图框模板边距：无装订边模板四边 10mm；标准装订左侧 25mm
+        assert_eq!(
+            TitleBlockStyle::GbCompactNoBinding.margins_mm(),
+            (10.0, 10.0)
+        );
+        assert_eq!(
+            TitleBlockStyle::GbStandardBinding.margins_mm(),
+            (25.0, 10.0)
+        );
+        assert_eq!(
+            TitleBlockStyle::ChemicalDesignDualSign.margins_mm(),
+            (25.0, 10.0)
+        );
+        Ok(())
+    }
+
+    /// 双比例模式：图纸空间 1:1 时全部实体缩放至纸面毫米且包络同步
+    #[test]
+    fn paper_1to1_scale_mode_shrinks_entities_to_paper_space() -> Result<(), ExportError> {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let bom = ExportBomTable::from_document_and_scene(&doc, &scene);
+        let base_opts = DxfExportOptions {
+            paper_size: Some(PaperSize::A2),
+            forced_scale: Some(20.0),
+            encoding: DxfTextEncoding::Utf8,
+            ..Default::default()
+        };
+        let model_space = build_engineering_sheet(&doc, &scene, &bom, None, &base_opts)?;
+        let mut paper_opts = base_opts.clone();
+        paper_opts.scale_mode = DrawingScaleMode::Paper1To1ScaledEntityWithDimlfac;
+        let paper_space = build_engineering_sheet(&doc, &scene, &bom, None, &paper_opts)?;
+        // 图幅保持纸面毫米不变
+        assert!((model_space.paper_width_mm - paper_space.paper_width_mm).abs() < 1e-6);
+        // 实体包络整体缩小为 1/scale（约 1/20）
+        let ratio = paper_space.extents.width() / model_space.extents.width();
+        assert!(
+            (ratio - 1.0 / 20.0).abs() < 5e-3,
+            "图纸空间实体包络应缩为 1/20，实际 {ratio}"
+        );
+        Ok(())
+    }
+
     fn utf8_dxf(doc: &PvDocument, lang: DrawingLanguage) -> Result<String, ExportError> {
         let scene = evaluate_document(doc);
         let (dxf, _) = export_dxf_to_string(
@@ -1260,7 +1590,7 @@ mod tests {
             meta.extra_params.insert(key.to_string(), value.to_string());
         }
 
-        // 写入入口同步了全部别名，弹窗 / 图纸 / GHPV 三侧同源
+        // 写入入口同步了全部别名，弹窗 / 图纸 / 模型树三侧同源
         assert_eq!(
             meta.tech_spec_text(TechSpecKey::NdtRequirement),
             Some("RT 88% | 图纸一致性标记")
@@ -1376,6 +1706,207 @@ mod tests {
         assert!(
             dxf.contains("16MnDR内衬PTFE"),
             "衬里设备主体材质应写出内衬后缀"
+        );
+        Ok(())
+    }
+
+    /// 构造带多标高工艺接管的高塔（测试专用：程序化追加 14 个接管附件）
+    fn tower_with_many_nozzles() -> PvDocument {
+        use pv_model::{Attachment, MfgStatus, PartVisual};
+        let mut doc = presets::preset_y101_spray_tower();
+        let mut next_id: pv_model::NodeId = 900_001;
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                if !matches!(mc.kind, MainComponentKind::Cylinder { .. }) {
+                    continue;
+                }
+                for i in 0..14_usize {
+                    mc.attachments.push(Attachment {
+                        id: next_id,
+                        name: format!("VX{i}"),
+                        material: "S30408".to_string(),
+                        density_kg_m3: 7850.0,
+                        kind: AttachmentKind::Nozzle {
+                            dn_mm: 100.0,
+                            projection_mm: 200.0,
+                            wall_thickness_mm: 6.0,
+                            axial_offset_mm: 300.0 + f64::from(i as u32) * 250.0,
+                            angle_deg: f64::from(i as u32 * 23),
+                            has_repad: false,
+                            pn_mpa: 1.6,
+                            is_manhole: false,
+                            flange_spec: Default::default(),
+                        },
+                        visual: PartVisual::rgb(228, 134, 52),
+                        mfg: MfgStatus::default(),
+                    });
+                    next_id += 1;
+                }
+                break;
+            }
+        }
+        doc
+    }
+
+    /// 必过 TDD：单设备管口数 > 12 时管口方位圆必须按标高段自动拆分（下段 / 中段 / 塔顶）
+    #[test]
+    fn test_tower_splits_nozzle_orientation_by_elevation_band() {
+        use crate::dxf::projection::project_nozzle_orientation_view;
+        use pv_geom::drafting::Entity2D;
+        let doc = tower_with_many_nozzles();
+        let mut sheet = DrawingSheet::new(841.0, 594.0, 10.0);
+        project_nozzle_orientation_view(&mut sheet, &doc, 420.0, 300.0, 600.0, 3.5, true);
+        let texts: Vec<String> = sheet
+            .entities
+            .iter()
+            .filter_map(|e| match e {
+                Entity2D::Text { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|t| t.contains("管口方位图(下段")),
+            "超过 12 个管口必须拆出「下段」方位圆，实际标题: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t.contains("管口方位图(塔顶")),
+            "超过 12 个管口必须拆出「塔顶」方位圆，实际标题: {texts:?}"
+        );
+    }
+
+    /// 必过 TDD：L/D > 8 超长设备自动启用断开缩短画法，且总长标注保持真实毫米值
+    #[test]
+    fn test_long_vessel_enables_break_view_keeping_true_length_dim() -> Result<(), ExportError> {
+        use crate::dxf::projection::{decide_break_view_plan, measure_primary_envelope};
+        let doc = tower_with_many_nozzles();
+        let scene = evaluate_document(&doc);
+        let env = measure_primary_envelope(&doc);
+        let ratio = env.axial_length_mm / env.max_shell_od_mm.max(1.0);
+        assert!(
+            ratio > crate::dxf::BreakViewOptions::default().auto_ld_ratio,
+            "测试塔长径比应超过默认阈值 8.0，实际 {ratio:.2}"
+        );
+        // 1) 自动判定：不强制开启也应得到断开方案
+        let plan = decide_break_view_plan(
+            env.axial_length_mm,
+            env.max_shell_od_mm,
+            false,
+            crate::dxf::BreakViewOptions::default().auto_ld_ratio,
+            crate::dxf::BreakViewOptions::default().keep_ratio,
+        )
+        .ok_or_else(|| {
+            ExportError::InvalidParameter("L/D>8 塔应自动生成断开缩短方案".to_string())
+        })?;
+        let drawn = plan.total_drawn_len(env.axial_length_mm);
+        assert!(
+            drawn < env.axial_length_mm - 600.0,
+            "断开画法必须显著缩短图面长度: drawn={drawn} vs total={}",
+            env.axial_length_mm
+        );
+        // 2) 全链导出：图面含断开标记文本 + 真实总长标注值
+        let (dxf, _) = export_dxf_to_string(
+            &doc,
+            &scene,
+            None,
+            None,
+            &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
+                ..Default::default()
+            },
+        )?;
+        assert!(dxf.contains("断开（图形缩短"), "DXF 应写出断开缩短标记");
+        let total_text = format!("{:.0}", env.axial_length_mm);
+        assert!(
+            dxf.contains(&total_text),
+            "断开画法下总长标注必须保持真实毫米值 {total_text}"
+        );
+        Ok(())
+    }
+
+    /// 必过 TDD：自定义图层（issue_gate 草稿水印 PV_DRAFT）进入 DXF LAYER 表；
+    /// 非标法兰经尺寸覆写推导出「非标(改自 …)」标准列注记与关键偏差
+    #[test]
+    fn test_dxf_exports_custom_layers_and_nonstandard_bom_notes() -> Result<(), ExportError> {
+        use pv_standards::StandardDimOverride;
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        // 设计规范含待定项：draft 门禁会在图纸内 intern PV_DRAFT 草稿水印图层
+        doc.meta.design_code = "GB/T 150-2024 待定".to_string();
+        // 找第一个非人孔工艺接管，注入非标关键尺寸覆写（外径 230 ≠ 标准表值）
+        let nozzle_id = doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .flat_map(|mc| mc.attachments.iter())
+            .find(|a| {
+                matches!(
+                    a.kind,
+                    AttachmentKind::Nozzle {
+                        is_manhole: false,
+                        ..
+                    }
+                )
+            })
+            .map(|a| a.id)
+            .ok_or_else(|| {
+                ExportError::InvalidParameter("预置设备缺少工艺接管，无法构造非标场景".to_string())
+            })?;
+        doc.set_standard_override(
+            nozzle_id,
+            Some(&StandardDimOverride {
+                outer_diameter_mm: Some(230.0),
+                ..Default::default()
+            }),
+        );
+        let scene = evaluate_document(&doc);
+        let bom = ExportBomTable::from_document_and_scene(&doc, &scene);
+
+        // 1) 非标注记推导：标准列为「非标(改自 …)」且带关键偏差摘要
+        let notes = collect_nonstandard_bom_notes(&doc, &bom);
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.standard_column.contains("非标(改自") && n.deviation_summary.is_some()),
+            "尺寸覆写法兰应推导为改制非标并带偏差摘要: {notes:?}"
+        );
+
+        // 2) 总图实体层非标注记文本落图
+        let mut sheet = build_engineering_sheet_with_meta(
+            &doc,
+            &scene,
+            &bom,
+            None,
+            &DxfExportOptions {
+                encoding: DxfTextEncoding::Utf8,
+                ..Default::default()
+            },
+        )?
+        .sheet;
+        use pv_geom::drafting::Entity2D;
+        let all_text = sheet
+            .entities
+            .iter()
+            .filter_map(|e| match e {
+                Entity2D::Text { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            all_text.contains("非标(改自"),
+            "总图非标件注记区应写出「非标(改自 …)」文本"
+        );
+
+        // 3) issue_gate 草稿水印 intern_layer 的 PV_DRAFT 自定义层进入 LAYER 表
+        let ctx = crate::issue_gate::ExportComplianceContext::draft(None);
+        ctx.enforce_sheet(&mut sheet)?;
+        let (dxf_text, _) = crate::dxf::r12_writer::write_r12_dxf(&sheet, DxfTextEncoding::Utf8);
+        assert!(
+            dxf_text.contains("PV_DRAFT"),
+            "DXF 必须写出 PV_DRAFT 草稿水印图层"
+        );
+        assert!(
+            dxf_text.contains("ENTITIES") && dxf_text.contains("LAYER"),
+            "DXF 结构完整性校验"
         );
         Ok(())
     }
