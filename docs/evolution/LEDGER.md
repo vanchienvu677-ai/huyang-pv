@@ -392,6 +392,7 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 2. **tag**：集成 PR 经 `pr-merge-when-green.sh` 三 job 门禁合入 main 后，在 main 上打 `v2.4.0` tag 并推送。
 3. **报价单价审图口径**：最终裁决维持「可改但需确认并在横幅注明」，不改 `review_mode::quote_apply_policy`。
 4. **S0~S7**：立即建续办闲时票（票3 顺延内容，标准件数据补录）。
+5. **执行记录**：集成 PR #118（feat/v2.4.0 → main，经 pr-merge-when-green.sh 门禁合并）；四个包分支 draft 追溯 PR：#119（x12）/ #120（x34）/ #121（x5）/ #122（rdocs），随 #118 合入后关闭。
 
 **v2.5 任务书建议（照 00-总览顺延列表誊写 + S0~S7 并入）**：
 
