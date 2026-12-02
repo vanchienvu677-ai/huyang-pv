@@ -429,7 +429,7 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 | T2-C | 票2 | `feat/v250-t2-vcad-bom` | 管口5内附件/人孔Tab3/对称双鞍座/BOM非标高亮与3D聚焦/消7双滚动条 | 已合入 feat/v2.5.0 | `dab6ffd` (merge `a394210`) | PASS | 160 (157+3) |
 | T3-A1 | 票3 | `feat/v250-t3-2d-layout` | A0~A4横竖加长/4图框/双比例/断开画法/分层方位/多页续图/原生DWG/节点库 | 待办 | — | — | — |
 | T3-A2 | 票3 | `feat/v250-t3-part-drawings` | 8大类部件图按实汇总/总图件号绑定/非标自动A4·A3加工图/VCAD钣金展开 | 待办 | — | — | — |
-| T3-B | 票3 | `feat/v250-t3-calc-deep` | GB150.2材料库扩容/PWHT表4/NB47042鞍座Zick/多腔试压/外压框架 | 待办 | — | — | — |
+| T3-B | 票3 | `feat/v250-t3-calc-deep` | GB150.2材料库扩容/PWHT表4/NB47042鞍座Zick/多腔试压/外压框架 | 已合入 feat/v2.5.0 | `5fc5432`+`10b5ede` (merge `645a106`) | PASS（外部评审修复 P0/P1 后合入；ZCode 闲时复验必过测试 3 项全绿） | 211 (58+8+127+18) |
 | T3-C | 票3 | `feat/v250-t3-quote-lining` | 浮头与侧表复合板焊缝CAPP/内衬球壳碟形面积与紧衬/报价第5列机加 | 待办 | — | — | — |
 | T4-A | 票4 | `feat/v250-t4-chrome-ribbon` | 右侧30px竖条/7页签Ribbon/输出减负/任意前插/镜像复制/面包屑/快捷键窗 | 待办 | — | — | — |
 | T4-B | 票4 | `feat/v250-t4-dialog-float` | 6组弹窗合并/轻悬浮实时3D预览弹窗/设备法兰平台瘦身/2D预览扩面 | 待办 | — | — | — |
