@@ -415,6 +415,53 @@ enum PartBuildSpec {
         thickness_mm: f64,
         gasket_std: String,
     },
+    /// 吊耳零件详图（HG/T 21574-2018 SP 细部）
+    LugDetail { rated_load_ton: f64 },
+    /// 加强圈间断焊弧长等分展开（GB/T 150.3 §5.5.4）
+    StiffenerWeld {
+        contact_dia_mm: f64,
+        ring_height_mm: f64,
+        ring_thickness_mm: f64,
+        section_label: String,
+        on_inside: bool,
+    },
+    /// 塔盘支撑圈部件图
+    TraySupport {
+        tower_di_mm: f64,
+        ring_width_mm: f64,
+        ring_thickness_mm: f64,
+        layer_count: u32,
+        tray_spacing_mm: f64,
+    },
+    /// 平台排梁分段图（弧带展开）
+    PlatformSeg {
+        shell_r_mm: f64,
+        sweep_angle_deg: f64,
+        walk_width_mm: f64,
+        guardrail_height_mm: f64,
+        elevation_mm: f64,
+    },
+    /// 直梯 / 盘梯部件图
+    LadderSeg {
+        start_elevation_mm: f64,
+        end_elevation_mm: f64,
+        width_mm: f64,
+        is_spiral: bool,
+        shell_r_mm: f64,
+        has_safety_cage: bool,
+    },
+    /// 企业非标自定义件加工图（形态线框 + 特征表）
+    CustomSheet {
+        shape: pv_model::CustomPartShape,
+        enterprise_no: String,
+        remark: String,
+    },
+    /// 衬里法兰翻边加工图
+    LiningFlange {
+        lining_label: String,
+        lining_thickness_mm: f64,
+        bolt_ext: pv_lining::BoltExtensionResult,
+    },
 }
 
 impl PartBuildSpec {
@@ -707,6 +754,145 @@ impl PartBuildSpec {
                 *id_mm,
                 *thickness_mm,
                 gasket_std,
+                over,
+            ),
+            Self::LugDetail { rated_load_ton } => {
+                // SP 细部在归集端已验存在（find_sp_detail），此处兜底出简化详图
+                match lug_ring_internals::find_sp_detail(*rated_load_ton) {
+                    Some(detail) => lug_ring_internals::build_lug_detail_sheet(
+                        doc,
+                        part_no,
+                        part_name,
+                        material,
+                        quantity,
+                        *rated_load_ton,
+                        detail,
+                        over,
+                    ),
+                    None => build_machining_sheet(
+                        doc,
+                        part_no,
+                        part_name,
+                        material,
+                        quantity,
+                        "非标(按图)",
+                        Some("吊耳规格超出 HG/T 21574 SP 系列表上限"),
+                        &MachiningTarget::LiftingLug {
+                            load_ton: *rated_load_ton,
+                            projection_mm: 300.0,
+                            thickness_mm: 16.0,
+                            pin_dia_mm: 50.0,
+                        },
+                        over.machining_mode,
+                        over,
+                    ),
+                }
+            }
+            Self::StiffenerWeld {
+                contact_dia_mm,
+                ring_height_mm,
+                ring_thickness_mm,
+                section_label,
+                on_inside,
+            } => lug_ring_internals::build_stiffener_weld_sheet(
+                doc,
+                part_no,
+                part_name,
+                material,
+                quantity,
+                *contact_dia_mm,
+                *ring_height_mm,
+                *ring_thickness_mm,
+                section_label,
+                *on_inside,
+                over,
+            ),
+            Self::TraySupport {
+                tower_di_mm,
+                ring_width_mm,
+                ring_thickness_mm,
+                layer_count,
+                tray_spacing_mm,
+            } => lug_ring_internals::build_tray_support_sheet(
+                doc,
+                part_no,
+                part_name,
+                material,
+                quantity,
+                *tower_di_mm,
+                *ring_width_mm,
+                *ring_thickness_mm,
+                *layer_count,
+                *tray_spacing_mm,
+                over,
+            ),
+            Self::PlatformSeg {
+                shell_r_mm,
+                sweep_angle_deg,
+                walk_width_mm,
+                guardrail_height_mm,
+                elevation_mm,
+            } => platform_ladder::build_platform_sheet(
+                doc,
+                part_no,
+                part_name,
+                material,
+                quantity,
+                *shell_r_mm,
+                *sweep_angle_deg,
+                *walk_width_mm,
+                *guardrail_height_mm,
+                *elevation_mm,
+                over,
+            ),
+            Self::LadderSeg {
+                start_elevation_mm,
+                end_elevation_mm,
+                width_mm,
+                is_spiral,
+                shell_r_mm,
+                has_safety_cage,
+            } => platform_ladder::build_ladder_sheet(
+                doc,
+                part_no,
+                part_name,
+                material,
+                quantity,
+                *start_elevation_mm,
+                *end_elevation_mm,
+                *width_mm,
+                *is_spiral,
+                *shell_r_mm,
+                *has_safety_cage,
+                over,
+            ),
+            Self::CustomSheet {
+                shape,
+                enterprise_no,
+                remark,
+            } => custom_nonstd::build_custom_part_sheet(
+                doc,
+                part_no,
+                part_name,
+                material,
+                quantity,
+                shape,
+                enterprise_no,
+                remark,
+                over,
+            ),
+            Self::LiningFlange {
+                lining_label,
+                lining_thickness_mm,
+                bolt_ext,
+            } => custom_nonstd::build_lining_flange_sheet(
+                doc,
+                part_no,
+                part_name,
+                lining_label,
+                *lining_thickness_mm,
+                bolt_ext,
+                quantity,
                 over,
             ),
         }
@@ -1309,6 +1495,11 @@ pub fn collect_part_drawings_with_options(
                 } => inner_diameter_mm + 2.0 * thickness_mm,
                 _ => 1000.0,
             };
+            // 父构件壁厚（内加强圈贴合圆 / 塔内支撑圈口径推导用）
+            let parent_thk = match mc.kind {
+                MainComponentKind::Cylinder { thickness_mm, .. } => Some(thickness_mm),
+                _ => None,
+            };
 
             for att in &mc.attachments {
                 let att_wt = scene
@@ -1586,7 +1777,272 @@ pub fn collect_part_drawings_with_options(
                                     },
                                 },
                             );
+                        } else {
+                            // 常规吊耳详图（HG/T 21574-2018 SP 侧壁板式细部表；
+                            // 非 SP 型式与超表上限暂留扩展点，不误出无据详图）
+                            if *lug_kind == pv_model::LiftingLugKind::PlateSide
+                                && let Some(sp) =
+                                    lug_ring_internals::find_sp_detail(*rated_load_ton)
+                            {
+                                let fp = format!(
+                                    "LugD|{lug_code}|t{:.0}|{}",
+                                    *rated_load_ton,
+                                    att.material.trim()
+                                );
+                                push_group(
+                                    &mut groups,
+                                    fp,
+                                    att.id,
+                                    PartDrawingKind::LugRingInternals,
+                                    format!("{}（吊耳详图）", att.name),
+                                    att.material.clone(),
+                                    att_wt / f64::from((*lug_count).max(1)),
+                                    format!(
+                                        "板 {}×{}×{}",
+                                        fmt(sp.pad_lsp_mm),
+                                        fmt(sp.pad_len_mm),
+                                        fmt(sp.pad_thk_mm)
+                                    ),
+                                    "HG/T 21574-2018".to_string(),
+                                    *lug_count,
+                                    PartBuildSpec::LugDetail {
+                                        rated_load_ton: *rated_load_ton,
+                                    },
+                                );
+                            }
                         }
+                    }
+                    // 加强圈间断焊弧长等分展开图（GB/T 150.3 §5.5.4）
+                    AttachmentKind::StiffeningRing {
+                        height_mm,
+                        thickness_mm,
+                        section,
+                        ..
+                    } => {
+                        let section_label = if section.section_model.trim().is_empty() {
+                            section.profile_kind.trim().to_string()
+                        } else {
+                            format!(
+                                "{} {}",
+                                section.profile_kind.trim(),
+                                section.section_model.trim()
+                            )
+                        };
+                        // 贴合圆：外圈贴壳体外壁；内圈贴内壁（内径 = OD − 2×壁厚，壁厚未知时退化为 OD）
+                        let contact_dia = if section.on_inside {
+                            parent_od - 2.0 * parent_thk.unwrap_or(0.0)
+                        } else {
+                            parent_od
+                        };
+                        let side_cn = if section.on_inside { "内" } else { "外" };
+                        let fp = format!(
+                            "RingW|D{:.0}|h{}|t{}|{}|{}",
+                            contact_dia,
+                            fmt(*height_mm),
+                            fmt(*thickness_mm),
+                            side_cn,
+                            att.material.trim()
+                        );
+                        push_group(
+                            &mut groups,
+                            fp,
+                            att.id,
+                            PartDrawingKind::LugRingInternals,
+                            format!("{}（加强圈间断焊展开图）", att.name),
+                            att.material.clone(),
+                            att_wt,
+                            format!(
+                                "{} {} 贴合Φ{}",
+                                side_cn,
+                                section_label.trim(),
+                                fmt(contact_dia)
+                            ),
+                            "GB/T 150.3-2024".to_string(),
+                            1,
+                            PartBuildSpec::StiffenerWeld {
+                                contact_dia_mm: contact_dia,
+                                ring_height_mm: *height_mm,
+                                ring_thickness_mm: *thickness_mm,
+                                section_label: format!("{side_cn}{section_label}"),
+                                on_inside: section.on_inside,
+                            },
+                        );
+                    }
+                    // 塔盘支撑圈部件图（GB/T 151 塔内件；配置了支撑圈宽才单独建圈）
+                    AttachmentKind::TowerInternal {
+                        internal_kind,
+                        layer_count,
+                        tray_spacing_mm,
+                        diameter_mm,
+                        support_ring_width_mm,
+                        support_ring_thickness_mm,
+                        ..
+                    } if *support_ring_width_mm > 0.0 => {
+                        let fp = format!(
+                            "TraySup|D{}|w{}|t{}|{}",
+                            fmt(*diameter_mm),
+                            fmt(*support_ring_width_mm),
+                            fmt(*support_ring_thickness_mm),
+                            att.material.trim()
+                        );
+                        push_group(
+                            &mut groups,
+                            fp,
+                            att.id,
+                            PartDrawingKind::LugRingInternals,
+                            format!("{}（塔盘支撑圈）", internal_kind.label()),
+                            att.material.clone(),
+                            att_wt / f64::from((*layer_count).max(1)),
+                            format!(
+                                "Φ{} 圈{}×{}",
+                                fmt(*diameter_mm),
+                                fmt(*support_ring_width_mm),
+                                fmt(*support_ring_thickness_mm)
+                            ),
+                            "GB/T 151-2014".to_string(),
+                            *layer_count,
+                            PartBuildSpec::TraySupport {
+                                tower_di_mm: (*diameter_mm)
+                                    .max(parent_od - 2.0 * parent_thk.unwrap_or(0.0)),
+                                ring_width_mm: *support_ring_width_mm,
+                                ring_thickness_mm: (*support_ring_thickness_mm).max(8.0),
+                                layer_count: *layer_count,
+                                tray_spacing_mm: *tray_spacing_mm,
+                            },
+                        );
+                    }
+                    // 平台排梁分段图（HG/T 21543：弧带展开 + 格栅 + 护栏立柱）
+                    AttachmentKind::Platform {
+                        sweep_angle_deg,
+                        width_mm,
+                        guardrail_height_mm,
+                        elevation_mm,
+                        ..
+                    } => {
+                        let shell_r = parent_od * 0.5;
+                        let fp = format!(
+                            "Plat|R{:.0}|W{}|{}deg|{}",
+                            shell_r,
+                            fmt(*width_mm),
+                            *sweep_angle_deg,
+                            att.material.trim()
+                        );
+                        push_group(
+                            &mut groups,
+                            fp,
+                            att.id,
+                            PartDrawingKind::LadderPlatform,
+                            format!("{}（平台排梁分段图）", att.name),
+                            att.material.clone(),
+                            att_wt,
+                            format!(
+                                "EL+{} 弧带 R{}×{}° 宽{}",
+                                fmt(*elevation_mm),
+                                fmt(shell_r),
+                                fmt(*sweep_angle_deg),
+                                fmt(*width_mm)
+                            ),
+                            "HG/T 21543-2014".to_string(),
+                            1,
+                            PartBuildSpec::PlatformSeg {
+                                shell_r_mm: shell_r,
+                                sweep_angle_deg: *sweep_angle_deg,
+                                walk_width_mm: *width_mm,
+                                guardrail_height_mm: *guardrail_height_mm,
+                                elevation_mm: *elevation_mm,
+                            },
+                        );
+                    }
+                    // 直梯 / 盘梯分段图（GB 4053）
+                    AttachmentKind::Ladder {
+                        start_elevation_mm,
+                        end_elevation_mm,
+                        width_mm,
+                        is_spiral,
+                        has_safety_cage,
+                        ..
+                    } => {
+                        let shell_r = parent_od * 0.5;
+                        let fp = format!(
+                            "Ladder|E{}~{}|w{}|{}|{}",
+                            fmt(*start_elevation_mm),
+                            fmt(*end_elevation_mm),
+                            fmt(*width_mm),
+                            if *is_spiral { "spiral" } else { "straight" },
+                            att.material.trim()
+                        );
+                        push_group(
+                            &mut groups,
+                            fp,
+                            att.id,
+                            PartDrawingKind::LadderPlatform,
+                            format!(
+                                "{}（{}分段图）",
+                                att.name,
+                                if *is_spiral { "盘梯" } else { "直梯" }
+                            ),
+                            att.material.clone(),
+                            att_wt,
+                            format!(
+                                "EL{}~EL{} 梯宽{}",
+                                fmt(*start_elevation_mm),
+                                fmt(*end_elevation_mm),
+                                fmt(*width_mm)
+                            ),
+                            "GB 4053.1~4053.3".to_string(),
+                            1,
+                            PartBuildSpec::LadderSeg {
+                                start_elevation_mm: *start_elevation_mm,
+                                end_elevation_mm: *end_elevation_mm,
+                                width_mm: *width_mm,
+                                is_spiral: *is_spiral,
+                                shell_r_mm: shell_r,
+                                has_safety_cage: *has_safety_cage,
+                            },
+                        );
+                    }
+                    // 企业非标自定义件加工图（按几何形态出线框与特征表）
+                    AttachmentKind::CustomPart {
+                        part_no,
+                        shape,
+                        remark,
+                        ..
+                    } => {
+                        let ent_no = if part_no.trim().is_empty() {
+                            "企业图号待编"
+                        } else {
+                            part_no.trim()
+                        };
+                        let purch_tag = if att.material.trim().is_empty() {
+                            String::new()
+                        } else {
+                            att.material.trim().to_string()
+                        };
+                        let shape_tag = match shape {
+                            pv_model::CustomPartShape::Box { .. } => "box",
+                            pv_model::CustomPartShape::Cylinder { .. } => "cyl",
+                            pv_model::CustomPartShape::RevolvedProfile { .. } => "rev",
+                            pv_model::CustomPartShape::ExternalMesh { .. } => "mesh",
+                            pv_model::CustomPartShape::ImportedBrep { .. } => "brep",
+                        };
+                        let fp = format!("Custom|{ent_no}|{shape_tag}|{purch_tag}");
+                        push_group(
+                            &mut groups,
+                            fp,
+                            att.id,
+                            PartDrawingKind::CustomOrLining,
+                            format!("{}（企业非标加工图）", att.name),
+                            att.material.clone(),
+                            att_wt,
+                            format!("企业图号 {ent_no}"),
+                            "企业非标(按图)".to_string(),
+                            1,
+                            PartBuildSpec::CustomSheet {
+                                shape: shape.clone(),
+                                enterprise_no: ent_no.to_string(),
+                                remark: remark.trim().to_string(),
+                            },
+                        );
                     }
                     AttachmentKind::Nozzle {
                         dn_mm,
@@ -2044,18 +2500,82 @@ pub fn collect_part_drawings_with_options(
         }
     }
 
-    // 聚合组 → 独立部件图（图号 = {设备位号}-{总图件号}；加工图追加 M 后缀；覆盖项按图号生效）
+    // 衬里法兰翻边加工图（LiningSpec.extend_bolts 启用时全局追加一张；
+    // 锚定第一台设备法兰的图号件号，无设备法兰时锚定首件主构件）
+    if doc.lining.kind != pv_model::LiningKind::None
+        && doc.lining.extend_bolts
+        && doc.lining.thickness_mm > 0.0
+    {
+        let anchor = doc
+            .assemblies
+            .iter()
+            .flat_map(|a| a.main_chain.iter())
+            .find(|m| matches!(m.kind, MainComponentKind::EquipmentFlange { .. }))
+            .or_else(|| {
+                doc.assemblies
+                    .iter()
+                    .flat_map(|a| a.main_chain.iter())
+                    .next()
+            });
+        if let Some(anchor) = anchor {
+            // TODO(溯源): 基准螺柱长度 80mm 按 HG/T 20613 常用 M24 双头螺柱初值取，
+            // 精确基准长度应由法兰装配图紧固件明细回填。
+            let bolt_ext =
+                pv_lining::compute_extended_bolt_length(80.0, doc.lining.thickness_mm, 2);
+            let flange_qty = doc
+                .assemblies
+                .iter()
+                .flat_map(|a| a.main_chain.iter())
+                .filter(|m| matches!(m.kind, MainComponentKind::EquipmentFlange { .. }))
+                .count()
+                .max(1);
+            let fp = format!(
+                "LiningFlg|{}|t{:.1}|x{}",
+                doc.lining.kind.label(),
+                doc.lining.thickness_mm,
+                flange_qty
+            );
+            push_group(
+                &mut groups,
+                fp,
+                anchor.id,
+                PartDrawingKind::CustomOrLining,
+                "衬里法兰翻边加工图".to_string(),
+                doc.lining.kind.label().to_string(),
+                0.0,
+                format!(
+                    "翻边厚 {:.1} 螺栓→{}",
+                    doc.lining.thickness_mm, bolt_ext.recommended_bolt_length_mm
+                ),
+                "HG/T 20613-2009".to_string(),
+                u32::try_from(flange_qty).unwrap_or(1),
+                PartBuildSpec::LiningFlange {
+                    lining_label: doc.lining.kind.label().to_string(),
+                    lining_thickness_mm: doc.lining.thickness_mm,
+                    bolt_ext,
+                },
+            );
+        }
+    }
+
+    // 聚合组 → 独立部件图（图号 = {设备位号}-{总图件号}；加工图追加 M 后缀、
+    // 衬里翻边图追加 L 后缀（避免与锚定法兰的普通零件图同号）；覆盖项按图号生效）
     let mut entries = Vec::with_capacity(groups.len());
     for g in groups {
         let is_machining = g.kind == PartDrawingKind::Machining;
+        let is_lining = matches!(g.spec, PartBuildSpec::LiningFlange { .. });
         let part_no = if g.item_no > 0 {
             if is_machining {
                 format!("{tag}-{:02}M", g.item_no)
+            } else if is_lining {
+                format!("{tag}-{:02}L", g.item_no)
             } else {
                 format!("{tag}-{:02}", g.item_no)
             }
         } else if is_machining {
             format!("{tag}-XXM")
+        } else if is_lining {
+            format!("{tag}-XXL")
         } else {
             format!("{tag}-XX")
         };
