@@ -521,12 +521,13 @@ mod tests {
         let doc = presets::preset_y101_spray_tower();
         let scene = evaluate_document(&doc);
 
-        // 1. 2D 工程总图校核：15 年年限、常压非监检、地脚螺栓方位图、EL14720 平台标高
+        // 1. 2D 工程总图校核：15 年年限、常压(ATM) 容器类别、地脚螺栓方位图、EL14720 平台标高
         let (ga_dxf, ga_rep) = export_dxf_to_string(&doc, &scene, None, None, &utf8_dxf_options())?;
         assert_valid_ac1009_pairs(&ga_dxf);
         assert!(ga_rep.stats.entity_count > 300);
         assert!(ga_dxf.contains("15 年"));
-        assert!(ga_dxf.contains("常压非监检容器"));
+        // T4：容器类别按图面惯例归一为「常压(ATM)」，旧断言「常压非监检容器」同步更新
+        assert!(ga_dxf.contains("常压(ATM)"));
         assert!(ga_dxf.contains("地脚螺栓孔方位图"));
         assert!(ga_dxf.contains("EL14720"));
 
