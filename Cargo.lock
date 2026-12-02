@@ -2349,6 +2349,7 @@ dependencies = [
  "pv-ai",
  "pv-engine",
  "pv-export",
+ "pv-ext",
  "pv-fab-quote",
  "pv-kernel",
  "pv-model",

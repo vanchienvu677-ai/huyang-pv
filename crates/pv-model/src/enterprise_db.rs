@@ -825,8 +825,11 @@ impl EnterpriseDatabase {
 
     /// 从 `.pvedb` 文本解析并校验格式魔数与版本兼容性
     pub fn from_pvedb_str(raw: &str) -> Result<Self, String> {
-        let db: Self =
+        let raw_val: serde_json::Value =
             serde_json::from_str(raw).map_err(|e| format!("解析 .pvedb JSON 失败: {e}"))?;
+        let has_explicit_seed_flag = raw_val.get("is_sample_seed").is_some_and(|v| !v.is_null());
+        let mut db: Self =
+            serde_json::from_value(raw_val).map_err(|e| format!("解析 .pvedb 结构失败: {e}"))?;
         if db.format_magic != PVEDB_FORMAT_MAGIC {
             return Err(format!(
                 "无效的 .pvedb 文件魔数: '{}'（期望 '{PVEDB_FORMAT_MAGIC}'）",
@@ -839,7 +842,25 @@ impl EnterpriseDatabase {
                 db.schema_version
             ));
         }
+        if !has_explicit_seed_flag && db.matches_builtin_sample_fingerprint() {
+            db.is_sample_seed = true;
+        }
         Ok(db)
+    }
+
+    /// 识别缺 `is_sample_seed` 字段的旧版内置示例库（防旧文件被误判为正式企业库）
+    #[must_use]
+    pub fn matches_builtin_sample_fingerprint(&self) -> bool {
+        const SAMPLE_PQR_NOS: [&str; 3] = ["PQR-HY-2024-001", "PQR-HY-2024-008", "PQR-HY-2024-015"];
+        let has_sample_pqr = self
+            .pqr_library
+            .iter()
+            .any(|r| SAMPLE_PQR_NOS.contains(&r.pqr_no.as_str()));
+        let has_sample_comp = self
+            .custom_components
+            .iter()
+            .any(|c| c.code == "HY-COMP-001");
+        has_sample_pqr || has_sample_comp
     }
 
     /// 基于当前设备全部承压主构件，自动审计企业焊评库（PQR）与持证焊工库覆盖状态
@@ -1151,5 +1172,36 @@ mod tests {
         assert!(pqr.covers("16MnDR", 16.0, false));
         assert!(!pqr.covers("Q345", 16.0, false), "Q345 不得误匹配 Q345R");
         assert!(!pqr.covers("16Mn", 16.0, false), "16Mn 不得误匹配 16MnDR");
+    }
+
+    #[test]
+    fn legacy_pvedb_without_sample_flag_detects_builtin_seed_fingerprint() -> Result<(), String> {
+        let legacy_json = r#"{
+            "format_magic": "PVSTUDIO_ENTERPRISE_DB",
+            "schema_version": 1,
+            "db_name": "旧版库",
+            "pqr_library": [
+                {
+                    "pqr_no": "PQR-HY-2024-001",
+                    "wps_no": "WPS-CS-SAW-01",
+                    "standard": "NB/T 47014-2023",
+                    "welding_process": "SMAW+SAW",
+                    "base_metal_a": "Q345R",
+                    "base_metal_b": "Q345R",
+                    "thickness_min_mm": 6.0,
+                    "thickness_max_mm": 48.0,
+                    "filler_metal": "J507R",
+                    "pwht_required": false,
+                    "valid_status": "有效",
+                    "remarks": ""
+                }
+            ]
+        }"#;
+        let parsed = EnterpriseDatabase::from_pvedb_str(legacy_json)?;
+        assert!(
+            parsed.is_sample_seed,
+            "缺 is_sample_seed 的旧版内置示例库必须被指纹识别为 is_sample_seed = true"
+        );
+        Ok(())
     }
 }

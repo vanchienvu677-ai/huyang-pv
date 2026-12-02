@@ -13,6 +13,7 @@ use pv_calc::{
     MediumHazardGroup, SiloDesignInput, SiloEngine, SphericalTankEngine, SphericalTankInput,
     StorageTankDesignInput, StorageTankEngine, WoundTubeEngine, WoundTubeInput,
 };
+use pv_export::issue_gate::ExportComplianceContext;
 use pv_export::{
     DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, ExportBomTable,
     ExportTechSummary, FabricationDxfOptions, FeaExportOptions, HlrDxfOptions, HtmlDeliveryOptions,
@@ -250,7 +251,9 @@ impl PvEngine {
                     sheet.missing_in_cad.len()
                 );
                 self.status_message = msg.clone();
-                self.last_sw6_sheet = Some(sheet);
+                if let Some(tab) = self.current_mut() {
+                    tab.last_sw6_sheet = Some(sheet);
+                }
                 Ok(self.ok_outcome(msg))
             }
             Err(e) => {
@@ -383,6 +386,7 @@ impl PvEngine {
         let tech = build_export_tech_summary(tab);
         // 导出与预览必须共用同一 BOM 来源，否则「是否点过计算报价」会改变图纸明细表
         let bom = ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene);
+        let compliance = ExportComplianceContext::draft(options.sei_gate.clone());
         match export_dxf_r12(
             &path,
             &tab.doc,
@@ -392,6 +396,11 @@ impl PvEngine {
             &options,
         ) {
             Ok(report) => {
+                if let Err(err) = compliance.enforce_dxf_file(std::path::Path::new(&path)) {
+                    let msg = format!("DXF 签发合规拦截：{err}");
+                    self.status_message = msg.clone();
+                    return Err(EngineError::IoFailed { message: msg });
+                }
                 let msg = format!(
                     "AC1009 DXF 工程图已导出至 {}（{} 图元，{} 字节）",
                     path, report.stats.entity_count, report.stats.byte_len,
@@ -417,6 +426,16 @@ impl PvEngine {
         };
         let tech = build_export_tech_summary(tab);
         let bom = ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene);
+        let compliance = ExportComplianceContext::draft(options.dxf_options.sei_gate.clone());
+        if let Err(err) = compliance.check_text_fields(&[
+            &tab.doc.meta.design_code,
+            &tech.tsg21_category,
+            &tech.ndt_requirement,
+        ]) {
+            let msg = format!("DWG 签发合规拦截：{err}");
+            self.status_message = msg.clone();
+            return Err(EngineError::IoFailed { message: msg });
+        }
         match export_dwg_native(
             &path,
             &tab.doc,
@@ -457,6 +476,7 @@ impl PvEngine {
         let Some(tab) = self.current() else {
             return Err(EngineError::NoActiveDocument);
         };
+        let compliance = ExportComplianceContext::draft(None);
         match export_selected_part_drawings(
             &output_dir,
             &tab.doc,
@@ -467,6 +487,14 @@ impl PvEngine {
             selected_part_nos.as_deref(),
         ) {
             Ok(report) => {
+                for f in &report.files {
+                    if let Err(err) = compliance.enforce_dxf_file(std::path::Path::new(&f.dxf_path))
+                    {
+                        let msg = format!("独立部件图集签发合规拦截：{err}");
+                        self.status_message = msg.clone();
+                        return Err(EngineError::IoFailed { message: msg });
+                    }
+                }
                 let fmt_lbl = if also_export_dwg {
                     "DXF + 原生 DWG"
                 } else {
@@ -495,8 +523,14 @@ impl PvEngine {
         let Some(tab) = self.current() else {
             return Err(EngineError::NoActiveDocument);
         };
+        let compliance = ExportComplianceContext::draft(None);
         match export_fabrication_dxf_r12(&path, &tab.doc, &tab.scene, &options) {
             Ok(report) => {
+                if let Err(err) = compliance.enforce_dxf_file(std::path::Path::new(&path)) {
+                    let msg = format!("制造图 DXF 签发合规拦截：{err}");
+                    self.status_message = msg.clone();
+                    return Err(EngineError::IoFailed { message: msg });
+                }
                 let msg = format!(
                     "AC1009 制造排板与开孔下料图 DXF 已导出至 {}（{} 图元，{} 字节）",
                     path, report.stats.entity_count, report.stats.byte_len,
@@ -520,8 +554,14 @@ impl PvEngine {
         let Some(tab) = self.current() else {
             return Err(EngineError::NoActiveDocument);
         };
+        let compliance = ExportComplianceContext::draft(None);
         match export_visible_projection_dxf_r12(&path, &tab.doc, &tab.scene, encoding) {
             Ok(report) => {
+                if let Err(err) = compliance.enforce_dxf_file(std::path::Path::new(&path)) {
+                    let msg = format!("可见模型投影 DXF 签发合规拦截：{err}");
+                    self.status_message = msg.clone();
+                    return Err(EngineError::IoFailed { message: msg });
+                }
                 let msg = format!(
                     "当前可见模型投影轮廓 DXF 已导出至 {}（{} 图元，{} 字节）",
                     path, report.stats.entity_count, report.stats.byte_len,
@@ -570,8 +610,14 @@ impl PvEngine {
         let Some(tab) = self.current() else {
             return Err(EngineError::NoActiveDocument);
         };
+        let compliance = ExportComplianceContext::draft(None);
         match export_hlr_projection_dxf_to_file(&path, &tab.doc, &options) {
             Ok(report) => {
+                if let Err(err) = compliance.enforce_dxf_file(std::path::Path::new(&path)) {
+                    let msg = format!("HLR 消隐投影 DXF 签发合规拦截：{err}");
+                    self.status_message = msg.clone();
+                    return Err(EngineError::IoFailed { message: msg });
+                }
                 let msg = format!(
                     "SolidCore 真三维消隐轴测 DXF 已导出至 {}（{} 图元，{} 字节）",
                     path, report.stats.entity_count, report.stats.byte_len
@@ -596,7 +642,13 @@ impl PvEngine {
         let Some(tab) = self.current() else {
             return Err(EngineError::NoActiveDocument);
         };
-        let dxf_res = export_foundation_dxf_to_file(&dxf_path, &tab.doc, &tab.scene, encoding);
+        let compliance = ExportComplianceContext::draft(None);
+        let dxf_res = export_foundation_dxf_to_file(&dxf_path, &tab.doc, &tab.scene, encoding)
+            .and_then(|rep| {
+                compliance
+                    .enforce_dxf_file(std::path::Path::new(&dxf_path))
+                    .map(|_| rep)
+            });
         let csv_content = export_foundation_load_csv(&tab.doc, &tab.scene);
         let csv_p = std::path::Path::new(&csv_path);
         let csv_res = (|| -> Result<(), String> {

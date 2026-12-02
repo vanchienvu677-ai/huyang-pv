@@ -4,6 +4,7 @@ use crate::DocumentTab;
 use pv_calc::{
     MediumHazardGroup, StrengthCalcReport, StrengthReportEngine, Tsg21ClassificationResult,
 };
+use pv_export::issue_gate::ExportComplianceContext;
 use pv_export::{
     DwgExportOptions, DwgVersion, DxfExportOptions, ExportBomRow, ExportBomTable,
     FabricationDxfOptions, HtmlDeliveryOptions, StepExportOptions, export_all_part_drawings,
@@ -41,6 +42,30 @@ impl DocumentTab {
         hazard_group: MediumHazardGroup,
         check_full_vacuum: bool,
     ) -> Result<DeliveryBundleSummary, String> {
+        let compliance = ExportComplianceContext::draft(dxf_opts.sei_gate.clone());
+        self.export_delivery_bundle_with_compliance(
+            output_dir,
+            dxf_opts,
+            step_opts,
+            hazard_group,
+            check_full_vacuum,
+            &compliance,
+        )
+    }
+
+    /// 一键导出全套工程与商务交付包（显式传入 `ExportComplianceContext` 统一执行签发合规门禁）
+    pub fn export_delivery_bundle_with_compliance(
+        &self,
+        output_dir: &str,
+        dxf_opts: &DxfExportOptions,
+        step_opts: &StepExportOptions,
+        hazard_group: MediumHazardGroup,
+        check_full_vacuum: bool,
+        compliance: &ExportComplianceContext,
+    ) -> Result<DeliveryBundleSummary, String> {
+        compliance
+            .check_formal_preconditions()
+            .map_err(|e| format!("交付包签发合规拦截：{e}"))?;
         let dir = std::path::Path::new(output_dir);
         std::fs::create_dir_all(dir).map_err(|e| format!("创建交付目录 {output_dir} 失败：{e}"))?;
 
@@ -125,15 +150,28 @@ impl DocumentTab {
             dxf_opts,
         )
         .map_err(|e| format!("导出 2D DXF 失败：{e}"))?;
-        total_bytes += dxf_rep.stats.byte_len;
+        compliance
+            .enforce_dxf_file(&dxf_path)
+            .map_err(|e| format!("2D DXF 签发合规拦截：{e}"))?;
+        let dxf_bytes = std::fs::metadata(&dxf_path)
+            .map(|m| m.len() as usize)
+            .unwrap_or(dxf_rep.stats.byte_len);
+        total_bytes += dxf_bytes;
         entries.push((
             "2D 工程施工图 (DXF R12)",
             "AutoCAD AC1009 标准图框、主视图、管口方位图、展开排板与四大工程表",
             dxf_name,
-            dxf_rep.stats.byte_len,
+            dxf_bytes,
         ));
 
         // 1a. 原生二进制 AutoCAD 2018 (.dwg) 2D 工程施工图
+        compliance
+            .check_text_fields(&[
+                &self.doc.meta.design_code,
+                &tech.tsg21_category,
+                &tech.ndt_requirement,
+            ])
+            .map_err(|e| format!("原生 DWG 签发合规拦截：{e}"))?;
         let dwg_name = format!("{safe_tag}_施工图.dwg");
         let dwg_path = dir.join(&dwg_name);
         let dwg_str = dwg_path.to_string_lossy().to_string();
@@ -171,6 +209,11 @@ impl DocumentTab {
             DwgVersion::R2018,
         )
         .map_err(|e| format!("导出独立部件图集失败：{e}"))?;
+        for f in &parts_rep.files {
+            compliance
+                .enforce_dxf_file(std::path::Path::new(&f.dxf_path))
+                .map_err(|e| format!("独立部件图集签发合规拦截：{e}"))?;
+        }
         let parts_bytes: usize = parts_rep
             .files
             .iter()
@@ -208,12 +251,18 @@ impl DocumentTab {
         let fab_dxf_rep =
             export_fabrication_dxf_r12(&fab_dxf_str, &self.doc, &self.scene, &fab_opts)
                 .map_err(|e| format!("导出制造排板 DXF 失败：{e}"))?;
-        total_bytes += fab_dxf_rep.stats.byte_len;
+        compliance
+            .enforce_dxf_file(&fab_dxf_path)
+            .map_err(|e| format!("制造排板 DXF 签发合规拦截：{e}"))?;
+        let fab_dxf_bytes = std::fs::metadata(&fab_dxf_path)
+            .map(|m| m.len() as usize)
+            .unwrap_or(fab_dxf_rep.stats.byte_len);
+        total_bytes += fab_dxf_bytes;
         entries.push((
             "制造排板与开孔下料图 (DXF R12)",
             "筒体/裙座按板宽分幅排板、A/B类纵环缝错缝、马鞍相贯开孔曲线与封头/环板下料图",
             fab_dxf_name,
-            fab_dxf_rep.stats.byte_len,
+            fab_dxf_bytes,
         ));
 
         // 2. STEP AP214 三维装配模型

@@ -180,8 +180,6 @@ pub struct PvEngine {
     pub copied_visual: Option<PartVisual>,
     /// 最近状态提示文案
     pub status_message: String,
-    /// SEC-27：最近一次 SW6-2011 计算书核对单（供图样附件与特检院提资复用）
-    pub last_sw6_sheet: Option<pv_calc::sw6_bridge::CrossCheckSheet>,
     /// 新建未命名文档自增计数
     untitled_counter: usize,
     /// 批量事务子命令派发嵌套深度（>0 时触顶提示只在最外层统一结算）
@@ -211,7 +209,6 @@ impl PvEngine {
             status_message:
                 "就绪：左键旋转 | 右键缩放 | 中键/Shift+左键平移 | 滚轮缩放 | 按 S 呼出命令面板"
                     .to_string(),
-            last_sw6_sheet: None,
             untitled_counter: 1,
             batch_dispatch_depth: 0,
         }
@@ -246,7 +243,9 @@ impl PvEngine {
             return;
         }
         self.tabs.remove(idx);
-        if self.active_tab >= self.tabs.len() {
+        if idx < self.active_tab {
+            self.active_tab -= 1;
+        } else if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len().saturating_sub(1);
         }
     }
@@ -499,6 +498,11 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
+                if assembly_index >= tab.doc.assemblies.len() {
+                    return Err(EngineError::NotFound {
+                        message: format!("未找到装配点索引 {assembly_index}"),
+                    });
+                }
                 tab.push_undo();
                 if let Some(ap) = tab.doc.assemblies.get_mut(assembly_index) {
                     ap.orientation = match ap.orientation {
@@ -507,6 +511,12 @@ impl PvEngine {
                         Orientation::Tilted { .. } => Orientation::Horizontal,
                     };
                     ap.custom_frame = None;
+                    for mc in &ap.main_chain {
+                        tab.imported_brep_parts.remove(&mc.id);
+                        for att in &mc.attachments {
+                            tab.imported_brep_parts.remove(&att.id);
+                        }
+                    }
                     tab.doc.dirty = true;
                 }
                 tab.rebuild_scene();
@@ -606,6 +616,7 @@ impl PvEngine {
                 mc.material = material;
                 mc.density_kg_m3 = mat_density;
                 mc.kind = kind;
+                tab.imported_brep_parts.remove(&node_id);
                 tab.doc.dirty = true;
                 tab.rebuild_scene();
                 let msg = format!("已更新主构件「{name}」，全链坐标与重量已实时刷新");
@@ -657,8 +668,25 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
+                let child_ids: Vec<pv_model::NodeId> = tab
+                    .doc
+                    .find_main(node_id)
+                    .map(|mc| mc.attachments.iter().map(|a| a.id).collect())
+                    .unwrap_or_default();
+                let exists = !child_ids.is_empty()
+                    || tab.doc.find_main(node_id).is_some()
+                    || tab.doc.find_attachment(node_id).is_some();
+                if !exists {
+                    return Err(EngineError::NotFound {
+                        message: format!("未找到可删除的节点 {node_id}"),
+                    });
+                }
                 tab.push_undo();
                 if tab.doc.delete_node(node_id) {
+                    tab.imported_brep_parts.remove(&node_id);
+                    for cid in child_ids {
+                        tab.imported_brep_parts.remove(&cid);
+                    }
                     if tab.selected_node == Some(node_id) {
                         tab.selected_node = None;
                     }
@@ -694,6 +722,7 @@ impl PvEngine {
                 if let MainComponentKind::EllipticalHead { flipped, .. } = &mut mc.kind {
                     *flipped = !*flipped;
                 }
+                tab.imported_brep_parts.remove(&node_id);
                 tab.doc.dirty = true;
                 tab.rebuild_scene();
                 let msg = "已翻转椭圆封头朝向".to_string();
@@ -722,6 +751,13 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
+                if tab.doc.find_main(node_id).is_none()
+                    && tab.doc.find_attachment(node_id).is_none()
+                {
+                    return Err(EngineError::NotFound {
+                        message: format!("未找到可更新报工工序的节点 {node_id}"),
+                    });
+                }
                 tab.push_undo();
                 if tab.doc.set_mfg_stage(node_id, stage) {
                     tab.sync_visuals_in_place();
@@ -797,6 +833,19 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
+                let has_bundle = tab.doc.assemblies.iter().any(|ap| {
+                    ap.main_chain.iter().any(|mc| {
+                        mc.attachments
+                            .iter()
+                            .any(|att| matches!(att.kind, AttachmentKind::TubeBundle { .. }))
+                    })
+                });
+                if !has_bundle {
+                    let msg =
+                        "当前文档不含换热管束（请切至 3E-128.pvdoc 体验万管渲染）".to_string();
+                    self.status_message = msg.clone();
+                    return Ok(self.ok_outcome(msg));
+                }
                 tab.push_undo();
                 let mut toggled = false;
                 let mut high_density = false;
@@ -1268,6 +1317,7 @@ impl PvEngine {
                 {
                     tab.doc.set_component_standard(node_id, standard_code);
                 }
+                tab.imported_brep_parts.remove(&node_id);
                 tab.doc.dirty = true;
                 tab.rebuild_scene();
                 let msg = format!("已更新附属件「{name}」参数与三维定位");
@@ -1283,6 +1333,11 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
+                if assembly_index >= tab.doc.assemblies.len() {
+                    return Err(EngineError::NotFound {
+                        message: format!("未找到装配点索引 {assembly_index}"),
+                    });
+                }
                 tab.push_undo();
                 if let Some(ap) = tab.doc.assemblies.get_mut(assembly_index) {
                     ap.name = name.clone();
@@ -1291,6 +1346,12 @@ impl PvEngine {
                         ap.custom_frame = None;
                     }
                     ap.orientation = orientation;
+                    for mc in &ap.main_chain {
+                        tab.imported_brep_parts.remove(&mc.id);
+                        for att in &mc.attachments {
+                            tab.imported_brep_parts.remove(&att.id);
+                        }
+                    }
                     tab.doc.dirty = true;
                 }
                 tab.rebuild_scene();

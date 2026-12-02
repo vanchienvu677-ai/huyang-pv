@@ -164,7 +164,12 @@ mod tests {
         assert!(step.trim_end().ends_with("END-ISO-10303-21;"));
         assert!(step.contains("AUTOMOTIVE_DESIGN"));
         assert_eq!(report.stats.instanced_tube_count, 0);
-        assert!(report.stats.byte_len < 2 * 1024 * 1024);
+        assert!(
+            report.stats.byte_len < 2 * 1024 * 1024,
+            "PipingSimplified 体积超出 2MB 限制: {} bytes ({} entities)",
+            report.stats.byte_len,
+            report.stats.entity_count
+        );
         Ok(())
     }
 
