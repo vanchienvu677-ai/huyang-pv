@@ -407,3 +407,31 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 9. 交付就绪清单；
 10. 使用逻辑说明书；
 11. S0~S7 标准件数据补全（覆盖总账 / 企标 / 许用应力 / PWHT / 核准翻旗 / 复核 / 引用 / 原件清单，票3 顺延并入）。
+
+
+---
+
+## v2.5.0 升级账（多代理并行）
+
+> 任务书目录：`/Users/apple/Desktop/开发工作区/压力容器/PVStudio-v2.5.0-闲时任务书/`（`00-总览.md` + 票1~票4）。
+> 基线：`origin/main = ddc555c`（`tag: v2.4.0`）；集成分支：本地 `feat/v2.5.0`（工位 `../huyang-pv-v2.5.0`）。
+> 状态口径：待办 / 进行中 / 已合入 feat/v2.5.0 / 未验证 / 顺延。
+
+| 编号 | 票 | 泳道分支 | 核心范围 | 状态 | 提交号 | 评审结论 | 测试数 |
+|---|---|---|---|---|---|---|---|
+| T1-A | 票1 | `feat/v250-t1-calc` | NDT解析/14列TBD/特种合金/开孔补强/封头轴耳/软冻结加锁 | 进行中 | — | — | — |
+| T1-B | 票1 | `feat/v250-t1-sec-export` | ExternalMesh白名单/cadrum校验/STEP子件/签发门/pvedb/B-Rep混合/CLI报错 | 进行中 | — | — | — |
+| T1-C | 票1 | `feat/v250-t1-kernel-gpu` | 侧表清删/B-Rep质心/缓存防级联/GPU法线透明/拾取过滤/egui建测 | 进行中 | — | — | — |
+| T1-D | 票1 | `feat/v250-t1-desktop-p0` | 审图命令层只读/弹窗dirty修复/rfd文件框/相对路径清零/清品牌词 | 进行中 | — | — | — |
+| T2-0 | 票2 | `feat/v250-t2-contract` | `StandardConformance` 13类比对 + `ProjectMeta` 前置 + `BomItem` 非标标定 | 待办 | — | — | — |
+| T2-A | 票2 | `feat/v250-t2-wizard` | 双页签新建前置向导（外压/双腔/7主材/模板）+ 下游构造器自动继承 | 待办 | — | — | — |
+| T2-B | 票2 | `feat/v250-t2-consume` | 修5空壳标准头/垫片锁/裙座原子新建/设备法兰成套/G1·G3·G6·G10消费 | 待办 | — | — | — |
+| T2-C | 票2 | `feat/v250-t2-vcad-bom` | 管口5内附件/人孔Tab3/对称双鞍座/BOM非标高亮与3D聚焦/消7双滚动条 | 待办 | — | — | — |
+| T3-A1 | 票3 | `feat/v250-t3-2d-layout` | A0~A4横竖加长/4图框/双比例/断开画法/分层方位/多页续图/原生DWG/节点库 | 待办 | — | — | — |
+| T3-A2 | 票3 | `feat/v250-t3-part-drawings` | 8大类部件图按实汇总/总图件号绑定/非标自动A4·A3加工图/VCAD钣金展开 | 待办 | — | — | — |
+| T3-B | 票3 | `feat/v250-t3-calc-deep` | GB150.2材料库扩容/PWHT表4/NB47042鞍座Zick/多腔试压/外压框架 | 待办 | — | — | — |
+| T3-C | 票3 | `feat/v250-t3-quote-lining` | 浮头与侧表复合板焊缝CAPP/内衬球壳碟形面积与紧衬/报价第5列机加 | 待办 | — | — | — |
+| T4-A | 票4 | `feat/v250-t4-chrome-ribbon` | 右侧30px竖条/7页签Ribbon/输出减负/任意前插/镜像复制/面包屑/快捷键窗 | 待办 | — | — | — |
+| T4-B | 票4 | `feat/v250-t4-dialog-float` | 6组弹窗合并/轻悬浮实时3D预览弹窗/设备法兰平台瘦身/2D预览扩面 | 待办 | — | — | — |
+| T4-C | 票4 | `feat/v250-t4-desktop-perf` | 多槽位异步后台管线/元件树缓存与虚拟化/零每帧克隆/惰性tooltip/Galley | 待办 | — | — | — |
+| T4-D | 票4 | `feat/v250-t4-ci-gates` | `rust-toolchain`/macOS CI/`xtask audit-gates`棘轮/双平台打包/旁装v2.5.0 | 待办 | — | — | — |
