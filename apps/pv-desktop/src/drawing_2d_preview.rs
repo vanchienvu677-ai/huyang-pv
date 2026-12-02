@@ -71,6 +71,15 @@ pub struct Drawing2DPreviewState {
     pub checked_parts: std::collections::BTreeSet<String>,
     /// 已见过的零件图号集合（新增部件图默认自动勾选，不覆盖用户手动取消的项）
     pub known_parts: std::collections::BTreeSet<String>,
+    /// 单张部件图图幅覆盖（图号 → 目标图幅语义；未覆盖走自动图幅）
+    pub part_paper_overrides:
+        std::collections::BTreeMap<String, pv_export::dxf::part_drawings::PartPaperTarget>,
+    /// 单张部件图比例覆盖（图号 → 比例分母；未覆盖走自动比例）
+    pub part_scale_overrides: std::collections::BTreeMap<String, f64>,
+    /// 非标加工图是否按不按比例示意图绘制（true = 放大示意防压字，false = 按比例真图）
+    pub part_machining_not_to_scale: bool,
+    /// 最近一次部件图集直调导出的结果摘要（供弹窗底部信息行显示）
+    pub last_part_export_note: Option<String>,
     pub zoom: f32,
     pub pan: egui::Vec2,
     pub dark_cad_bg: bool,
@@ -104,6 +113,10 @@ impl Drawing2DPreviewState {
             parts_tab_uid: None,
             checked_parts: std::collections::BTreeSet::new(),
             known_parts: std::collections::BTreeSet::new(),
+            part_paper_overrides: std::collections::BTreeMap::new(),
+            part_scale_overrides: std::collections::BTreeMap::new(),
+            part_machining_not_to_scale: false,
+            last_part_export_note: None,
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             dark_cad_bg: true,
@@ -133,6 +146,10 @@ pub fn show_drawing_2d_preview_window(
         parts_tab_uid,
         checked_parts,
         known_parts,
+        part_paper_overrides,
+        part_scale_overrides,
+        part_machining_not_to_scale,
+        last_part_export_note,
         zoom,
         pan,
         dark_cad_bg,
@@ -320,14 +337,48 @@ pub fn show_drawing_2d_preview_window(
                                             .collect()
                                     })
                                     .unwrap_or_default();
-                                cmds.push(ExportCommand::ExportPartDrawings {
-                                    output_dir,
-                                    encoding: opts.encoding,
-                                    also_export_dwg: true,
-                                    dwg_version: pv_engine::DwgVersion::R2018,
-                                    selected_part_nos: Some(selected),
+                                // 部件图集直调导出：携带单张图幅/比例覆盖与加工图绘制模式，
+                                // 同步产出部件图清单目录（xlsx/csv）
+                                if let Some(tab) = app.engine.current() {
+                                    let mut paper_overrides = part_paper_overrides.clone();
+                                    paper_overrides.retain(|k, _| selected.iter().any(|s| s == k));
+                                    let mut scale_overrides = part_scale_overrides.clone();
+                                    scale_overrides.retain(|k, _| selected.iter().any(|s| s == k));
+                                    let collect_opts = pv_export::dxf::part_drawings::PartDrawingCollectOptions {
+                                        language: DrawingLanguage::Chinese,
+                                        paper_overrides,
+                                        scale_overrides,
+                                        machining_mode: if *part_machining_not_to_scale {
+                                            pv_export::dxf::part_drawings::MachiningDrawingMode::NotToScaleSchematic
+                                        } else {
+                                            pv_export::dxf::part_drawings::MachiningDrawingMode::Proportional
+                                        },
+                                    };
+                                    match pv_export::dxf::part_drawings::export_part_drawings_bundle(
+                                        &output_dir,
+                                        &tab.doc,
+                                        &tab.scene,
+                                        opts.encoding,
+                                        true,
+                                        pv_engine::DwgVersion::R2018,
+                                        Some(&selected),
+                                        Some(&collect_opts),
+                                        None,
+                                    ) {
+                                        Ok(rep) => {
+                                            *last_part_export_note = Some(format!(
+                                                "部件图集导出完成：{} 张图纸 + {} 个清单目录 → {}",
+                                                rep.part_count,
+                                                rep.catalog_files.len(),
+                                                rep.output_dir
+                                            ));
+                                        }
+                                        Err(e) => {
+                                            *last_part_export_note =
+                                                Some(format!("部件图集导出失败: {e}"));
+                                        }
+                                    }
                                 }
-                                .into());
                             }
                             PreviewMode::Engineering => {
                                 let path = app.export_file_path(&format!("{tag}.dxf"));
@@ -447,6 +498,10 @@ pub fn show_drawing_2d_preview_window(
                         pv_engine::PartDrawingKind::Tubesheet,
                         pv_engine::PartDrawingKind::Support,
                         pv_engine::PartDrawingKind::ShellOrHead,
+                        pv_engine::PartDrawingKind::Machining,
+                        pv_engine::PartDrawingKind::LugRingInternals,
+                        pv_engine::PartDrawingKind::LadderPlatform,
+                        pv_engine::PartDrawingKind::CustomOrLining,
                     ] {
                         let cat_nos: Vec<&String> = c
                             .part_sheets
@@ -502,6 +557,77 @@ pub fn show_drawing_2d_preview_window(
                         }
                     }
                 });
+
+                // 单张部件图幅 / 比例覆盖与非标加工图绘制模式（作用于导出时的归集选项）
+                if let Some((sel_no, _, _, sel_sheet)) = c.part_sheets.get(*selected_part_idx) {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("单张覆盖 [{sel_no}]:"))
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        // 图幅覆盖（「自动」= 移除覆盖项，其余为目标图幅语义）
+                        let current_paper = part_paper_overrides.get(sel_no).copied();
+                        egui::ComboBox::from_label("图幅")
+                            .selected_text(match current_paper {
+                                Some(p) => format!("{p:?}"),
+                                None => "自动".to_string(),
+                            })
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(current_paper.is_none(), "自动")
+                                    .clicked()
+                                {
+                                    part_paper_overrides.remove(sel_no);
+                                }
+                                for target in [
+                                    pv_export::dxf::part_drawings::PartPaperTarget::A0,
+                                    pv_export::dxf::part_drawings::PartPaperTarget::A1,
+                                    pv_export::dxf::part_drawings::PartPaperTarget::A2,
+                                    pv_export::dxf::part_drawings::PartPaperTarget::A3,
+                                    pv_export::dxf::part_drawings::PartPaperTarget::A4,
+                                ] {
+                                    if ui
+                                        .selectable_label(
+                                            current_paper == Some(target),
+                                            format!("{target:?}"),
+                                        )
+                                        .clicked()
+                                    {
+                                        part_paper_overrides.insert(sel_no.clone(), target);
+                                    }
+                                }
+                            });
+                        // 比例覆盖（拖改即写入；「自动」= 无覆盖项时显示当前自动比例）
+                        let mut scale_draft = part_scale_overrides
+                            .get(sel_no)
+                            .copied()
+                            .unwrap_or_else(|| sel_sheet.scale.max(1.0));
+                        let scale_resp = ui
+                            .add(
+                                egui::DragValue::new(&mut scale_draft)
+                                    .prefix("1:")
+                                    .range(1.0..=500.0)
+                                    .speed(0.5),
+                            )
+                            .on_hover_text("比例分母（拖动或输入；1:5 表示放大 5 倍绘制）");
+                        if scale_resp.changed() {
+                            let rounded = scale_draft.round().max(1.0);
+                            part_scale_overrides.insert(sel_no.clone(), rounded);
+                        }
+                        if ui.small_button("清除比例覆盖").clicked() {
+                            part_scale_overrides.remove(sel_no);
+                        }
+                        ui.separator();
+                        // 非标加工图绘制模式（按比例真图 / 不按比例防压字示意）
+                        if ui
+                            .checkbox(part_machining_not_to_scale, "加工图不按比例(防压字)")
+                            .changed()
+                        {
+                            // 勾选状态即时生效，导出时映射为 MachiningDrawingMode
+                        }
+                    });
+                }
             }
 
             if *mode == PreviewMode::FabUnfold
@@ -539,6 +665,17 @@ pub fn show_drawing_2d_preview_window(
                     .size(11.5)
                     .strong()
                     .color(warn_col),
+                );
+            }
+
+            // 部件图集直调导出结果摘要（独立部件图模式）
+            if *mode == PreviewMode::PartDrawings
+                && let Some(note) = last_part_export_note
+            {
+                ui.label(
+                    RichText::new(note.as_str())
+                        .size(11.0)
+                        .color(theme::ACCENT_DARK),
                 );
             }
 
