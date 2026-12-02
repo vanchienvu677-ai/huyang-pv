@@ -755,7 +755,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
         }
     });
     ribbon_group(ui, "交付打包与配置", |ui| {
-        if ribbon_large_btn(ui, CadIcon::DeliveryBundle, "一键交付包", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::DeliveryBundle, "工程交付包", false, None).clicked() {
             app.trigger_registered_command(ui.ctx(), "export.delivery_bundle");
         }
         if ribbon_large_btn(ui, CadIcon::ViewCube, "离线看图包", false, None).clicked() {
@@ -799,7 +799,8 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
             app.trigger_registered_command(ui.ctx(), "export.nozzle_data_csv");
         }
         if ribbon_large_btn(ui, CadIcon::ClashCheck, "干涉净距", false, None).clicked() {
-            app.dialogs.active_dialog = Some(ActiveDialog::ClashReport);
+            // 与 inspect.clash 命令共用统一入口：开启高亮并打开报告弹窗
+            app.open_clash_check_dialog();
         }
     });
 }

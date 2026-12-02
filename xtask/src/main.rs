@@ -1126,6 +1126,8 @@ fn run_ci(root: &Path, args: &[String]) -> Result<(), String> {
 mod ci_pruning_tests {
     use super::{CiPlan, extract_porcelain_paths, plan_ci_packages};
     use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+    use std::path::{Path, PathBuf};
 
     fn sample_rev_deps() -> BTreeMap<String, Vec<String>> {
         let mut m = BTreeMap::new();
@@ -1189,5 +1191,107 @@ mod ci_pruning_tests {
                 "crates/pv-export/src/b.rs".to_string(),
             ]
         );
+    }
+
+    /// 收集 apps/ 与 crates/ 下的全部 .rs 源文件（文案与接线门禁扫描用）
+    fn collect_workspace_rs_sources(root: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for base in ["apps", "crates"] {
+            let dir = root.join(base);
+            let mut stack = vec![dir];
+            while let Some(dir) = stack.pop() {
+                let Ok(entries) = fs::read_dir(&dir) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        stack.push(path);
+                    } else if path.extension().is_some_and(|e| e == "rs") {
+                        out.push(path);
+                    }
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// 取源文件的「非测试正文」：截到第一个 `#[cfg(test)]` 之前
+    /// （测试模块按仓库惯例置于文件末尾，门禁只扫用户可见实现区）
+    fn non_test_source(text: &str) -> &str {
+        match text.find("#[cfg(test)]") {
+            Some(idx) => &text[..idx],
+            None => text,
+        }
+    }
+
+    /// 干涉检查入口统一门禁（票4 杂项）：Ribbon「干涉净距」按钮与 `inspect.clash`
+    /// 命令两个入口必须共用 `open_clash_check_dialog`，报告弹窗只能由该统一入口构造
+    #[test]
+    fn clash_check_entries_must_share_single_implementation() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or("仓库根目录不存在")?;
+        let tabs_text = fs::read_to_string(root.join("apps/pv-desktop/src/ribbon/tabs.rs"))
+            .map_err(|e| format!("读取 ribbon/tabs.rs 失败: {e}"))?;
+        let cmds_text = fs::read_to_string(root.join("apps/pv-desktop/src/app_commands.rs"))
+            .map_err(|e| format!("读取 app_commands.rs 失败: {e}"))?;
+        assert!(
+            tabs_text.contains("open_clash_check_dialog"),
+            "Ribbon「干涉净距」按钮必须调用统一入口 open_clash_check_dialog"
+        );
+        assert!(
+            cmds_text.contains("open_clash_check_dialog"),
+            "inspect.clash 命令必须调用统一入口 open_clash_check_dialog"
+        );
+        assert!(
+            !non_test_source(&tabs_text).contains("ClashReport"),
+            "Ribbon 不得直接构造干涉检查报告弹窗，必须走统一入口"
+        );
+
+        // 全仓（非测试区）报告弹窗构造点只允许出现一次：统一入口内部
+        let mut constructors = 0usize;
+        for path in collect_workspace_rs_sources(root) {
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            constructors += non_test_source(&text)
+                .matches("Some(ActiveDialog::ClashReport)")
+                .count();
+        }
+        assert_eq!(
+            constructors, 1,
+            "干涉检查报告弹窗只能由 open_clash_check_dialog 统一构造，禁止新增旁路入口"
+        );
+        Ok(())
+    }
+
+    /// 交付包称谓统一门禁（票4 杂项 + AGENTS.md 第 14 条）：用户可见文案统一为
+    /// 「交付包」主称谓，禁止残留「一键交付包」变体（注释行不计）
+    #[test]
+    fn delivery_bundle_naming_must_use_unified_term() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or("仓库根目录不存在")?;
+        let banned = concat!("一键交付", "包");
+        let mut violations = Vec::new();
+        for path in collect_workspace_rs_sources(root) {
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            for (idx, line) in text.lines().enumerate() {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                if line.contains(banned) {
+                    violations.push(format!("{}:{}", path.display(), idx + 1));
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "界面文案须统一为「交付包」主称谓，以下位置残留「一键交付包」：{violations:?}"
+        );
+        Ok(())
     }
 }

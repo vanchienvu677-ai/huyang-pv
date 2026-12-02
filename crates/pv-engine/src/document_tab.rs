@@ -101,6 +101,9 @@ pub struct DocumentTab {
     /// 滑块微调撤销合并（Coalescing）状态：`(key, 窗口起点, 窗口毫秒)`；
     /// 窗口起点为 `None` 表示已武装待首次入栈
     pub(crate) undo_coalesce: Option<(String, Option<std::time::Instant>, u64)>,
+    /// 撤销栈触顶淘汰标记：push_undo 因 64 步上限丢弃最早撤销步时置位，
+    /// 由 `PvEngine::try_dispatch` 统一转成用户可见状态栏提示后复位
+    pub(crate) undo_cap_dropped: bool,
 }
 
 pub(crate) fn normalize_doc_path_key(path: &str) -> String {
@@ -175,6 +178,7 @@ impl DocumentTab {
             redo_stack: VecDeque::new(),
             rebuild_suspend: 0,
             undo_coalesce: None,
+            undo_cap_dropped: false,
         }
     }
 
@@ -495,6 +499,7 @@ impl DocumentTab {
             redo_stack: VecDeque::new(),
             rebuild_suspend: 0,
             undo_coalesce: None,
+            undo_cap_dropped: false,
         };
         tab.rebuild_scene();
         tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
@@ -708,6 +713,7 @@ impl DocumentTab {
         }
         if self.undo_stack.len() >= 64 {
             let _ = self.undo_stack.pop_front();
+            self.undo_cap_dropped = true;
         }
         self.undo_stack.push_back(Arc::new(self.doc.clone()));
         self.redo_stack.clear();

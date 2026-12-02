@@ -338,3 +338,17 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 - 真实工作压力或相态缺失/非法时，计算书与 SW6 显示 TBD，不输出免监检结论；报价第 11~14 列进入待核定；CAPP 生成带 TBD 停工复核项的草稿卡，明确不得按非监检设备签发。
 - CAPP 与报价优先采信技术特性表 NDT/PWHT；未填写时明确标注「按规则推导」，显式要求无法解析时按 TBD 处理，不静默套用或免除。
 - 实现证据：`crates/pv-calc/src/compliance.rs`、`crates/pv-calc/src/strength_report/{mod.rs,render.rs}`、`crates/pv-calc/src/sw6_bridge.rs`、`crates/pv-fab-quote/src/{capp.rs,ndt_pwht.rs,quote14.rs}`；交付包 `pv-engine/delivery_bundle.rs` 按分工归 X 泳道，本包未改。
+
+### 票4 修复代理3（X5 + 三杂项收口，2026-12-02）
+
+- 工位 `../huyang-pv-v240-x5`（分支 `feat/v240-x5`，基于集成分支 `feat/v2.4.0`@997d336）；构建位协议照旧（共享 target + CARGO_INCREMENTAL=0）；四件套全绿后逐条提交，未 push / 未开 PR / 未合并 main。
+- **X5 现状核实**：`open_tech_spec_dialog` 审图门禁（can_mutate_geometry）与技术特性表弹窗脏数据确认（project_dialog_dirty + confirm_discard_dialog）已由票2 U 泳道 `b7f428d` 完成，本次核实未重做；`show_project_dialog` 的关闭确认当时仅覆盖 `TechSpecAndMaterial`，报价/主材预设弹窗为缺口。
+- **X5-1 审图门禁补齐**：`open_material_preset_dialog` 接入 `can_mutate_geometry("编辑设备主材预设")`（审图模式拦截，状态栏提示与几何编辑同一闸口）；`open_quote14_dialog` 接入新报价闸口 `can_mutate_quote_pricing`（报价单价属商务数据而非几何，审图模式放行并提示确认口径，见下条）。
+- **X5-2 报价单价口径（最终口径待用户裁决，先行按任务书执行）**：审图模式下「应用单价并重算 14 列报价」先弹「确认修改报价单价？」确认框（DialogManager.confirm_review_quote_apply 状态机），确认后才写入文档并重算，同时顶部常驻横幅注明「审图模式下已修改报价单价」（退出审图或点「知道了」清除）。裁决收敛点集中在 `review_mode::quote_apply_policy` 一处：改为禁止时把 ConfirmFirst 改为拒绝即可。
+- **X5-3 脏数据确认补缺口**：关闭前丢弃确认从仅技术特性表扩展到 14 列报价单与设备主材预设（`project_dialog_needs_discard_confirm`）；报价「应用单价」成功后清除脏标记；主材预设「一键套用材料体系」等非文本编辑路径补脏标记（show_material_preset_window 新增 dirty 出参）。已知局限（沿票2 口径照抄）：DragValue 拖动等非文本输入不计脏。
+- **杂项1 干涉检查两入口统一**：新统一入口 `PvStudioApp::open_clash_check_dialog`（开启 3D 干涉高亮 + 打开干涉检查报告弹窗，幂等不翻转；显隐开关仍由视图菜单复选项控制）。Ribbon「干涉净距」按钮与 `inspect.clash` 注册命令（菜单栏触发）均改为调用该入口，消除「Ribbon 只弹窗不点亮 / 命令翻转高亮」的行为分叉；pv-desktop 行为测试 + xtask 源扫描门禁（报告弹窗构造点全仓唯一）双锁定。
+- **杂项2 撤销 64 步触顶提示**：`push_undo` / 批量事务合并 / `commit_undo_transaction` 三处触顶淘汰时置 `DocumentTab::undo_cap_dropped` 标记，`PvEngine::try_dispatch` 外层统一改写状态栏「撤销历史已达 64 步上限：最早的撤销步已自动移出；如需长期回溯请先保存「方案快照」」；批量事务嵌套派发（batch_dispatch_depth）期间只在最外层提示一次，子命令层标记在事务收口时作废。
+- **杂项3 「一键交付包」称谓统一**：主称谓为「交付包/工程交付包」（全仓 60+ 处）；用户可见残留仅 2 处（Ribbon 按钮 + CadIcon::DeliveryBundle label）统一改为「工程交付包」；docs/CHANGELOG 无残留；xtask 新增命名门禁测试扫描 apps/crates 非注释行禁止变体回潮。
+- 提交：`b35c635`（X5）/ `ded9d9c`（干涉检查统一）/ `bb7d3ee`（撤销触顶提示）/ `a382c7d`（交付包称谓）；新增测试 12 个：`clash_check_entry_enables_highlight_and_opens_report`、`inspect_clash_command_routes_to_shared_entry`、`clash_check_entries_must_share_single_implementation`（xtask 门禁）、`delivery_bundle_naming_must_use_unified_term`（xtask 门禁）、`delivery_bundle_icon_uses_unified_naming`、`undo_stack_cap_surfaces_status_hint_at_64_steps`、`batch_transaction_undo_cap_surfaces_status_hint`、`quote_pricing_gate_passes_with_review_hint`、`material_preset_dialog_blocked_in_review_mode`、`quote_apply_policy_requires_confirmation_in_review_mode`、`review_quote_price_banner_state_clears_when_leaving_review`、`discard_confirm_covers_quote_and_material_preset_dialogs`。
+- 工作区测试总数：829 通过 / 0 失败（`cargo test --workspace` 四件套实测；期间出现共享 target 跨工位陈旧测试二进制污染——pv-desktop/pv-ui-kit 陈旧二进制混入他工位测试，touch 后复跑为准），本包新增 12。
+- 未完成/待裁决：报价单价审图口径最终方案待用户裁决（当前实现为「可改但需确认并在横幅注明」）；X5 其余项与 X1~X4 由票4 其他代理负责，本包未涉及。

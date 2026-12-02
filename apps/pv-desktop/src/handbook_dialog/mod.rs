@@ -154,11 +154,15 @@ impl CodeHandbookState {
 }
 
 /// 渲染「设备主材预设 (`mainmt`)」弹窗
+///
+/// `dirty`：本帧弹窗内发生过编辑（文本输入由外层统一侦测，此处补充一键套用等
+/// 非文本编辑路径），供关闭前「放弃未保存修改」确认使用。
 pub fn show_material_preset_window(
     ctx: &Context,
     keep_open: &mut bool,
     preset: &mut MaterialPreset,
     cmds: &mut Vec<pv_engine::AppCommand>,
+    dirty: &mut bool,
 ) -> bool {
     #[derive(Clone, Copy)]
     enum MatPresetBtn {
@@ -185,18 +189,23 @@ pub fn show_material_preset_window(
             ui.horizontal_wrapped(|ui| {
                 if ui.small_button("碳钢 Q345R 体系").clicked() {
                     *preset = MaterialPreset::carbon_steel_q345r();
+                    *dirty = true;
                 }
                 if ui.small_button("304 不锈钢 (S30408)").clicked() {
                     *preset = MaterialPreset::stainless_s30408();
+                    *dirty = true;
                 }
                 if ui.small_button("316L 耐蚀 (S31603)").clicked() {
                     *preset = MaterialPreset::stainless_s31603();
+                    *dirty = true;
                 }
                 if ui.small_button("低温容器 (16MnDR)").clicked() {
                     *preset = MaterialPreset::low_temp_16mndr();
+                    *dirty = true;
                 }
                 if ui.small_button("不锈钢复合板").clicked() {
                     *preset = MaterialPreset::clad_q345r_s31603();
+                    *dirty = true;
                 }
             });
             ui.add_space(6.0);
