@@ -1,6 +1,6 @@
 //! 独立压力容器高频部件图 / 零件图生成与批量导出模块（纯 Rust 参数化）
 //!
-//! 参考 VCAD 车间级独立部件图组织方式，按 8 大类自动归集全量部件图（无任何截断上限）：
+//! 参考同类 CAD 软件车间级独立部件图组织方式，按 8 大类自动归集全量部件图（无任何截断上限）：
 //! 1. **换热器部件图** (`PartDrawingKind::Tubesheet`)：管板（垫片槽/隔板槽/孔径公差 `Ra3.2`，GB/T 151-2014）、
 //!    折流板/支持板、分程隔板、浮头盖、B 型钩圈等成套拆图
 //! 2. **支座部件图** (`PartDrawingKind::Support`)：鞍座（固定 F 圆孔 / 滑动 S 长圆孔自动拆独立图号）、
@@ -31,6 +31,7 @@ mod custom_nonstd;
 mod flange_manhole;
 mod hx_parts;
 mod lug_ring_internals;
+mod machining;
 mod platform_ladder;
 mod shell_head_cone;
 mod supports_skirt;
@@ -52,10 +53,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use common::find_adjacent_tubesheet_flange_bolts;
-use flange_manhole::{build_flange_part_sheet, build_manhole_part_sheet};
-use hx_parts::{
-    build_baffle_part_sheet, build_pass_partition_part_sheet, build_tubesheet_part_sheet,
+use flange_manhole::{
+    build_flange_part_sheet, build_gasket_ring_part_sheet, build_manhole_part_sheet,
 };
+use hx_parts::{
+    build_baffle_part_sheet, build_hook_ring_part_sheet, build_impingement_plate_part_sheet,
+    build_pass_partition_part_sheet, build_tubesheet_part_sheet,
+};
+use machining::{MachiningTarget, build_machining_sheet};
 use shell_head_cone::{
     build_cone_blank_part_sheet, build_cylinder_blank_part_sheet, build_head_part_sheet,
 };
@@ -63,7 +68,7 @@ use supports_skirt::{
     build_saddle_support_part_sheet, build_skirt_part_sheet, build_vertical_support_part_sheet,
 };
 
-/// 独立部件图类别（8 大类，参考 VCAD 车间级部件图组织）
+/// 独立部件图类别（8 大类，参考同类 CAD 软件车间级部件图组织）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum PartDrawingKind {
     /// 换热器部件图（管板 / 折流板 / 支持板 / 分程隔板 / 浮头盖 / 钩圈，GB/T 151-2014）
@@ -170,7 +175,7 @@ pub enum MachiningDrawingMode {
     NotToScaleSchematic,
 }
 
-/// 单张部件图归集覆盖项（图幅 / 比例 / 语言）
+/// 单张部件图归集覆盖项（图幅 / 比例 / 语言 / 加工图模式）
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PartDrawOverrides {
     /// 覆盖图幅（`None` = 按构件自动匹配）
@@ -179,6 +184,8 @@ pub(crate) struct PartDrawOverrides {
     pub forced_scale: Option<f64>,
     /// 图面语言
     pub lang: DrawingLanguage,
+    /// 非标加工图绘制模式（仅 Machining 类条目消费）
+    pub machining_mode: MachiningDrawingMode,
 }
 
 /// 部件图归集选项（语言 / 单张图幅与比例覆盖 / 加工图模式）
@@ -381,6 +388,32 @@ enum PartBuildSpec {
         flange_face_fallback: String,
         open_dir: String,
         custom_h1_mm: f64,
+    },
+    /// 浮头钩圈组件（GB/T 151 浮头式换热器）
+    HookRing {
+        od_mm: f64,
+        thickness_mm: f64,
+        kind_label: String,
+    },
+    /// 入口防冲板 / 出口破涡器
+    ImpingementPlate {
+        kind_label: String,
+        size_mm: f64,
+        thickness_mm: f64,
+        shell_dia_mm: f64,
+    },
+    /// 非标件自动加工图（`ModifiedFromStandard` / `CustomNonStandard` 自动触发）
+    Machining {
+        target: MachiningTarget,
+        std_col: String,
+        dev_summary: Option<String>,
+    },
+    /// 设备法兰垫片下料环板（NB/T 47024~47026-2012）
+    GasketRing {
+        od_mm: f64,
+        id_mm: f64,
+        thickness_mm: f64,
+        gasket_std: String,
     },
 }
 
@@ -611,6 +644,71 @@ impl PartBuildSpec {
                 *custom_h1_mm,
                 over,
             ),
+            Self::HookRing {
+                od_mm,
+                thickness_mm,
+                kind_label,
+            } => build_hook_ring_part_sheet(
+                doc,
+                part_no,
+                part_name,
+                material,
+                quantity,
+                *od_mm,
+                *thickness_mm,
+                kind_label,
+                over,
+            ),
+            Self::ImpingementPlate {
+                kind_label,
+                size_mm,
+                thickness_mm,
+                shell_dia_mm,
+            } => build_impingement_plate_part_sheet(
+                doc,
+                part_no,
+                part_name,
+                material,
+                quantity,
+                kind_label,
+                *size_mm,
+                *thickness_mm,
+                *shell_dia_mm,
+                over,
+            ),
+            Self::Machining {
+                target,
+                std_col,
+                dev_summary,
+            } => build_machining_sheet(
+                doc,
+                part_no,
+                part_name,
+                material,
+                quantity,
+                std_col,
+                dev_summary.as_deref(),
+                target,
+                over.machining_mode,
+                over,
+            ),
+            Self::GasketRing {
+                od_mm,
+                id_mm,
+                thickness_mm,
+                gasket_std,
+            } => build_gasket_ring_part_sheet(
+                doc,
+                part_no,
+                part_name,
+                material,
+                quantity,
+                *od_mm,
+                *id_mm,
+                *thickness_mm,
+                gasket_std,
+                over,
+            ),
         }
     }
 }
@@ -709,6 +807,39 @@ pub fn collect_part_drawings_with_options(
     };
 
     let fmt = |v: f64| -> String { format!("{:.0}", v.round()) };
+
+    // 非标件自动加工图统一登记（`Machining` 类；图号在构建循环统一追加 M 后缀）。
+    // 口径：仅 `ModifiedFromStandard` 或显式非标覆写（ov 触发的 `CustomNonStandard`）
+    // 出加工图；标准件查无对照表项且无覆写时不误判出图（留扩展点）。
+    let push_machining = |groups: &mut Vec<PartGroup>,
+                          fingerprint: String,
+                          id: NodeId,
+                          title: String,
+                          material: String,
+                          unit_weight_kg: f64,
+                          cutting_size: String,
+                          std_col: String,
+                          dev_summary: Option<String>,
+                          instance_qty: u32,
+                          target: MachiningTarget| {
+        push_group(
+            groups,
+            fingerprint,
+            id,
+            PartDrawingKind::Machining,
+            title,
+            material,
+            unit_weight_kg,
+            cutting_size,
+            std_col.clone(),
+            instance_qty,
+            PartBuildSpec::Machining {
+                target,
+                std_col,
+                dev_summary,
+            },
+        );
+    };
 
     for ap in &doc.assemblies {
         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
@@ -922,6 +1053,7 @@ pub fn collect_part_drawings_with_options(
                     outer_diameter_mm,
                     height_mm,
                     bolt_count,
+                    pn_mpa,
                     facing,
                     ..
                 } => {
@@ -963,9 +1095,76 @@ pub fn collect_part_drawings_with_options(
                             inner_diameter_mm: *inner_diameter_mm,
                             outer_diameter_mm: *outer_diameter_mm,
                             height_mm: *height_mm,
-                            facing: eff_facing,
+                            facing: eff_facing.clone(),
                         },
                     );
+                    // 非标自动加工图（设备法兰，NB/T 47021~47023 比对；无覆写且查无表项不误判）
+                    let ov = doc.get_standard_override(mc.id);
+                    if let Some(ov) = ov {
+                        let vf_type = if *height_mm > 80.0 {
+                            pv_standards::VesselFlangeType::LongWeldNeck
+                        } else {
+                            pv_standards::VesselFlangeType::TypeAFlatWeld
+                        };
+                        let vf_rec = StandardsCatalog::find_vessel_flange(
+                            vf_type,
+                            (pn_mpa * 10.0).round() as u32,
+                            inner_diameter_mm.round() as u32,
+                        );
+                        let vf_actual = pv_standards::VesselFlangeActual {
+                            outer_diameter_mm: Some(*outer_diameter_mm),
+                            bolt_circle_mm: (bcd > 0.0).then_some(bcd),
+                            bolt_hole_dia_mm: None,
+                            bolt_count: Some(*bolt_count),
+                            thickness_c_mm: None,
+                            total_height_h_mm: Some(*height_mm),
+                            rf_dia_d_mm: None,
+                            rf_height_f1_mm: None,
+                        };
+                        let vf_conf = pv_standards::check_vessel_flange_conformance(
+                            vf_rec,
+                            vf_actual,
+                            Some(&ov),
+                        );
+                        if vf_conf.is_non_standard() {
+                            let std_col = vf_conf.format_standard_column();
+                            let dev = vf_conf.format_deviation_summary();
+                            let (k_mm, l_mm) = vf_rec.map_or(
+                                (
+                                    outer_diameter_mm * 0.82,
+                                    (outer_diameter_mm * 0.045).clamp(18.0, 36.0),
+                                ),
+                                |r| (r.bolt_circle, r.bolt_hole_dia),
+                            );
+                            let mach_fp = format!(
+                                "Mach|EFlg|Di{}|Do{}|{std_col}|K{:.0}",
+                                fmt(*inner_diameter_mm),
+                                fmt(*outer_diameter_mm),
+                                k_mm
+                            );
+                            push_machining(
+                                &mut groups,
+                                mach_fp,
+                                mc.id,
+                                format!("{}（非标设备法兰加工图）", mc.name),
+                                mc.material.clone(),
+                                mc_wt,
+                                format!("Φ{}×{}", fmt(*outer_diameter_mm), fmt(*height_mm)),
+                                std_col,
+                                dev,
+                                1,
+                                MachiningTarget::Flange {
+                                    dn_mm: *inner_diameter_mm,
+                                    od_mm: *outer_diameter_mm,
+                                    thickness_mm: (*height_mm * 0.4).max(20.0),
+                                    bcd_mm: k_mm,
+                                    hole_dia_mm: l_mm,
+                                    bolt_count: *bolt_count,
+                                    facing: eff_facing,
+                                },
+                            );
+                        }
+                    }
                 }
                 MainComponentKind::Skirt {
                     top_diameter_mm,
@@ -1012,6 +1211,92 @@ pub fn collect_part_drawings_with_options(
                             anchor_bolt_count: *anchor_bolt_count,
                         },
                     );
+                }
+                MainComponentKind::Gasket {
+                    inner_diameter_mm,
+                    outer_diameter_mm,
+                    thickness_mm,
+                    radial_expand_mm,
+                } => {
+                    // 径向扩径非标垫片：内外径同步扩大 ΔD（几何按扩径后尺寸）
+                    let eff_id = inner_diameter_mm + radial_expand_mm;
+                    let eff_od = outer_diameter_mm + radial_expand_mm;
+                    // TODO(扩展点): MainPartExtraMeta 暂无垫片标准/型式字段，
+                    // 默认按 NB/T 47024-2012 非金属软垫片口径；后续 meta 扩充后接入
+                    let gsk_std = "NB/T 47024-2012";
+                    let fp = format!(
+                        "Gsk|Di{:.1}|Do{:.1}|t{}|Δ{}|{}",
+                        fmt(eff_id),
+                        fmt(eff_od),
+                        fmt(*thickness_mm),
+                        fmt(*radial_expand_mm),
+                        mc.material.trim()
+                    );
+                    push_group(
+                        &mut groups,
+                        fp,
+                        mc.id,
+                        PartDrawingKind::FlangeOrManhole,
+                        format!("{}（垫片下料零件图）", mc.name),
+                        mc.material.clone(),
+                        mc_wt,
+                        format!("Φ{}×Φ{}×{}", fmt(eff_od), fmt(eff_id), fmt(*thickness_mm)),
+                        gsk_std.to_string(),
+                        1,
+                        PartBuildSpec::GasketRing {
+                            od_mm: eff_od,
+                            id_mm: eff_id,
+                            thickness_mm: *thickness_mm,
+                            gasket_std: gsk_std.to_string(),
+                        },
+                    );
+                    // 非标自动加工图（垫片，NB/T 47024~47026 比对；扩径>0 视为改自标准）
+                    let gsk_ov = doc.get_standard_override(mc.id);
+                    let gsk_conf = pv_standards::check_vessel_gasket_conformance(
+                        StandardsCatalog::find_vessel_gasket(
+                            pv_standards::VesselGasketKind::NonMetallicSoft,
+                            inner_diameter_mm.round() as u32,
+                        ),
+                        pv_standards::VesselGasketActual {
+                            inner_dia_mm: Some(eff_id),
+                            outer_dia_mm: Some(eff_od),
+                            thickness_mm: Some(*thickness_mm),
+                        },
+                        gsk_ov.as_ref(),
+                    );
+                    let gsk_nonstd = *radial_expand_mm > 0.0
+                        || matches!(
+                            gsk_conf,
+                            pv_standards::StandardConformance::ModifiedFromStandard { .. }
+                        )
+                        || (gsk_conf.is_non_standard() && gsk_ov.is_some());
+                    if gsk_nonstd {
+                        let std_col = gsk_conf.format_standard_column();
+                        let dev = gsk_conf.format_deviation_summary();
+                        let mach_fp = format!(
+                            "Mach|Gsk|Di{:.1}|Do{:.1}|Δ{}|{std_col}",
+                            fmt(eff_id),
+                            fmt(eff_od),
+                            fmt(*radial_expand_mm)
+                        );
+                        push_machining(
+                            &mut groups,
+                            mach_fp,
+                            mc.id,
+                            format!("{}（非标垫片加工图）", mc.name),
+                            mc.material.clone(),
+                            mc_wt,
+                            format!("Φ{}×Φ{}×{}", fmt(eff_od), fmt(eff_id), fmt(*thickness_mm)),
+                            std_col,
+                            dev,
+                            1,
+                            MachiningTarget::Gasket {
+                                od_mm: eff_od,
+                                id_mm: eff_id,
+                                thickness_mm: *thickness_mm,
+                            },
+                        );
+                    }
                 }
                 _ => {}
             }
@@ -1074,9 +1359,61 @@ pub fn collect_part_drawings_with_options(
                                 wrap_angle_deg: *wrap_angle_deg,
                             },
                         );
+                        // 非标自动加工图（鞍座，NB/T 47065.1-2018 比对）
+                        let ov = doc.get_standard_override(att.id);
+                        let wrap_u32 = wrap_angle_deg.round() as u32;
+                        let dn_u32 = parent_od.round() as u32;
+                        let sad_rec = StandardsCatalog::find_saddle(st, wrap_u32, dn_u32);
+                        let sad_actual = pv_standards::SaddleActual {
+                            // 净高 h 与建模弹窗同口径：中心高 - 壳体外半径
+                            axis_height_h_mm: Some((*center_height_mm - parent_od * 0.5).max(0.0)),
+                            wrap_angle_deg: Some(*wrap_angle_deg),
+                            base_plate_len_b1_mm: Some(*width_mm),
+                            base_plate_width_b2_mm: None,
+                        };
+                        let sad_conf = pv_standards::check_saddle_conformance(
+                            sad_rec,
+                            sad_actual,
+                            ov.as_ref(),
+                        );
+                        let sad_nonstd = matches!(
+                            sad_conf,
+                            pv_standards::StandardConformance::ModifiedFromStandard { .. }
+                        ) || (sad_conf.is_non_standard() && ov.is_some());
+                        if sad_nonstd {
+                            let std_col = sad_conf.format_standard_column();
+                            let dev = sad_conf.format_deviation_summary();
+                            let mach_fp = format!(
+                                "Mach|Saddle|{}|{}|wrap{:.0}|h{}|w{}|{std_col}",
+                                st,
+                                hole_kind,
+                                wrap_angle_deg,
+                                fmt(*center_height_mm),
+                                fmt(*width_mm)
+                            );
+                            push_machining(
+                                &mut groups,
+                                mach_fp,
+                                att.id,
+                                format!("{}（非标鞍座加工图·{}端）", att.name, hole_kind),
+                                att.material.clone(),
+                                att_wt,
+                                format!("底板 {}×{}×10", fmt(parent_od * 0.85), fmt(*width_mm)),
+                                std_col,
+                                dev,
+                                1,
+                                MachiningTarget::Saddle {
+                                    di_mm: parent_od,
+                                    wrap_deg: *wrap_angle_deg,
+                                    height_mm: (*center_height_mm - parent_od * 0.5).max(0.0),
+                                    width_mm: *width_mm,
+                                    base_len_mm: parent_od * 0.85,
+                                },
+                            );
+                        }
                     }
                     AttachmentKind::SupportLeg {
-                        leg_type: _,
+                        leg_type,
                         count: leg_count,
                         leg_height_mm,
                         section_size_mm,
@@ -1105,6 +1442,57 @@ pub fn collect_part_drawings_with_options(
                                 width_mm: *section_size_mm,
                             },
                         );
+                        // 非标自动加工图（支腿，NB/T 47065.2-2018 比对）
+                        let ov = doc.get_standard_override(att.id);
+                        let series_group = match leg_type {
+                            pv_model::LegType::TypeA => "AN",
+                            pv_model::LegType::TypeC => "CN",
+                        };
+                        let leg_rec =
+                            StandardsCatalog::find_leg_support(series_group, *section_size_mm);
+                        let leg_actual = pv_standards::LegSupportActual {
+                            section_size_mm: Some(*section_size_mm),
+                            height_mm: Some(*leg_height_mm),
+                            base_width_mm: None,
+                        };
+                        let leg_conf = pv_standards::check_leg_support_conformance(
+                            leg_rec,
+                            None,
+                            leg_actual,
+                            ov.as_ref(),
+                        );
+                        let leg_nonstd = matches!(
+                            leg_conf,
+                            pv_standards::StandardConformance::ModifiedFromStandard { .. }
+                        ) || (leg_conf.is_non_standard() && ov.is_some());
+                        if leg_nonstd {
+                            let std_col = leg_conf.format_standard_column();
+                            let dev = leg_conf.format_deviation_summary();
+                            let mach_fp = format!(
+                                "Mach|Leg|n{}|h{}|sec{}|{std_col}",
+                                leg_count,
+                                fmt(*leg_height_mm),
+                                fmt(*section_size_mm)
+                            );
+                            push_machining(
+                                &mut groups,
+                                mach_fp,
+                                att.id,
+                                format!("{}（非标支腿加工图）", att.name),
+                                att.material.clone(),
+                                att_wt / f64::from((*leg_count).max(1)),
+                                format!("型钢 {}×{}", fmt(*section_size_mm), fmt(*leg_height_mm)),
+                                std_col,
+                                dev,
+                                *leg_count,
+                                MachiningTarget::LegSupport {
+                                    count: *leg_count,
+                                    height_mm: *leg_height_mm,
+                                    section_mm: *section_size_mm,
+                                    shell_dia_mm: parent_od,
+                                },
+                            );
+                        }
                     }
                     AttachmentKind::SupportLug {
                         count: lug_count,
@@ -1133,9 +1521,77 @@ pub fn collect_part_drawings_with_options(
                             },
                         );
                     }
+                    // 吊耳（HG/T 21574-2018 比对；常规吊耳详图由 LugRingInternals 类补全）
+                    AttachmentKind::LiftingLug {
+                        lug_kind,
+                        count: lug_count,
+                        rated_load_ton,
+                        projection_mm,
+                        head_thk_mm,
+                        pin_shaft_dia_mm,
+                        ..
+                    } => {
+                        let lug_code = match lug_kind {
+                            pv_model::LiftingLugKind::PlateSide => "SP",
+                            pv_model::LiftingLugKind::TrunnionShaft => "AX",
+                            pv_model::LiftingLugKind::TopPlate => "TP",
+                            pv_model::LiftingLugKind::TailLug => "AP",
+                        };
+                        let ov = doc.get_standard_override(att.id);
+                        let lug_rec = StandardsCatalog::find_lifting_lug(lug_code, *rated_load_ton);
+                        let lug_actual = pv_standards::LiftingLugActual {
+                            projection_mm: Some(*projection_mm),
+                            thickness_or_dia_mm: Some(*head_thk_mm),
+                            pin_hole_dia_mm: (*pin_shaft_dia_mm > 0.0).then_some(*pin_shaft_dia_mm),
+                        };
+                        let lug_conf = pv_standards::check_lifting_lug_conformance(
+                            lug_rec,
+                            lug_actual,
+                            ov.as_ref(),
+                        );
+                        let lug_nonstd = matches!(
+                            lug_conf,
+                            pv_standards::StandardConformance::ModifiedFromStandard { .. }
+                        ) || (lug_conf.is_non_standard() && ov.is_some());
+                        if lug_nonstd {
+                            let std_col = lug_conf.format_standard_column();
+                            let dev = lug_conf.format_deviation_summary();
+                            let (std_proj, std_thk, std_pin) = lug_rec
+                                .map_or((*projection_mm, *head_thk_mm, 0.0), |r| {
+                                    (r.projection_mm, r.thickness_or_dia_mm, r.pin_hole_dia_mm)
+                                });
+                            let mach_fp = format!(
+                                "Mach|Lug|{lug_code}|t{:.0}|L{:.0}|{std_col}",
+                                *rated_load_ton, *projection_mm
+                            );
+                            push_machining(
+                                &mut groups,
+                                mach_fp,
+                                att.id,
+                                format!("{}（非标吊耳加工图）", att.name),
+                                att.material.clone(),
+                                att_wt / f64::from((*lug_count).max(1)),
+                                format!("板厚 {}×外伸 {}", fmt(std_thk.max(8.0)), fmt(std_proj)),
+                                std_col,
+                                dev,
+                                *lug_count,
+                                MachiningTarget::LiftingLug {
+                                    load_ton: *rated_load_ton,
+                                    projection_mm: *projection_mm,
+                                    thickness_mm: (*head_thk_mm).max(std_thk * 0.5),
+                                    pin_dia_mm: if *pin_shaft_dia_mm > 0.0 {
+                                        *pin_shaft_dia_mm
+                                    } else {
+                                        std_pin
+                                    },
+                                },
+                            );
+                        }
+                    }
                     AttachmentKind::Nozzle {
                         dn_mm,
                         pn_mpa,
+                        wall_thickness_mm,
                         has_repad,
                         is_manhole,
                         flange_spec,
@@ -1143,9 +1599,9 @@ pub fn collect_part_drawings_with_options(
                     } => {
                         // 人孔 / 手孔成套详图（勾选生成；显式取消勾选优先于默认）
                         let wants_manhole = flange_spec.should_generate_part_drawing(*is_manhole);
+                        let mh_std = flange_spec.manhole_standard.trim().to_string();
+                        let mh_face = flange_spec.manhole_facing.trim().to_string();
                         if wants_manhole {
-                            let mh_std = flange_spec.manhole_standard.trim().to_string();
-                            let mh_face = flange_spec.manhole_facing.trim().to_string();
                             let fp = format!(
                                 "{}|DN{}|PN{}|{}|{}",
                                 if *is_manhole { "MH" } else { "HH" },
@@ -1182,13 +1638,96 @@ pub fn collect_part_drawings_with_options(
                                     dn_mm: *dn_mm,
                                     pn_mpa: *pn_mpa,
                                     has_repad: *has_repad,
-                                    mh_std_hint: mh_std,
-                                    mh_face_hint: mh_face,
+                                    mh_std_hint: mh_std.clone(),
+                                    mh_face_hint: mh_face.clone(),
                                     flange_face_fallback: flange_spec.facing.trim().to_string(),
                                     open_dir: flange_spec.manhole_open_dir.trim().to_string(),
                                     custom_h1_mm: flange_spec.manhole_h1_mm,
                                 },
                             );
+                        }
+                        // 非标自动加工图（人孔 / 手孔，HG/T 21514~21535 比对；
+                        // 显式取消常规详图不影响非标加工图自动出图）
+                        let mh_ov = doc.get_standard_override(att.id);
+                        if let Some(mh_ov) = mh_ov {
+                            let face_q = if mh_face.trim().is_empty() {
+                                flange_spec.facing.trim()
+                            } else {
+                                mh_face.trim()
+                            };
+                            let mh_rec = StandardsCatalog::find_manhole_handhole_exact(
+                                *is_manhole,
+                                if mh_std.trim().is_empty() {
+                                    None
+                                } else {
+                                    Some(mh_std.trim())
+                                },
+                                if face_q.is_empty() {
+                                    None
+                                } else {
+                                    Some(face_q)
+                                },
+                                dn_mm.round() as u32,
+                                *pn_mpa,
+                            );
+                            let mh_actual = pv_standards::ManholeHandholeActual {
+                                flange_od_mm: None,
+                                total_height_mm: (flange_spec.manhole_h1_mm > 0.0)
+                                    .then_some(flange_spec.manhole_h1_mm),
+                                neck_od_mm: None,
+                                neck_thk_mm: Some(*wall_thickness_mm),
+                                bolt_circle_mm: None,
+                                bolt_count: None,
+                            };
+                            let mh_conf = pv_standards::check_manhole_handhole_conformance(
+                                mh_rec,
+                                mh_actual,
+                                Some(&mh_ov),
+                            );
+                            if mh_conf.is_non_standard() {
+                                let std_col = mh_conf.format_standard_column();
+                                let dev = mh_conf.format_deviation_summary();
+                                let (od_mm, h_mm, k_mm, n_holes) =
+                                    mh_rec.map_or((dn_mm + 220.0, 260.0, dn_mm + 150.0, 8), |r| {
+                                        (
+                                            r.flange_od_mm,
+                                            r.total_height_mm,
+                                            r.bolt_circle_mm,
+                                            r.bolt_count,
+                                        )
+                                    });
+                                let mach_fp = format!(
+                                    "Mach|MH|DN{}|{std_col}|D{:.0}|H{:.0}",
+                                    fmt(*dn_mm),
+                                    od_mm,
+                                    h_mm
+                                );
+                                push_machining(
+                                    &mut groups,
+                                    mach_fp,
+                                    att.id,
+                                    format!(
+                                        "{}（{}非标加工图）",
+                                        att.name,
+                                        if *is_manhole { "人孔" } else { "手孔" }
+                                    ),
+                                    att.material.clone(),
+                                    att_wt,
+                                    format!("DN{}×Φ{:.0}", fmt(*dn_mm), od_mm),
+                                    std_col,
+                                    dev,
+                                    1,
+                                    MachiningTarget::Flange {
+                                        dn_mm: *dn_mm,
+                                        od_mm,
+                                        thickness_mm: (*wall_thickness_mm).max(10.0),
+                                        bcd_mm: k_mm,
+                                        hole_dia_mm: (od_mm - k_mm) * 0.4,
+                                        bolt_count: n_holes,
+                                        facing: face_q.to_string(),
+                                    },
+                                );
+                            }
                         }
                         // 接管法兰零件图（勾选生成；普通接管默认不生成，非标自动出图见提交3）
                         if !*is_manhole && flange_spec.should_generate_part_drawing(false) {
@@ -1255,10 +1794,62 @@ pub fn collect_part_drawings_with_options(
                                     dn_mm: *dn_mm,
                                     od_mm: od,
                                     thickness_mm: thk,
-                                    facing,
+                                    facing: facing.clone(),
                                     std_ref,
                                 },
                             );
+                            // 非标自动加工图（管法兰，pv_standards::conformance 比对）：
+                            // 显式取消常规零件图（generate_part_drawing=false）不影响非标加工图自动出图
+                            let ov = doc.get_standard_override(att.id);
+                            let series_b = flange_spec.pipe_series.trim().eq_ignore_ascii_case("B");
+                            let conf = pv_standards::check_pipe_flange_conformance(
+                                std_rec,
+                                "",
+                                ov.as_ref(),
+                                series_b,
+                            );
+                            let flg_nonstd = matches!(
+                                conf,
+                                pv_standards::StandardConformance::ModifiedFromStandard { .. }
+                            ) || (conf.is_non_standard() && ov.is_some());
+                            if flg_nonstd {
+                                let std_col = conf.format_standard_column();
+                                let dev = conf.format_deviation_summary();
+                                let (k_mm, l_mm, n_holes) = std_rec
+                                    .map_or((od * 0.80, (od * 0.05).clamp(14.0, 30.0), 8), |r| {
+                                        (r.bolt_circle, r.bolt_hole_dia, r.bolt_count)
+                                    });
+                                let mach_fp = format!(
+                                    "Mach|Flg|DN{}|{std_col}|D{:.0}|K{:.0}|t{:.0}",
+                                    fmt(*dn_mm),
+                                    od,
+                                    k_mm,
+                                    thk
+                                );
+                                push_machining(
+                                    &mut groups,
+                                    mach_fp,
+                                    att.id,
+                                    format!("{}（非标法兰加工图）", att.name),
+                                    flange_spec
+                                        .effective_flange_material(&att.material)
+                                        .to_string(),
+                                    att_wt,
+                                    format!("DN{}×Φ{:.0}×{:.0}", fmt(*dn_mm), od, thk),
+                                    std_col,
+                                    dev,
+                                    1,
+                                    MachiningTarget::Flange {
+                                        dn_mm: *dn_mm,
+                                        od_mm: od,
+                                        thickness_mm: thk,
+                                        bcd_mm: k_mm,
+                                        hole_dia_mm: l_mm,
+                                        bolt_count: n_holes,
+                                        facing: facing.clone(),
+                                    },
+                                );
+                            }
                         }
                     }
                     AttachmentKind::Handhole {
@@ -1373,35 +1964,122 @@ pub fn collect_part_drawings_with_options(
                             },
                         );
                     }
+                    // 浮头钩圈组件（GB/T 151-2014 浮头式换热器成套拆图）
+                    AttachmentKind::InternalBaffleOrPipe {
+                        baffle_kind: InternalBaffleKind::FloatingHeadHookRing,
+                        size_mm,
+                        thickness_mm,
+                        ..
+                    } => {
+                        let shell_di = mc.kind.end_diameter_mm().max(*size_mm);
+                        let fp = format!(
+                            "HookRing|Do{:.0}|t{}|{}",
+                            fmt(*size_mm),
+                            fmt(*thickness_mm),
+                            att.material.trim()
+                        );
+                        push_group(
+                            &mut groups,
+                            fp,
+                            att.id,
+                            PartDrawingKind::Tubesheet,
+                            format!("{}（浮头钩圈组件图）", att.name),
+                            att.material.clone(),
+                            att_wt,
+                            format!("Φ{}×{}", fmt(*size_mm), fmt(*thickness_mm)),
+                            "GB/T 151-2014".to_string(),
+                            1,
+                            PartBuildSpec::HookRing {
+                                od_mm: (*size_mm).max(shell_di * 0.85),
+                                thickness_mm: *thickness_mm,
+                                kind_label: "B型钩圈组件".to_string(),
+                            },
+                        );
+                    }
+                    // 入口防冲板 / 出口破涡器（GB/T 151 / HG/T 20583 内件）
+                    AttachmentKind::InternalBaffleOrPipe {
+                        baffle_kind:
+                            b @ (InternalBaffleKind::ImpingementPlate
+                            | InternalBaffleKind::VortexBreaker),
+                        size_mm,
+                        thickness_mm,
+                        ..
+                    } => {
+                        let kind_label = b.label();
+                        let shell_di = mc.kind.end_diameter_mm().max(600.0);
+                        let fp = format!(
+                            "Imp|{}|w{:.0}|t{}|{}",
+                            kind_label,
+                            fmt(*size_mm),
+                            fmt(*thickness_mm),
+                            att.material.trim()
+                        );
+                        push_group(
+                            &mut groups,
+                            fp,
+                            att.id,
+                            PartDrawingKind::Tubesheet,
+                            format!("{}（{}零件图）", att.name, kind_label),
+                            att.material.clone(),
+                            att_wt,
+                            format!(
+                                "{}×{}×{}",
+                                fmt(*size_mm),
+                                fmt(*size_mm * 0.4),
+                                fmt(*thickness_mm)
+                            ),
+                            "GB/T 151-2014".to_string(),
+                            1,
+                            PartBuildSpec::ImpingementPlate {
+                                kind_label: kind_label.to_string(),
+                                size_mm: *size_mm,
+                                thickness_mm: *thickness_mm,
+                                shell_dia_mm: shell_di,
+                            },
+                        );
+                    }
                     _ => {}
                 }
             }
         }
     }
 
-    // 聚合组 → 独立部件图（图号 = {设备位号}-{总图件号}；覆盖项按图号生效）
+    // 聚合组 → 独立部件图（图号 = {设备位号}-{总图件号}；加工图追加 M 后缀；覆盖项按图号生效）
     let mut entries = Vec::with_capacity(groups.len());
     for g in groups {
+        let is_machining = g.kind == PartDrawingKind::Machining;
         let part_no = if g.item_no > 0 {
-            format!("{tag}-{:02}", g.item_no)
+            if is_machining {
+                format!("{tag}-{:02}M", g.item_no)
+            } else {
+                format!("{tag}-{:02}", g.item_no)
+            }
+        } else if is_machining {
+            format!("{tag}-XXM")
         } else {
             format!("{tag}-XX")
         };
-        let paper_target = options
-            .paper_overrides
-            .get(&part_no)
-            .copied()
-            .unwrap_or(PartPaperTarget::A2);
+        let paper_target =
+            options
+                .paper_overrides
+                .get(&part_no)
+                .copied()
+                .unwrap_or(if is_machining {
+                    PartPaperTarget::A4
+                } else {
+                    PartPaperTarget::A2
+                });
         let over = PartDrawOverrides {
             paper: Some(paper_target.to_paper_size()),
             forced_scale: options.scale_overrides.get(&part_no).copied(),
             lang: options.language,
+            machining_mode: options.machining_mode,
         };
         let total_weight_kg = g.unit_weight_kg * f64::from(g.quantity);
         let mut sheet = g
             .spec
             .build(doc, &part_no, &g.title_base, &g.material, g.quantity, &over);
-        // 标题栏附加栏：所属总图号 / 总图件号 / 单重 / 总重 / 下料尺寸
+        // 标题栏附加栏：所属总图号 / 总图件号 / 单重 / 总重 / 下料尺寸（加工图附非标标注）
         let drawn_scale = sheet.scale;
         let resolved_paper = over.paper.unwrap_or(PartPaperTarget::A2.to_paper_size());
         let ext = common::TitleExtension {
@@ -1411,7 +2089,11 @@ pub fn collect_part_drawings_with_options(
             total_weight_kg,
             cutting_size: &g.cutting_size,
             quantity: g.quantity,
-            nonstandard_note: None,
+            nonstandard_note: if is_machining {
+                Some(g.standard_ref.as_str())
+            } else {
+                None
+            },
         };
         common::append_title_extension(
             &mut sheet,
@@ -1433,8 +2115,17 @@ pub fn collect_part_drawings_with_options(
             unit_weight_kg: g.unit_weight_kg,
             total_weight_kg,
             cutting_size: g.cutting_size,
-            is_nonstandard: false,
-            nonstandard_note: None,
+            is_nonstandard: is_machining,
+            nonstandard_note: if is_machining {
+                // 非标备注取 conformance 偏差摘要（PartBuildSpec::Machining 携带）
+                if let PartBuildSpec::Machining { dev_summary, .. } = &g.spec {
+                    dev_summary.clone()
+                } else {
+                    None
+                }
+            } else {
+                None
+            },
             standard_ref: g.standard_ref,
             scale: sheet.scale,
             sheet,
@@ -1716,12 +2407,23 @@ mod tests {
     use pv_kernel::evaluate_document;
     use pv_model::presets;
 
-    /// 测试用默认覆盖项（自动图幅/比例、中文图面）
+    /// 测试用默认覆盖项（自动图幅/比例、中文图面、按比例加工图）
     fn default_overrides() -> PartDrawOverrides {
         PartDrawOverrides {
             paper: None,
             forced_scale: None,
             lang: DrawingLanguage::Chinese,
+            machining_mode: MachiningDrawingMode::Proportional,
+        }
+    }
+
+    /// 测试用默认归集选项（无图幅/比例覆盖、中文、按比例加工图）
+    fn default_collect_options() -> PartDrawingCollectOptions {
+        PartDrawingCollectOptions {
+            language: DrawingLanguage::Chinese,
+            paper_overrides: Default::default(),
+            scale_overrides: Default::default(),
+            machining_mode: MachiningDrawingMode::Proportional,
         }
     }
 
@@ -2127,5 +2829,274 @@ mod tests {
             !dir.exists(),
             "部件图集被前置合规拦截后不应遗留 DWG/DXF 目录或脏产物"
         );
+    }
+
+    /// 构造 V-600 单筒节卧式储罐 + DN200 PN2.5 带颈对焊接管 N1
+    fn build_single_shell_nozzle_doc() -> PvDocument {
+        use pv_model::{
+            Attachment, AttachmentKind, MainComponent, MainComponentKind, NozzleFlangeSpec,
+            Orientation, PartVisual, WorkMode,
+        };
+
+        let mut doc = PvDocument {
+            schema_version: 1,
+            title: "V-600_单筒节卧式储罐.pvdoc".to_string(),
+            dirty: false,
+            work_mode: WorkMode::Design,
+            meta: pv_model::ProjectMeta {
+                equipment_tag: "V-600".to_string(),
+                equipment_name: "单筒节卧式储罐".to_string(),
+                ..pv_model::ProjectMeta::default()
+            },
+            lining: pv_model::LiningSpec::default(),
+            assemblies: Vec::new(),
+            notes: Vec::new(),
+            checkpoints: Vec::new(),
+            next_node_id: 6000,
+        };
+        let ap_id = doc.alloc_id();
+        let nozzle_id = doc.alloc_id();
+        let main_chain = vec![MainComponent {
+            id: doc.alloc_id(),
+            name: "筒体".to_string(),
+            material: "Q345R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: 600.0,
+                thickness_mm: 10.0,
+                length_mm: 2000.0,
+            },
+            visual: PartVisual::rgb(90, 90, 90),
+            mfg: pv_model::MfgStatus::default(),
+            attachments: vec![Attachment {
+                id: nozzle_id,
+                name: "N1(物料入口)".to_string(),
+                material: "20#".to_string(),
+                density_kg_m3: 7850.0,
+                kind: AttachmentKind::Nozzle {
+                    dn_mm: 200.0,
+                    projection_mm: 300.0,
+                    wall_thickness_mm: 8.0,
+                    axial_offset_mm: 700.0,
+                    angle_deg: 90.0,
+                    has_repad: false,
+                    pn_mpa: 2.5,
+                    is_manhole: false,
+                    flange_spec: NozzleFlangeSpec {
+                        standard: "HG/T 20592-2009".to_string(),
+                        flange_type: "WN".to_string(),
+                        // 普通接管显式取消常规零件图：非标时仍应自动出加工图
+                        generate_part_drawing: Some(false),
+                        ..NozzleFlangeSpec::default()
+                    },
+                },
+                visual: PartVisual::rgb(60, 180, 90),
+                mfg: pv_model::MfgStatus::default(),
+            }],
+        }];
+        doc.assemblies.push(pv_model::AssemblyPoint {
+            id: ap_id,
+            name: "装配点1".to_string(),
+            origin_mm: [0.0, 0.0, 0.0],
+            orientation: Orientation::Horizontal,
+            custom_frame: None,
+            main_chain,
+        });
+        doc
+    }
+
+    #[test]
+    fn test_modified_flange_auto_generates_a4_machining_drawing() {
+        let mut doc = build_single_shell_nozzle_doc();
+        // 对 N1 管口法兰塞非标覆写：外径较 HG/T 20592 标准表 +25mm，触发 ModifiedFromStandard
+        let nozzle_id = doc.assemblies[0].main_chain[0].attachments[0].id;
+        let std_od = StandardsCatalog::find_flange_by_standard_name(
+            "HG/T 20592-2009",
+            pv_standards::FlangeType::WeldNeck,
+            25.0,
+            200.0,
+        )
+        .map(|x| x.record.flange_od)
+        .unwrap_or(360.0);
+        doc.set_standard_override(
+            nozzle_id,
+            Some(&pv_standards::StandardDimOverride {
+                outer_diameter_mm: Some(std_od + 25.0),
+                ..pv_standards::StandardDimOverride::default()
+            }),
+        );
+        let scene = evaluate_document(&doc);
+        let entries = collect_part_drawings_with_options(&doc, &scene, &default_collect_options());
+
+        // 1) 非标接管法兰自动生成独立加工图（普通接管未勾选常规零件图）
+        let machining: Vec<&PartDrawingEntry> = entries
+            .iter()
+            .filter(|e| e.kind == PartDrawingKind::Machining)
+            .collect();
+        assert!(
+            !machining.is_empty(),
+            "ModifiedFromStandard 管法兰必须自动生成独立加工图，实际条目: {:?}",
+            entries
+                .iter()
+                .map(|e| (e.part_no.as_str(), e.title.as_str()))
+                .collect::<Vec<_>>()
+        );
+        let mach = machining[0];
+        // 2) 加工图目标图幅为 A4 语义
+        assert_eq!(
+            mach.paper_target,
+            PartPaperTarget::A4,
+            "非标加工图应按 A4 语义图幅出图"
+        );
+        // 3) 非标标注与「非标(改自 …)」标准列
+        assert!(mach.is_nonstandard, "加工图条目应标记非标");
+        assert!(
+            mach.standard_ref.contains("非标(改自"),
+            "标准列应为「非标(改自 …)」，实际: {}",
+            mach.standard_ref
+        );
+        assert!(mach.nonstandard_note.is_some(), "加工图应携带偏差明细备注");
+        // 4) 图号绑定总图件号且唯一（M 后缀区别常规零件图）
+        assert!(
+            mach.part_no.starts_with("V-600-") && mach.part_no.ends_with('M'),
+            "加工图图号应为 V-600-{{件号}}M 形式（件号为绑定的总图件号），实际: {}",
+            mach.part_no
+        );
+        assert!(mach.master_item_no >= 1, "加工图应绑定有效总图件号");
+        // 5) 加工图图幅实体非空（含参数表与非标标题文字）
+        assert!(
+            !mach.sheet.entities.is_empty(),
+            "加工图应包含参数表/视图实体"
+        );
+    }
+
+    #[test]
+    fn test_bes_hx_generates_tubesheet_baffle_floating_head_hook_ring() {
+        let mut doc = presets::preset_aes_floating_head_exchanger();
+        // 在壳程主筒体之后增补浮头管板（tubesheet_kind = 浮头管板）主构件
+        let ft_id = doc.alloc_id();
+        let hook_id = doc.alloc_id();
+        let imp_id = doc.alloc_id();
+        let ts_meta = pv_model::MainPartExtraMeta {
+            tubesheet_kind: "浮头管板".to_string(),
+            ..pv_model::MainPartExtraMeta::default()
+        };
+        if let Ok(json) = serde_json::to_string(&ts_meta) {
+            doc.meta
+                .extra_params
+                .insert(format!("__main_extra.{ft_id}"), json);
+        }
+        let ap = &mut doc.assemblies[0];
+        let insert_pos = ap
+            .main_chain
+            .iter()
+            .position(|m| m.name.contains("外头盖设备法兰"))
+            .unwrap_or(ap.main_chain.len());
+        ap.main_chain.insert(
+            insert_pos,
+            pv_model::MainComponent {
+                id: ft_id,
+                name: "浮头管板".to_string(),
+                material: "16MnIII".to_string(),
+                density_kg_m3: 7850.0,
+                kind: MainComponentKind::Tubesheet {
+                    outer_diameter_mm: 1120.0,
+                    thickness_mm: 60.0,
+                    tube_od_mm: 25.0,
+                    tube_pitch_mm: 32.0,
+                    hole_count: 560,
+                },
+                visual: pv_model::PartVisual::rgb(200, 60, 90),
+                mfg: pv_model::MfgStatus::default(),
+                attachments: Vec::new(),
+            },
+        );
+        // 壳程主筒体增补浮头钩圈组件与入口防冲板内部附件
+        let shell = ap
+            .main_chain
+            .iter_mut()
+            .find(|m| m.name.contains("壳程主筒体"));
+        assert!(shell.is_some(), "preset 应含壳程主筒体");
+        let Some(shell) = shell else {
+            return;
+        };
+        shell.attachments.push(pv_model::Attachment {
+            id: hook_id,
+            name: "B型浮头钩圈".to_string(),
+            material: "16MnIII".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::InternalBaffleOrPipe {
+                baffle_kind: InternalBaffleKind::FloatingHeadHookRing,
+                axial_offset_mm: 4520.0,
+                angle_deg: 0.0,
+                size_mm: 1120.0,
+                thickness_mm: 40.0,
+            },
+            visual: pv_model::PartVisual::rgb(150, 120, 60),
+            mfg: pv_model::MfgStatus::default(),
+        });
+        shell.attachments.push(pv_model::Attachment {
+            id: imp_id,
+            name: "入口防冲板".to_string(),
+            material: "16MnIII".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::InternalBaffleOrPipe {
+                baffle_kind: InternalBaffleKind::ImpingementPlate,
+                axial_offset_mm: 380.0,
+                angle_deg: 0.0,
+                size_mm: 500.0,
+                thickness_mm: 12.0,
+            },
+            visual: pv_model::PartVisual::rgb(120, 150, 60),
+            mfg: pv_model::MfgStatus::default(),
+        });
+
+        let scene = evaluate_document(&doc);
+        let entries = collect_part_drawings_with_options(&doc, &scene, &default_collect_options());
+        let titles: Vec<String> = entries.iter().map(|e| e.title.clone()).collect();
+        let nos = entries
+            .iter()
+            .map(|e| e.part_no.as_str())
+            .collect::<Vec<_>>();
+
+        // 1) 固定管板与浮头管板自动拆为两张独立图号
+        let fixed = entries.iter().find(|e| e.title.contains("固定管板"));
+        let floating = entries.iter().find(|e| e.title.contains("浮头管板"));
+        assert!(
+            fixed.is_some() && floating.is_some(),
+            "AES 换热器应同时出固定管板与浮头管板零件图，实际标题: {titles:?}"
+        );
+        let fixed = fixed.unwrap_or(&entries[0]);
+        let floating = floating.unwrap_or(&entries[entries.len() - 1]);
+        assert_ne!(
+            fixed.part_no, floating.part_no,
+            "固定/浮头管板按指纹自动拆独立图号"
+        );
+        // 2) 折流板图
+        assert!(
+            titles.iter().any(|t| t.contains("折流板")),
+            "管束 baffle_count=9 应聚合出折流板图"
+        );
+        // 3) 浮头钩圈组件图
+        assert!(
+            titles.iter().any(|t| t.contains("钩圈")),
+            "FloatingHeadHookRing 附件应出浮头钩圈图，实际: {titles:?}"
+        );
+        // 4) 入口防冲板图
+        assert!(
+            titles.iter().any(|t| t.contains("防冲板")),
+            "ImpingementPlate 附件应出防冲板图，实际: {titles:?}"
+        );
+        // 5) 图号统一 {设备位号}-{总图件号} 且唯一
+        for (i, no) in nos.iter().enumerate() {
+            assert!(
+                no.starts_with("E-208-"),
+                "部件图号应绑定设备位号，实际: {no}"
+            );
+            assert!(
+                nos.iter().filter(|n| *n == no).count() == 1,
+                "图号必须唯一，第 {i} 张 {no} 重复"
+            );
+        }
     }
 }

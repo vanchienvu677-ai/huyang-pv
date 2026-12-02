@@ -480,3 +480,225 @@ pub(super) fn build_pass_partition_part_sheet(
     );
     sheet
 }
+
+/// 浮头钩圈组件零件图（GB/T 151-2014 浮头式换热器：整圆环板 + 卡爪示意）
+///
+/// 钩圈内径按浮头管板外径滑配合、外径按外头盖法兰内径推导（参数化推导，
+/// 不引入无官方依据数值；卡爪数量与尺寸以总图技术要求为准，图面仅示意）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_hook_ring_part_sheet(
+    doc: &PvDocument,
+    part_no: &str,
+    part_name: &str,
+    material: &str,
+    quantity: u32,
+    od_mm: f64,
+    thickness_mm: f64,
+    kind_label: &str,
+    over: &PartDrawOverrides,
+) -> DrawingSheet {
+    let ring_od = od_mm.max(300.0);
+    // 钩圈内径 = 钩住管板的外径滑配合（留 2mm 直径间隙，工艺配作口径）
+    let ring_id = (ring_od - 2.0).max(ring_od * 0.55);
+    let r_o = ring_od * 0.5;
+    let r_i = ring_id * 0.5;
+
+    let auto_scale = (ring_od / 170.0).clamp(2.0, 20.0).ceil();
+    let paper = over.paper.unwrap_or(PaperSize::A2);
+    let scale = over.forced_scale.unwrap_or(auto_scale);
+    let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
+        paper,
+        scale,
+        doc,
+        part_no,
+        part_name,
+        material,
+        quantity,
+        "GB/T 151-2014",
+        over.lang,
+    );
+    let th = 3.0 * scale;
+    let cx = ix0 + (ix1 - ix0) * 0.44;
+    let cy = iy0 + (iy1 - iy0) * 0.60;
+
+    // 环板俯视：外圆 + 内圆 + 四象限中心线
+    sheet.add_circle("PV_OUTLINE", cx, cy, r_o);
+    sheet.add_circle("PV_OUTLINE", cx, cy, r_i);
+    sheet.add_line("PV_CENTER", cx - r_o * 1.15, cy, cx + r_o * 1.15, cy);
+    sheet.add_line("PV_CENTER", cx, cy - r_o * 1.15, cx, cy + r_o * 1.15);
+    // 卡爪示意（沿内圆均布 4 处内凸弧块）
+    for i in 0..4 {
+        let a = std::f64::consts::TAU * (i as f64) / 4.0;
+        let px = cx + (r_i) * a.cos();
+        let py = cy + (r_i) * a.sin();
+        sheet.add_arc(
+            "PV_OUTLINE",
+            px,
+            py,
+            r_i * 0.10,
+            (a.to_degrees() + 90.0).rem_euclid(360.0),
+            (a.to_degrees() + 270.0).rem_euclid(360.0),
+        );
+    }
+    // 直径标注
+    sheet.add_horizontal_dim(
+        cx - r_o,
+        cx + r_o,
+        cy + r_o,
+        cy + r_o + 14.0 * scale,
+        th,
+        format!("Φ{ring_od:.0}"),
+    );
+    sheet.add_horizontal_dim(
+        cx - r_i,
+        cx + r_i,
+        cy - r_i,
+        cy - r_i - 12.0 * scale,
+        th,
+        format!("Φ{ring_id:.0}"),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy - r_o - 24.0 * scale,
+        th * 1.05,
+        0.0,
+        TextAlign::Center,
+        format!("{kind_label}  环板厚 δ={thickness_mm:.0}mm"),
+    );
+
+    let notes = vec![
+        format!(
+            "钩圈按浮头管板外径滑配合下料，内径 Φ{ring_id:.0}（配作），板厚 δ={thickness_mm:.0}mm。"
+        ),
+        "钩圈与浮头盖螺栓紧固后与管板背面前后钩紧，卡爪数量与断面尺寸按设备总图技术要求执行。"
+            .to_string(),
+        "加工后整体平面度 ≤2mm，吊装孔边缘倒角去毛刺。".to_string(),
+    ];
+    draw_part_notes(
+        &mut sheet,
+        ix1 - 110.0 * scale,
+        iy1 - 10.0 * scale,
+        scale,
+        &notes,
+    );
+    sheet
+}
+
+/// 入口防冲板 / 出口破涡器零件图（GB/T 151-2014 / HG/T 20583 内件）
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_impingement_plate_part_sheet(
+    doc: &PvDocument,
+    part_no: &str,
+    part_name: &str,
+    material: &str,
+    quantity: u32,
+    kind_label: &str,
+    size_mm: f64,
+    thickness_mm: f64,
+    shell_dia_mm: f64,
+    over: &PartDrawOverrides,
+) -> DrawingSheet {
+    let plate_w = size_mm.max(150.0);
+    let shell_r = (shell_dia_mm * 0.5).max(plate_w * 0.5);
+    // 防冲板下料宽 = 特征尺寸 + 两侧折边 40mm（工艺配作口径，折边量以总图为准）
+    let blank_w = plate_w + 80.0;
+    // 壳体内壁弧板包络高度（正交管口投影近似，弦高由勾股定理推导）
+    let chord_half = plate_w * 0.5;
+    let sagitta = shell_r
+        - (shell_r * shell_r - chord_half * chord_half)
+            .max(0.0)
+            .sqrt();
+
+    let auto_scale = (blank_w / 170.0).clamp(2.0, 20.0).ceil();
+    let paper = over.paper.unwrap_or(PaperSize::A3);
+    let scale = over.forced_scale.unwrap_or(auto_scale);
+    let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
+        paper,
+        scale,
+        doc,
+        part_no,
+        part_name,
+        material,
+        quantity,
+        "GB/T 151-2014",
+        over.lang,
+    );
+    let th = 3.0 * scale;
+    let cx = ix0 + (ix1 - ix0) * 0.42;
+    let base_y = iy0 + (iy1 - iy0) * 0.42;
+    // 图面几何统一经 vm()（mm → 图纸 mm×scale）换算，与图框定位规则一致
+    let vm = |v: f64| v * scale;
+
+    sheet.add_polyline(
+        "PV_OUTLINE",
+        vec![
+            (cx - vm(blank_w * 0.5), base_y + vm(40.0)),
+            (cx - vm(blank_w * 0.5 - 40.0), base_y + vm(52.0)),
+            (cx + vm(blank_w * 0.5 - 40.0), base_y + vm(52.0)),
+            (cx + vm(blank_w * 0.5), base_y + vm(40.0)),
+            (cx + vm(blank_w * 0.5), base_y),
+            (cx - vm(blank_w * 0.5), base_y),
+        ],
+        true,
+    );
+    // 壳体内壁贴合弧示意（点划线）
+    sheet.add_arc(
+        "PV_CENTER",
+        cx,
+        base_y - vm(shell_r - 20.0),
+        vm(shell_r),
+        55.0,
+        125.0,
+    );
+    // 尺寸标注
+    sheet.add_horizontal_dim(
+        cx - vm(blank_w * 0.5),
+        cx + vm(blank_w * 0.5),
+        base_y,
+        base_y - vm(14.0),
+        th,
+        format!("下料宽 {blank_w:.0}"),
+    );
+    sheet.add_horizontal_dim(
+        cx - vm(plate_w * 0.5),
+        cx + vm(plate_w * 0.5),
+        base_y + vm(52.0),
+        base_y + vm(64.0),
+        th,
+        format!("特征宽 {plate_w:.0}"),
+    );
+    sheet.add_vertical_dim(
+        base_y,
+        base_y + vm(52.0),
+        cx + vm(blank_w * 0.5 + 16.0),
+        cx + vm(blank_w * 0.5 + 30.0),
+        th,
+        format!("折边 40×{thickness_mm:.0}"),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        base_y - vm(26.0),
+        th * 1.05,
+        0.0,
+        TextAlign::Center,
+        format!("{kind_label}  板厚 δ={thickness_mm:.0}mm  弦高约 {sagitta:.0}"),
+    );
+
+    let notes = vec![
+        format!(
+            "{kind_label}按接管正下方壳体内壁配作下料，特征宽 {plate_w:.0}mm、板厚 δ={thickness_mm:.0}mm。"
+        ),
+        "防冲板两侧折边 40mm 与壳体内壁贴合满焊，焊后清除飞溅并做 PT 检测。".to_string(),
+        "破涡器十字板按对称布置焊接，开口面积以总图管口表为准。".to_string(),
+    ];
+    draw_part_notes(
+        &mut sheet,
+        ix1 - 110.0 * scale,
+        iy1 - 10.0 * scale,
+        scale,
+        &notes,
+    );
+    sheet
+}

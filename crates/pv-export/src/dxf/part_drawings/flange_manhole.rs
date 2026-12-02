@@ -728,3 +728,79 @@ pub(super) fn build_manhole_part_sheet(
     );
     sheet
 }
+
+/// 设备法兰垫片下料环板零件图（NB/T 47024~47026-2012：内/外圆 + 厚度标注）
+///
+/// 径向扩径非标垫片按扩径后内外径下料（`radial_expand_mm` 为内外径同步扩大量）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_gasket_ring_part_sheet(
+    doc: &PvDocument,
+    part_no: &str,
+    part_name: &str,
+    material: &str,
+    quantity: u32,
+    od_mm: f64,
+    id_mm: f64,
+    thickness_mm: f64,
+    gasket_std: &str,
+    over: &PartDrawOverrides,
+) -> DrawingSheet {
+    let ring_od = od_mm.max(120.0);
+    let ring_id = id_mm.clamp(ring_od * 0.3, ring_od - 20.0);
+    let r_o = ring_od * 0.5;
+    let r_i = ring_id * 0.5;
+    let auto_scale = (ring_od / 170.0).clamp(2.0, 20.0).ceil();
+    let paper = over.paper.unwrap_or(PaperSize::A3);
+    let scale = over.forced_scale.unwrap_or(auto_scale);
+    let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
+        paper, scale, doc, part_no, part_name, material, quantity, gasket_std, over.lang,
+    );
+    let th = 3.0 * scale;
+    let cx = ix0 + (ix1 - ix0) * 0.42;
+    let cy = iy0 + (iy1 - iy0) * 0.58;
+
+    sheet.add_circle("PV_OUTLINE", cx, cy, r_o);
+    sheet.add_circle("PV_OUTLINE", cx, cy, r_i);
+    sheet.add_line("PV_CENTER", cx - r_o * 1.15, cy, cx + r_o * 1.15, cy);
+    sheet.add_line("PV_CENTER", cx, cy - r_o * 1.15, cx, cy + r_o * 1.15);
+    sheet.add_horizontal_dim(
+        cx - r_o,
+        cx + r_o,
+        cy + r_o,
+        cy + r_o + 14.0 * scale,
+        th,
+        format!("Φ{ring_od:.1}"),
+    );
+    sheet.add_horizontal_dim(
+        cx - r_i,
+        cx + r_i,
+        cy - r_i,
+        cy - r_i - 12.0 * scale,
+        th,
+        format!("Φ{ring_id:.1}"),
+    );
+    sheet.add_text(
+        "PV_TEXT",
+        cx,
+        cy - r_o - 24.0 * scale,
+        th * 1.05,
+        0.0,
+        TextAlign::Center,
+        format!("垫片环板  厚 δ={thickness_mm:.1}mm"),
+    );
+    let notes = vec![
+        format!(
+            "垫片按 {gasket_std} 下料，内径 Φ{ring_id:.1} / 外径 Φ{ring_od:.1}，厚 δ={thickness_mm:.1}mm。"
+        ),
+        "垫片面应平整无划痕，非金属垫片禁止对接拼接；缠绕垫带内外加强环随环供货。".to_string(),
+        "安装前与法兰密封面配检，压缩率与回弹率按 NB/T 47024~47026 出厂证明执行。".to_string(),
+    ];
+    draw_part_notes(
+        &mut sheet,
+        ix1 - 110.0 * scale,
+        iy1 - 10.0 * scale,
+        scale,
+        &notes,
+    );
+    sheet
+}
