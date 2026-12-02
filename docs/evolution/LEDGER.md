@@ -321,3 +321,12 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 **验收**：`feat/v2.4.0` @ `c5c9f9d` 四件套全绿（`cargo check --workspace --all-targets`、`cargo xtask layers`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`），共 **738 测试通过、0 失败**。全程持构建位锁、统一 `CARGO_TARGET_DIR` + `CARGO_INCREMENTAL=0`，未 push / 未开 PR / 未合并 main。
 
 **未完成/顺延**：票1 工作包已全部合入集成分支；独立评审因原评审代理随 provider 退出未完成，改由集成方在冲突处置中静态核对（非等价独立评审，如实标注）。T0~T6/S0~S7/X1~X5/R 仍待票2~票4。集成分支与五泳道分支均保留，待用户裁决是否推送/开 PR。
+
+### 票2 开工（2026-12-02，多代理）
+
+> 集成分支 `feat/v2.4.0` 已推 origin 并开 PR #105（指向 main）；票1 工作包全部合入。按用户指示以多代理推进票2。
+
+- 票间施工锁已取（`mkdir /tmp/pv_v240_ticket.lock`）；开工磁盘 38Gi 可用，构建位协议照旧。
+- **票2-M**（模型与键名先行，T0+T1）：worktree 实施代理运行中，分支 `feat/v240-techspec-model`（基于 `feat/v2.4.0`），范围限 `pv-model/**` + `pv-storage/ghpv/**`；完成标记 `/tmp/pv_v240_done_M`。
+- **票1 独立评审**（补账本缺口）：纯静态评审代理运行中，只读 `feat/v2.4.0` 相对 main 全量 diff，报告写 `/tmp/pv_v240_review_ticket1.md`。
+- 待 M 合入后再并行派 U（弹窗）/D（图纸）/X（导出）/C（下游）/W（向导）五泳道。
