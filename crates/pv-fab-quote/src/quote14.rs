@@ -216,8 +216,38 @@ impl Quote14Engine {
             + (bom.clad_plate_weight_kg / util)
                 * profile.clad_plate_price_cny_per_kg.unwrap_or(0.0).max(0.0);
 
+        // 外购标准件尺寸改制非标检查：凡 ModifiedFromStandard 的外购件，取消自动套标准外购价并触发复核警告与 TBD
+        let modified_purchased_items: Vec<&crate::bom::BomItem> = bom
+            .items
+            .iter()
+            .filter(|it| {
+                it.is_standard_purchased
+                    && !it.remarks.contains("运输鞍座(临时)")
+                    && it.standard_status.is_modified()
+            })
+            .collect();
+        let modified_purchased_wt: f64 = modified_purchased_items
+            .iter()
+            .map(|it| it.total_weight_kg)
+            .sum();
+        let has_modified_purchased_std = !modified_purchased_items.is_empty();
+        for item in &modified_purchased_items {
+            let detail = item
+                .standard_status
+                .format_deviation_summary()
+                .unwrap_or_else(|| "改自标准非标件".to_string());
+            warnings.push(format!(
+                "外购件「{}」为改制非标件（{} | {}），已取消自动套用标准外购件单价，第 2 列待人工核定 (TBD)",
+                item.name,
+                item.standard_status.format_standard_column(),
+                detail
+            ));
+            missing_tbd_fields.push(format!("外购非标改制件复核: {}", item.name));
+        }
+
         // 第 2 列：外购标准件及附件费
-        let col02_standard_parts = bom.standard_parts_weight_kg
+        let auto_priced_std_wt = (bom.standard_parts_weight_kg - modified_purchased_wt).max(0.0);
+        let col02_standard_parts = auto_priced_std_wt
             * profile
                 .standard_part_price_cny_per_kg
                 .unwrap_or(0.0)
@@ -437,6 +467,7 @@ impl Quote14Engine {
         }
         if (bom.standard_parts_weight_kg > 0.0 && profile.standard_part_price_cny_per_kg.is_none())
             || (bom.total_bolts > 0 && profile.bolt_set_price_cny_each.is_none())
+            || has_modified_purchased_std
         {
             tbd_columns.push(2);
         }
@@ -937,6 +968,71 @@ mod tests {
                 "未知附属件/法兰材料时第 {col} 列必须为 TBD"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_modified_flange_triggers_quote14_tbd() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
+        let mut nozzle_id_opt = None;
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                for att in &mut mc.attachments {
+                    if let pv_model::AttachmentKind::Nozzle {
+                        is_manhole: false,
+                        flange_spec,
+                        ..
+                    } = &mut att.kind
+                        && nozzle_id_opt.is_none()
+                    {
+                        flange_spec.has_blind_flange = true;
+                        flange_spec.has_mating_fasteners = true;
+                        nozzle_id_opt = Some(att.id);
+                    }
+                }
+            }
+        }
+        let nozzle_id = nozzle_id_opt
+            .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要接管".to_string()))?;
+
+        let scene = evaluate_document(&doc);
+        let profile = test_fixture_profile();
+        let baseline = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(
+            !baseline.column_is_tbd(2),
+            "标准法兰未改尺寸时第 2 列应已核定"
+        );
+
+        doc.set_standard_override(
+            nozzle_id,
+            Some(&pv_model::StandardDimOverride {
+                outer_diameter_mm: Some(250.0),
+                ..Default::default()
+            }),
+        );
+        let modified = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(
+            modified.column_is_tbd(2),
+            "外购管法兰外径修改偏离标准后，第 2 列必须强制为 TBD"
+        );
+        for col in [12, 13, 14] {
+            assert!(modified.column_is_tbd(col), "第 {col} 列必须级联 TBD");
+        }
+        assert!(
+            modified.columns.col02_standard_parts < baseline.columns.col02_standard_parts,
+            "ModifiedFromStandard 外购法兰应取消自动套标准外购价"
+        );
+        assert!(
+            modified
+                .warnings
+                .iter()
+                .filter(|w| w.contains("非标(改自"))
+                .count()
+                == 1,
+            "仅修改主法兰时不应误伤配对垫片与盲板 BL 触发重复警告：{:?}",
+            modified.warnings
+        );
         Ok(())
     }
 }
