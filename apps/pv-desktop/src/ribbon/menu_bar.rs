@@ -440,8 +440,12 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             }
         }
         ui.separator();
-        if ui.button("三向剖视图 (X/Y/Z)...").clicked() {
-            app.dialogs.active_dialog = Some(ActiveDialog::TriClip);
+        if ui
+            .button("剖视图 / 操作视图（右下停靠抽屉）...")
+            .on_hover_text("展开右下角单层停靠抽屉：三向剖切、毫米定位、斜剖与剖切方案")
+            .clicked()
+        {
+            InspectorTab::open_clip_drawer(app, ui.ctx());
             ui.close();
         }
         if ui.button("缩放适配全机 (F)").clicked() {
