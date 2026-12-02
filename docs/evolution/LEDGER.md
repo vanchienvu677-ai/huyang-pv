@@ -244,7 +244,7 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 4. **GitHub API 瞬时 EOF**：#83/#84 合并调用两次 EOF，重跑脚本即成；#87 CI 事件从未触发（push→create 时序 + reopen 均无效），**rebase 解决冲突后 force push 的 synchronize 事件必触发**——rebase 解冲突是治本路径（还顺手消化了与 #88 的 Cargo.toml deps 冲突）。
 5. **shell cwd 自删事故 ×2**：从 worktree 内部删自身目录 → cwd 失效全部 shell 报 ENOENT；恢复法 = Write 工具在该路径重建一个文件让 cwd 复活再切走。规矩：删 worktree 一律从主仓发起。
 6. **Rust 2024 保留字**：`gen` 成为保留字（局部变量命名撞车）；`with_file_name`/`std::fs::read(impl AsRef)` 等值传递陷阱——`fs::read(PathBuf)` 会 move。
-7. **遗留 TODO**：Phase 2-1 桌面解构（本轮余量不足，方案解耦五第 1/4 条，建议拆 2~3 PR）；子树 `Arc` Undo（解耦二注记）；4 类弹窗接线；`ingest/` 迁入与 `AiCommand` 变体承接；控制桥唤醒闭包反转；enterprise 审计迁 pv-calc 与 PvDocContainer 版本化（本轮只落魔数分发既有能力）。
+7. **遗留 TODO**：Phase 2-1 桌面解构（本轮余量不足，方案解耦五第 1/4 条，建议拆 2~3 PR）；子树 `Arc` Undo（解耦二注记）；4 类弹窗接线（已由 PR #94 完成合入，2026-12-02 勘误）；`ingest/` 迁入与 `AiCommand` 变体承接；控制桥唤醒闭包反转；enterprise 审计迁 pv-calc 与 PvDocContainer 版本化（本轮只落魔数分发既有能力）。
 
 ## v2.4.0 升级账（闲时多代理）
 
