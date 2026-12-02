@@ -3,7 +3,7 @@
 use super::{ProjectDialog, ProjectDialogFrameState};
 use crate::PvStudioApp;
 use crate::dialog_helpers::{cad_modal_dialog, gh_group_box};
-use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
+use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Stroke};
 use pv_engine::{
     AppCommand, DxfExportOptions, DxfTextEncoding, EngineCommand, ExportCommand, PaperSize,
     StepExportMode, StepExportOptions, StepUpAxis,
@@ -1221,29 +1221,24 @@ pub(super) fn try_show_export_and_file_io(
                                 .size(11.0)
                                 .color(theme::TEXT_SECONDARY),
                             );
-                            ScrollArea::vertical()
-                            .id_salt("pvdoc_files_scroll")
-                            .max_height(105.0)
-                            .show(ui, |ui| {
-                                if scanned_files.is_empty() {
-                                    ui.label(
-                                        RichText::new("工作区暂无已保存模型，可直接拖入文件或使用上方系统打开框选取。")
-                                            .size(11.0)
-                                            .color(theme::TEXT_MUTED),
-                                    );
-                                } else {
-                                    for fpath in scanned_files.iter() {
-                                        ui.horizontal(|ui| {
-                                            ui.label(RichText::new(fpath).size(11.2));
-                                            if ui.small_button("打开").clicked()
-                                                && open_or_route_local_file(app, fpath)
-                                            {
-                                                *close_clicked = true;
-                                            }
-                                        });
-                                    }
+                            if scanned_files.is_empty() {
+                                ui.label(
+                                    RichText::new("工作区暂无已保存模型，可直接拖入文件或使用上方系统打开框选取。")
+                                        .size(11.0)
+                                        .color(theme::TEXT_MUTED),
+                                );
+                            } else {
+                                for fpath in scanned_files.iter() {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(fpath).size(11.2));
+                                        if ui.small_button("打开").clicked()
+                                            && open_or_route_local_file(app, fpath)
+                                        {
+                                            *close_clicked = true;
+                                        }
+                                    });
                                 }
-                            });
+                            }
                         },
                     );
 
@@ -1315,29 +1310,24 @@ pub(super) fn try_show_export_and_file_io(
                                     *close_clicked = true;
                                 }
                             });
-                            ScrollArea::vertical()
-                            .id_salt("folder_models_scroll")
-                            .max_height(96.0)
-                            .show(ui, |ui| {
-                                if folder_scanned_files.is_empty() {
-                                    ui.label(
-                                        RichText::new("点击「浏览文件夹…」选择本地目录即可发现该目录及子目录下的全部模型。")
-                                            .size(11.0)
-                                            .color(theme::TEXT_MUTED),
-                                    );
-                                } else {
-                                    for fpath in folder_scanned_files.iter() {
-                                        ui.horizontal(|ui| {
-                                            ui.label(RichText::new(fpath).size(11.2));
-                                            if ui.small_button("打开").clicked()
-                                                && open_or_route_local_file(app, fpath)
-                                            {
-                                                *close_clicked = true;
-                                            }
-                                        });
-                                    }
+                            if folder_scanned_files.is_empty() {
+                                ui.label(
+                                    RichText::new("点击「浏览文件夹…」选择本地目录即可发现该目录及子目录下的全部模型。")
+                                        .size(11.0)
+                                        .color(theme::TEXT_MUTED),
+                                );
+                            } else {
+                                for fpath in folder_scanned_files.iter() {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(fpath).size(11.2));
+                                        if ui.small_button("打开").clicked()
+                                            && open_or_route_local_file(app, fpath)
+                                        {
+                                            *close_clicked = true;
+                                        }
+                                    });
                                 }
-                            });
+                            }
                             ui.separator();
                             ui.horizontal(|ui| {
                                 ui.label(
@@ -1365,29 +1355,24 @@ pub(super) fn try_show_export_and_file_io(
                                 }
                             });
                             if !folder_ref_meshes.is_empty() {
-                                ScrollArea::vertical()
-                                    .id_salt("folder_ref_meshes_scroll")
-                                    .max_height(84.0)
-                                    .show(ui, |ui| {
-                                        for mpath in folder_ref_meshes.iter() {
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    RichText::new(mpath)
-                                                        .size(11.0)
-                                                        .color(theme::TEXT_SECONDARY),
-                                                );
-                                                if ui.small_button("叠加底模").clicked() {
-                                                    cmds.push(AppCommand::Core(
-                                                        EngineCommand::LoadReferenceMesh {
-                                                            path: mpath.clone(),
-                                                            scale: *ref_mesh_scale,
-                                                        },
-                                                    ));
-                                                    *close_clicked = true;
-                                                }
-                                            });
+                                for mpath in folder_ref_meshes.iter() {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(mpath)
+                                                .size(11.0)
+                                                .color(theme::TEXT_SECONDARY),
+                                        );
+                                        if ui.small_button("叠加底模").clicked() {
+                                            cmds.push(AppCommand::Core(
+                                                EngineCommand::LoadReferenceMesh {
+                                                    path: mpath.clone(),
+                                                    scale: *ref_mesh_scale,
+                                                },
+                                            ));
+                                            *close_clicked = true;
                                         }
                                     });
+                                }
                             }
                         },
                     );

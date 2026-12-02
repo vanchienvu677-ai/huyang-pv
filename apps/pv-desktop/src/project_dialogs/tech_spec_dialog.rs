@@ -7,8 +7,8 @@
 //! - 跨字段校验使用 M 泳道 [`pv_model::TechSpecKey`] accessor 读取的真实工作压力/温度，
 //!   错误以横幅置顶并禁用「保存」。
 
-use pv_engine::{DocumentTab, MediumPhase};
-use pv_model::{ProjectMeta, TechSpecMediumPhase};
+use pv_engine::DocumentTab;
+use pv_model::ProjectMeta;
 
 /// 设备型式：按 `equipment_type` 关键字识别，决定弹窗显示哪些腔室/提示行
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +98,7 @@ impl TechSpecForm {
     }
 }
 
-/// 派生字段只读回显值（打开弹窗时由引擎一次性计算，编辑表单不刷新）
+/// 派生字段只读回显值（随草稿 `ProjectMeta` 设计压温实时重算，不改动原文档）
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TechSpecDerived {
     /// 整机总内容积（m³）
@@ -122,41 +122,35 @@ fn finite_positive(value: f64) -> Option<f64> {
 }
 
 impl TechSpecDerived {
-    /// 从当前文档一次性计算派生字段
+    /// 从当前文档一次性计算派生字段（初始化弹窗用）
     #[must_use]
     pub(crate) fn from_tab(tab: &DocumentTab) -> Self {
+        Self::compute_live(tab, &tab.doc.meta)
+    }
+
+    /// 依据正在编辑的草稿 `ProjectMeta` 实时联动重算 TSG 21 划类与耐压试验压力（不修改原文档）
+    #[must_use]
+    pub(crate) fn compute_live(tab: &DocumentTab, draft_meta: &ProjectMeta) -> Self {
         let summary = &tab.scene.summary;
         let full_volume_m3 = finite_positive(summary.total_internal_vol_m3);
         let net_weight_kg = finite_positive(summary.dry_weight_kg);
 
-        // 耐压试验压力：应力比取主受压壳体设计/常温许用应力（与强度计算书同源）
-        let (sigma_t, sigma_20) = tab.primary_shell_stresses();
-        let test_pressure = Some(tab.compute_pressure_test(sigma_t, sigma_20).describe());
-
-        // 容器类别：用 accessor 读取的真实工作压力，缺失时保守回落到设计压力。
-        let meta = &tab.doc.meta;
-        let working_pressure = meta
-            .working_pressure_mpa()
-            .unwrap_or(meta.design_pressure_a_mpa);
-        let hazard = tab.infer_hazard_group();
-        let phase = match meta.medium_phase() {
-            Some(TechSpecMediumPhase::GasOrLiquefiedGas) => MediumPhase::GasOrLiquefiedGas,
-            Some(TechSpecMediumPhase::LiquidAtOrAboveBoilingPoint) => {
-                MediumPhase::LiquidAtOrAboveBoilingPoint
-            }
-            // 气相空间无独立录入项时取全容积上界，偏保守纳入管辖。
-            Some(TechSpecMediumPhase::LiquidBelowBoilingPoint) => {
-                MediumPhase::LiquidBelowBoilingPoint {
-                    gas_space_volume_m3: full_volume_m3.unwrap_or(0.03),
+        let mut temp_doc = tab.doc.clone();
+        temp_doc.meta = draft_meta.clone();
+        let mut hazard = tab.infer_hazard_group();
+        if let Some(g) = draft_meta.tsg21_medium_group() {
+            hazard = match g {
+                pv_model::TechSpecMediumGroup::Group1ToxicOrExplosive => {
+                    pv_engine::MediumHazardGroup::Group1ToxicOrExplosive
                 }
-            }
-            // 未录入相态时沿用 M 泳道前的保守口径（气体/液化气体）。
-            None => MediumPhase::GasOrLiquefiedGas,
-        };
-        let vessel_category = Some(
-            tab.classify_tsg21(working_pressure, hazard, phase)
-                .category_name,
-        );
+                pv_model::TechSpecMediumGroup::Group2General => {
+                    pv_engine::MediumHazardGroup::Group2General
+                }
+            };
+        }
+        let report = pv_engine::StrengthReportEngine::evaluate(&temp_doc, hazard, false);
+        let test_pressure = Some(report.pressure_test.describe());
+        let vessel_category = Some(report.tsg21.category_name);
 
         Self {
             full_volume_m3,
@@ -295,7 +289,7 @@ mod tests {
         meta.set_leak_test(Some("气密性试验 0.2 MPa"));
         meta.set_insulation_material(Some("岩棉"));
         meta.set_insulation_thickness_mm(Some(90.0));
-        meta.set_medium_phase(Some(TechSpecMediumPhase::GasOrLiquefiedGas));
+        meta.set_medium_phase(Some(pv_model::TechSpecMediumPhase::GasOrLiquefiedGas));
         meta.set_tsg21_medium_group(Some(TechSpecMediumGroup::Group2General));
         meta.set_design_life_note(Some("15年（不含衬里）"));
         meta.set_supervision_note(Some("按压力容器设计制造，但不属于压力容器"));
@@ -335,5 +329,35 @@ mod tests {
         );
         assert!(meta.validate_tech_spec_values().is_empty());
         assert!(validate_tech_spec_cross_fields(&meta).is_empty());
+    }
+
+    #[test]
+    fn test_tech_spec_live_updates_tsg21_and_hydro_pressure() {
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.2;
+        doc.meta.set_working_pressure_mpa(Some(0.15));
+        doc.meta.design_temp_a_c = 80.0;
+        doc.meta
+            .set_medium_phase(Some(pv_model::TechSpecMediumPhase::GasOrLiquefiedGas));
+        doc.meta
+            .set_tsg21_medium_group(Some(TechSpecMediumGroup::Group2General));
+        let tab = DocumentTab::from_document(doc);
+
+        let low = TechSpecDerived::compute_live(&tab, &tab.doc.meta);
+
+        let mut high_meta = tab.doc.meta.clone();
+        high_meta.design_pressure_a_mpa = 2.5;
+        high_meta.set_working_pressure_mpa(Some(2.2));
+        high_meta.design_temp_a_c = 250.0;
+        let high = TechSpecDerived::compute_live(&tab, &high_meta);
+
+        assert_ne!(
+            low.test_pressure, high.test_pressure,
+            "草稿设计压力由 0.2MPa 改为 2.5MPa 后，试验压力必须实时联动刷新：{low:?} vs {high:?}"
+        );
+        assert_ne!(
+            low.vessel_category, high.vessel_category,
+            "草稿压力与温度大幅升高后，TSG 21 划类必须实时联动刷新：{low:?} vs {high:?}"
+        );
     }
 }

@@ -653,41 +653,6 @@ fn cad_modal_shell(
     close_clicked
 }
 
-/// 紧凑 CAD 模态窗体外壳（带自适配纵向滚动区，返回 `true` 表示点击了 `×`）
-pub fn cad_modal_window(
-    ctx: &egui::Context,
-    id: &str,
-    title: &str,
-    desired_w: f32,
-    desired_h: f32,
-    add_contents: impl FnOnce(&mut Ui),
-) -> bool {
-    cad_modal_shell(
-        ctx,
-        id,
-        title,
-        desired_w,
-        desired_h,
-        true,
-        |ui, screen_rect| {
-            let max_scroll_h = (screen_rect.height() - 68.0).max(320.0);
-            Frame::new()
-                .fill(theme::SURFACE_TOP)
-                .inner_margin(Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt(("pv_cad_modal_scroll", id))
-                        .max_height(max_scroll_h)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            add_contents(ui);
-                        });
-                });
-        },
-    )
-}
-
 /// 三段固定 Footer 结构 CAD 参数弹窗：
 /// 顶部 28px 渐变标题栏固定 → 中间独立 ScrollArea 滚动 → 底部钉死全宽贴边 `#eaeef3` Footer（零白缝、不随滚动离开视口）
 pub fn cad_modal_dialog<R>(
