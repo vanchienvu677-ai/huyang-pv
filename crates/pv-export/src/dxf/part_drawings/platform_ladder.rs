@@ -42,7 +42,7 @@ pub(super) fn build_platform_sheet(
         part_name,
         material,
         quantity,
-        "HG/T 21543-2014",
+        "HG/T 21543-2009",
         over.lang,
     );
     let th = 3.0 * scale;

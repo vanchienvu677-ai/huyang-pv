@@ -1998,7 +1998,7 @@ pub fn collect_part_drawings_with_options(
                                 fmt(*sweep_angle_deg),
                                 fmt(*width_mm)
                             ),
-                            "HG/T 21543-2014".to_string(),
+                            "HG/T 21543-2009".to_string(),
                             1,
                             PartBuildSpec::PlatformSeg {
                                 shell_r_mm: shell_r,
