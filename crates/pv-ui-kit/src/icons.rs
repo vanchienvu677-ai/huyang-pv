@@ -455,7 +455,7 @@ impl CadIcon {
             Self::DxfPreview => "2D图预览",
             Self::ExportDxf => "2D施工图",
             Self::FeaMesh => "有限元FEA",
-            Self::DeliveryBundle => "一键交付包",
+            Self::DeliveryBundle => "工程交付包",
             Self::BomExcel => "材料BOM",
             Self::QuotePrice => "14列报价",
             Self::CappCard => "工艺过程卡",
@@ -845,6 +845,22 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// 交付包图标称谓与全仓主称谓一致（AGENTS.md 第 14 条 + 票4 杂项）：
+    /// 统一为「工程交付包」，禁止「一键交付包」等变体回潮
+    #[test]
+    fn delivery_bundle_icon_uses_unified_naming() {
+        assert_eq!(CadIcon::DeliveryBundle.label(), "工程交付包");
+        let banned = concat!("一键交付", "包");
+        for &icon in CadIcon::ALL {
+            assert!(
+                !icon.label().contains(banned),
+                "图标「{}」称谓残留交付包变体「{}」",
+                icon.id_name(),
+                icon.label()
+            );
         }
     }
 }

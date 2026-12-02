@@ -755,7 +755,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
         }
     });
     ribbon_group(ui, "交付打包与配置", |ui| {
-        if ribbon_large_btn(ui, CadIcon::DeliveryBundle, "一键交付包", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::DeliveryBundle, "工程交付包", false, None).clicked() {
             app.trigger_registered_command(ui.ctx(), "export.delivery_bundle");
         }
         if ribbon_large_btn(ui, CadIcon::ViewCube, "离线看图包", false, None).clicked() {

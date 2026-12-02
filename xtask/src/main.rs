@@ -1264,4 +1264,34 @@ mod ci_pruning_tests {
         );
         Ok(())
     }
+
+    /// 交付包称谓统一门禁（票4 杂项 + AGENTS.md 第 14 条）：用户可见文案统一为
+    /// 「交付包」主称谓，禁止残留「一键交付包」变体（注释行不计）
+    #[test]
+    fn delivery_bundle_naming_must_use_unified_term() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or("仓库根目录不存在")?;
+        let banned = concat!("一键交付", "包");
+        let mut violations = Vec::new();
+        for path in collect_workspace_rs_sources(root) {
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            for (idx, line) in text.lines().enumerate() {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                if line.contains(banned) {
+                    violations.push(format!("{}:{}", path.display(), idx + 1));
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "界面文案须统一为「交付包」主称谓，以下位置残留「一键交付包」：{violations:?}"
+        );
+        Ok(())
+    }
 }
