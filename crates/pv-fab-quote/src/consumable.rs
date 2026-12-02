@@ -131,7 +131,7 @@ impl ConsumableCalculator {
                 MaterialGroup::CrMoSteel
                 | MaterialGroup::NickelAlloy
                 | MaterialGroup::TitaniumAlloy => {
-                    // 特种合金不回退碳钢：按各自物理密度计熔敷量并标记焊材定额 TBD
+                    // 特种合金不回退碳钢：按 TBD 处理并触发专用焊材定额告警
                     if !warned_missing_quota {
                         warnings.push(format!(
                             "焊缝「{}」采用特种材料「{}」，需专用焊材定额（不回退碳钢）(TBD)",

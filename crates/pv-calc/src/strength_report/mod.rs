@@ -1063,52 +1063,138 @@ mod t1a_tests {
     fn test_opening_reinf_real_id_h1_repad_and_external_pressure() {
         let mut doc = presets::preset_v1101_vertical_ptfe_tank();
         doc.meta.design_pressure_a_mpa = 0.6;
+        doc.meta.design_temp_a_c = 100.0;
         doc.meta.corr_allow_a_mm = 1.0;
-
-        // 构造一个斜插且短外伸、带明确补强圈尺寸与独立补强圈材料的接管
-        let flange_spec = NozzleFlangeSpec {
-            pipe_series: "A".to_string(),
-            tilt_angle_deg: 60.0,
-            repad_od_mm: 260.0,
-            repad_thickness_mm: 10.0,
-            repad_material: "Q245R".to_string(),
-            ..Default::default()
-        };
 
         if let Some(ap) = doc.assemblies.first_mut()
             && let Some(cyl) = ap
                 .main_chain
                 .iter_mut()
                 .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
-            && let Some(mut noz) = cyl
+            && let Some(template) = cyl
                 .attachments
                 .iter()
                 .find(|a| matches!(a.kind, AttachmentKind::Nozzle { .. }))
                 .cloned()
         {
-            noz.id = 990_001;
-            noz.name = "N-T1A".to_string();
-            noz.material = "S30408".to_string();
-            noz.density_kg_m3 = 7930.0;
-            noz.kind = AttachmentKind::Nozzle {
+            // 1) 正交、足够外伸、标准补强圈对照组
+            let mut n90 = template.clone();
+            n90.id = 990_000;
+            n90.name = "N-T1A-90".to_string();
+            n90.material = "S30408".to_string();
+            n90.density_kg_m3 = 7930.0;
+            n90.kind = AttachmentKind::Nozzle {
                 dn_mm: 100.0,
-                projection_mm: 8.0,
+                projection_mm: 200.0,
                 wall_thickness_mm: 6.0,
-                axial_offset_mm: 500.0,
+                axial_offset_mm: 400.0,
                 angle_deg: 0.0,
                 has_repad: true,
                 pn_mpa: 1.6,
                 is_manhole: false,
-                flange_spec,
+                flange_spec: NozzleFlangeSpec {
+                    pipe_series: "A".to_string(),
+                    tilt_angle_deg: 90.0,
+                    repad_od_mm: 260.0,
+                    repad_thickness_mm: 10.0,
+                    repad_material: "Q245R".to_string(),
+                    ..Default::default()
+                },
             };
-            cyl.attachments.push(noz);
+            cyl.attachments.push(n90);
+
+            // 2) 斜插 60° + 短外伸 8mm + 独立厚补强圈 16mm
+            let mut n60 = template.clone();
+            n60.id = 990_001;
+            n60.name = "N-T1A-60".to_string();
+            n60.material = "S30408".to_string();
+            n60.density_kg_m3 = 7930.0;
+            n60.kind = AttachmentKind::Nozzle {
+                dn_mm: 100.0,
+                projection_mm: 8.0,
+                wall_thickness_mm: 6.0,
+                axial_offset_mm: 600.0,
+                angle_deg: 90.0,
+                has_repad: true,
+                pn_mpa: 1.6,
+                is_manhole: false,
+                flange_spec: NozzleFlangeSpec {
+                    pipe_series: "A".to_string(),
+                    tilt_angle_deg: 60.0,
+                    repad_od_mm: 260.0,
+                    repad_thickness_mm: 16.0,
+                    repad_material: "Q245R".to_string(),
+                    ..Default::default()
+                },
+            };
+            cyl.attachments.push(n60);
+
+            // 3) 未知补强圈材料不得放行
+            let mut n_bad = template;
+            n_bad.id = 990_002;
+            n_bad.name = "N-T1A-BADPAD".to_string();
+            n_bad.material = "S30408".to_string();
+            n_bad.density_kg_m3 = 7930.0;
+            n_bad.kind = AttachmentKind::Nozzle {
+                dn_mm: 100.0,
+                projection_mm: 200.0,
+                wall_thickness_mm: 6.0,
+                axial_offset_mm: 800.0,
+                angle_deg: 180.0,
+                has_repad: true,
+                pn_mpa: 1.6,
+                is_manhole: false,
+                flange_spec: NozzleFlangeSpec {
+                    pipe_series: "A".to_string(),
+                    tilt_angle_deg: 90.0,
+                    repad_od_mm: 260.0,
+                    repad_thickness_mm: 10.0,
+                    repad_material: "UNKNOWN-PAD-MAT".to_string(),
+                    ..Default::default()
+                },
+            };
+            cyl.attachments.push(n_bad);
         }
 
         let rpt = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
-        let noz = rpt.nozzle_checks.iter().find(|n| n.nozzle_tag == "N-T1A");
-        assert!(noz.is_some());
-        if let Some(n) = noz {
-            assert!(n.repad_area_ae_mm2 > 0.0);
+        let n90 = rpt
+            .nozzle_checks
+            .iter()
+            .find(|n| n.nozzle_tag == "N-T1A-90");
+        let n60 = rpt
+            .nozzle_checks
+            .iter()
+            .find(|n| n.nozzle_tag == "N-T1A-60");
+        let nbad = rpt
+            .nozzle_checks
+            .iter()
+            .find(|n| n.nozzle_tag == "N-T1A-BADPAD");
+        assert!(n90.is_some() && n60.is_some() && nbad.is_some());
+        if let (Some(c90), Some(c60), Some(cbad)) = (n90, n60, nbad) {
+            // (1) 斜插 60° 放大 d_op ≈ 1/sin(60°) = 1.1547 倍，所需补强面积显著高于正交 90°
+            assert!(
+                c60.required_area_mm2 > c90.required_area_mm2 * 1.12,
+                "斜插 60° 应放大所需面积：c60={}, c90={}",
+                c60.required_area_mm2,
+                c90.required_area_mm2
+            );
+            // (2) 短外伸 8mm 限制 h1，A2 必须小于长外伸对照组
+            assert!(
+                c60.nozzle_excess_a2_mm2 < c90.nozzle_excess_a2_mm2,
+                "外伸 8mm 应截断 h1：c60_a2={}, c90_a2={}",
+                c60.nozzle_excess_a2_mm2,
+                c90.nozzle_excess_a2_mm2
+            );
+            // (3) 补强圈面积严格随模型 pad_thickness (16mm vs 10mm) 与真实外径变化，而非硬编码估算
+            assert!(
+                (c60.repad_area_ae_mm2 / c90.repad_area_ae_mm2 - 1.6).abs() < 0.05,
+                "补强圈 Ae 应随真实厚度 16/10 比例变化：c60_ae={}, c90_ae={}",
+                c60.repad_area_ae_mm2,
+                c90.repad_area_ae_mm2
+            );
+            // (4) 未知补强圈材料不得通过
+            assert!(!cbad.passed);
+            assert!(cbad.note.contains("补强圈材料"));
         }
 
         // 外压工况不得静默通过
@@ -1117,7 +1203,7 @@ mod t1a_tests {
         let ext_noz = ext_rpt
             .nozzle_checks
             .iter()
-            .find(|n| n.nozzle_tag == "N-T1A");
+            .find(|n| n.nozzle_tag == "N-T1A-60");
         assert!(ext_noz.is_some());
         if let Some(n) = ext_noz {
             assert!(!n.passed);
@@ -1136,12 +1222,13 @@ mod t1a_tests {
             .and_then(|ap| ap.main_chain.first())
             .cloned()
         {
-            let mut tha_mc = base_mc.clone();
-            tha_mc.id = 990_002;
-            tha_mc.name = "碟形封头-T1A".to_string();
-            tha_mc.material = "Q345R".to_string();
-            tha_mc.density_kg_m3 = 7850.0;
-            tha_mc.kind = MainComponentKind::SphericalDishedHead {
+            // 对照 1：Ri = 1000 == Di
+            let mut tha_eq = base_mc.clone();
+            tha_eq.id = 990_010;
+            tha_eq.name = "碟形封头-Ri1000".to_string();
+            tha_eq.material = "Q345R".to_string();
+            tha_eq.density_kg_m3 = 7850.0;
+            tha_eq.kind = MainComponentKind::SphericalDishedHead {
                 head_kind: SphericalHeadKind::Torispherical,
                 inner_diameter_mm: 1000.0,
                 thickness_mm: 12.0,
@@ -1151,16 +1238,40 @@ mod t1a_tests {
                 flipped: false,
                 standard: String::new(),
             };
-            tha_mc.attachments.clear();
+            tha_eq.attachments.clear();
+
+            // 对照 2：Ri = 1200 != Di (1000)，按 GB/T 150.3 分子用 Ri 而非 Di，且 M 随 √(Ri/r) 更大
+            let mut tha_ri = tha_eq.clone();
+            tha_ri.id = 990_011;
+            tha_ri.name = "碟形封头-Ri1200".to_string();
+            tha_ri.kind = MainComponentKind::SphericalDishedHead {
+                head_kind: SphericalHeadKind::Torispherical,
+                inner_diameter_mm: 1000.0,
+                thickness_mm: 12.0,
+                crown_radius_mm: 1200.0,
+                knuckle_radius_mm: 100.0,
+                straight_flange_mm: 25.0,
+                flipped: false,
+                standard: String::new(),
+            };
+
             if let Some(ap) = doc.assemblies.first_mut() {
-                ap.main_chain.push(tha_mc);
+                ap.main_chain.push(tha_eq);
+                ap.main_chain.push(tha_ri);
             }
         }
         let rpt = StrengthReportEngine::evaluate(&doc, MediumHazardGroup::Group2General, false);
-        let tha = rpt.components.iter().find(|c| c.name == "碟形封头-T1A");
-        assert!(tha.is_some());
-        if let Some(c) = tha {
-            assert!(c.formula_note.contains("p·Ri·M"));
+        let c_eq = rpt.components.iter().find(|c| c.name == "碟形封头-Ri1000");
+        let c_ri = rpt.components.iter().find(|c| c.name == "碟形封头-Ri1200");
+        assert!(c_eq.is_some() && c_ri.is_some());
+        if let (Some(eq), Some(ri)) = (c_eq, c_ri) {
+            assert!(ri.formula_note.contains("p·Ri·M"));
+            assert!(
+                ri.calculated_thickness_mm > eq.calculated_thickness_mm * 1.20,
+                "碟形封头必须使用 Ri 而非 Di：ri_calc={}, di_calc={}",
+                ri.calculated_thickness_mm,
+                eq.calculated_thickness_mm
+            );
         }
 
         // 含未校核元件（如平盖）时 all_passed 必须为 false

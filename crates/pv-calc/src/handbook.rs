@@ -1471,6 +1471,14 @@ mod tests {
             .ok_or("Class 150 exists")?;
         assert!((cl150 - 1.96).abs() < 1e-3);
         assert!(lookup_flange_mawp_asme_class(FlangeMatGroup::CarbonSteel3E0, 125, 20.0).is_none());
+        assert!(
+            lookup_flange_mawp_20592_checked(FlangeMatGroup::CarbonSteel3E0, 16, 450.0).is_none(),
+            "超过 400℃ 上限的法兰 MAWP 不得静默钳位"
+        );
+        assert!(
+            (lookup_flange_mawp_20592(FlangeMatGroup::CarbonSteel3E0, 16, 450.0) - 0.0).abs()
+                < 1e-6
+        );
         Ok(())
     }
 
@@ -1485,6 +1493,12 @@ mod tests {
         doc.meta.design_pressure_a_mpa = 3.0;
         let fail_items = audit_document_flange_mawp(&doc);
         assert!(fail_items.iter().any(|i| !i.passed && i.margin_mpa < 0.0));
+
+        // 温度超过 400℃ 上限时不得静默钳位放行
+        doc.meta.design_pressure_a_mpa = 0.5;
+        doc.meta.design_temp_a_c = 450.0;
+        let over_temp_items = audit_document_flange_mawp(&doc);
+        assert!(over_temp_items.iter().any(|i| !i.passed));
 
         let t24 = calc_flange_bolt_torque_nm(24.0, 280.0, 0.16).ok_or("M24 torque")?;
         assert!(t24.tensile_stress_area_mm2 > 340.0 && t24.tensile_stress_area_mm2 < 370.0);
