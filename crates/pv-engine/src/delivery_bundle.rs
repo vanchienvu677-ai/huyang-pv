@@ -2,14 +2,13 @@
 
 use crate::DocumentTab;
 use pv_calc::{
-    MediumHazardGroup, MediumPhase, StrengthCalcReport, StrengthReportEngine,
-    Tsg21ClassificationResult,
+    MediumHazardGroup, StrengthCalcReport, StrengthReportEngine, Tsg21ClassificationResult,
 };
 use pv_export::{
     DwgExportOptions, DwgVersion, DxfExportOptions, ExportBomRow, ExportBomTable,
-    ExportTechSummary, FabricationDxfOptions, HtmlDeliveryOptions, StepExportOptions,
-    export_all_part_drawings, export_dwg_native, export_dxf_r12, export_fabrication_dxf_r12,
-    export_html_delivery_to_file, export_step_ap214,
+    FabricationDxfOptions, HtmlDeliveryOptions, StepExportOptions, export_all_part_drawings,
+    export_dwg_native, export_dxf_r12, export_fabrication_dxf_r12, export_html_delivery_to_file,
+    export_step_ap214,
 };
 use pv_fab_quote::{
     BomCategory, CappEngine, CappProcessCard, QuoteEngine, QuoteReport, WeightSource,
@@ -67,20 +66,7 @@ impl DocumentTab {
         };
         let eq_name = &self.doc.meta.equipment_name;
 
-        let tsg = self.classify_tsg21(
-            self.doc.meta.design_pressure_a_mpa,
-            hazard_group,
-            MediumPhase::GasOrLiquefiedGas,
-        );
-        let (st, s20) = self.primary_shell_stresses();
-        let ptest = self.compute_pressure_test(st, s20);
-        let tech = ExportTechSummary {
-            tsg21_category: tsg.category_name.clone(),
-            requires_gov_inspection: tsg.requires_gov_inspection,
-            pressure_test_desc: ptest.describe(),
-            ndt_requirement: format!("{:.0}% RT", tsg.recommended_ndt_ratio_pct),
-            extra_tech_notes: Vec::new(),
-        };
+        let (tsg, tech) = self.build_export_tech_summary();
 
         let quote_rep = QuoteEngine::evaluate(&self.doc, &self.scene, &self.pricing_profile)
             .map_err(|e| format!("生成 14 列报价与 BOM 失败：{e}"))?;
