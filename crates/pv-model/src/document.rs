@@ -1116,6 +1116,7 @@ mod hidden_count_tests {
             cyl_trim_start_thk_mm: Some(12.0),
             cyl_trim_end_len_mm: Some(60.0),
             cyl_trim_end_thk_mm: Some(10.0),
+            ..Default::default()
         };
         doc.set_main_extra_meta(node_id, &meta);
         assert!(

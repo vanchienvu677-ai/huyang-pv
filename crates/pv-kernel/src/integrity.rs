@@ -352,6 +352,25 @@ pub(crate) fn check_document_geometry_integrity(
                 if pv_model::is_skirt_nested_bottom_head(Some(prev), mc) {
                     continue;
                 }
+                // 浮头式等变径配对设备法兰（如 DN500 壳体法兰 + DN600 外头盖法兰）：外径与螺栓孔数匹配即合法配对
+                let is_paired_stepped_flange = matches!(
+                    (&prev.kind, &mc.kind),
+                    (
+                        MainComponentKind::EquipmentFlange {
+                            outer_diameter_mm: od1,
+                            bolt_count: n1,
+                            ..
+                        },
+                        MainComponentKind::EquipmentFlange {
+                            outer_diameter_mm: od2,
+                            bolt_count: n2,
+                            ..
+                        },
+                    ) if (od1 - od2).abs() <= 5.0 && n1 == n2 && *n1 >= 4
+                );
+                if is_paired_stepped_flange {
+                    continue;
+                }
                 if let (Some((_, prev_end_di)), Some((curr_start_di, _))) = (
                     butt_joint_inner_diameters_mm(&prev.kind),
                     butt_joint_inner_diameters_mm(&mc.kind),
@@ -482,5 +501,157 @@ mod tests {
             }),
             "接管轴向超出父筒体长度必须触发 Error 级 NOZZLE_OUT_OF_BOUNDS 告警"
         );
+    }
+
+    #[test]
+    fn floating_head_paired_stepped_flanges_exempt_mismatch_and_generate_bolts() {
+        use pv_model::{AssemblyPoint, MfgStatus, Orientation, PartVisual};
+
+        let mut doc = pv_model::presets::empty_document(0);
+        doc.assemblies.clear();
+        let f1_id = doc.alloc_id();
+        let f2_id = doc.alloc_id();
+        let ap_id = doc.alloc_id();
+        doc.assemblies.push(AssemblyPoint {
+            id: ap_id,
+            name: "浮头异径法兰段".to_string(),
+            origin_mm: [0.0, 0.0, 0.0],
+            orientation: Orientation::Vertical,
+            custom_frame: None,
+            main_chain: vec![
+                MainComponent {
+                    id: f1_id,
+                    name: "壳程非标法兰(DN500)".to_string(),
+                    material: "20II".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::EquipmentFlange {
+                        inner_diameter_mm: 500.0,
+                        outer_diameter_mm: 795.0,
+                        height_mm: 75.0,
+                        bolt_count: 20,
+                        facing: "RF".to_string(),
+                        pn_mpa: 1.6,
+                        flipped: true,
+                    },
+                    attachments: Vec::new(),
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                },
+                MainComponent {
+                    id: f2_id,
+                    name: "外头盖法兰(DN600)".to_string(),
+                    material: "20II".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::EquipmentFlange {
+                        inner_diameter_mm: 600.0,
+                        outer_diameter_mm: 795.0,
+                        height_mm: 75.0,
+                        bolt_count: 20,
+                        facing: "RF".to_string(),
+                        pn_mpa: 1.6,
+                        flipped: false,
+                    },
+                    attachments: Vec::new(),
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                },
+            ],
+        });
+
+        let scene = evaluate_document(&doc);
+        assert!(
+            !scene
+                .modeling_warnings
+                .iter()
+                .any(|w| w.code == "MAIN_CHAIN_DIAMETER_MISMATCH"),
+            "外径与螺栓孔数匹配的浮头异径非标配对法兰不应触发 MAIN_CHAIN_DIAMETER_MISMATCH"
+        );
+        assert_eq!(
+            scene.instanced_fasteners.len(),
+            1,
+            "浮头异径配对法兰应生成 1 组贯通螺栓"
+        );
+        assert_eq!(scene.instanced_fasteners[0].instances.len(), 20);
+    }
+
+    #[test]
+    fn flange_extended_tubesheet_generates_perforated_bolt_ring() {
+        use pv_model::{AssemblyPoint, MfgStatus, Orientation, PartVisual};
+
+        let mut doc = pv_model::presets::empty_document(0);
+        doc.assemblies.clear();
+        let f_id = doc.alloc_id();
+        let g_id = doc.alloc_id();
+        let ts_id = doc.alloc_id();
+        let ap_id = doc.alloc_id();
+        doc.assemblies.push(AssemblyPoint {
+            id: ap_id,
+            name: "兼作法兰管板段".to_string(),
+            origin_mm: [0.0, 0.0, 0.0],
+            orientation: Orientation::Vertical,
+            custom_frame: None,
+            main_chain: vec![
+                MainComponent {
+                    id: f_id,
+                    name: "管箱法兰".to_string(),
+                    material: "20II".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::EquipmentFlange {
+                        inner_diameter_mm: 500.0,
+                        outer_diameter_mm: 660.0,
+                        height_mm: 65.0,
+                        bolt_count: 20,
+                        facing: "RF".to_string(),
+                        pn_mpa: 1.6,
+                        flipped: true,
+                    },
+                    attachments: Vec::new(),
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                },
+                MainComponent {
+                    id: g_id,
+                    name: "管程垫片".to_string(),
+                    material: "缠绕垫".to_string(),
+                    density_kg_m3: 2200.0,
+                    kind: MainComponentKind::Gasket {
+                        inner_diameter_mm: 520.0,
+                        outer_diameter_mm: 560.0,
+                        thickness_mm: 4.5,
+                        radial_expand_mm: 0.0,
+                    },
+                    attachments: Vec::new(),
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                },
+                MainComponent {
+                    id: ts_id,
+                    name: "固定管板".to_string(),
+                    material: "16MnIII".to_string(),
+                    density_kg_m3: 7850.0,
+                    kind: MainComponentKind::Tubesheet {
+                        outer_diameter_mm: 660.0,
+                        thickness_mm: 44.0,
+                        tube_od_mm: 19.0,
+                        tube_pitch_mm: 25.0,
+                        hole_count: 203,
+                    },
+                    attachments: Vec::new(),
+                    visual: PartVisual::default(),
+                    mfg: MfgStatus::default(),
+                },
+            ],
+        });
+
+        let scene = evaluate_document(&doc);
+        let ts_part = scene.parts.iter().find(|p| p.node_id == ts_id);
+        assert!(ts_part.is_some(), "固定管板应生成渲染件");
+        if let Some(part) = ts_part {
+            assert!(
+                part.mesh.vertices.len() > 1000,
+                "兼作法兰管板应生成带真实螺栓通孔的网格，实际顶点数 {}",
+                part.mesh.vertices.len()
+            );
+        }
     }
 }

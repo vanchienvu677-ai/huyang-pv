@@ -170,6 +170,82 @@ pub fn solve_tube_layout(spec: &TubeBundleSpec) -> TubeLayoutResult {
     }
 }
 
+/// 分程管数均衡校核与分程隔板槽净面积结果（对标 VCAD `tblay` + `151ad`）
+#[derive(Debug, Clone, PartialEq)]
+pub struct PassBalanceSummary {
+    /// 管程数（1 / 2 / 4）
+    pub pass_count: u32,
+    /// 各管程实际分配管数
+    pub per_pass_counts: Vec<usize>,
+    /// 各管程最大不均衡度（`((max - min) / avg) * 100%`）
+    pub max_imbalance_pct: f64,
+    /// 分程隔板槽净面积 A_d（mm²，GB/T 151-2014 隔板槽面积计算）
+    pub partition_groove_area_mm2: f64,
+}
+
+/// 统计各管程管数均衡度并计算 GB/T 151-2014 分程隔板槽面积（mm²）
+#[must_use]
+pub fn compute_pass_balance_and_groove_area(
+    layout: &TubeLayoutResult,
+    pass_partition_lanes: u32,
+    outer_limit_dia_mm: f64,
+    groove_width_mm: f64,
+) -> PassBalanceSummary {
+    let gw = if groove_width_mm > 1.0 {
+        groove_width_mm
+    } else {
+        12.0
+    };
+    let span = outer_limit_dia_mm.max(50.0);
+    let (pass_count, per_pass_counts, groove_area) = if pass_partition_lanes == 0 {
+        (1_u32, vec![layout.straight_tubes.len()], 0.0)
+    } else if pass_partition_lanes == 1 {
+        let mut upper = 0_usize;
+        let mut lower = 0_usize;
+        for t in &layout.straight_tubes {
+            if t.y_mm >= 0.0 {
+                upper += 1;
+            } else {
+                lower += 1;
+            }
+        }
+        (2_u32, vec![upper, lower], span * gw)
+    } else {
+        let mut q = [0_usize; 4];
+        for t in &layout.straight_tubes {
+            let idx = match (t.x_mm >= 0.0, t.y_mm >= 0.0) {
+                (true, true) => 0,
+                (false, true) => 1,
+                (false, false) => 2,
+                (true, false) => 3,
+            };
+            q[idx] += 1;
+        }
+        let area = (2.0 * span * gw - gw * gw).max(span * gw);
+        (4_u32, q.to_vec(), area)
+    };
+
+    let min_c = per_pass_counts.iter().copied().min().unwrap_or(0) as f64;
+    let max_c = per_pass_counts.iter().copied().max().unwrap_or(0) as f64;
+    let avg_c = if per_pass_counts.is_empty() {
+        0.0
+    } else {
+        per_pass_counts.iter().sum::<usize>() as f64 / per_pass_counts.len() as f64
+    };
+    let max_imbalance_pct = if avg_c > 0.0 {
+        ((max_c - min_c) / avg_c) * 100.0
+    } else {
+        0.0
+    };
+
+    PassBalanceSummary {
+        pass_count,
+        per_pass_counts,
+        max_imbalance_pct,
+        partition_groove_area_mm2: groove_area,
+    }
+}
+
 fn generate_grid_points(
     pattern: TubeLayoutPattern,
     pitch: f32,

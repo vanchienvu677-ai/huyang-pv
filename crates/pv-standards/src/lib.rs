@@ -78,9 +78,14 @@ pub use handbook_tables::{
 };
 pub use head::types::{HeadSpecRecord, HeadStandardType};
 pub use heat_exchanger_tables::{
+    FLOATING_HEAD_HOOK_RING_STANDARDS, FloatingHeadHookRingRecord, FloatingHeadShellFlangeRecord,
     GB151_BAFFLE_MIN_THICKNESS_MM, GB151_TIE_ROD_MIN_COUNTS, GB151_TIE_ROD_SHELL_DN_BANDS_MM,
-    GB151_TUBE_PITCH_STANDARDS, TieRodStandardRecord, TubePitchStandardRecord, find_gb151_tie_rod,
-    find_gb151_tube_pitch, gb151_baffle_min_thickness_mm,
+    GB151_TUBE_PITCH_STANDARDS, GB151_TUBESHEET_HOLE_TOLERANCES, GB29465_SHELL_FLANGE_STANDARDS,
+    Gb151HxToleranceSummary, TEMA_TUBESHEET_HOLE_TOLERANCES, TemaTubesheetHoleRecord,
+    TieRodStandardRecord, TubeBundleGrade, TubePitchStandardRecord, TubesheetHoleToleranceRecord,
+    find_floating_head_hook_ring, find_gb151_tie_rod, find_gb151_tube_pitch,
+    find_gb151_tubesheet_hole_tolerance, find_gb29465_shell_flange,
+    find_tema_tubesheet_hole_tolerance, gb151_baffle_min_thickness_mm, gb151_hx_tolerance_summary,
 };
 pub use huyang_enterprise::{
     ConfirmedPipeLinerSpec, DrainRingSpec, HUYANG_CONFIRMED_PIPE_LINER_SPECS,
