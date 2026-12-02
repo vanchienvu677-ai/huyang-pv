@@ -275,6 +275,9 @@ pub struct DialogManager {
     pub active_dialog_initial_tab: Option<usize>,
     /// 是否正在显示「审图模式下修改报价单价」确认框（票4 X5：审图模式下报价单价可改但需确认）
     pub confirm_review_quote_apply: bool,
+    /// 轻悬浮实时预览弹窗的未结算撤销事务（票4 T4-B：编辑态调参期间模型实时刷新，
+    /// 关窗时确定提交合并为 1 步撤销、取消整段回滚零撤销污染）
+    pub dialog_undo_token: Option<pv_engine::UndoTransactionToken>,
 }
 
 impl DialogManager {
@@ -283,6 +286,8 @@ impl DialogManager {
         self.active_dialog = None;
         self.project_dialog = None;
         self.confirm_review_quote_apply = false;
+        // 跨标签清窗必须同时作废未结算的预览事务（令牌绑定原标签索引）
+        self.dialog_undo_token = None;
     }
 }
 

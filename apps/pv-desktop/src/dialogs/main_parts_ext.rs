@@ -469,6 +469,11 @@ pub(super) fn try_show_main_part_ext_dialog(
             thickness_mm,
             radial_expand_mm,
         } => {
+            // 票 4 T4-B：编辑态开启轻悬浮实时预览撤销事务（取消回滚零污染 / 确定单步撤销）
+            let gasket_edit = edit_id.is_some();
+            if gasket_edit && app.dialogs.dialog_undo_token.is_none() {
+                app.dialogs.dialog_undo_token = app.engine.begin_undo_transaction();
+            }
             let (act, cmd) = show_gasket_dialog(
                 ctx,
                 &mut keep_open,
@@ -481,6 +486,37 @@ pub(super) fn try_show_main_part_ext_dialog(
                 thickness_mm,
                 radial_expand_mm,
             );
+            // 编辑态 80ms 防抖实时预览：参数签名稳定后即时派发更新命令刷新 3D（事务内不污染撤销栈）
+            if gasket_edit {
+                let params = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    inner_diameter_mm.to_bits().hash(h);
+                    outer_diameter_mm.to_bits().hash(h);
+                    thickness_mm.to_bits().hash(h);
+                    radial_expand_mm.to_bits().hash(h);
+                });
+                let preview_node = *edit_id;
+                let preview_name = name.clone();
+                let preview_material = material.clone();
+                let preview_kind = MainComponentKind::Gasket {
+                    inner_diameter_mm: *inner_diameter_mm,
+                    outer_diameter_mm: (*outer_diameter_mm).max(*inner_diameter_mm + 10.0),
+                    thickness_mm: *thickness_mm,
+                    radial_expand_mm: *radial_expand_mm,
+                };
+                crate::dialog_helpers::live_preview_dispatch(ctx, "gasket_param", params, || {
+                    if let Some(id) = preview_node {
+                        app.dispatch_core_command(EngineCommand::UpdateMainComponent {
+                            node_id: id,
+                            name: preview_name,
+                            material: preview_material,
+                            kind: preview_kind,
+                        });
+                    }
+                });
+            }
             submit_cmd = cmd;
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
                 close_clicked = true;

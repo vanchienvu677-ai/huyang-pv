@@ -915,6 +915,9 @@ pub(crate) fn finalize_active_dialog_frame(
         tab.viewport.background = bg;
         app.dialogs.active_dialog_dirty = false;
     }
+    // 轻悬浮实时预览事务结算（票 4 T4-B）：先判定本帧是否产生了提交命令；
+    // 结算本身延迟到丢弃确认（Esc / × 的「放弃修改？」）落定之后执行。
+    let had_preview_submission = state.submit_cmd.is_some() || !state.extra_cmds.is_empty();
     if let Some(cmd) = state.submit_cmd.take() {
         app.dispatch_core_command(cmd);
         app.dialogs.active_dialog_dirty = false;
@@ -969,6 +972,17 @@ pub(crate) fn finalize_active_dialog_frame(
                     _ => {}
                 }
             }
+        }
+    }
+    // 轻悬浮实时预览事务结算（票 4 T4-B）：确定提交 → 整段调参合并为 1 步撤销；
+    // 取消 / Esc 关闭（含确认放弃修改）→ 整体回滚零撤销污染；弹窗保持打开且无提交 → 令牌归还续用。
+    if let Some(token) = app.dialogs.dialog_undo_token.take() {
+        if had_preview_submission {
+            app.engine.commit_undo_transaction(token, true);
+        } else if state.keep_open && !state.close_clicked {
+            app.dialogs.dialog_undo_token = Some(token);
+        } else {
+            let _ = app.engine.rollback_undo_transaction(token);
         }
     }
     if state.keep_open && !state.close_clicked {

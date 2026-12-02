@@ -1,0 +1,228 @@
+//! 无暗幕轻悬浮参数弹窗与实时 3D 预览共享纯逻辑（票 4 泳道 T4-B）
+//!
+//! - 轻悬浮弹窗默认停靠 3D 视口侧边（为右栏检查器留位），按弹窗类型会话级记忆位置；
+//! - 元件参数弹窗「新建 / 编辑」双态实时预览的 80ms 防抖判定；
+//! - 配合 `PvEngine::begin_undo_transaction` 实现「取消回滚零 Undo 污染、确定只记 1 步 Undo」。
+
+/// 实时 3D 预览参数稳定窗（ms）：拖拽/连续输入期间不逐帧派发引擎命令
+pub const LIVE_PREVIEW_DEBOUNCE_MS: u64 = 80;
+
+/// 参数键抖动或指针拖拽中不派发实时预览命令，交互结束且键稳定超过防抖窗才提交
+#[must_use]
+pub fn live_preview_can_dispatch(pointer_down: bool, key_stable_ms: u64) -> bool {
+    !pointer_down && key_stable_ms >= LIVE_PREVIEW_DEBOUNCE_MS
+}
+
+/// 实时 3D 预览防抖状态机（按弹窗缓存键存放于 `Context` 临时存储）
+#[derive(Debug, Clone)]
+pub struct LivePreviewDebounce {
+    /// 待派发的参数签名（调参过程中只记录最新值）
+    pending_hash: Option<u64>,
+    /// 待派发签名首次出现的时间戳（ms）
+    pending_since_ms: u64,
+    /// 上一次成功派发的参数签名（相同签名不重复派发）
+    last_dispatched: Option<u64>,
+}
+
+impl LivePreviewDebounce {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            pending_hash: None,
+            pending_since_ms: 0,
+            last_dispatched: None,
+        }
+    }
+
+    /// 记录最新参数签名；返回 `true` 表示本轮调参产生了新待派发值
+    pub fn note_params(&mut self, params_hash: u64, now_ms: u64) -> bool {
+        if self.last_dispatched == Some(params_hash) {
+            // 与上次已派发值一致（如弹窗重开回显），无需再派发
+            self.pending_hash = None;
+            return false;
+        }
+        if self.pending_hash == Some(params_hash) {
+            return false;
+        }
+        self.pending_hash = Some(params_hash);
+        self.pending_since_ms = now_ms;
+        true
+    }
+
+    /// 防抖窗到期且指针已释放时取出待派发签名；否则返回 `None` 并请求按剩余等待时间重绘
+    pub fn take_due(
+        &mut self,
+        ctx: &egui::Context,
+        now_ms: u64,
+        pointer_down: bool,
+    ) -> Option<u64> {
+        let hash = self.pending_hash?;
+        let stable_ms = now_ms.saturating_sub(self.pending_since_ms);
+        if live_preview_can_dispatch(pointer_down, stable_ms) {
+            self.pending_hash = None;
+            self.last_dispatched = Some(hash);
+            Some(hash)
+        } else {
+            let wait_ms = LIVE_PREVIEW_DEBOUNCE_MS.saturating_sub(stable_ms).max(16);
+            ctx.request_repaint_after(std::time::Duration::from_millis(wait_ms));
+            None
+        }
+    }
+}
+
+impl Default for LivePreviewDebounce {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 轻悬浮弹窗为窗口右栏（检查器面板）预留的停靠让位宽度（px）
+pub const FLOATING_DOCK_RIGHT_RESERVE: f32 = 300.0;
+/// 轻悬浮弹窗与屏幕边缘的最小间距（px）
+pub const FLOATING_DOCK_MARGIN: f32 = 12.0;
+
+/// 轻悬浮弹窗默认停靠位置：贴 3D 视口右缘（让位右栏面板），垂直居中
+#[must_use]
+pub fn floating_dock_default_pos(screen: egui::Rect, size: [f32; 2]) -> egui::Pos2 {
+    let x = (screen.right() - size[0] - FLOATING_DOCK_RIGHT_RESERVE - FLOATING_DOCK_MARGIN)
+        .max(screen.left() + FLOATING_DOCK_MARGIN);
+    let y = screen.top() + ((screen.height() - size[1]) * 0.5).max(FLOATING_DOCK_MARGIN);
+    egui::pos2(x, y)
+}
+
+/// 轻悬浮弹窗位置钳位：整体保持在屏幕可见范围内（至少保留标题栏可抓取）
+#[must_use]
+pub fn floating_pos_clamped(pos: egui::Pos2, size: [f32; 2], screen: egui::Rect) -> egui::Pos2 {
+    let min_x = (screen.right() - 80.0 - size[0]).max(screen.left() - size[0] + 80.0);
+    egui::pos2(
+        pos.x.clamp(min_x, screen.right() - 80.0),
+        pos.y
+            .clamp(screen.top(), (screen.bottom() - 44.0).max(screen.top())),
+    )
+}
+
+/// 轻悬浮弹窗尺寸钳位：不小于最小可用尺寸，不大于屏幕可用范围
+#[must_use]
+pub fn floating_size_clamped(size: egui::Vec2, screen: egui::Rect) -> egui::Vec2 {
+    egui::Vec2::new(
+        size.x.clamp(
+            320.0,
+            (screen.width() - 2.0 * FLOATING_DOCK_MARGIN).max(320.0),
+        ),
+        size.y.clamp(
+            180.0,
+            (screen.height() - 2.0 * FLOATING_DOCK_MARGIN).max(180.0),
+        ),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 80ms 防抖判定：指针按住或窗口未满时不得派发，交互结束且稳定到期才放行
+    #[test]
+    fn live_preview_debounce_requires_stable_window_and_pointer_release() {
+        assert!(
+            !live_preview_can_dispatch(true, u64::MAX),
+            "指针拖拽中（滑杆/输入）不得派发实时预览命令"
+        );
+        assert!(
+            !live_preview_can_dispatch(false, LIVE_PREVIEW_DEBOUNCE_MS - 1),
+            "参数键稳定不足 80ms 时不得派发实时预览命令"
+        );
+        assert!(
+            live_preview_can_dispatch(false, LIVE_PREVIEW_DEBOUNCE_MS),
+            "指针释放且参数键稳定满 80ms 后应允许派发实时预览命令"
+        );
+    }
+
+    /// 防抖状态机：调参中只保留最新待派发值，同值不重复派发，到期取走后清空
+    #[test]
+    fn live_preview_debounce_keeps_latest_params_and_dedups_dispatch() {
+        let ctx = egui::Context::default();
+        let mut debounce = LivePreviewDebounce::new();
+        assert!(debounce.note_params(111, 1000), "首次调参应登记待派发签名");
+        assert!(!debounce.note_params(222, 1030), "抖动中只保留最新签名");
+        assert_eq!(
+            debounce.pending_hash,
+            Some(222),
+            "调参抖动期间应只保留最新参数签名"
+        );
+        // 未过防抖窗：取不到派发值
+        assert_eq!(debounce.take_due(&ctx, 1050, true), None);
+        assert_eq!(debounce.take_due(&ctx, 1050, false), None);
+        // 指针释放且稳定满 80ms：取走最新签名并清空待派发
+        assert_eq!(debounce.take_due(&ctx, 1110, false), Some(222));
+        assert_eq!(debounce.pending_hash, None);
+        // 同签名再次登记不重复派发（如弹窗重开回显同值）
+        assert!(!debounce.note_params(222, 1200));
+        assert!(debounce.note_params(333, 1200), "新参数应重新登记");
+    }
+
+    /// 轻悬浮默认停靠：贴 3D 视口右缘并为右栏让位，垂直居中
+    #[test]
+    fn floating_dialog_docks_to_viewport_right_with_inspector_reserve() {
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1080.0));
+        let size = [520.0, 420.0];
+        let pos = floating_dock_default_pos(screen, size);
+        assert!(
+            (pos.x - (1920.0 - 520.0 - FLOATING_DOCK_RIGHT_RESERVE - FLOATING_DOCK_MARGIN)).abs()
+                < 1e-3,
+            "默认停靠 x 应贴 3D 视口右缘并让位右栏: {}",
+            pos.x
+        );
+        assert!(
+            (pos.y - (1080.0 - 420.0) * 0.5).abs() < 1e-3,
+            "默认停靠 y 应垂直居中: {}",
+            pos.y
+        );
+        // 窄屏（小于 弹窗宽 + 让位宽）时收缩到左缘最小间距，不越屏
+        let small = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(700.0, 520.0));
+        let pos_small = floating_dock_default_pos(small, size);
+        assert!(
+            pos_small.x >= small.left() + FLOATING_DOCK_MARGIN - 1e-3,
+            "窄屏默认停靠不得越过屏幕左缘"
+        );
+    }
+
+    /// 拖动后的位置记忆钳位：整体保持在屏幕可见范围内
+    #[test]
+    fn floating_dialog_pos_memory_is_clamped_into_screen() {
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        let size = [480.0, 360.0];
+        // 拖出右边界：钳回保留 80px 可抓取
+        let out_right = floating_pos_clamped(egui::pos2(1400.0, 200.0), size, screen);
+        assert!(
+            out_right.x <= screen.right() - 80.0,
+            "拖出右缘应被钳回: {}",
+            out_right.x
+        );
+        // 拖出下边界：保留 44px 标题栏可抓取
+        let out_bottom = floating_pos_clamped(egui::pos2(300.0, 900.0), size, screen);
+        assert!(
+            out_bottom.y <= screen.bottom() - 44.0,
+            "拖出下缘应保留标题栏可见: {}",
+            out_bottom.y
+        );
+        // 正常位置不被误移
+        let normal = floating_pos_clamped(egui::pos2(300.0, 200.0), size, screen);
+        assert_eq!(normal, egui::pos2(300.0, 200.0));
+    }
+
+    /// 轻悬浮尺寸钳位：边缘拖拽缩放的下限与屏幕上限
+    #[test]
+    fn floating_dialog_resize_is_clamped_between_min_and_screen() {
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0));
+        assert_eq!(
+            floating_size_clamped(egui::vec2(100.0, 100.0), screen),
+            egui::Vec2::new(320.0, 180.0),
+            "缩到过小应钳到最小可用尺寸"
+        );
+        assert_eq!(
+            floating_size_clamped(egui::vec2(3000.0, 2000.0), screen),
+            egui::Vec2::new(1256.0, 776.0),
+            "放大超过屏幕应钳到屏幕可用范围"
+        );
+    }
+}

@@ -1020,9 +1020,11 @@ pub fn show_gasket_dialog(
         false
     };
     let mut std_hdr = load_dialog_std_hdr(ctx, std_id, "HG/T 20610-2009", is_edit, init_gasket_dev);
-    let action = crate::dialog_helpers::cad_modal_dialog(
+    // 票 4 T4-B：垫片弹窗接入无暗幕轻悬浮外壳（默认停靠 3D 视口右缘、按类型记忆位置、
+    // 边缘拖拽缩放），编辑态配合撤销事务实现边调参边旋转缩放 3D 视口的实时预览。
+    let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
-        "pv_dlg_skirt_parts_2",
+        "gasket_param",
         "法兰垫片 · HG/T 20610 / HG/T 20606 / NB/T 47024~47026（标准选型+径向扩大）",
         [620.0, 440.0],
         keep_open,
