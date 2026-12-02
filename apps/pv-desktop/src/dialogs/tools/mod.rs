@@ -495,7 +495,8 @@ pub(super) fn try_show_tool_dialog(
             )
             .unwrap_or(RefPoseAct::None);
             match act {
-                RefPoseAct::None | RefPoseAct::Cancel => {
+                RefPoseAct::None => {}
+                RefPoseAct::Cancel => {
                     close_clicked = true;
                 }
                 RefPoseAct::Save => {

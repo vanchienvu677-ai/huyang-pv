@@ -636,17 +636,19 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
+                if tab.doc.find_main(node_id).is_none()
+                    && tab.doc.find_attachment(node_id).is_none()
+                {
+                    return Err(EngineError::NotFound {
+                        message: format!("未找到可更新外观的节点 {node_id}"),
+                    });
+                }
                 // 票1 E3：改色/显隐同样入撤销栈；滑杆高频派发由撤销合并（Coalescing）
                 // 窗口收敛，窗口期内连续 push_undo 并入既有撤销步（拖动一次 Ctrl+Z 还原）
                 tab.push_undo();
-                if tab.doc.set_visual(node_id, visual) {
-                    tab.sync_visuals_in_place();
-                    Ok(self.ok_outcome(format!("已更新构件 {node_id} 显隐/配色")))
-                } else {
-                    Err(EngineError::NotFound {
-                        message: format!("未找到可更新外观的节点 {node_id}"),
-                    })
-                }
+                let _ = tab.doc.set_visual(node_id, visual);
+                tab.sync_visuals_in_place();
+                Ok(self.ok_outcome(format!("已更新构件 {node_id} 显隐/配色")))
             }
             EngineCommand::SetMfgStage { node_id, stage } => {
                 let Some(tab) = self.current_mut() else {

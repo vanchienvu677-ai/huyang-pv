@@ -326,20 +326,41 @@ impl PvStudioApp {
         // 默认清空页签种子，命中下方已知映射时再播种
         self.dialogs.active_dialog_initial_tab = None;
         if let Some(mc) = tab.doc.find_main(sel) {
-            let sub = sub_hint.unwrap_or("");
             if matches!(mc.kind, pv_model::MainComponentKind::Skirt { .. })
-                && sub.contains("螺栓座")
+                && let Some(sub) = sub_hint.filter(|s| !s.is_empty())
             {
-                self.dialogs.active_dialog_initial_tab = Some(1);
+                let seed = if sub.contains("螺栓座") {
+                    1
+                } else if sub.contains("检查孔") {
+                    2
+                } else if sub.contains("引出管") {
+                    3
+                } else if sub.contains("排气") {
+                    4
+                } else {
+                    0
+                };
+                self.dialogs.active_dialog_initial_tab = Some(seed);
             }
             let mut dlg = ActiveDialog::from_main_component(mc);
             dlg.hydrate_from_doc(&tab.doc);
             self.dialogs.active_dialog = Some(dlg);
         } else if let Some(att) = tab.doc.find_attachment(sel) {
-            let sub = sub_hint.unwrap_or("");
-            if matches!(att.kind, pv_model::AttachmentKind::Nozzle { .. }) && sub.contains("法兰盖")
+            if let pv_model::AttachmentKind::Nozzle { is_manhole, .. } = &att.kind
+                && let Some(sub) = sub_hint.filter(|s| !s.is_empty())
             {
-                self.dialogs.active_dialog_initial_tab = Some(2);
+                let seed = if sub.contains("弯头") {
+                    1
+                } else if sub.contains("法兰盖") || sub.contains("垫片") || sub.contains("螺柱")
+                {
+                    2
+                } else if sub.contains("启闭机构") || (*is_manhole && sub.contains("人孔筒节"))
+                {
+                    3
+                } else {
+                    0
+                };
+                self.dialogs.active_dialog_initial_tab = Some(seed);
             }
             if let Some(mut dlg) = ActiveDialog::from_attachment(att) {
                 dlg.hydrate_from_doc(&tab.doc);
