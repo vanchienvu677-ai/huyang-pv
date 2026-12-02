@@ -966,6 +966,29 @@ impl DocumentValidator {
             }
         }
 
+        // [DRC-MAWP] 整机设备法兰与接管法兰在设计温度下的最大允许工作压力 (MAWP) 校核
+        for item in crate::handbook::audit_document_flange_mawp(doc) {
+            if !item.passed {
+                issues.push(ValidationIssue {
+                    node_id: Some(item.node_id),
+                    severity: IssueSeverity::Error,
+                    component_tag: format!("{} {}", item.kind_label, item.name),
+                    title: "[DRC-MAWP] 法兰温度折减后最大允许工作压力不足".to_string(),
+                    message: format!(
+                        "{} {} ({} / {}) 在设计温度 {:.0}℃ 下允许 MAWP = {:.3} MPa < 设计压力 {:.3} MPa（差值 {:.3} MPa），请提高法兰压力等级或改选高温性能更高的法兰材料",
+                        item.kind_label,
+                        item.name,
+                        item.rating_label,
+                        item.material,
+                        item.design_temp_c,
+                        item.allowable_mawp_mpa,
+                        item.design_pressure_mpa,
+                        item.margin_mpa
+                    ),
+                });
+            }
+        }
+
         issues
     }
 }

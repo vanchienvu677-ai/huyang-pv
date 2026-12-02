@@ -8,7 +8,7 @@
 //! - 整机油漆外表面积、保温层表面积/体积/重量与外护铁皮面积估算
 
 use pv_geom::formulas::{cone_props, elliptical_head_2to1_surface_area_m2};
-use pv_model::{MainComponentKind, PvDocument};
+use pv_model::{AttachmentKind, MainComponentKind, NodeId, PvDocument};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
@@ -754,6 +754,24 @@ impl FlangeMatGroup {
         }
     }
 
+    /// 按材料牌号字符串推断管法兰压力-温度额定值材料组别
+    #[must_use]
+    pub fn from_material(material: &str) -> Self {
+        let u = material.to_ascii_uppercase();
+        if u.contains("316") || u.contains("S31603") || u.contains("S31608") {
+            Self::Stainless316L
+        } else if u.contains("304")
+            || u.contains("S30408")
+            || u.contains("S30403")
+            || u.contains("321")
+            || u.contains("S32168")
+        {
+            Self::Stainless304
+        } else {
+            Self::CarbonSteel3E0
+        }
+    }
+
     pub const ALL: [Self; 3] = [
         Self::CarbonSteel3E0,
         Self::Stainless304,
@@ -773,6 +791,264 @@ pub fn lookup_flange_mawp_20592(group: FlangeMatGroup, pn_bar: u32, temp_c: f64)
     };
     let ratio = interp_temp_grid(&factors, temp_c);
     (pn_mpa * ratio * 1000.0).round() / 1000.0
+}
+
+/// 查询 ASME B16.5 / HG/T 20615 Class 系列管法兰在指定温度下的最大允许工作压力 MAWP（MPa）
+///
+/// 覆盖常用压力级：Class 150 / 300 / 600 / 900 / 1500 / 2500；表外 Class 等级返回 `None`。
+#[must_use]
+pub fn lookup_flange_mawp_asme_class(
+    group: FlangeMatGroup,
+    class_rating: u32,
+    temp_c: f64,
+) -> Option<f64> {
+    // 对应 TEMP_GRID [20, 100, 150, 200, 250, 300, 350, 400] ℃（单位：MPa，依据 ASME B16.5 Group 1.1 / 2.1 / 2.2）
+    let curve: [f64; 8] = match (group, class_rating) {
+        (FlangeMatGroup::CarbonSteel3E0, 150) => [1.96, 1.77, 1.58, 1.38, 1.21, 1.02, 0.84, 0.65],
+        (FlangeMatGroup::CarbonSteel3E0, 300) => [5.11, 4.66, 4.51, 4.38, 4.19, 3.98, 3.76, 3.47],
+        (FlangeMatGroup::CarbonSteel3E0, 600) => [10.21, 9.32, 9.02, 8.76, 8.39, 7.96, 7.51, 6.94],
+        (FlangeMatGroup::CarbonSteel3E0, 900) => {
+            [15.32, 13.98, 13.52, 13.14, 12.58, 11.95, 11.27, 10.42]
+        }
+        (FlangeMatGroup::CarbonSteel3E0, 1500) => {
+            [25.53, 23.30, 22.54, 21.90, 20.97, 19.91, 18.78, 17.36]
+        }
+        (FlangeMatGroup::CarbonSteel3E0, 2500) => {
+            [42.55, 38.83, 37.56, 36.50, 34.95, 33.18, 31.30, 28.93]
+        }
+        (FlangeMatGroup::Stainless304, 150) => [1.90, 1.57, 1.42, 1.32, 1.21, 1.02, 0.84, 0.65],
+        (FlangeMatGroup::Stainless304, 300) => [4.96, 4.09, 3.70, 3.45, 3.25, 3.09, 2.99, 2.90],
+        (FlangeMatGroup::Stainless304, 600) => [9.93, 8.17, 7.40, 6.90, 6.50, 6.18, 5.97, 5.80],
+        (FlangeMatGroup::Stainless304, 900) => [14.89, 12.26, 11.10, 10.34, 9.75, 9.27, 8.96, 8.70],
+        (FlangeMatGroup::Stainless304, 1500) => {
+            [24.82, 20.43, 18.50, 17.24, 16.24, 15.46, 14.93, 14.50]
+        }
+        (FlangeMatGroup::Stainless304, 2500) => {
+            [41.37, 34.06, 30.84, 28.73, 27.07, 25.76, 24.88, 24.16]
+        }
+        (FlangeMatGroup::Stainless316L, 150) => [1.90, 1.62, 1.48, 1.37, 1.21, 1.02, 0.84, 0.65],
+        (FlangeMatGroup::Stainless316L, 300) => [4.96, 4.22, 3.85, 3.57, 3.34, 3.16, 3.03, 2.94],
+        (FlangeMatGroup::Stainless316L, 600) => [9.93, 8.44, 7.70, 7.13, 6.68, 6.32, 6.07, 5.89],
+        (FlangeMatGroup::Stainless316L, 900) => {
+            [14.89, 12.66, 11.55, 10.70, 10.01, 9.49, 9.10, 8.83]
+        }
+        (FlangeMatGroup::Stainless316L, 1500) => {
+            [24.82, 21.10, 19.25, 17.83, 16.69, 15.81, 15.16, 14.72]
+        }
+        (FlangeMatGroup::Stainless316L, 2500) => {
+            [41.37, 35.16, 32.08, 29.72, 27.81, 26.35, 25.27, 24.53]
+        }
+        _ => return None,
+    };
+    Some((interp_temp_grid(&curve, temp_c) * 1000.0).round() / 1000.0)
+}
+
+/// 整机法兰压力-温度 MAWP 自动校核条目
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FlangeMawpAuditItem {
+    /// 构件节点 ID
+    pub node_id: NodeId,
+    /// 构件名称/管口位号
+    pub name: String,
+    /// 法兰类别（`"设备法兰"` / `"接管法兰"`）
+    pub kind_label: String,
+    /// 压力等级描述（如 `"PN16"` / `"Class 150"`）
+    pub rating_label: String,
+    /// 法兰材料
+    pub material: String,
+    /// 校核所用设计压力（MPa）
+    pub design_pressure_mpa: f64,
+    /// 校核所用设计温度（℃）
+    pub design_temp_c: f64,
+    /// 该温度下允许的最大工作压力 MAWP（MPa）
+    pub allowable_mawp_mpa: f64,
+    /// 是否合格（`allowable_mawp_mpa >= design_pressure_mpa`）
+    pub passed: bool,
+    /// 富裕量（MPa，负值表示超压）
+    pub margin_mpa: f64,
+}
+
+/// 遍历整台 `PvDocument`，自动校核所有设备法兰与接管法兰在设计温度下的 MAWP 是否满足设计压力
+#[must_use]
+pub fn audit_document_flange_mawp(doc: &PvDocument) -> Vec<FlangeMawpAuditItem> {
+    let mut items = Vec::new();
+    let doc_max_p = doc
+        .meta
+        .design_pressure_a_mpa
+        .max(doc.meta.design_pressure_b_mpa)
+        .max(0.0);
+    let doc_max_t = if doc.meta.design_pressure_b_mpa > 0.0 {
+        doc.meta.design_temp_a_c.max(doc.meta.design_temp_b_c)
+    } else {
+        doc.meta.design_temp_a_c
+    };
+
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            let cond = doc.get_design_cond(mc.id);
+            let (mc_p, mc_t) = if cond.override_enabled {
+                (
+                    cond.design_internal_p_mpa.max(0.0),
+                    cond.design_internal_t_c,
+                )
+            } else {
+                (doc_max_p, doc_max_t)
+            };
+
+            if let MainComponentKind::EquipmentFlange { pn_mpa, .. } = &mc.kind
+                && *pn_mpa > 0.0
+            {
+                let pn_bar = (*pn_mpa * 10.0).round().max(1.0) as u32;
+                let mat = if mc.material.trim().is_empty() {
+                    doc.meta.material_preset.flange_forging.as_str()
+                } else {
+                    mc.material.as_str()
+                };
+                let group = FlangeMatGroup::from_material(mat);
+                let mawp = lookup_flange_mawp_20592(group, pn_bar, mc_t);
+                let margin = ((mawp - mc_p) * 1000.0).round() / 1000.0;
+                items.push(FlangeMawpAuditItem {
+                    node_id: mc.id,
+                    name: mc.name.clone(),
+                    kind_label: "设备法兰".to_string(),
+                    rating_label: format!("PN{pn_bar}"),
+                    material: mat.to_string(),
+                    design_pressure_mpa: mc_p,
+                    design_temp_c: mc_t,
+                    allowable_mawp_mpa: mawp,
+                    passed: mawp + 1e-6 >= mc_p,
+                    margin_mpa: margin,
+                });
+            }
+
+            for att in &mc.attachments {
+                if let AttachmentKind::Nozzle {
+                    pn_mpa,
+                    flange_spec,
+                    ..
+                } = &att.kind
+                {
+                    if *pn_mpa <= 0.0 && flange_spec.class_rating.is_none() {
+                        continue;
+                    }
+                    let fallback_mat = if att.material.trim().is_empty() {
+                        mc.material.as_str()
+                    } else {
+                        att.material.as_str()
+                    };
+                    let mat = flange_spec.effective_flange_material(fallback_mat);
+                    let group = FlangeMatGroup::from_material(mat);
+                    let (rating_label, mawp) = if flange_spec.is_class_series()
+                        && let Some(cl) = flange_spec.class_rating
+                        && let Some(cl_mawp) = lookup_flange_mawp_asme_class(group, cl, mc_t)
+                    {
+                        (format!("Class {cl}"), cl_mawp)
+                    } else {
+                        let pn_bar = (*pn_mpa * 10.0).round().max(1.0) as u32;
+                        (
+                            format!("PN{pn_bar}"),
+                            lookup_flange_mawp_20592(group, pn_bar, mc_t),
+                        )
+                    };
+                    let margin = ((mawp - mc_p) * 1000.0).round() / 1000.0;
+                    items.push(FlangeMawpAuditItem {
+                        node_id: att.id,
+                        name: att.name.clone(),
+                        kind_label: "接管法兰".to_string(),
+                        rating_label,
+                        material: mat.to_string(),
+                        design_pressure_mpa: mc_p,
+                        design_temp_c: mc_t,
+                        allowable_mawp_mpa: mawp,
+                        passed: mawp + 1e-6 >= mc_p,
+                        margin_mpa: margin,
+                    });
+                }
+            }
+        }
+    }
+    items
+}
+
+/// 法兰螺栓预紧力矩参考计算结果（工程估算，依据 $T = K \cdot F \cdot d$）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BoltTorqueEstimate {
+    /// 螺栓公称直径 d（mm）
+    pub bolt_dia_mm: f64,
+    /// 螺距 p（mm，公制粗牙）
+    pub pitch_mm: f64,
+    /// 螺纹有效应力截面积 A_t（mm²）
+    pub tensile_stress_area_mm2: f64,
+    /// 目标预紧应力（MPa）
+    pub preload_stress_mpa: f64,
+    /// 螺母系数 K（二硫化钼润滑常用 0.14~0.16，干态常用 0.20）
+    pub friction_k: f64,
+    /// 单根螺栓目标轴向预紧力 F（kN）
+    pub axial_preload_kn: f64,
+    /// 单根螺栓推荐紧固力矩 T（N·m）
+    pub tightening_torque_nm: f64,
+    /// 推荐施工紧固工具
+    pub recommended_tool: String,
+}
+
+/// 计算公制螺栓单根推荐预紧力矩（$T = K \cdot F \cdot d$；非法输入返回 `None`）
+///
+/// - `bolt_dia_mm`: 螺栓公称直径（如 16.0 / 20.0 / 24.0 / 30.0 / 36.0）
+/// - `preload_stress_mpa`: 目标预紧应力（35CrMoA 常用 240~320 MPa，S30408 常用 120~160 MPa）
+/// - `friction_k`: 扭矩系数 $K$（`<= 0.0` 时默认取 0.16，对应二硫化钼润滑）
+#[must_use]
+pub fn calc_flange_bolt_torque_nm(
+    bolt_dia_mm: f64,
+    preload_stress_mpa: f64,
+    friction_k: f64,
+) -> Option<BoltTorqueEstimate> {
+    if !bolt_dia_mm.is_finite()
+        || !preload_stress_mpa.is_finite()
+        || bolt_dia_mm < 8.0
+        || bolt_dia_mm > 100.0
+        || preload_stress_mpa <= 0.0
+    {
+        return None;
+    }
+    let k = if friction_k.is_finite() && friction_k > 0.0 {
+        friction_k
+    } else {
+        0.16
+    };
+    // ISO 261 / GB/T 196 常用公制粗牙螺距（M30 以上压力容器双头螺柱按 NB/T 47027 常用 3.0~4.0 mm 细牙）
+    let pitch_mm = match bolt_dia_mm.round() as u32 {
+        8 => 1.25,
+        10 => 1.5,
+        12 => 1.75,
+        14 | 16 => 2.0,
+        18 | 20 | 22 => 2.5,
+        24 | 27 => 3.0,
+        30..=36 => 3.0,
+        39..=52 => 3.0,
+        _ => 4.0,
+    };
+    let d_eff = (bolt_dia_mm - 0.9382 * pitch_mm).max(1.0);
+    let area_mm2 = std::f64::consts::FRAC_PI_4 * d_eff * d_eff;
+    let force_n = preload_stress_mpa * area_mm2;
+    let torque_nm = k * force_n * (bolt_dia_mm / 1000.0);
+    let recommended_tool = if torque_nm <= 300.0 {
+        "手动定力矩扳手".to_string()
+    } else if torque_nm <= 2500.0 {
+        "液压扭矩扳手".to_string()
+    } else {
+        "液压螺栓拉伸器".to_string()
+    };
+
+    Some(BoltTorqueEstimate {
+        bolt_dia_mm,
+        pitch_mm,
+        tensile_stress_area_mm2: (area_mm2 * 10.0).round() / 10.0,
+        preload_stress_mpa,
+        friction_k: k,
+        axial_preload_kn: (force_n / 100.0).round() / 10.0,
+        tightening_torque_nm: torque_nm.round(),
+        recommended_tool,
+    })
 }
 
 /// 推荐接管最小外伸高度（从壳体外壁至法兰密封面，mm，依据 HG/T 20583-2020 螺栓拆卸与保温余量）
@@ -1166,6 +1442,31 @@ mod tests {
         let mawp300 = lookup_flange_mawp_20592(FlangeMatGroup::CarbonSteel3E0, 16, 300.0);
         assert!((mawp20 - 1.6).abs() < 1e-3);
         assert!(mawp300 < mawp20);
+
+        let cl150 = lookup_flange_mawp_asme_class(FlangeMatGroup::CarbonSteel3E0, 150, 20.0)
+            .ok_or("Class 150 exists")?;
+        assert!((cl150 - 1.96).abs() < 1e-3);
+        assert!(lookup_flange_mawp_asme_class(FlangeMatGroup::CarbonSteel3E0, 125, 20.0).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn document_flange_mawp_audit_and_bolt_torque_work() -> Result<(), &'static str> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        let pass_items = audit_document_flange_mawp(&doc);
+        assert!(!pass_items.is_empty());
+        assert!(pass_items.iter().all(|i| i.passed));
+
+        // 提高设计压力超过 PN16 法兰允许值 → 必须检出超压项
+        doc.meta.design_pressure_a_mpa = 3.0;
+        let fail_items = audit_document_flange_mawp(&doc);
+        assert!(fail_items.iter().any(|i| !i.passed && i.margin_mpa < 0.0));
+
+        let t24 = calc_flange_bolt_torque_nm(24.0, 280.0, 0.16).ok_or("M24 torque")?;
+        assert!(t24.tensile_stress_area_mm2 > 340.0 && t24.tensile_stress_area_mm2 < 370.0);
+        assert!(t24.tightening_torque_nm > 300.0);
+        assert_eq!(t24.recommended_tool, "液压扭矩扳手");
+        assert!(calc_flange_bolt_torque_nm(4.0, 280.0, 0.16).is_none());
         Ok(())
     }
 
@@ -1182,7 +1483,7 @@ mod tests {
     fn insulation_and_paint_prefers_computed_snapshot_ssot() {
         let mut doc = presets::preset_v1101_vertical_ptfe_tank();
         let mut shell_count = 0usize;
-        let ids: Vec<pv_model::NodeId> = doc
+        let ids: Vec<NodeId> = doc
             .assemblies
             .iter()
             .flat_map(|ap| ap.main_chain.iter())

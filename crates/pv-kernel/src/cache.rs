@@ -259,7 +259,7 @@ fn feed_main_attachment_signature(h: &mut FingerprintHasher, att: &Attachment) {
     }
 }
 
-/// 计算主构件段（含壳体开孔、裙座螺栓座、复层与法兰螺栓圈）的 128-bit 指纹
+/// 计算主构件段（含壳体开孔、裙座螺栓座、复层、管板螺栓孔与法兰螺栓圈）的 128-bit 指纹
 #[must_use]
 pub(crate) fn fingerprint_main_node(
     doc: &PvDocument,
@@ -269,6 +269,7 @@ pub(crate) fn fingerprint_main_node(
     precision: u8,
     use_brep: bool,
     eq_bolt_plan: Option<(f32, f32)>,
+    tubesheet_ctx: Option<crate::main_parts::TubesheetBoltContext>,
 ) -> NodeFingerprint {
     let mut h = FingerprintHasher::new();
     h.feed_u8(precision);
@@ -294,6 +295,7 @@ pub(crate) fn fingerprint_main_node(
     h.feed_serializable(&extra_meta);
     h.feed_serializable(&doc.lining);
     h.feed_serializable(&eq_bolt_plan);
+    h.feed_serializable(&tubesheet_ctx);
     h.feed_opt_str(lookup_subhide(doc, mc.id));
     h.finish()
 }
@@ -363,6 +365,20 @@ pub(crate) fn fingerprint_attachment_node(
                 .ceil()
                 .max(2.0);
             h.feed_f64(perim_count);
+        }
+    }
+    if matches!(
+        att.kind,
+        AttachmentKind::InternalBaffleOrPipe {
+            baffle_kind: pv_model::InternalBaffleKind::ChannelPassPartition,
+            ..
+        }
+    ) {
+        // 管箱分程隔板轮廓依赖相邻封头/圆筒/法兰/管板内腔尺寸与间距
+        for mc in &ap.main_chain {
+            h.feed_serializable(&mc.kind);
+            let pl = doc.get_main_placement(mc.id);
+            h.feed_serializable(&pl);
         }
     }
     let plat_spec = doc.get_platform_spec(att.id);

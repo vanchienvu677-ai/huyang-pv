@@ -49,7 +49,7 @@ fn valid_spec_json() -> Value {
             "wall_thickness_mm": {"value": 4.0, "provenance": {"kind":"UserGiven"}},
             "axial_offset_mm": {"value": 1200.0, "provenance": {"kind":"UserGiven"}},
             "angle_deg": {"value": 90.0, "provenance": {"kind":"UserGiven"}},
-            "pn_mpa": {"value": 1.0, "provenance": {"kind":"UserGiven"}},
+            "pn_mpa": {"value": 1.6, "provenance": {"kind":"UserGiven"}},
             "material": {"value": "20#", "provenance": {"kind":"UserGiven"}}
         }],
         "supports": {"kind":"Saddle","count":2,
@@ -218,7 +218,7 @@ fn inspect_measure_and_check_parameters_work() -> Result<(), String> {
             "wall_thickness_mm": {"value": 4.0, "provenance": {"kind":"UserGiven"}},
             "axial_offset_mm": {"value": 800.0, "provenance": {"kind":"UserGiven"}},
             "angle_deg": {"value": 90.0, "provenance": {"kind":"UserGiven"}},
-            "pn_mpa": {"value": 1.0, "provenance": {"kind":"UserGiven"}},
+            "pn_mpa": {"value": 1.6, "provenance": {"kind":"UserGiven"}},
             "material": {"value": "20#", "provenance": {"kind":"UserGiven"}}
         },
         {

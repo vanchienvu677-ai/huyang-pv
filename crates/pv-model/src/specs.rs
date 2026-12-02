@@ -1272,6 +1272,24 @@ pub struct MainPartExtraMeta {
     /// 筒体末端削边后对接厚度 δ2（mm；`None` = 未配置）
     #[serde(default)]
     pub cyl_trim_end_thk_mm: Option<f64>,
+    /// 管板结构型式（`""`=自动推断，`"兼作法兰"` / `"焊接式"` / `"夹持式"` / `"浮头式"`）
+    #[serde(default)]
+    pub tubesheet_kind: String,
+    /// 管板管程侧密封面型式（`""`=自动跟随相邻法兰，`"RF"` / `"MFM"` / `"TG"` / `"FF"`）
+    #[serde(default)]
+    pub tubesheet_facing: String,
+    /// 管束制造级别（`""` / `"I"` / `"II"`，驱动 GB/T 151 管孔公差标注）
+    #[serde(default)]
+    pub tubesheet_grade: String,
+    /// 分程隔板槽宽（mm，`<= 0` 默认 12.0 mm）
+    #[serde(default)]
+    pub tubesheet_groove_width_mm: f64,
+    /// 分程隔板槽深（mm，`<= 0` 默认 5.0 mm）
+    #[serde(default)]
+    pub tubesheet_groove_depth_mm: f64,
+    /// 管板壳程侧对接焊颈高度（mm，`> 0` 时按 GB/T 151 附录生成壳程对接缩颈）
+    #[serde(default)]
+    pub tubesheet_shell_hub_height_mm: f64,
 }
 
 impl MainPartExtraMeta {
@@ -1309,6 +1327,12 @@ impl MainPartExtraMeta {
             && self.cyl_trim_start_thk_mm.is_none_or(|v| v <= 0.0)
             && self.cyl_trim_end_len_mm.is_none_or(|v| v <= 0.0)
             && self.cyl_trim_end_thk_mm.is_none_or(|v| v <= 0.0)
+            && self.tubesheet_kind.trim().is_empty()
+            && self.tubesheet_facing.trim().is_empty()
+            && self.tubesheet_grade.trim().is_empty()
+            && self.tubesheet_groove_width_mm <= 0.0
+            && self.tubesheet_groove_depth_mm <= 0.0
+            && self.tubesheet_shell_hub_height_mm <= 0.0
     }
 }
 

@@ -265,6 +265,820 @@ pub fn find_gb151_tie_rod(tube_od_mm: f64, shell_dn_mm: f64) -> Option<TieRodSta
     })
 }
 
+/// GB/T 151-2014 换热管束制造级别（I 级较高级 / II 级普通级）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TubeBundleGrade {
+    /// I 级管束（高精度管孔，如 Ø19 → 管板孔 Ø19.25 +0.15）
+    GradeI,
+    /// II 级管束（常规通用级，如 Ø19 → 管板孔 Ø19.40 +0.20）
+    #[default]
+    GradeII,
+}
+
+/// GB/T 151-2014 管板管孔与折流板管孔公差记录
+///
+/// 交叉核对来源：GB/T 151-2014 表 21 / 6.8.2.2.3 与 VCAD `tubesheetI.dat`、`tubesheetII.dat`、`tubeII.dat`。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TubesheetHoleToleranceRecord {
+    pub standard: &'static str,
+    pub grade: TubeBundleGrade,
+    /// 换热管外径 d_o（mm）
+    pub tube_od_mm: f64,
+    /// 管板管孔公称直径（mm）
+    pub tubesheet_hole_dia_mm: f64,
+    /// 管板管孔上偏差（mm，下偏差均为 0）
+    pub tubesheet_hole_upper_tol_mm: f64,
+    /// 折流板管孔公称直径（mm）
+    pub baffle_hole_dia_mm: f64,
+    /// 折流板管孔上偏差（mm，下偏差均为 0）
+    pub baffle_hole_upper_tol_mm: f64,
+}
+
+/// GB/T 151-2014 I/II 级管板与折流板管孔直径及上偏差标准表（Φ14~Φ57，共 16 条）
+pub const GB151_TUBESHEET_HOLE_TOLERANCES: &[TubesheetHoleToleranceRecord] = &[
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeI,
+        tube_od_mm: 14.0,
+        tubesheet_hole_dia_mm: 14.25,
+        tubesheet_hole_upper_tol_mm: 0.15,
+        baffle_hole_dia_mm: 14.4,
+        baffle_hole_upper_tol_mm: 0.30,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeI,
+        tube_od_mm: 16.0,
+        tubesheet_hole_dia_mm: 16.25,
+        tubesheet_hole_upper_tol_mm: 0.15,
+        baffle_hole_dia_mm: 16.4,
+        baffle_hole_upper_tol_mm: 0.30,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeI,
+        tube_od_mm: 19.0,
+        tubesheet_hole_dia_mm: 19.25,
+        tubesheet_hole_upper_tol_mm: 0.15,
+        baffle_hole_dia_mm: 19.4,
+        baffle_hole_upper_tol_mm: 0.30,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeI,
+        tube_od_mm: 25.0,
+        tubesheet_hole_dia_mm: 25.25,
+        tubesheet_hole_upper_tol_mm: 0.15,
+        baffle_hole_dia_mm: 25.4,
+        baffle_hole_upper_tol_mm: 0.30,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeI,
+        tube_od_mm: 32.0,
+        tubesheet_hole_dia_mm: 32.25,
+        tubesheet_hole_upper_tol_mm: 0.20,
+        baffle_hole_dia_mm: 32.5,
+        baffle_hole_upper_tol_mm: 0.35,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeI,
+        tube_od_mm: 38.0,
+        tubesheet_hole_dia_mm: 38.40,
+        tubesheet_hole_upper_tol_mm: 0.20,
+        baffle_hole_dia_mm: 38.5,
+        baffle_hole_upper_tol_mm: 0.35,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeI,
+        tube_od_mm: 45.0,
+        tubesheet_hole_dia_mm: 45.40,
+        tubesheet_hole_upper_tol_mm: 0.20,
+        baffle_hole_dia_mm: 45.5,
+        baffle_hole_upper_tol_mm: 0.40,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeI,
+        tube_od_mm: 57.0,
+        tubesheet_hole_dia_mm: 57.55,
+        tubesheet_hole_upper_tol_mm: 0.25,
+        baffle_hole_dia_mm: 57.7,
+        baffle_hole_upper_tol_mm: 0.40,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeII,
+        tube_od_mm: 14.0,
+        tubesheet_hole_dia_mm: 14.40,
+        tubesheet_hole_upper_tol_mm: 0.15,
+        baffle_hole_dia_mm: 14.6,
+        baffle_hole_upper_tol_mm: 0.40,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeII,
+        tube_od_mm: 16.0,
+        tubesheet_hole_dia_mm: 16.40,
+        tubesheet_hole_upper_tol_mm: 0.20,
+        baffle_hole_dia_mm: 16.6,
+        baffle_hole_upper_tol_mm: 0.40,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeII,
+        tube_od_mm: 19.0,
+        tubesheet_hole_dia_mm: 19.40,
+        tubesheet_hole_upper_tol_mm: 0.20,
+        baffle_hole_dia_mm: 19.6,
+        baffle_hole_upper_tol_mm: 0.40,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeII,
+        tube_od_mm: 25.0,
+        tubesheet_hole_dia_mm: 25.40,
+        tubesheet_hole_upper_tol_mm: 0.20,
+        baffle_hole_dia_mm: 25.8,
+        baffle_hole_upper_tol_mm: 0.40,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeII,
+        tube_od_mm: 32.0,
+        tubesheet_hole_dia_mm: 32.50,
+        tubesheet_hole_upper_tol_mm: 0.30,
+        baffle_hole_dia_mm: 32.8,
+        baffle_hole_upper_tol_mm: 0.45,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeII,
+        tube_od_mm: 38.0,
+        tubesheet_hole_dia_mm: 38.50,
+        tubesheet_hole_upper_tol_mm: 0.30,
+        baffle_hole_dia_mm: 38.8,
+        baffle_hole_upper_tol_mm: 0.45,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeII,
+        tube_od_mm: 45.0,
+        tubesheet_hole_dia_mm: 45.50,
+        tubesheet_hole_upper_tol_mm: 0.40,
+        baffle_hole_dia_mm: 45.8,
+        baffle_hole_upper_tol_mm: 0.50,
+    },
+    TubesheetHoleToleranceRecord {
+        standard: "GB/T 151-2014",
+        grade: TubeBundleGrade::GradeII,
+        tube_od_mm: 57.0,
+        tubesheet_hole_dia_mm: 57.70,
+        tubesheet_hole_upper_tol_mm: 0.40,
+        baffle_hole_dia_mm: 58.0,
+        baffle_hole_upper_tol_mm: 0.50,
+    },
+];
+
+/// 按换热管外径与管束级别查询 GB/T 151-2014 管板与折流板管孔公差（允差 ±0.2 mm）
+#[must_use]
+pub fn find_gb151_tubesheet_hole_tolerance(
+    tube_od_mm: f64,
+    grade: TubeBundleGrade,
+) -> Option<&'static TubesheetHoleToleranceRecord> {
+    if !tube_od_mm.is_finite() || tube_od_mm <= 0.0 {
+        return None;
+    }
+    GB151_TUBESHEET_HOLE_TOLERANCES
+        .iter()
+        .find(|r| r.grade == grade && (r.tube_od_mm - tube_od_mm).abs() <= 0.2)
+}
+
+/// GB/T 151-2014 换热器制造公差一键汇总（对标 VCAD `httol`）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Gb151HxToleranceSummary {
+    pub grade: TubeBundleGrade,
+    pub tubesheet_hole_dia_mm: f64,
+    pub tubesheet_hole_upper_tol_mm: f64,
+    pub baffle_hole_dia_mm: f64,
+    pub baffle_hole_upper_tol_mm: f64,
+    pub baffle_od_mm: f64,
+    pub baffle_od_lower_tol_mm: f64,
+    pub baffle_min_thickness_mm: f64,
+    pub min_ligament_96pct_mm: f64,
+    pub min_ligament_4pct_mm: f64,
+    pub partition_groove_width_mm: f64,
+    pub partition_groove_depth_mm: f64,
+    pub partition_adjacent_pitch_mm: f64,
+    pub tie_rod: Option<TieRodStandardRecord>,
+}
+
+/// 按壳体内径、管外径、管心距、最大无支撑跨距与管束级别生成 GB/T 151-2014 全套制造公差汇总
+#[must_use]
+pub fn gb151_hx_tolerance_summary(
+    shell_dn_mm: f64,
+    tube_od_mm: f64,
+    pitch_mm: f64,
+    unsupported_span_mm: f64,
+    grade: TubeBundleGrade,
+) -> Option<Gb151HxToleranceSummary> {
+    if !shell_dn_mm.is_finite()
+        || !tube_od_mm.is_finite()
+        || !pitch_mm.is_finite()
+        || shell_dn_mm <= 0.0
+        || tube_od_mm <= 0.0
+        || pitch_mm <= tube_od_mm
+    {
+        return None;
+    }
+    let hole = find_gb151_tubesheet_hole_tolerance(tube_od_mm, grade);
+    let (ts_hole, ts_tol, bf_hole, bf_tol) = match hole {
+        Some(h) => (
+            h.tubesheet_hole_dia_mm,
+            h.tubesheet_hole_upper_tol_mm,
+            h.baffle_hole_dia_mm,
+            h.baffle_hole_upper_tol_mm,
+        ),
+        None => {
+            let add = match grade {
+                TubeBundleGrade::GradeI => 0.25,
+                TubeBundleGrade::GradeII => 0.40,
+            };
+            (tube_od_mm + add, 0.20, tube_od_mm + add + 0.20, 0.40)
+        }
+    };
+
+    let (radial_clearance_mm, baffle_od_lower_tol_mm) = if shell_dn_mm <= 400.0 {
+        (3.0, 0.5)
+    } else if shell_dn_mm <= 700.0 {
+        (4.0, 0.8)
+    } else if shell_dn_mm <= 1000.0 {
+        (4.5, 0.8)
+    } else if shell_dn_mm <= 1400.0 {
+        (6.0, 1.0)
+    } else if shell_dn_mm <= 1800.0 {
+        (7.5, 1.2)
+    } else {
+        (9.0, 1.5)
+    };
+    let baffle_od_mm = (shell_dn_mm - radial_clearance_mm).max(shell_dn_mm * 0.95);
+    let baffle_min_thickness_mm =
+        gb151_baffle_min_thickness_mm(shell_dn_mm, unsupported_span_mm.max(300.0)).unwrap_or(6.0);
+
+    let nom_lig = (pitch_mm - ts_hole).max(1.0);
+    let min_ligament_96pct_mm = (nom_lig - 0.8).max(nom_lig * 0.78);
+    let min_ligament_4pct_mm = (nom_lig * 0.60).max(2.5).min(min_ligament_96pct_mm);
+
+    let partition_adjacent_pitch_mm = find_gb151_tube_pitch(tube_od_mm)
+        .map_or((pitch_mm * 1.45).round(), |r| r.partition_adjacent_pitch_mm);
+    let tie_rod = find_gb151_tie_rod(tube_od_mm, shell_dn_mm);
+
+    Some(Gb151HxToleranceSummary {
+        grade,
+        tubesheet_hole_dia_mm: ts_hole,
+        tubesheet_hole_upper_tol_mm: ts_tol,
+        baffle_hole_dia_mm: bf_hole,
+        baffle_hole_upper_tol_mm: bf_tol,
+        baffle_od_mm,
+        baffle_od_lower_tol_mm,
+        baffle_min_thickness_mm,
+        min_ligament_96pct_mm,
+        min_ligament_4pct_mm,
+        partition_groove_width_mm: 12.0,
+        partition_groove_depth_mm: 5.0,
+        partition_adjacent_pitch_mm,
+        tie_rod,
+    })
+}
+
+/// GB/T 29465-2023 浮头式热交换器外头盖侧配对长颈对焊法兰标准系列（对标 VCAD `sfl`）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FloatingHeadShellFlangeRecord {
+    pub standard: &'static str,
+    pub pn_bar: u32,
+    pub shell_dn_mm: u32,
+    pub outer_cover_dn_mm: u32,
+    pub flange_od_mm: f64,
+    pub bcd_mm: f64,
+    pub bolt_count: u32,
+    pub bolt_spec: &'static str,
+    pub bolt_hole_dia_mm: f64,
+    pub flange_thk_mm: f64,
+    pub total_height_mm: f64,
+    pub gasket_od_mm: f64,
+    pub gasket_id_mm: f64,
+}
+
+/// GB/T 29465-2023 浮头外头盖侧法兰常用规格表（DN400~DN1200，PN16 / PN25）
+pub const GB29465_SHELL_FLANGE_STANDARDS: &[FloatingHeadShellFlangeRecord] = &[
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 16,
+        shell_dn_mm: 400,
+        outer_cover_dn_mm: 500,
+        flange_od_mm: 640.0,
+        bcd_mm: 600.0,
+        bolt_count: 20,
+        bolt_spec: "M20",
+        bolt_hole_dia_mm: 23.0,
+        flange_thk_mm: 38.0,
+        total_height_mm: 100.0,
+        gasket_od_mm: 565.0,
+        gasket_id_mm: 525.0,
+    },
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 16,
+        shell_dn_mm: 500,
+        outer_cover_dn_mm: 600,
+        flange_od_mm: 740.0,
+        bcd_mm: 700.0,
+        bolt_count: 24,
+        bolt_spec: "M20",
+        bolt_hole_dia_mm: 23.0,
+        flange_thk_mm: 44.0,
+        total_height_mm: 105.0,
+        gasket_od_mm: 665.0,
+        gasket_id_mm: 625.0,
+    },
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 16,
+        shell_dn_mm: 600,
+        outer_cover_dn_mm: 700,
+        flange_od_mm: 860.0,
+        bcd_mm: 815.0,
+        bolt_count: 24,
+        bolt_spec: "M24",
+        bolt_hole_dia_mm: 27.0,
+        flange_thk_mm: 46.0,
+        total_height_mm: 115.0,
+        gasket_od_mm: 776.0,
+        gasket_id_mm: 730.0,
+    },
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 16,
+        shell_dn_mm: 700,
+        outer_cover_dn_mm: 800,
+        flange_od_mm: 960.0,
+        bcd_mm: 915.0,
+        bolt_count: 24,
+        bolt_spec: "M24",
+        bolt_hole_dia_mm: 27.0,
+        flange_thk_mm: 48.0,
+        total_height_mm: 115.0,
+        gasket_od_mm: 876.0,
+        gasket_id_mm: 830.0,
+    },
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 16,
+        shell_dn_mm: 800,
+        outer_cover_dn_mm: 900,
+        flange_od_mm: 1060.0,
+        bcd_mm: 1015.0,
+        bolt_count: 28,
+        bolt_spec: "M24",
+        bolt_hole_dia_mm: 27.0,
+        flange_thk_mm: 52.0,
+        total_height_mm: 115.0,
+        gasket_od_mm: 976.0,
+        gasket_id_mm: 930.0,
+    },
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 16,
+        shell_dn_mm: 900,
+        outer_cover_dn_mm: 1000,
+        flange_od_mm: 1160.0,
+        bcd_mm: 1115.0,
+        bolt_count: 32,
+        bolt_spec: "M24",
+        bolt_hole_dia_mm: 27.0,
+        flange_thk_mm: 56.0,
+        total_height_mm: 120.0,
+        gasket_od_mm: 1076.0,
+        gasket_id_mm: 1030.0,
+    },
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 16,
+        shell_dn_mm: 1000,
+        outer_cover_dn_mm: 1100,
+        flange_od_mm: 1260.0,
+        bcd_mm: 1215.0,
+        bolt_count: 36,
+        bolt_spec: "M24",
+        bolt_hole_dia_mm: 27.0,
+        flange_thk_mm: 62.0,
+        total_height_mm: 125.0,
+        gasket_od_mm: 1176.0,
+        gasket_id_mm: 1130.0,
+    },
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 16,
+        shell_dn_mm: 1200,
+        outer_cover_dn_mm: 1300,
+        flange_od_mm: 1460.0,
+        bcd_mm: 1415.0,
+        bolt_count: 44,
+        bolt_spec: "M24",
+        bolt_hole_dia_mm: 27.0,
+        flange_thk_mm: 74.0,
+        total_height_mm: 140.0,
+        gasket_od_mm: 1376.0,
+        gasket_id_mm: 1330.0,
+    },
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 25,
+        shell_dn_mm: 500,
+        outer_cover_dn_mm: 600,
+        flange_od_mm: 760.0,
+        bcd_mm: 715.0,
+        bolt_count: 24,
+        bolt_spec: "M24",
+        bolt_hole_dia_mm: 27.0,
+        flange_thk_mm: 42.0,
+        total_height_mm: 110.0,
+        gasket_od_mm: 676.0,
+        gasket_id_mm: 630.0,
+    },
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 25,
+        shell_dn_mm: 600,
+        outer_cover_dn_mm: 700,
+        flange_od_mm: 860.0,
+        bcd_mm: 815.0,
+        bolt_count: 28,
+        bolt_spec: "M24",
+        bolt_hole_dia_mm: 27.0,
+        flange_thk_mm: 50.0,
+        total_height_mm: 120.0,
+        gasket_od_mm: 776.0,
+        gasket_id_mm: 730.0,
+    },
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 25,
+        shell_dn_mm: 800,
+        outer_cover_dn_mm: 900,
+        flange_od_mm: 1095.0,
+        bcd_mm: 1040.0,
+        bolt_count: 32,
+        bolt_spec: "M27",
+        bolt_hole_dia_mm: 30.0,
+        flange_thk_mm: 60.0,
+        total_height_mm: 145.0,
+        gasket_od_mm: 998.0,
+        gasket_id_mm: 940.0,
+    },
+    FloatingHeadShellFlangeRecord {
+        standard: "GB/T 29465-2023",
+        pn_bar: 25,
+        shell_dn_mm: 1000,
+        outer_cover_dn_mm: 1100,
+        flange_od_mm: 1295.0,
+        bcd_mm: 1240.0,
+        bolt_count: 40,
+        bolt_spec: "M27",
+        bolt_hole_dia_mm: 30.0,
+        flange_thk_mm: 72.0,
+        total_height_mm: 165.0,
+        gasket_od_mm: 1198.0,
+        gasket_id_mm: 1140.0,
+    },
+];
+
+/// 查询 GB/T 29465-2023 浮头外头盖侧法兰（按 `pn_bar` 向上取档，精确匹配 `shell_dn_mm`）
+#[must_use]
+pub fn find_gb29465_shell_flange(
+    pn_bar: u32,
+    shell_dn_mm: u32,
+) -> Option<&'static FloatingHeadShellFlangeRecord> {
+    let eff_pn = if pn_bar <= 16 { 16 } else { 25 };
+    GB29465_SHELL_FLANGE_STANDARDS
+        .iter()
+        .find(|r| r.pn_bar == eff_pn && r.shell_dn_mm == shell_dn_mm)
+}
+
+/// 浮头式热交换器 B 型对开勾圈与浮头管板尺寸系列（参考《石油化工设备设计手册》与 VCAD `tbshf`）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FloatingHeadHookRingRecord {
+    pub standard: &'static str,
+    pub pn_bar: u32,
+    pub shell_dn_mm: u32,
+    pub floating_tubesheet_od_mm: f64,
+    pub hook_ring_od_mm: f64,
+    pub hook_ring_thk_mm: f64,
+    pub crown_radius_sr_mm: f64,
+    pub bcd_mm: f64,
+    pub bolt_count: u32,
+    pub bolt_spec: &'static str,
+}
+
+/// B 型浮头勾圈标准参考系列（DN400 ~ DN1200，PN16 / PN25）
+pub const FLOATING_HEAD_HOOK_RING_STANDARDS: &[FloatingHeadHookRingRecord] = &[
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 16,
+        shell_dn_mm: 400,
+        floating_tubesheet_od_mm: 390.0,
+        hook_ring_od_mm: 465.0,
+        hook_ring_thk_mm: 34.0,
+        crown_radius_sr_mm: 380.0,
+        bcd_mm: 430.0,
+        bolt_count: 16,
+        bolt_spec: "M16",
+    },
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 16,
+        shell_dn_mm: 500,
+        floating_tubesheet_od_mm: 490.0,
+        hook_ring_od_mm: 565.0,
+        hook_ring_thk_mm: 38.0,
+        crown_radius_sr_mm: 480.0,
+        bcd_mm: 530.0,
+        bolt_count: 20,
+        bolt_spec: "M16",
+    },
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 16,
+        shell_dn_mm: 600,
+        floating_tubesheet_od_mm: 590.0,
+        hook_ring_od_mm: 665.0,
+        hook_ring_thk_mm: 42.0,
+        crown_radius_sr_mm: 580.0,
+        bcd_mm: 630.0,
+        bolt_count: 24,
+        bolt_spec: "M20",
+    },
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 16,
+        shell_dn_mm: 700,
+        floating_tubesheet_od_mm: 690.0,
+        hook_ring_od_mm: 765.0,
+        hook_ring_thk_mm: 46.0,
+        crown_radius_sr_mm: 680.0,
+        bcd_mm: 730.0,
+        bolt_count: 28,
+        bolt_spec: "M20",
+    },
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 16,
+        shell_dn_mm: 800,
+        floating_tubesheet_od_mm: 790.0,
+        hook_ring_od_mm: 865.0,
+        hook_ring_thk_mm: 50.0,
+        crown_radius_sr_mm: 780.0,
+        bcd_mm: 830.0,
+        bolt_count: 32,
+        bolt_spec: "M20",
+    },
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 16,
+        shell_dn_mm: 900,
+        floating_tubesheet_od_mm: 890.0,
+        hook_ring_od_mm: 965.0,
+        hook_ring_thk_mm: 54.0,
+        crown_radius_sr_mm: 880.0,
+        bcd_mm: 930.0,
+        bolt_count: 36,
+        bolt_spec: "M24",
+    },
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 16,
+        shell_dn_mm: 1000,
+        floating_tubesheet_od_mm: 990.0,
+        hook_ring_od_mm: 1065.0,
+        hook_ring_thk_mm: 58.0,
+        crown_radius_sr_mm: 980.0,
+        bcd_mm: 1030.0,
+        bolt_count: 36,
+        bolt_spec: "M24",
+    },
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 16,
+        shell_dn_mm: 1200,
+        floating_tubesheet_od_mm: 1188.0,
+        hook_ring_od_mm: 1265.0,
+        hook_ring_thk_mm: 66.0,
+        crown_radius_sr_mm: 1180.0,
+        bcd_mm: 1230.0,
+        bolt_count: 44,
+        bolt_spec: "M24",
+    },
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 25,
+        shell_dn_mm: 500,
+        floating_tubesheet_od_mm: 490.0,
+        hook_ring_od_mm: 575.0,
+        hook_ring_thk_mm: 44.0,
+        crown_radius_sr_mm: 480.0,
+        bcd_mm: 535.0,
+        bolt_count: 20,
+        bolt_spec: "M20",
+    },
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 25,
+        shell_dn_mm: 600,
+        floating_tubesheet_od_mm: 590.0,
+        hook_ring_od_mm: 675.0,
+        hook_ring_thk_mm: 48.0,
+        crown_radius_sr_mm: 580.0,
+        bcd_mm: 635.0,
+        bolt_count: 24,
+        bolt_spec: "M24",
+    },
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 25,
+        shell_dn_mm: 800,
+        floating_tubesheet_od_mm: 790.0,
+        hook_ring_od_mm: 875.0,
+        hook_ring_thk_mm: 56.0,
+        crown_radius_sr_mm: 780.0,
+        bcd_mm: 835.0,
+        bolt_count: 32,
+        bolt_spec: "M24",
+    },
+    FloatingHeadHookRingRecord {
+        standard: "石油化工设备设计手册 B型勾圈",
+        pn_bar: 25,
+        shell_dn_mm: 1000,
+        floating_tubesheet_od_mm: 990.0,
+        hook_ring_od_mm: 1075.0,
+        hook_ring_thk_mm: 64.0,
+        crown_radius_sr_mm: 980.0,
+        bcd_mm: 1035.0,
+        bolt_count: 36,
+        bolt_spec: "M27",
+    },
+];
+
+/// 查询 B 型浮头勾圈标准参考系列（按 `pn_bar` 向上取档，精确匹配 `shell_dn_mm`）
+#[must_use]
+pub fn find_floating_head_hook_ring(
+    pn_bar: u32,
+    shell_dn_mm: u32,
+) -> Option<&'static FloatingHeadHookRingRecord> {
+    let eff_pn = if pn_bar <= 16 { 16 } else { 25 };
+    FLOATING_HEAD_HOOK_RING_STANDARDS
+        .iter()
+        .find(|r| r.pn_bar == eff_pn && r.shell_dn_mm == shell_dn_mm)
+}
+
+/// TEMA Table RCB-7.41 管板管孔直径与偏差标准记录（交叉核对自 VCAD `tematbshhole.dat`）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TemaTubesheetHoleRecord {
+    pub standard: &'static str,
+    /// 换热管外径 d_o（mm，英制名义换算值如 19.05 = 3/4"、25.4 = 1"）
+    pub tube_od_mm: f64,
+    /// 标准配合管孔公称直径（mm）
+    pub standard_fit_hole_mm: f64,
+    /// 管孔上偏差（mm）
+    pub upper_tol_mm: f64,
+    /// 紧配合（Special Close Fit）管孔公称直径（mm）
+    pub close_fit_hole_mm: f64,
+    /// 管孔下偏差（mm，向下偏离幅值，即 -lower_tol_mm）
+    pub lower_tol_mm: f64,
+    /// 96% 管孔超差上限（mm）
+    pub over_tol_96pct_mm: f64,
+    /// 4% 管孔允许超差上限（mm）
+    pub over_tol_4pct_mm: f64,
+}
+
+/// TEMA Table RCB-7.41 管板管孔公差标准表（Φ6.4 ~ Φ50.8，共 10 档，原表取自 VCAD `tematbshhole.dat`）
+pub const TEMA_TUBESHEET_HOLE_TOLERANCES: &[TemaTubesheetHoleRecord] = &[
+    TemaTubesheetHoleRecord {
+        standard: "TEMA RCB-7.41",
+        tube_od_mm: 6.4,
+        standard_fit_hole_mm: 6.58,
+        upper_tol_mm: 0.10,
+        close_fit_hole_mm: 6.53,
+        lower_tol_mm: 0.05,
+        over_tol_96pct_mm: 0.05,
+        over_tol_4pct_mm: 0.18,
+    },
+    TemaTubesheetHoleRecord {
+        standard: "TEMA RCB-7.41",
+        tube_od_mm: 9.5,
+        standard_fit_hole_mm: 9.75,
+        upper_tol_mm: 0.10,
+        close_fit_hole_mm: 9.70,
+        lower_tol_mm: 0.05,
+        over_tol_96pct_mm: 0.05,
+        over_tol_4pct_mm: 0.18,
+    },
+    TemaTubesheetHoleRecord {
+        standard: "TEMA RCB-7.41",
+        tube_od_mm: 12.7,
+        standard_fit_hole_mm: 12.95,
+        upper_tol_mm: 0.10,
+        close_fit_hole_mm: 12.90,
+        lower_tol_mm: 0.05,
+        over_tol_96pct_mm: 0.05,
+        over_tol_4pct_mm: 0.20,
+    },
+    TemaTubesheetHoleRecord {
+        standard: "TEMA RCB-7.41",
+        tube_od_mm: 15.9,
+        standard_fit_hole_mm: 16.13,
+        upper_tol_mm: 0.10,
+        close_fit_hole_mm: 16.08,
+        lower_tol_mm: 0.05,
+        over_tol_96pct_mm: 0.05,
+        over_tol_4pct_mm: 0.25,
+    },
+    TemaTubesheetHoleRecord {
+        standard: "TEMA RCB-7.41",
+        tube_od_mm: 19.05,
+        standard_fit_hole_mm: 19.30,
+        upper_tol_mm: 0.10,
+        close_fit_hole_mm: 19.25,
+        lower_tol_mm: 0.05,
+        over_tol_96pct_mm: 0.05,
+        over_tol_4pct_mm: 0.25,
+    },
+    TemaTubesheetHoleRecord {
+        standard: "TEMA RCB-7.41",
+        tube_od_mm: 22.2,
+        standard_fit_hole_mm: 22.48,
+        upper_tol_mm: 0.10,
+        close_fit_hole_mm: 22.43,
+        lower_tol_mm: 0.05,
+        over_tol_96pct_mm: 0.05,
+        over_tol_4pct_mm: 0.25,
+    },
+    TemaTubesheetHoleRecord {
+        standard: "TEMA RCB-7.41",
+        tube_od_mm: 25.4,
+        standard_fit_hole_mm: 25.70,
+        upper_tol_mm: 0.10,
+        close_fit_hole_mm: 25.65,
+        lower_tol_mm: 0.05,
+        over_tol_96pct_mm: 0.05,
+        over_tol_4pct_mm: 0.25,
+    },
+    TemaTubesheetHoleRecord {
+        standard: "TEMA RCB-7.41",
+        tube_od_mm: 31.8,
+        standard_fit_hole_mm: 32.11,
+        upper_tol_mm: 0.15,
+        close_fit_hole_mm: 32.03,
+        lower_tol_mm: 0.08,
+        over_tol_96pct_mm: 0.08,
+        over_tol_4pct_mm: 0.25,
+    },
+    TemaTubesheetHoleRecord {
+        standard: "TEMA RCB-7.41",
+        tube_od_mm: 38.1,
+        standard_fit_hole_mm: 38.56,
+        upper_tol_mm: 0.18,
+        close_fit_hole_mm: 38.46,
+        lower_tol_mm: 0.08,
+        over_tol_96pct_mm: 0.08,
+        over_tol_4pct_mm: 0.25,
+    },
+    TemaTubesheetHoleRecord {
+        standard: "TEMA RCB-7.41",
+        tube_od_mm: 50.8,
+        standard_fit_hole_mm: 51.36,
+        upper_tol_mm: 0.18,
+        close_fit_hole_mm: 51.26,
+        lower_tol_mm: 0.08,
+        over_tol_96pct_mm: 0.08,
+        over_tol_4pct_mm: 0.25,
+    },
+];
+
+/// 按换热管外径（mm）查询 TEMA RCB-7.41 管板管孔公差（允差 ±0.2 mm；表外返回 `None`）
+#[must_use]
+pub fn find_tema_tubesheet_hole_tolerance(
+    tube_od_mm: f64,
+) -> Option<&'static TemaTubesheetHoleRecord> {
+    if !tube_od_mm.is_finite() || tube_od_mm <= 0.0 {
+        return None;
+    }
+    TEMA_TUBESHEET_HOLE_TOLERANCES
+        .iter()
+        .find(|r| (r.tube_od_mm - tube_od_mm).abs() <= 0.2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,6 +1113,47 @@ mod tests {
 
         assert!(find_gb151_tie_rod(8.0, 800.0).is_none());
         assert!(find_gb151_tie_rod(25.0, 3000.0).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn gb151_tolerance_summary_and_floating_head_tables_match_standards() -> Result<(), &'static str>
+    {
+        let h1 = find_gb151_tubesheet_hole_tolerance(19.0, TubeBundleGrade::GradeI)
+            .ok_or("Φ19 Grade I exists")?;
+        assert_eq!(h1.tubesheet_hole_dia_mm, 19.25);
+        assert_eq!(h1.tubesheet_hole_upper_tol_mm, 0.15);
+
+        let sum = gb151_hx_tolerance_summary(500.0, 19.0, 25.0, 600.0, TubeBundleGrade::GradeI)
+            .ok_or("DN500 tolerance summary")?;
+        assert_eq!(sum.baffle_min_thickness_mm, 5.0);
+        assert_eq!(sum.partition_adjacent_pitch_mm, 38.0);
+        assert!(sum.min_ligament_96pct_mm > sum.min_ligament_4pct_mm);
+
+        let sfl = find_gb29465_shell_flange(16, 500).ok_or("GB/T 29465 DN500 PN16 exists")?;
+        assert_eq!(sfl.outer_cover_dn_mm, 600);
+        assert_eq!(sfl.flange_od_mm, 740.0);
+
+        let hr = find_floating_head_hook_ring(16, 500).ok_or("B-type hook ring DN500 exists")?;
+        assert_eq!(hr.floating_tubesheet_od_mm, 490.0);
+        assert!(hr.hook_ring_od_mm > 500.0 && hr.hook_ring_od_mm < 600.0);
+        Ok(())
+    }
+
+    #[test]
+    fn tema_tubesheet_hole_tolerance_lookup_matches_rcb_741() -> Result<(), &'static str> {
+        let r19 = find_tema_tubesheet_hole_tolerance(19.05).ok_or("3/4 inch tube exists")?;
+        assert_eq!(r19.standard_fit_hole_mm, 19.30);
+        assert_eq!(r19.close_fit_hole_mm, 19.25);
+        assert_eq!(r19.upper_tol_mm, 0.10);
+        assert_eq!(r19.over_tol_4pct_mm, 0.25);
+
+        let r25 = find_tema_tubesheet_hole_tolerance(25.4).ok_or("1 inch tube exists")?;
+        assert_eq!(r25.standard_fit_hole_mm, 25.70);
+        assert_eq!(r25.close_fit_hole_mm, 25.65);
+
+        assert!(find_tema_tubesheet_hole_tolerance(76.0).is_none());
+        assert!(find_tema_tubesheet_hole_tolerance(0.0).is_none());
         Ok(())
     }
 }

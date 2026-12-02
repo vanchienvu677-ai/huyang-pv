@@ -699,3 +699,24 @@ fn top_saddle_does_not_falsely_trigger_drc4_against_bottom_nozzle() {
         "0° 顶部鞍座与 180° 底部接管不应误报 DRC-4：{issues:?}"
     );
 }
+
+#[test]
+fn drc_mawp_blocks_underrated_flange_at_design_temp() {
+    let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+    let baseline = DocumentValidator::validate(&doc);
+    assert!(
+        !baseline.iter().any(|i| i.title.contains("[DRC-MAWP]")),
+        "默认 V-1101 法兰等级充足，不应误报 [DRC-MAWP]：{baseline:?}"
+    );
+
+    // 将设计压力提高至 2.2 MPa、设计温度 200℃，超过 PN16 法兰折减后 MAWP (~1.328 MPa)
+    doc.meta.design_pressure_a_mpa = 2.2;
+    doc.meta.design_temp_a_c = 200.0;
+    let issues = DocumentValidator::validate(&doc);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.severity == IssueSeverity::Error && i.title.contains("[DRC-MAWP]")),
+        "超压法兰必须触发 [DRC-MAWP] Error 门禁：{issues:?}"
+    );
+}
