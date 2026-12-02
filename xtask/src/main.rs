@@ -174,9 +174,11 @@ fn run_layers_check(root: &Path) -> Result<(), Vec<String>> {
 
     // 面板接线门禁与分层同源执行：可见命令必须已接线，隐藏命令不得接线
     violations.extend(check_palette_wiring(root));
+    // 反向门禁：桌面引用的命令 id 必须已入注册表（防 Ribbon 双名漂移）
+    violations.extend(check_desktop_command_ids(root));
     if violations.is_empty() {
         println!(
-            "✅ HuyangPV L0→L5 分层依赖门禁全部通过（共检查 {} 个 crate）：",
+            "✅ HuyangPV L0→L5 分层依赖与面板命令接线门禁全部通过（共检查 {} 个 crate）：",
             graph.len()
         );
         for (name, (layer, deps)) in &graph {
@@ -414,7 +416,7 @@ fn main() -> ExitCode {
         _ => {
             println!("PVStudio 工作区工程工具 (xtask):");
             println!(
-                "  cargo run -p xtask -- layers                     校验 L0→L5 架构分层与服务器端无头边界"
+                "  cargo run -p xtask -- layers                     校验 L0→L5 分层、无头边界与面板命令接线双向一致"
             );
             println!(
                 "  cargo xtask check-deps                           校验工作区依赖分层与无头边界"
@@ -515,15 +517,21 @@ fn check_palette_wiring_from(lib_text: &str, desktop_text: &str) -> Vec<String> 
 
 /// 读取真实仓库文件执行面板接线门禁（优先读取拆出后的 `registry.rs`，兼容回退 `lib.rs`）
 fn check_palette_wiring(root: &Path) -> Vec<String> {
+    let Some((lib_text, desktop)) = read_registry_and_desktop(root) else {
+        return vec!["[面板接线] 无法读取注册表或桌面源码".to_string()];
+    };
+    check_palette_wiring_from(&lib_text, &desktop)
+}
+
+/// 读取注册表（`registry.rs`，兼容回退 `lib.rs`）与桌面全部 `.rs` 源码文本
+fn read_registry_and_desktop(root: &Path) -> Option<(String, String)> {
     let reg_path = root.join("crates/pv-engine/src/registry.rs");
     let lib_path = if reg_path.is_file() {
         reg_path
     } else {
         root.join("crates/pv-engine/src/lib.rs")
     };
-    let Ok(lib_text) = fs::read_to_string(&lib_path) else {
-        return vec![format!("[面板接线] 无法读取 {}", lib_path.display())];
-    };
+    let lib_text = fs::read_to_string(&lib_path).ok()?;
     let mut desktop = String::new();
     {
         let mut sink = |p: &Path| {
@@ -534,7 +542,107 @@ fn check_palette_wiring(root: &Path) -> Vec<String> {
         };
         for_each_rs_file(&root.join("apps/pv-desktop/src"), 0, &mut sink);
     }
-    check_palette_wiring_from(&lib_text, &desktop)
+    Some((lib_text, desktop))
+}
+
+/// 判断字符串是否形如命令 id：`域.动作` 两段全小写蛇形（无路径分隔符、大写或空白）
+#[must_use]
+fn is_command_id_shape(lit: &str) -> bool {
+    let mut parts = lit.split('.');
+    let (Some(head), Some(tail), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let ok_seg = |s: &str| {
+        !s.is_empty()
+            && s.starts_with(|c: char| c.is_ascii_lowercase())
+            && s.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    ok_seg(head) && ok_seg(tail)
+}
+
+/// 提取触发调用（`trigger_registered_command` / `TriggerRegisteredCommand`）的
+/// 第一个字符串实参：调用名到首个引号之间只允许空白/标识符/常见标点，且不得
+/// 出现语句分号或另一引号（否则字面量属于后续语句，如紧随的文件名实参）。
+fn collect_trigger_call_ids(text: &str, needle: &str, out: &mut BTreeSet<String>) {
+    let mut from = 0;
+    while let Some(pos) = text[from..].find(needle) {
+        let after = from + pos + needle.len();
+        let tail = &text[after..];
+        if let Some(rel) = tail.find('"') {
+            let between = &tail[..rel];
+            let benign_gap = !between.contains(';')
+                && between.chars().all(|c| {
+                    c.is_whitespace() || c.is_ascii_alphanumeric() || ".,()_&|:".contains(c)
+                });
+            if benign_gap && let Some(close) = tail[rel + 1..].find('"') {
+                let lit = &tail[rel + 1..rel + 1 + close];
+                if is_command_id_shape(lit) {
+                    out.insert(lit.to_string());
+                }
+            }
+        }
+        from = after;
+    }
+}
+
+/// 提取桌面源码中「已接线」的命令 id 字符串：
+/// ① match 臂 `"id" =>` / `"id" |`（多臂共享动作）；② `trigger_registered_command`
+/// / `TriggerRegisteredCommand` 调用的字符串实参。文件名字面量因不具备接线
+/// 上下文（后随 `=>`/`|` 或紧跟触发调用名）而被天然排除。
+#[must_use]
+fn extract_wired_command_ids(desktop_text: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for needle in ["trigger_registered_command", "TriggerRegisteredCommand"] {
+        collect_trigger_call_ids(desktop_text, needle, &mut out);
+    }
+    let mut from = 0;
+    while let Some(q) = desktop_text[from..].find('"') {
+        let open = from + q;
+        let Some(close_rel) = desktop_text[open + 1..].find('"') else {
+            break;
+        };
+        let close = open + 1 + close_rel;
+        let lit = &desktop_text[open + 1..close];
+        if is_command_id_shape(lit) {
+            let wired_match_arm = desktop_text[close + 1..]
+                .trim_start()
+                .chars()
+                .next()
+                .is_some_and(|c| c == '|' || c == '=');
+            if wired_match_arm {
+                out.insert(lit.to_string());
+            }
+        }
+        from = close + 1;
+    }
+    out
+}
+
+/// 反向门禁：桌面引用（接线）的命令 id 必须已入注册表——Ribbon 触发了注册表
+/// 没有的 id，面板/CLI/MCP 侧就搜不到、口径漂移（此前 `export.nozzle_csv`
+/// 与桌面 `export.nozzle_data_csv` 双名并存即此缺陷）
+#[must_use]
+fn check_desktop_command_ids_from(lib_text: &str, desktop_text: &str) -> Vec<String> {
+    let registered: BTreeSet<String> = parse_registry_entries(lib_text)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    extract_wired_command_ids(desktop_text)
+        .into_iter()
+        .filter(|id| !registered.contains(id))
+        .map(|id| {
+            format!("[命令未注册] 桌面引用的命令 `{id}` 未入 registered_commands()——补注册或改用已注册 id")
+        })
+        .collect()
+}
+
+/// 读取真实仓库文件执行「桌面引用命令 id 必须已注册」门禁
+fn check_desktop_command_ids(root: &Path) -> Vec<String> {
+    let Some((lib_text, desktop)) = read_registry_and_desktop(root) else {
+        return vec!["[命令未注册] 无法读取注册表或桌面源码".to_string()];
+    };
+    check_desktop_command_ids_from(&lib_text, &desktop)
 }
 
 /// 递归收集 .rs 文件并逐个回调（供面板接线门禁拼接桌面源码）
@@ -902,6 +1010,98 @@ fn registered_commands() -> &'static [RegisteredCommand] {
         assert_eq!(e.len(), 2);
         assert_eq!(e[0], ("file.new".to_string(), true));
         assert_eq!(e[1], ("calc.sw6_crosscheck".to_string(), false));
+    }
+}
+
+#[cfg(test)]
+mod desktop_command_ids_tests {
+    use super::{check_desktop_command_ids_from, extract_wired_command_ids, is_command_id_shape};
+    use std::collections::BTreeSet;
+
+    /// id 形状判定：两段小写蛇形放行，路径分隔符/大写/多段拒绝；
+    /// `recent_files.json` 等裸文件名形状合法，靠「接线上下文」排除（见提取测试）
+    #[test]
+    fn command_id_shape_rejects_paths_and_mixed_case() {
+        assert!(is_command_id_shape("file.save_as"));
+        assert!(is_command_id_shape("export.nozzle_data_csv"));
+        assert!(is_command_id_shape("recent_files.json"));
+        assert!(!is_command_id_shape("config/viewport_scheme.json"));
+        assert!(!is_command_id_shape("Export.Step"));
+        assert!(!is_command_id_shape("a.b.c"));
+        assert!(!is_command_id_shape(".dot"));
+        assert!(!is_command_id_shape("nodot"));
+    }
+
+    /// 接线提取：match 臂与触发调用入集，文件名与普通实参不入集
+    #[test]
+    fn wired_extraction_covers_match_arms_and_trigger_calls() {
+        let src = r#"
+            match id {
+                "file.save_as" => run(),
+                "view.a" | "view.b" => run(),
+                _ => {}
+            }
+            app.trigger_registered_command(ui.ctx(), "export.visible_projection_dxf");
+            actions.push(UiAction::TriggerRegisteredCommand(
+                "model.wizard".to_string(),
+            ));
+            let p = Path::new("recent_files.json");
+            read_to_string("config/recent_files.json");
+        "#;
+        let got = extract_wired_command_ids(src);
+        let expect: BTreeSet<String> = [
+            "file.save_as",
+            "view.a",
+            "view.b",
+            "export.visible_projection_dxf",
+            "model.wizard",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(got, expect, "接线 id 提取应精确（文件名/普通实参不入集）");
+        // 反例：触发调用之后的文件名字面量不得被误吞（其间出现 `;` 即视为后续语句）
+        let adjacent = r#"
+            app.trigger_registered_command(ui.ctx(), "model.wizard");
+            let path = std::path::Path::new("recent_files.json");
+        "#;
+        let got = extract_wired_command_ids(adjacent);
+        assert_eq!(got.len(), 1, "只应提取触发调用实参: {got:?}");
+        assert!(got.contains("model.wizard"));
+        // 正例：多字节中文字符场景提取不受影响（collect_trigger_call_ids 只做
+        // ASCII 定位与逐字符判定，无字节窗口切片）
+        let cjk = format!(
+            "{}app.trigger_registered_command(ctx, \"model.wizard\");",
+            "中文注释。".repeat(40)
+        );
+        let got = extract_wired_command_ids(&cjk);
+        assert!(got.contains("model.wizard"), "中文场景仍须提取: {got:?}");
+    }
+
+    /// 反向门禁：桌面接线了未注册 id 即报错；已注册则放行
+    #[test]
+    fn desktop_gate_flags_unregistered_wired_ids() {
+        let lib = r#"
+            fn registered_commands() -> &'static [RegisteredCommand] {
+                &[
+                RegisteredCommand {
+                    id: "file.new",
+                    title: "新建",
+                    category: "文件",
+                    shortcut: "",
+                    description: "新建文档",
+                    palette_visible: true,
+                },
+                ]
+            }"#;
+        let desktop = r#"match id { "file.new" => run(), "file.save_as" => run(), _ => {} }"#;
+        let v = check_desktop_command_ids_from(lib, desktop);
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert!(v[0].contains("file.save_as"));
+        assert!(v[0].contains("命令未注册"));
+
+        let v = check_desktop_command_ids_from(lib, r#"match id { "file.new" => run(), _ => {} }"#);
+        assert!(v.is_empty(), "全部已注册应放行: {v:?}");
     }
 }
 
