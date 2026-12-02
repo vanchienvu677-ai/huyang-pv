@@ -1263,6 +1263,12 @@ impl PvEngine {
                     if let Some(ap) = tab.doc.assemblies.get_mut(ai) {
                         ap.main_chain.swap(src, dst);
                         moved_name = ap.main_chain[dst].name.clone();
+                        for mc in &ap.main_chain {
+                            tab.imported_brep_parts.remove(&mc.id);
+                            for att in &mc.attachments {
+                                tab.imported_brep_parts.remove(&att.id);
+                            }
+                        }
                     }
                     tab.doc.dirty = true;
                     tab.rebuild_scene();

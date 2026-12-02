@@ -301,16 +301,24 @@ impl ExportComplianceContext {
         Ok(())
     }
 
-    /// 检查文本或参数字段中是否含未闭环标记（排除既有水印文字本身）
+    /// 检查文本或参数字段中是否含未闭环标记（排除既有水印文字本身，兼容 AutoCAD `\U+XXXX` 编码）
     #[must_use]
     pub fn scan_text_unclosed_count(text: &str) -> usize {
         let mut count = 0_usize;
         for line in text.lines() {
             let trimmed = line.trim();
-            if trimmed.contains(DRAFT_WATERMARK_TEXT) || trimmed.contains(SKETCH_WATERMARK_TEXT) {
+            let decoded = decode_autocad_unicode_escapes(trimmed);
+            if trimmed.contains(DRAFT_WATERMARK_TEXT)
+                || trimmed.contains(SKETCH_WATERMARK_TEXT)
+                || decoded.contains(DRAFT_WATERMARK_TEXT)
+                || decoded.contains(SKETCH_WATERMARK_TEXT)
+            {
                 continue;
             }
-            if UNCLOSED_MARKERS.iter().any(|m| trimmed.contains(m)) {
+            if UNCLOSED_MARKERS
+                .iter()
+                .any(|m| trimmed.contains(m) || decoded.contains(m))
+            {
                 count += 1;
             }
         }
@@ -382,13 +390,16 @@ impl ExportComplianceContext {
         }
 
         let sei_is_blueprint = self.sei_gate.is_blueprint();
+        let decoded_all = decode_autocad_unicode_escapes(dxf_text);
         let draft_ascii = encode_dxf_unicode_ascii(DRAFT_WATERMARK_TEXT);
         let sketch_ascii = encode_dxf_unicode_ascii(SKETCH_WATERMARK_TEXT);
 
-        let has_draft_wm =
-            dxf_text.contains(DRAFT_WATERMARK_TEXT) || dxf_text.contains(&draft_ascii);
-        let has_sketch_wm =
-            dxf_text.contains(SKETCH_WATERMARK_TEXT) || dxf_text.contains(&sketch_ascii);
+        let has_draft_wm = dxf_text.contains(DRAFT_WATERMARK_TEXT)
+            || dxf_text.contains(&draft_ascii)
+            || decoded_all.contains(DRAFT_WATERMARK_TEXT);
+        let has_sketch_wm = dxf_text.contains(SKETCH_WATERMARK_TEXT)
+            || dxf_text.contains(&sketch_ascii)
+            || decoded_all.contains(SKETCH_WATERMARK_TEXT);
 
         let need_draft = self.intent == IssueIntent::Draft && unclosed_count > 0 && !has_draft_wm;
         let need_sketch = !sei_is_blueprint && !has_sketch_wm;
@@ -502,6 +513,46 @@ fn inject_before_last_endsec(dxf: &str, entities_snippet: &str) -> String {
         out.push_str(entities_snippet);
         out
     }
+}
+
+/// 将 AutoCAD DXF `\U+XXXX` 转义还原为 Unicode 字符串以便兼容匹配中文未闭环标记
+fn decode_autocad_unicode_escapes(input: &str) -> String {
+    if !input.contains("\\U+") && !input.contains("\\u+") {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && matches!(chars.peek(), Some('U' | 'u')) {
+            let mut lookahead = chars.clone();
+            let u_ch = lookahead.next();
+            let plus = lookahead.next();
+            let mut hex_str = String::with_capacity(4);
+            let mut hex_ok = u_ch.is_some() && plus == Some('+');
+            if hex_ok {
+                for _ in 0..4 {
+                    if let Some(hc) = lookahead.next()
+                        && hc.is_ascii_hexdigit()
+                    {
+                        hex_str.push(hc);
+                    } else {
+                        hex_ok = false;
+                        break;
+                    }
+                }
+            }
+            if hex_ok
+                && let Ok(code) = u32::from_str_radix(&hex_str, 16)
+                && let Some(decoded) = char::from_u32(code)
+            {
+                out.push(decoded);
+                chars = lookahead;
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -648,5 +699,25 @@ mod tests {
             "TBD（待录单价）",
         );
         assert_eq!(scan_unclosed_items(&sheet).len(), 4);
+    }
+
+    #[test]
+    fn autocad_unicode_escaped_markers_are_detected_by_issue_gate() -> Result<(), ExportError> {
+        let escaped_tbd = encode_dxf_unicode_ascii("壁厚待定（请人工补录）");
+        assert!(escaped_tbd.contains("\\U+5F85\\U+5B9A"));
+        assert_eq!(
+            ExportComplianceContext::scan_text_unclosed_count(&escaped_tbd),
+            1
+        );
+
+        let formal =
+            ExportComplianceContext::formal(SeiComplianceGate::sample_fully_signed(), None);
+        assert!(formal.enforce_dxf_text(&escaped_tbd).is_err());
+
+        let draft = ExportComplianceContext::draft(None);
+        let (stamped, out) = draft.enforce_dxf_text(&escaped_tbd)?;
+        assert!(out.draft_watermark_stamped);
+        assert!(stamped.contains(DRAFT_LAYER_NAME));
+        Ok(())
     }
 }

@@ -17,11 +17,12 @@ use pv_export::issue_gate::ExportComplianceContext;
 use pv_export::{
     DwgExportOptions, DwgVersion, DxfExportOptions, DxfTextEncoding, ExportBomTable,
     ExportTechSummary, FabricationDxfOptions, FeaExportOptions, HlrDxfOptions, HtmlDeliveryOptions,
-    MeshExportOptions, PdmsExportOptions, StepExportOptions, export_dwg_native, export_dxf_r12,
-    export_fabrication_dxf_r12, export_fea_inp_to_file, export_foundation_dxf_to_file,
-    export_foundation_load_csv, export_hlr_projection_dxf_to_file, export_html_delivery_to_file,
-    export_mesh_to_file, export_pdms_macro_to_file, export_selected_part_drawings,
-    export_step_ap214, export_visible_projection_dxf_r12,
+    MeshExportOptions, PdmsExportOptions, StepExportOptions, export_dwg_native_with_compliance,
+    export_dxf_r12, export_fabrication_dxf_r12, export_fea_inp_to_file,
+    export_foundation_dxf_to_file, export_foundation_load_csv, export_hlr_projection_dxf_to_file,
+    export_html_delivery_to_file, export_mesh_to_file, export_pdms_macro_to_file,
+    export_selected_part_drawings_with_compliance, export_step_ap214,
+    export_visible_projection_dxf_r12,
 };
 use pv_fab_quote::{CappEngine, PricingProfile, WeldClass, WeldConsumableEngine};
 use pv_model::AttachmentKind;
@@ -427,22 +428,14 @@ impl PvEngine {
         let tech = build_export_tech_summary(tab);
         let bom = ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene);
         let compliance = ExportComplianceContext::draft(options.dxf_options.sei_gate.clone());
-        if let Err(err) = compliance.check_text_fields(&[
-            &tab.doc.meta.design_code,
-            &tech.tsg21_category,
-            &tech.ndt_requirement,
-        ]) {
-            let msg = format!("DWG 签发合规拦截：{err}");
-            self.status_message = msg.clone();
-            return Err(EngineError::IoFailed { message: msg });
-        }
-        match export_dwg_native(
+        match export_dwg_native_with_compliance(
             &path,
             &tab.doc,
             &tab.scene,
             Some(&bom),
             Some(&tech),
             &options,
+            &compliance,
         ) {
             Ok(report) => {
                 let warn_suffix = if report.warnings.is_empty() {
@@ -477,7 +470,7 @@ impl PvEngine {
             return Err(EngineError::NoActiveDocument);
         };
         let compliance = ExportComplianceContext::draft(None);
-        match export_selected_part_drawings(
+        match export_selected_part_drawings_with_compliance(
             &output_dir,
             &tab.doc,
             &tab.scene,
@@ -485,16 +478,9 @@ impl PvEngine {
             also_export_dwg,
             dwg_version,
             selected_part_nos.as_deref(),
+            &compliance,
         ) {
             Ok(report) => {
-                for f in &report.files {
-                    if let Err(err) = compliance.enforce_dxf_file(std::path::Path::new(&f.dxf_path))
-                    {
-                        let msg = format!("独立部件图集签发合规拦截：{err}");
-                        self.status_message = msg.clone();
-                        return Err(EngineError::IoFailed { message: msg });
-                    }
-                }
                 let fmt_lbl = if also_export_dwg {
                     "DXF + 原生 DWG"
                 } else {

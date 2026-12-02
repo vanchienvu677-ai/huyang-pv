@@ -129,6 +129,25 @@ impl SeiComplianceGate {
         Self::default()
     }
 
+    /// 供同 crate 单测构造四级签署完备夹具
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn sample_fully_signed() -> Self {
+        Self {
+            design_license_no: "TS1710123-2026".to_string(),
+            signatures: DesignSignRole::ALL
+                .into_iter()
+                .map(|role| SignatureEntry {
+                    role,
+                    signer: "张伟".to_string(),
+                    cert_no: "A2".to_string(),
+                    signed_at: "2026-11-22T18:30:00+08:00".to_string(),
+                    content_hash: "a".repeat(64),
+                })
+                .collect(),
+        }
+    }
+
     /// 设计许可编号是否有效。
     #[must_use]
     pub fn has_valid_license(&self) -> bool {

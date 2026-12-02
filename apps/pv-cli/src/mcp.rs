@@ -60,8 +60,10 @@ pub fn run_stdio_mcp_with_options(
             }
         };
 
-        // 双模在线直连：仅在桌面控制端口健康可用时转发，失败则无缝回退本地无头引擎
-        let resp_opt = if let Some(addr) = bridge_addr
+        // 权限分级预检先于桌面桥接透传，杜绝通过桌面实时连线绕过 read_only / canvas_reversible 约束
+        let resp_opt = if let Some(denied) = enforce_mcp_permission(&req, permission) {
+            Some(denied)
+        } else if let Some(addr) = bridge_addr
             && let Some(forwarded) = try_forward_to_desktop(addr, &req)
         {
             forwarded
@@ -174,9 +176,57 @@ pub fn resolve_workspace_path_in(root: &Path, raw: &str) -> Result<PathBuf, Stri
     pv_ai::runtime::ai_tools::resolve_workspace_path_in(root, raw)
 }
 
-/// 判定 MCP 工具调用的风险域（用于 `pv_ext::mcp::check_permission` 三级权限分级校验）
+fn is_known_ai_tool_name(name: &str) -> bool {
+    matches!(
+        name,
+        "skill_reference"
+            | "list_commands"
+            | "describe_command"
+            | "inspect_design"
+            | "inspect_tree"
+            | "measure"
+            | "check_clash"
+            | "compute_quote"
+            | "export_step"
+            | "export_dxf"
+            | "export_dwg"
+            | "export_part_drawings"
+            | "export_fabrication_dxf"
+            | "export_mesh"
+            | "export_hlr_dxf"
+            | "screenshot"
+            | "build_from_spec"
+            | "extract_spec"
+            | "selfcheck"
+            | "export_designspec_schema"
+            | "record_correction"
+            | "save_template"
+            | "list_templates"
+            | "plan_from_template"
+            | "execute"
+            | "undo"
+            | "redo"
+            | "save_checkpoint"
+            | "restore_checkpoint"
+            | "documents"
+            | "open"
+            | "save"
+            | "new_design"
+            | "batch"
+            | "check_parameters"
+    )
+}
+
+/// 判定 MCP 工具调用的风险域（用于 `pv_ext::mcp::check_permission` 三级权限分级校验；未知/异常均 fail-closed）
 #[must_use]
 pub fn classify_tool_domain(name: &str, args: &Value) -> ToolRiskDomain {
+    classify_tool_domain_with_depth(name, args, 0)
+}
+
+fn classify_tool_domain_with_depth(name: &str, args: &Value, depth: u8) -> ToolRiskDomain {
+    if depth >= 8 {
+        return ToolRiskDomain::HighRisk;
+    }
     match name {
         "skill_reference"
         | "list_commands"
@@ -218,28 +268,55 @@ pub fn classify_tool_domain(name: &str, args: &Value) -> ToolRiskDomain {
                         ToolRiskDomain::Read
                     }
                 } else {
-                    // ExportCommand 文件导出域及未识别指令统一按最高外写域（ExportIo，fail-closed）处置
+                    // ExportCommand 文件导出域及未识别指令统一按高风险外写/拦截域（fail-closed）处置
                     ToolRiskDomain::ExportIo
                 }
             }
-            None => ToolRiskDomain::Read,
+            None => ToolRiskDomain::HighRisk,
         },
         "batch" => {
             let Some(steps) = args.get("commands").and_then(Value::as_array) else {
-                return ToolRiskDomain::CoreMutation;
+                return ToolRiskDomain::HighRisk;
             };
             let mut domain = ToolRiskDomain::Read;
             for step in steps {
-                let step_name = step
+                let sub = if let Some(cmd_name) = step.get("command").and_then(Value::as_str) {
+                    let step_params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+                    if is_known_ai_tool_name(cmd_name) {
+                        classify_tool_domain_with_depth(cmd_name, &step_params, depth + 1)
+                    } else {
+                        // 对齐 handlers.rs::parse_batch_step：非工具名的 command 按 EngineCommand JSON 包装为 execute
+                        let wrapped = if step_params.as_object().is_none_or(|m| m.is_empty()) {
+                            Value::String(cmd_name.to_string())
+                        } else {
+                            json!({ cmd_name: step_params })
+                        };
+                        classify_tool_domain_with_depth(
+                            "execute",
+                            &json!({ "command": wrapped }),
+                            depth + 1,
+                        )
+                    }
+                } else if let Some(step_name) = step
                     .get("name")
                     .or_else(|| step.get("tool"))
                     .and_then(Value::as_str)
-                    .unwrap_or("");
-                let step_args = step
-                    .get("arguments")
-                    .or_else(|| step.get("args"))
-                    .unwrap_or(&Value::Null);
-                let sub = classify_tool_domain(step_name, step_args);
+                {
+                    let step_args = step
+                        .get("arguments")
+                        .or_else(|| step.get("args"))
+                        .unwrap_or(&Value::Null);
+                    classify_tool_domain_with_depth(step_name, step_args, depth + 1)
+                } else if step.is_object() || step.is_string() {
+                    // 直接传 EngineCommand JSON（如 {"UpdateProjectMeta": {...}}）
+                    classify_tool_domain_with_depth(
+                        "execute",
+                        &json!({ "command": step }),
+                        depth + 1,
+                    )
+                } else {
+                    ToolRiskDomain::HighRisk
+                };
                 match sub {
                     ToolRiskDomain::HighRisk => return ToolRiskDomain::HighRisk,
                     ToolRiskDomain::ExportIo => domain = ToolRiskDomain::ExportIo,
@@ -253,7 +330,37 @@ pub fn classify_tool_domain(name: &str, args: &Value) -> ToolRiskDomain {
             }
             domain
         }
-        _ => ToolRiskDomain::Read,
+        // 未识别工具与空工具名一律按最高风险域阻断（fail-closed）
+        _ => ToolRiskDomain::HighRisk,
+    }
+}
+
+/// 统一 MCP `tools/call` 权限校验（供桌面透传入口与本地无头执行入口共同前置调用）
+fn enforce_mcp_permission(req: &Value, permission: McpPermissionLevel) -> Option<Value> {
+    let req_id = req.get("id")?.clone();
+    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+    if method != "tools/call" {
+        return None;
+    }
+    let params = req.get("params").cloned().unwrap_or(Value::Null);
+    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let domain = classify_tool_domain(name, &args);
+    let decision = check_permission(permission, domain);
+    if decision.allowed {
+        None
+    } else {
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {
+                "code": -32002,
+                "message": decision.denial_reason.unwrap_or("当前权限级别拒绝该工具调用")
+            }
+        }))
     }
 }
 
@@ -282,23 +389,14 @@ pub fn handle_mcp_request_with_permission(
         })),
         "tools/list" => Ok(json!({ "tools": ai_tool_definitions() })),
         "tools/call" => {
+            if let Some(denied) = enforce_mcp_permission(req, permission) {
+                return Some(denied);
+            }
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let domain = classify_tool_domain(name, &args);
-            let decision = check_permission(permission, domain);
-            if !decision.allowed {
-                return Some(json!({
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": {
-                        "code": -32002,
-                        "message": decision.denial_reason.unwrap_or("当前权限级别拒绝该工具调用")
-                    }
-                }));
-            }
             let root = match workspace_root() {
                 Ok(r) => r,
                 Err(e) => {
@@ -501,6 +599,66 @@ mod workspace_tests {
         assert_eq!(
             c3.as_ref().and_then(|v| v["error"]["code"].as_i64()),
             Some(-32002)
+        );
+
+        // 标准 Schema 的 batch {command, params} / EngineCommand JSON 不得在 read_only 下绕过拦截
+        let batch_mutate = json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "batch",
+                "arguments": {
+                    "commands": [
+                        { "command": "inspect_design", "params": {} },
+                        { "command": "undo", "params": {} }
+                    ]
+                }
+            }
+        });
+        let b_ro = handle_mcp_request_with_permission(
+            &mut engine,
+            &batch_mutate,
+            McpPermissionLevel::ReadOnly,
+        );
+        assert_eq!(
+            b_ro.as_ref().and_then(|v| v["error"]["code"].as_i64()),
+            Some(-32002)
+        );
+
+        let batch_direct_cmd = json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "batch",
+                "arguments": {
+                    "commands": [
+                        { "NewEmptyDocument": null }
+                    ]
+                }
+            }
+        });
+        assert_eq!(
+            classify_tool_domain("batch", &batch_direct_cmd["params"]["arguments"]),
+            ToolRiskDomain::CoreMutation
+        );
+        assert!(enforce_mcp_permission(&batch_direct_cmd, McpPermissionLevel::ReadOnly).is_some());
+
+        // 未知工具必须 fail-closed 判为 HighRisk
+        assert_eq!(
+            classify_tool_domain("unknown_danger_tool", &json!({})),
+            ToolRiskDomain::HighRisk
+        );
+        let unknown_req = json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": { "name": "unknown_danger_tool", "arguments": {} }
+        });
+        assert!(enforce_mcp_permission(&unknown_req, McpPermissionLevel::ReadOnly).is_some());
+        assert!(
+            enforce_mcp_permission(&unknown_req, McpPermissionLevel::CanvasReversible).is_some()
         );
     }
 }

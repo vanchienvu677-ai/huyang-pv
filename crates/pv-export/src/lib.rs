@@ -26,7 +26,8 @@ pub use csv::{
 };
 pub use dto::{ExportBomRow, ExportBomTable, ExportReport, ExportStats, ExportTechSummary};
 pub use dwg::{
-    DwgExportOptions, DwgVersion, ExternalDwgSummary, export_dwg_to_file, inspect_external_dwg,
+    DwgExportOptions, DwgVersion, ExternalDwgSummary, export_dwg_to_file,
+    export_dwg_to_file_with_compliance, inspect_external_dwg,
 };
 pub use dxf::{
     DrawingLanguage, DxfExportOptions, DxfTextEncoding, EllipticalHeadBlankSheetParams,
@@ -38,13 +39,14 @@ pub use dxf::{
     analyze_shell_weld_seams, build_elliptical_head_blank_sheet, build_foundation_layout_sheet,
     build_hlr_projection_sheet, build_nozzle_manhole_sheet, build_pipe_flange_sheet,
     build_saddle_sheet, build_tubesheet_layout_sheet, build_vessel_flange_sheet,
-    collect_part_drawings, decode_pick_tag, export_all_part_drawings, export_dxf_to_file,
-    export_dxf_to_string, export_fabrication_dxf_to_file, export_fabrication_dxf_to_string,
+    collect_part_drawings, decode_pick_tag, export_all_part_drawings,
+    export_all_part_drawings_with_compliance, export_dxf_to_file, export_dxf_to_string,
+    export_fabrication_dxf_to_file, export_fabrication_dxf_to_string,
     export_foundation_dxf_to_file, export_foundation_dxf_to_string, export_foundation_load_csv,
     export_hlr_projection_dxf_to_file, export_hlr_projection_dxf_to_string,
-    export_selected_part_drawings, export_visible_projection_dxf_to_file,
-    export_visible_projection_dxf_to_string, extract_foundation_load_summary,
-    extract_welding_detail_params, roman_detail_index,
+    export_selected_part_drawings, export_selected_part_drawings_with_compliance,
+    export_visible_projection_dxf_to_file, export_visible_projection_dxf_to_string,
+    extract_foundation_load_summary, extract_welding_detail_params, roman_detail_index,
 };
 pub use error::ExportError;
 pub use excel::{export_tech_spec_xlsx_to_bytes, export_tech_spec_xlsx_to_file};
@@ -99,6 +101,19 @@ pub fn export_dwg_native(
     options: &DwgExportOptions,
 ) -> Result<ExportReport, ExportError> {
     export_dwg_to_file(path, doc, scene, bom, tech, options)
+}
+
+/// 快捷导出原生二进制 AutoCAD `.dwg` 2D 工程施工图并执行签发/水印合规门禁
+pub fn export_dwg_native_with_compliance(
+    path: impl AsRef<Path>,
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    bom: Option<&ExportBomTable>,
+    tech: Option<&ExportTechSummary>,
+    options: &DwgExportOptions,
+    compliance: &issue_gate::ExportComplianceContext,
+) -> Result<ExportReport, ExportError> {
+    export_dwg_to_file_with_compliance(path, doc, scene, bom, tech, options, compliance)
 }
 
 /// 快捷导出 AutoCAD R12 (AC1009) 独立车间制造图 DXF（筒节/裙座展开排板 + 马鞍开孔下料 + 环板/封头下料）

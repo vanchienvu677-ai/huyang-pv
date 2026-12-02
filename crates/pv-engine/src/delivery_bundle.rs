@@ -7,10 +7,10 @@ use pv_calc::{
 use pv_export::issue_gate::ExportComplianceContext;
 use pv_export::{
     DwgExportOptions, DwgVersion, DxfExportOptions, ExportBomRow, ExportBomTable,
-    FabricationDxfOptions, HtmlDeliveryOptions, StepExportOptions, export_all_part_drawings,
-    export_dwg_native, export_dxf_r12, export_fabrication_dxf_r12, export_html_delivery_to_file,
-    export_step_ap214, export_tech_spec_csv_to_file, export_tech_spec_docx_to_file,
-    export_tech_spec_xlsx_to_file,
+    FabricationDxfOptions, HtmlDeliveryOptions, StepExportOptions,
+    export_all_part_drawings_with_compliance, export_dwg_native_with_compliance, export_dxf_r12,
+    export_fabrication_dxf_r12, export_html_delivery_to_file, export_step_ap214,
+    export_tech_spec_csv_to_file, export_tech_spec_docx_to_file, export_tech_spec_xlsx_to_file,
 };
 use pv_fab_quote::{
     BomCategory, CappEngine, CappProcessCard, QuoteEngine, QuoteReport, WeightSource,
@@ -164,14 +164,7 @@ impl DocumentTab {
             dxf_bytes,
         ));
 
-        // 1a. 原生二进制 AutoCAD 2018 (.dwg) 2D 工程施工图
-        compliance
-            .check_text_fields(&[
-                &self.doc.meta.design_code,
-                &tech.tsg21_category,
-                &tech.ndt_requirement,
-            ])
-            .map_err(|e| format!("原生 DWG 签发合规拦截：{e}"))?;
+        // 1a. 原生二进制 AutoCAD 2018 (.dwg) 2D 工程施工图（前置 DrawingSheet 合规/水印校验）
         let dwg_name = format!("{safe_tag}_施工图.dwg");
         let dwg_path = dir.join(&dwg_name);
         let dwg_str = dwg_path.to_string_lossy().to_string();
@@ -180,13 +173,14 @@ impl DocumentTab {
             version: DwgVersion::R2018,
             verify_roundtrip: true,
         };
-        let dwg_rep = export_dwg_native(
+        let dwg_rep = export_dwg_native_with_compliance(
             &dwg_str,
             &self.doc,
             &self.scene,
             Some(&export_bom),
             Some(&tech),
             &dwg_opts,
+            compliance,
         )
         .map_err(|e| format!("导出原生 DWG 失败：{e}"))?;
         total_bytes += dwg_rep.stats.byte_len;
@@ -197,23 +191,19 @@ impl DocumentTab {
             dwg_rep.stats.byte_len,
         ));
 
-        // 1b. 独立部件图集（管板/支座/裙座/法兰人孔/筒节封头，同步输出 DXF + 原生 DWG）
+        // 1b. 独立部件图集（管板/支座/裙座/法兰人孔/筒节封头，DXF+DWG 前置同步执行签发/水印合规校验）
         let parts_dir_name = format!("{safe_tag}_部件图集");
         let parts_dir = dir.join(&parts_dir_name);
-        let parts_rep = export_all_part_drawings(
+        let parts_rep = export_all_part_drawings_with_compliance(
             &parts_dir,
             &self.doc,
             &self.scene,
             dxf_opts.encoding,
             true,
             DwgVersion::R2018,
+            compliance,
         )
         .map_err(|e| format!("导出独立部件图集失败：{e}"))?;
-        for f in &parts_rep.files {
-            compliance
-                .enforce_dxf_file(std::path::Path::new(&f.dxf_path))
-                .map_err(|e| format!("独立部件图集签发合规拦截：{e}"))?;
-        }
         let parts_bytes: usize = parts_rep
             .files
             .iter()

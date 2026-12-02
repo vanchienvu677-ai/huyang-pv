@@ -261,8 +261,10 @@ pub(crate) fn validate_export_target(cmd: &ExportCommand) -> Result<(), EngineEr
             }
             Ok(())
         }
-        ExportCommand::ExportFoundationPackage { dxf_path, .. } => {
-            if dxf_path.trim().is_empty() {
+        ExportCommand::ExportFoundationPackage {
+            dxf_path, csv_path, ..
+        } => {
+            if dxf_path.trim().is_empty() || csv_path.trim().is_empty() {
                 return bad("导出");
             }
             Ok(())
