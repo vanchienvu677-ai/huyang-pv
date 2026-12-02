@@ -1014,6 +1014,23 @@ fn check_head_effective_thickness(
     thickness_mm: f64,
 ) {
     let mat = lookup_gb150_material(&mc.material, thickness_mm, doc.meta.design_temp_a_c);
+    if !mat.exact_match || mat.range_violation.is_some() {
+        let reason = mat
+            .range_violation
+            .clone()
+            .unwrap_or_else(|| format!("材料牌号「{}」未精确命中 GB/T 150.2 标准表", mc.material));
+        issues.push(ValidationIssue {
+            node_id: None,
+            severity: IssueSeverity::Warning,
+            component_tag: mc.name.clone(),
+            title: "[SEC-08] 封头材料未命中标准表或超温超厚".to_string(),
+            message: format!(
+                "封头「{}」有效壁厚校核终止：{reason}（禁止静默回退默认材料）",
+                mc.name
+            ),
+        });
+        return;
+    }
     let is_ss =
         mc.material.contains("304") || mc.material.contains("316") || mc.material.contains("321");
     let c2 = if is_ss {

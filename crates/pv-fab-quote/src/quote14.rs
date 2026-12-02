@@ -405,12 +405,33 @@ impl Quote14Engine {
             cent_rounding_diff_cny,
         };
 
+        let has_unknown_material = bom.items.iter().any(|it| {
+            matches!(
+                it.material_group,
+                crate::material::MaterialGroup::UnknownMaterial(_)
+            )
+        }) || welds.seams.iter().any(|s| {
+            matches!(
+                s.material_group,
+                crate::material::MaterialGroup::UnknownMaterial(_)
+            )
+        });
+        let has_special_alloy_main = bom.items.iter().any(|it| {
+            matches!(
+                it.material_group,
+                crate::material::MaterialGroup::TitaniumAlloy
+                    | crate::material::MaterialGroup::NickelAlloy
+                    | crate::material::MaterialGroup::CrMoSteel
+            )
+        });
         let mut tbd_columns = Vec::new();
         if (bom.carbon_steel_weight_kg > 0.0 && profile.carbon_steel_price_cny_per_kg.is_none())
             || (bom.stainless_steel_weight_kg > 0.0
                 && profile.stainless_steel_price_cny_per_kg.is_none())
             || (bom.clad_plate_weight_kg > 0.0 && profile.clad_plate_price_cny_per_kg.is_none())
             || (bom.total_net_weight_kg > 0.0 && profile.material_utilization_ratio.is_none())
+            || has_unknown_material
+            || has_special_alloy_main
         {
             tbd_columns.push(1);
         }
@@ -425,7 +446,10 @@ impl Quote14Engine {
         }) {
             tbd_columns.push(3);
         }
-        if (welds.carbon_consumable_kg > 0.0 && profile.carbon_weld_consumable_cny_per_kg.is_none())
+        if (!welds.seams.is_empty() && (welds.has_tbd_groove || welds.has_tbd_quota))
+            || has_unknown_material
+            || (welds.carbon_consumable_kg > 0.0
+                && profile.carbon_weld_consumable_cny_per_kg.is_none())
             || (welds.stainless_consumable_kg > 0.0
                 && profile.stainless_weld_consumable_cny_per_kg.is_none())
             || (welds.transition_consumable_kg > 0.0
@@ -441,8 +465,11 @@ impl Quote14Engine {
         {
             tbd_columns.push(5);
         }
-        if welds.total_arc_hours > 0.0
-            && (profile.welding_labor_cny_per_hr.is_none() || profile.welding_duty_cycle.is_none())
+        if (!welds.seams.is_empty() && (welds.has_tbd_groove || welds.has_tbd_quota))
+            || has_unknown_material
+            || (welds.total_arc_hours > 0.0
+                && (profile.welding_labor_cny_per_hr.is_none()
+                    || profile.welding_duty_cycle.is_none()))
         {
             tbd_columns.push(6);
         }
@@ -459,7 +486,8 @@ impl Quote14Engine {
         {
             tbd_columns.push(8);
         }
-        if (bom.carbon_outer_area_m2 > 0.0 && profile.carbon_paint_cny_per_m2.is_none())
+        if has_unknown_material
+            || (bom.carbon_outer_area_m2 > 0.0 && profile.carbon_paint_cny_per_m2.is_none())
             || (bom.stainless_surface_area_m2 > 0.0
                 && profile.stainless_pickling_cny_per_m2.is_none())
         {
@@ -810,6 +838,71 @@ mod tests {
         assert!(report.column_is_tbd(7));
         assert!(report.column_is_tbd(8));
         assert_eq!(report.ndt_pwht.pwht_total_cny, 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn test_quote14_missing_groove_propagates_tbd() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
+        let scene = evaluate_document(&doc);
+        let mut profile = test_fixture_profile();
+        // 置空坡口余高模板，触发 has_tbd_groove
+        profile.groove_profile.cap_height_mm = None;
+
+        let report = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(report.welds.has_tbd_groove);
+        for col in [4, 6, 12, 13, 14] {
+            assert!(
+                report.column_is_tbd(col),
+                "缺失坡口参数时第 {col} 列必须为 TBD"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_titanium_never_falls_back_to_carbon_steel() -> Result<(), FabQuoteError> {
+        let ti = crate::material::parse_material("TA2", None)?;
+        assert_eq!(ti.group, crate::material::MaterialGroup::TitaniumAlloy);
+        assert!((ti.weld_metal_density_kg_m3 - 4510.0).abs() < 1e-6);
+
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
+        if let Some(ap) = doc.assemblies.first_mut() {
+            for mc in &mut ap.main_chain {
+                mc.material = "TA2".to_string();
+                mc.density_kg_m3 = 4510.0;
+                mc.attachments.clear();
+            }
+        }
+        let scene = evaluate_document(&doc);
+        let report = Quote14Engine::evaluate(&doc, &scene, &test_fixture_profile())?;
+        assert_eq!(report.bom.carbon_steel_weight_kg, 0.0);
+        assert!(
+            report
+                .bom
+                .items
+                .iter()
+                .any(|it| it.material_group == crate::material::MaterialGroup::TitaniumAlloy)
+        );
+        assert!(report.column_is_tbd(1));
+
+        // 未知牌号必须标记 UnknownMaterial 且强制第 1/4/6/9/12/13/14 列 TBD
+        if let Some(ap) = doc.assemblies.first_mut() {
+            for mc in &mut ap.main_chain {
+                mc.material = "MYSTERY_SUPERALLOY_X".to_string();
+                mc.density_kg_m3 = 0.0;
+            }
+        }
+        let scene2 = evaluate_document(&doc);
+        let report2 = Quote14Engine::evaluate(&doc, &scene2, &test_fixture_profile())?;
+        for col in [1, 4, 6, 9, 12, 13, 14] {
+            assert!(
+                report2.column_is_tbd(col),
+                "未知材料不得回退碳钢，第 {col} 列必须为 TBD"
+            );
+        }
         Ok(())
     }
 }

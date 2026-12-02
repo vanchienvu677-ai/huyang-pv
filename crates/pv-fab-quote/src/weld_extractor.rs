@@ -9,10 +9,9 @@
 
 use crate::error::FabQuoteError;
 use crate::groove::GrooveType;
-use crate::material::{MaterialGroup, parse_material};
+use crate::material::{MaterialClassification, MaterialGroup, parse_material};
 use pv_kernel::EvaluatedScene;
 use pv_model::{AttachmentKind, MainComponentKind, PvDocument, TubeBundleKind};
-use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
@@ -139,13 +138,7 @@ impl WeldExtractor {
         for ap in &doc.assemblies {
             let chain = &ap.main_chain;
             for (idx, mc) in chain.iter().enumerate() {
-                let mat_cls = parse_material(&mc.material, None).unwrap_or(
-                    crate::material::MaterialClassification {
-                        normalized_grade: mc.material.clone(),
-                        group: MaterialGroup::CarbonSteel,
-                        weld_metal_density_kg_m3: mc.density_kg_m3.max(CARBON_STEEL_DENSITY_KG_M3),
-                    },
-                );
+                let mat_cls = parse_material_or_unknown(&mc.material, mc.density_kg_m3);
                 if mat_cls.group == MaterialGroup::NonWeldable {
                     continue;
                 }
@@ -458,15 +451,7 @@ impl WeldExtractor {
                 let parent_di = mc.kind.end_diameter_mm();
                 let parent_thk = main_wall_thickness_mm(&mc.kind);
                 for att in &mc.attachments {
-                    let att_cls = parse_material(&att.material, None).unwrap_or(
-                        crate::material::MaterialClassification {
-                            normalized_grade: att.material.clone(),
-                            group: MaterialGroup::CarbonSteel,
-                            weld_metal_density_kg_m3: att
-                                .density_kg_m3
-                                .max(CARBON_STEEL_DENSITY_KG_M3),
-                        },
-                    );
+                    let att_cls = parse_material_or_unknown(&att.material, att.density_kg_m3);
                     match &att.kind {
                         AttachmentKind::Nozzle {
                             dn_mm,
@@ -1052,6 +1037,18 @@ impl WeldExtractor {
 
         Ok(seams)
     }
+}
+
+fn parse_material_or_unknown(raw: &str, density_kg_m3: f64) -> MaterialClassification {
+    parse_material(raw, None).unwrap_or_else(|_| MaterialClassification {
+        normalized_grade: raw.to_string(),
+        group: MaterialGroup::UnknownMaterial(raw.to_string()),
+        weld_metal_density_kg_m3: if density_kg_m3 > 100.0 {
+            density_kg_m3
+        } else {
+            0.0
+        },
+    })
 }
 
 fn make_butt_seam(

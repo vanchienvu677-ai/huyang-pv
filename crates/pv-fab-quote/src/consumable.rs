@@ -44,6 +44,12 @@ pub struct WeldConsumableSummary {
     pub shielding_gas_l: f64,
     pub shielding_gas_cylinders: f64,
     pub total_arc_hours: f64,
+    /// 存在缺失坡口参数模板的焊缝（触发报价第 4/6/12/13/14 列 TBD）
+    #[serde(default)]
+    pub has_tbd_groove: bool,
+    /// 存在缺失焊接定额或未知材料的焊缝（触发报价第 4/6/12/13/14 列 TBD）
+    #[serde(default)]
+    pub has_tbd_quota: bool,
     pub warnings: Vec<String>,
 }
 
@@ -113,9 +119,37 @@ impl ConsumableCalculator {
                     let w = total_area * seam.length_mm * CARBON_STEEL_DENSITY_KG_M3 * 1e-9;
                     (w, 0.0, 0.0)
                 }
-                MaterialGroup::StainlessSteel => {
-                    let w = total_area * seam.length_mm * AUSTENITIC_STAINLESS_DENSITY_KG_M3 * 1e-9;
+                MaterialGroup::StainlessSteel | MaterialGroup::DuplexStainless => {
+                    let rho = if seam.material_group == MaterialGroup::DuplexStainless {
+                        7800.0
+                    } else {
+                        AUSTENITIC_STAINLESS_DENSITY_KG_M3
+                    };
+                    let w = total_area * seam.length_mm * rho * 1e-9;
                     (0.0, w, 0.0)
+                }
+                MaterialGroup::CrMoSteel
+                | MaterialGroup::NickelAlloy
+                | MaterialGroup::TitaniumAlloy => {
+                    // 特种合金不回退碳钢：按各自物理密度计熔敷量并标记焊材定额 TBD
+                    if !warned_missing_quota {
+                        warnings.push(format!(
+                            "焊缝「{}」采用特种材料「{}」，需专用焊材定额（不回退碳钢）(TBD)",
+                            seam.name, seam.material
+                        ));
+                        warned_missing_quota = true;
+                    }
+                    (0.0, 0.0, 0.0)
+                }
+                MaterialGroup::UnknownMaterial(ref grade) => {
+                    if !warned_missing_quota {
+                        warnings.push(format!(
+                            "焊缝「{}」材料「{grade}」未收录，禁止回退碳钢 (TBD)",
+                            seam.name
+                        ));
+                        warned_missing_quota = true;
+                    }
+                    (0.0, 0.0, 0.0)
                 }
                 MaterialGroup::CladPlate {
                     clad_thickness_mm, ..
@@ -303,6 +337,8 @@ impl ConsumableCalculator {
             shielding_gas_l,
             shielding_gas_cylinders,
             total_arc_hours,
+            has_tbd_groove: warned_missing_groove,
+            has_tbd_quota: warned_missing_quota,
             warnings,
         })
     }
