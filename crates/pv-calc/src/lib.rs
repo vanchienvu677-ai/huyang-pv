@@ -15,6 +15,7 @@ pub mod ladder_platform;
 pub mod lifting_lug;
 pub mod liquid;
 pub mod nozzle_drc;
+pub mod saddle_zick;
 pub mod seam_layout;
 pub mod silo;
 pub mod spherical_tank;
@@ -59,6 +60,7 @@ pub use liquid::{
     LiquidLevelResult, document_max_level_mm, liquid_level_for_document, sat_vapor_pressure_mpa,
 };
 pub use nozzle_drc::{CoilNozzleConflict, check_coil_nozzle_avoidance};
+pub use saddle_zick::{SaddleStressCheckItem, SaddleZickEngine, SaddleZickInput, SaddleZickResult};
 pub use silo::{
     FormulaReport, FormulaSection, FormulaStep, SiloCalcResult, SiloDesignInput, SiloDetailedInput,
     SiloDetailedResult, SiloEngine,

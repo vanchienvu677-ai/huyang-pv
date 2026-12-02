@@ -897,6 +897,36 @@ impl StrengthEstimator {
             normative_check: None,
         }
     }
+
+    /// GB/T 150.3 外压 A→B 图双对数坐标查表插值框架（对给定已数字化材料曲线在 `(A_strain, B_mpa)` 点阵上执行 `log10` 双对数线性插值）
+    ///
+    /// TODO(溯源): 全套 GB/T 150.3 图 6-1~6-12 材料 B 曲线族待对照官方原版 PDF 逐点数字化录入；
+    /// 在仅输入纯弹性阶段斜线或部分校验控制点前，超出曲线有效区间一律返回 `None` 禁止外推。
+    #[must_use]
+    pub fn log_log_interp_b_curve(points: &[(f64, f64)], strain_a: f64) -> Option<f64> {
+        if points.len() < 2 || !strain_a.is_finite() || strain_a <= 0.0 {
+            return None;
+        }
+        let first = points.first()?;
+        let last = points.last()?;
+        if strain_a < first.0 || strain_a > last.0 {
+            return None;
+        }
+        for w in points.windows(2) {
+            let (a0, b0) = w[0];
+            let (a1, b1) = w[1];
+            if a0 > 0.0 && a1 > a0 && b0 > 0.0 && b1 > 0.0 && strain_a <= a1 {
+                let lx0 = a0.log10();
+                let lx1 = a1.log10();
+                let ly0 = b0.log10();
+                let ly1 = b1.log10();
+                let ratio = ((strain_a.log10() - lx0) / (lx1 - lx0)).clamp(0.0, 1.0);
+                let log_b = ly0 + (ly1 - ly0) * ratio;
+                return Some(10.0_f64.powf(log_b));
+            }
+        }
+        None
+    }
 }
 
 /// 耐压试验适用的规范体系
@@ -1082,6 +1112,122 @@ impl PressureTestEngine {
             passed: sigma_t <= limit,
         }
     }
+
+    /// 球壳液压试验薄膜应力校核（GB/T 150.1：σT = pT·(Di+δe)/(4·δe) ≤ 0.9·Rel·φ）
+    #[must_use]
+    pub fn check_sphere_hydraulic_membrane_stress(
+        p_test_mpa: f64,
+        inner_diameter_mm: f64,
+        effective_thickness_mm: f64,
+        joint_efficiency: f64,
+        rel_mpa: f64,
+    ) -> HydraulicMembraneStressCheck {
+        Self::check_membrane_stress_internal(
+            p_test_mpa,
+            inner_diameter_mm,
+            effective_thickness_mm,
+            joint_efficiency,
+            rel_mpa,
+            true,
+            0.9,
+        )
+    }
+
+    /// 气压试验薄膜应力校核（GB/T 150.1：圆筒分母 `2·δe`，球壳分母 `4·δe`，限值统一严格为 `0.8·Rel·φ`）
+    #[must_use]
+    pub fn check_pneumatic_membrane_stress(
+        p_test_mpa: f64,
+        inner_diameter_mm: f64,
+        effective_thickness_mm: f64,
+        joint_efficiency: f64,
+        rel_mpa: f64,
+        is_sphere: bool,
+    ) -> HydraulicMembraneStressCheck {
+        Self::check_membrane_stress_internal(
+            p_test_mpa,
+            inner_diameter_mm,
+            effective_thickness_mm,
+            joint_efficiency,
+            rel_mpa,
+            is_sphere,
+            0.8,
+        )
+    }
+
+    fn check_membrane_stress_internal(
+        p_test_mpa: f64,
+        inner_diameter_mm: f64,
+        effective_thickness_mm: f64,
+        joint_efficiency: f64,
+        rel_mpa: f64,
+        is_sphere: bool,
+        yield_coeff: f64,
+    ) -> HydraulicMembraneStressCheck {
+        if !p_test_mpa.is_finite()
+            || !inner_diameter_mm.is_finite()
+            || !effective_thickness_mm.is_finite()
+            || !joint_efficiency.is_finite()
+            || !rel_mpa.is_finite()
+            || p_test_mpa < 0.0
+            || inner_diameter_mm <= 0.0
+            || effective_thickness_mm <= 0.0
+            || joint_efficiency <= 0.0
+            || rel_mpa <= 0.0
+        {
+            return HydraulicMembraneStressCheck {
+                sigma_t_mpa: 0.0,
+                limit_mpa: 0.0,
+                passed: false,
+            };
+        }
+        let geom_factor = if is_sphere { 4.0 } else { 2.0 };
+        let denom = (geom_factor * effective_thickness_mm).max(1e-6);
+        let sigma_t = p_test_mpa * (inner_diameter_mm + effective_thickness_mm) / denom;
+        let limit = yield_coeff * rel_mpa * joint_efficiency;
+        HydraulicMembraneStressCheck {
+            sigma_t_mpa: sigma_t,
+            limit_mpa: limit,
+            passed: sigma_t <= limit,
+        }
+    }
+
+    /// A/B 双腔独立耐压试验核算（换热器管程/壳程或夹套容器，各自按独立工作/设计参数与材料应力比计算）
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn evaluate_multichamber_pressure_tests(
+        p_design_a_mpa: f64,
+        sigma_a_t_mpa: f64,
+        sigma_a_20_mpa: f64,
+        basis_a: PressureTestBasis,
+        col_height_a_mm: f64,
+        p_design_b_mpa: Option<f64>,
+        sigma_b_t_mpa: f64,
+        sigma_b_20_mpa: f64,
+        basis_b: PressureTestBasis,
+        col_height_b_mm: f64,
+    ) -> (PressureTestResult, Option<PressureTestResult>) {
+        let res_a = Self::calculate_with_static_head(
+            p_design_a_mpa,
+            sigma_a_t_mpa,
+            sigma_a_20_mpa,
+            basis_a,
+            col_height_a_mm,
+            1000.0,
+        );
+        let res_b = p_design_b_mpa
+            .filter(|p| p.is_finite() && p.abs() > 1e-9)
+            .map(|pb| {
+                Self::calculate_with_static_head(
+                    pb,
+                    sigma_b_t_mpa,
+                    sigma_b_20_mpa,
+                    basis_b,
+                    col_height_b_mm,
+                    1000.0,
+                )
+            });
+        (res_a, res_b)
+    }
     /// 计算耐压试验压力（不含液柱静压，等效于 `liquid_column_height_mm = 0.0`）
     #[must_use]
     pub fn calculate(
@@ -1151,13 +1297,13 @@ impl PressureTestEngine {
             };
         }
         if p_design == 0.0 {
-            // p=0：NB/T 47003.1 常压容器体系，充水试漏不做耐压试验
+            // p=0：NB/T 47003.1 常压容器体系，充水试漏不做耐压试验，顶部表压为 0（底部仅含液柱静压）
             return PressureTestResult {
                 basis,
                 stress_ratio: 1.0,
-                hydraulic_mpa: 0.10,
+                hydraulic_mpa: 0.0,
                 liquid_static_head_mpa: static_head_mpa,
-                hydraulic_bottom_mpa: round2(0.10 + static_head_mpa),
+                hydraulic_bottom_mpa: round2(static_head_mpa),
                 pneumatic_mpa: None,
                 is_atmospheric: true,
                 is_external: false,
@@ -1450,6 +1596,62 @@ mod tests {
         );
         assert!((tall.liquid_static_head_mpa - 0.098_066_5).abs() < 1e-6);
         assert!((tall.hydraulic_bottom_mpa - 1.35).abs() < 0.005);
+        Ok(())
+    }
+
+    #[test]
+    fn test_multichamber_and_sphere_hydro_test() -> Result<(), String> {
+        // 1) 修正 p=0 常压容器不应显示误导性的 0.10 MPa 试验压力
+        let atm = PressureTestEngine::calculate_with_static_head(
+            0.0,
+            170.0,
+            170.0,
+            PressureTestBasis::GbT150Vessel,
+            5_000.0,
+            1000.0,
+        );
+        assert!(atm.is_atmospheric);
+        assert_eq!(atm.hydraulic_mpa, 0.0);
+
+        // 2) 球壳液压薄膜应力 σT = pT*(Di+δe)/(4δe) ≤ 0.9·Rel·φ，是同参数圆筒的 1/2
+        let sph = PressureTestEngine::check_sphere_hydraulic_membrane_stress(
+            2.5, 4000.0, 20.0, 1.0, 345.0,
+        );
+        assert!((sph.sigma_t_mpa - 125.625).abs() < 0.1);
+        assert!((sph.limit_mpa - 310.5).abs() < 0.1);
+        assert!(sph.passed);
+
+        // 3) 气压试验限值严格按 0.8·Rel·φ
+        let pneu = PressureTestEngine::check_pneumatic_membrane_stress(
+            2.2, 1600.0, 10.0, 0.85, 300.0, false,
+        );
+        // 限值 = 0.8 * 300 * 0.85 = 204 MPa；应力 = 2.2 * 1610 / 20 = 177.1 MPa
+        assert!((pneu.limit_mpa - 204.0).abs() < 1e-6);
+        assert!(pneu.passed);
+
+        // 4) A/B 双腔独立试压核算（不同介质应力比）
+        let (ra, rb_opt) = PressureTestEngine::evaluate_multichamber_pressure_tests(
+            1.0,
+            150.0,
+            180.0,
+            PressureTestBasis::GbT150Vessel,
+            0.0,
+            Some(2.0),
+            120.0,
+            120.0,
+            PressureTestBasis::HgT2650JacketedHeatExchanger,
+            0.0,
+        );
+        let rb = rb_opt.ok_or("启用 B 腔后应输出独立 B 腔试压结果")?;
+        assert!((ra.hydraulic_mpa - 1.50).abs() < 0.01);
+        assert!((rb.hydraulic_mpa - 3.00).abs() < 0.01);
+
+        // 5) 双对数外压 B 曲线线性插值（10^x 直线：A=1e-4→B=10，A=1e-3→B=100，中点 3.162e-4→31.62）
+        let curve = [(1e-4, 10.0), (1e-3, 100.0)];
+        let mid = StrengthEstimator::log_log_interp_b_curve(&curve, 10.0_f64.powf(-3.5))
+            .ok_or("区间内双对数插值应命中")?;
+        assert!((mid - 10.0_f64.powf(1.5)).abs() < 1e-4);
+        assert!(StrengthEstimator::log_log_interp_b_curve(&curve, 5e-3).is_none());
         Ok(())
     }
 
