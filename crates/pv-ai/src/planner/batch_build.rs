@@ -8,6 +8,7 @@
 use crate::planner::{Planner as _, PlannerInput, TemplatePlanner};
 use pv_engine::PvEngine;
 use pv_engine::selfcheck::build_from_spec;
+use pv_model::policy::csv_escape;
 use pv_model::spec::{
     DesignConditions, DesignSpec, EquipmentIdentity, EquipmentKind, HeadKind, HeadSpec, Provenance,
     ShellSpec, Sourced, SupportKind, SupportsSpec,
@@ -82,14 +83,6 @@ impl BatchBuildReport {
             );
         }
         out
-    }
-}
-
-fn csv_escape(s: &str) -> String {
-    if s.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", s.replace('"', "\"\""))
-    } else {
-        s.to_string()
     }
 }
 
@@ -672,5 +665,31 @@ T-201,吸收塔,塔器,1600,12000,16,0.8,95,S30408,工艺气
         assert!(csv_out.contains("V-101"));
         assert!(csv_out.contains("V-102"));
         assert!(csv_out.contains("T-201"));
+
+        let formula_report = BatchBuildReport {
+            total: 1,
+            succeeded: 1,
+            failed: 0,
+            items: vec![BatchBuildItemResult {
+                source_label: "=IMPORTXML(\"evil\")".to_string(),
+                equipment_tag: "+SUM(1,2)".to_string(),
+                equipment_name: "正常,名称".to_string(),
+                kind_label: "@cmd".to_string(),
+                ok: true,
+                converged: true,
+                tab_index: Some(0),
+                dry_weight_kg: 100.0,
+                operating_weight_kg: 200.0,
+                tsg21_category: "第I类".to_string(),
+                drc_warning_count: 0,
+                message: "-evil_cmd".to_string(),
+            }],
+        };
+        let escaped_csv = formula_report.to_csv();
+        assert!(escaped_csv.contains("\"'=IMPORTXML(\"\"evil\"\")\""));
+        assert!(escaped_csv.contains("'+SUM(1,2)"));
+        assert!(escaped_csv.contains("\"正常,名称\""));
+        assert!(escaped_csv.contains("'@cmd"));
+        assert!(escaped_csv.contains("'-evil_cmd"));
     }
 }

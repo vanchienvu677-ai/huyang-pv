@@ -861,25 +861,34 @@ impl DocumentTab {
         build_document_lining_card(&self.doc)
     }
 
+    /// 按技术特性表单一真源（真实工作压力 + 介质相态）生成导出与交付包共用的技术摘要
+    pub(crate) fn build_export_tech_summary(
+        &self,
+    ) -> (Tsg21ClassificationResult, ExportTechSummary) {
+        let tsg = Tsg21Classifier::classify_document_from_meta(&self.doc);
+        let (st, s20) = self.primary_shell_stresses();
+        let ptest = self.compute_pressure_test(st, s20);
+        let ndt_requirement = if tsg.classification_tbd {
+            "TBD".to_string()
+        } else {
+            format!("{:.0}% RT", tsg.recommended_ndt_ratio_pct)
+        };
+        let summary = ExportTechSummary {
+            tsg21_category: tsg.category_name.clone(),
+            requires_gov_inspection: tsg.requires_gov_inspection,
+            pressure_test_desc: ptest.describe(),
+            ndt_requirement,
+            extra_tech_notes: Vec::new(),
+        };
+        (tsg, summary)
+    }
+
     /// 生成用于桌面端所见即所得 2D 图纸实时预览的矢量 `DrawingSheet`
     pub fn build_dxf_preview_sheet(
         &self,
         options: &DxfExportOptions,
     ) -> Result<DrawingSheet, String> {
-        let tsg = self.classify_tsg21(
-            self.doc.meta.design_pressure_a_mpa,
-            self.infer_hazard_group(),
-            MediumPhase::GasOrLiquefiedGas,
-        );
-        let (st, s20) = self.primary_shell_stresses();
-        let ptest = self.compute_pressure_test(st, s20);
-        let tech = ExportTechSummary {
-            tsg21_category: tsg.category_name,
-            requires_gov_inspection: tsg.requires_gov_inspection,
-            pressure_test_desc: ptest.describe(),
-            ndt_requirement: format!("{:.0}% RT", tsg.recommended_ndt_ratio_pct),
-            extra_tech_notes: Vec::new(),
-        };
+        let (_, tech) = self.build_export_tech_summary();
         let bom = ExportBomTable::from_document_and_scene(&self.doc, &self.scene);
         pv_export::dxf::layout::build_engineering_sheet(
             &self.doc,
@@ -935,5 +944,36 @@ impl DocumentTab {
     #[must_use]
     pub fn analyze_shell_weld_seams(&self, options: &FabricationDxfOptions) -> ShellWeldSeamReport {
         analyze_shell_weld_seams(&self.doc, &self.scene, options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_tech_summary_uses_meta_working_pressure_and_tbd_ndt() {
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.8;
+        doc.meta.set_working_pressure_mpa(None);
+        doc.meta.set_medium_phase(None);
+        let tab = DocumentTab::from_document(doc);
+
+        let (tsg, tbd_summary) = tab.build_export_tech_summary();
+        assert!(tsg.classification_tbd);
+        assert_eq!(tbd_summary.ndt_requirement, "TBD");
+        assert!(!tbd_summary.requires_gov_inspection);
+
+        let mut non_sup_doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        non_sup_doc.meta.design_pressure_a_mpa = 0.8;
+        non_sup_doc.meta.set_working_pressure_mpa(Some(0.05));
+        non_sup_doc
+            .meta
+            .set_medium_phase(Some(pv_model::TechSpecMediumPhase::GasOrLiquefiedGas));
+        let non_sup_tab = DocumentTab::from_document(non_sup_doc);
+        let (tsg2, summary2) = non_sup_tab.build_export_tech_summary();
+        assert!(!tsg2.classification_tbd);
+        assert!(!summary2.requires_gov_inspection);
+        assert_eq!(summary2.ndt_requirement, "0% RT");
     }
 }
