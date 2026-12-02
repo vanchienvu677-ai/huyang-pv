@@ -10,6 +10,7 @@ use pv_engine::{
     DrawingLanguage, DrawingSheet, DxfExportOptions, ExportCommand, FabricationDxfOptions,
     PaperSize, ShellWeldSeamReport,
 };
+use pv_export::dxf::{BalloonOrder, DrawingScaleMode, PaperOrientation, TitleBlockStyle};
 use pv_ui_kit::canvas_2d::{self, DrawingCanvasOptions};
 use pv_ui_kit::theme;
 use std::sync::Arc;
@@ -74,7 +75,7 @@ pub struct Drawing2DPreviewState {
     pub zoom: f32,
     pub pan: egui::Vec2,
     pub dark_cad_bg: bool,
-    /// VCAD 白底纯黑打印校对模式（按 2:1 粗细比模拟出图效果）
+    /// 白底纯黑打印校对模式（按 2:1 粗细比模拟出图效果，参考同类 CAD 软件）
     pub monochrome_print: bool,
     pub layer_mask: canvas_2d::LayerMask,
     pub cache: Option<Box<Drawing2DPreviewCache>>,
@@ -142,6 +143,8 @@ pub fn show_drawing_2d_preview_window(
     } = state;
 
     let prev_mode = *mode;
+    // 预览即真源：帧首快照出图选项，帧尾发现变更时同步到全局导出偏好
+    let opts_before = opts.clone();
     crate::dialog_helpers::cad_floating_window_canvas(
         ctx,
         "pv_dlg_drawing_2d",
@@ -184,18 +187,154 @@ pub fn show_drawing_2d_preview_window(
                         }
                     }
                     PreviewMode::Engineering => {
+                        // 图幅：A4~A0 基本幅面 + GB/T 14689 加长幅
                         ui.label("图幅:");
                         ui.selectable_value(&mut opts.paper_size, None, "自动");
-                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A0), "A0");
-                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A1), "A1");
-                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A2), "A2");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A4), "A4");
                         ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A3), "A3");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A2), "A2");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A1), "A1");
+                        ui.selectable_value(&mut opts.paper_size, Some(PaperSize::A0), "A0");
+                        ui.selectable_value(
+                            &mut opts.paper_size,
+                            Some(PaperSize::A3PlusHalf),
+                            "A3+1/2",
+                        );
+                        ui.selectable_value(
+                            &mut opts.paper_size,
+                            Some(PaperSize::A2PlusHalf),
+                            "A2+1/2",
+                        );
+                        ui.selectable_value(
+                            &mut opts.paper_size,
+                            Some(PaperSize::A1PlusHalf),
+                            "A1+1/2",
+                        );
+                        ui.selectable_value(
+                            &mut opts.paper_size,
+                            Some(PaperSize::A0PlusQuarter),
+                            "A0+1/4",
+                        );
+                        ui.selectable_value(
+                            &mut opts.paper_size,
+                            Some(PaperSize::A0PlusHalf),
+                            "A0+1/2",
+                        );
                         ui.separator();
+                        // 方向：横放 / 竖放（竖放按 GB/T 14689 宽高互换）
+                        ui.label("方向:");
+                        ui.selectable_value(
+                            &mut opts.orientation,
+                            PaperOrientation::Landscape,
+                            "横放",
+                        );
+                        ui.selectable_value(
+                            &mut opts.orientation,
+                            PaperOrientation::Portrait,
+                            "竖放",
+                        );
+                        ui.separator();
+                        // 图框模板：标准装订 / 无装订紧凑 / 化工双签 / 双语出口
+                        ui.label("图框:");
+                        ui.selectable_value(
+                            &mut opts.title_block_style,
+                            TitleBlockStyle::GbStandardBinding,
+                            "国标装订",
+                        );
+                        ui.selectable_value(
+                            &mut opts.title_block_style,
+                            TitleBlockStyle::GbCompactNoBinding,
+                            "无装订紧凑",
+                        );
+                        ui.selectable_value(
+                            &mut opts.title_block_style,
+                            TitleBlockStyle::ChemicalDesignDualSign,
+                            "化工双签",
+                        );
+                        ui.selectable_value(
+                            &mut opts.title_block_style,
+                            TitleBlockStyle::BilingualExport,
+                            "双语出口",
+                        );
+                        ui.separator();
+                        // 比例模式：模型空间 1:1 / 图纸空间 1:1（DIMLFAC 双比例）
+                        ui.label("比例模式:");
+                        ui.selectable_value(
+                            &mut opts.scale_mode,
+                            DrawingScaleMode::Model1To1ScaledFrame,
+                            "模型1:1",
+                        );
+                        ui.selectable_value(
+                            &mut opts.scale_mode,
+                            DrawingScaleMode::Paper1To1ScaledEntityWithDimlfac,
+                            "图纸1:1",
+                        );
+                        ui.separator();
+                        // 出图比例：完整 GB/T 标准比例序列 1:5~1:100
                         ui.label("比例:");
                         ui.selectable_value(&mut opts.forced_scale, None, "自动");
-                        for s in [10.0, 20.0, 25.0, 50.0] {
+                        for s in [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 50.0, 100.0] {
                             ui.selectable_value(&mut opts.forced_scale, Some(s), format!("1:{s:.0}"));
                         }
+                        ui.separator();
+                        // 标注与件号样式：字高 / 箭头 / 引线 / 件号排序 / 方位符号
+                        ui.label("字高:");
+                        ui.add(
+                            egui::DragValue::new(&mut opts.dim_style.text_height_mm)
+                                .range(2.0..=8.0)
+                                .speed(0.1)
+                                .suffix("mm"),
+                        );
+                        ui.label("箭头:");
+                        ui.add(
+                            egui::DragValue::new(&mut opts.dim_style.arrow_len_mm)
+                                .range(2.0..=6.0)
+                                .speed(0.1),
+                        );
+                        ui.label("引线:");
+                        ui.add(
+                            egui::DragValue::new(&mut opts.dim_style.leader_len_mm)
+                                .range(12.0..=48.0)
+                                .speed(0.5),
+                        );
+                        ui.label("件号:");
+                        ui.selectable_value(
+                            &mut opts.dim_style.balloon_order,
+                            BalloonOrder::ByCategory,
+                            "按类",
+                        );
+                        ui.selectable_value(
+                            &mut opts.dim_style.balloon_order,
+                            BalloonOrder::Clockwise,
+                            "顺时针",
+                        );
+                        ui.selectable_value(
+                            &mut opts.dim_style.balloon_order,
+                            BalloonOrder::BottomToTop,
+                            "自下而上",
+                        );
+                        ui.checkbox(
+                            &mut opts.dim_style.show_orientation_symbol,
+                            "方位符号",
+                        );
+                        ui.separator();
+                        // 超长设备断开缩短画法（L/D 超阈值自动 + 手动强制）
+                        ui.checkbox(&mut opts.break_view.force_enabled, "断开画法")
+                            .on_hover_text(format!(
+                                "超长设备断开缩短画法（自动阈值 L/D>{:.1}，勾选后强制启用；总长与标高标注仍显示真实毫米值）",
+                                opts.break_view.auto_ld_ratio
+                            ));
+                        ui.separator();
+                        // 可勾选焊接与结构节点图库（坡口 / 管板 / 补强圈通气孔 / 衬里翻边 / 结构节点）
+                        ui.checkbox(&mut opts.weld_node_library.enabled, "节点图库")
+                            .on_hover_text("关闭后仅保留模型自动挂接的最小节点集");
+                        ui.collapsing("节点库开关", |ui| {
+                            ui.checkbox(&mut opts.weld_node_library.groove_series, "坡口系列(A/B/C/D)");
+                            ui.checkbox(&mut opts.weld_node_library.tubesheet_grooves, "管板节点(a~g)");
+                            ui.checkbox(&mut opts.weld_node_library.repad_vent_hole, "补强圈与通气孔");
+                            ui.checkbox(&mut opts.weld_node_library.lining_flare, "衬里翻边");
+                            ui.checkbox(&mut opts.weld_node_library.structure_nodes, "结构节点(GB/T 150 附录D)");
+                        });
                         ui.separator();
                         for lang in DrawingLanguage::ALL {
                             ui.selectable_value(&mut opts.language, lang, lang.label());
@@ -652,4 +791,9 @@ pub fn show_drawing_2d_preview_window(
             }
         },
     );
+
+    // 本弹窗内任何出图选项变更即时同步到全局导出偏好（export_prefs.json），改完即刷新
+    if *opts != opts_before {
+        app.io.export_prefs.dxf_opts = opts.clone();
+    }
 }

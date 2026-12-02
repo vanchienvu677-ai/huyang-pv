@@ -11,9 +11,75 @@ pub use aux_views::{
     project_unfold_plate_layout,
 };
 
+use crate::dxf::layout::NativeDimensionSpec;
 use crate::dxf::sheet::DrawingSheet;
 use front_view::project_assembly_front_view;
 use pv_model::{AttachmentKind, MainComponentKind, Orientation, PvDocument};
+
+/// 超长设备断开缩短画法映射（HG/T 20580 塔器/长卧罐断开表达）
+///
+/// 图面轴向坐标经 `axial()` 分段线性压缩：断开区间内大幅缩短显示，
+/// 两端保留段与断开段外的真实毫米值不变；总长/标高标注文本始终写真实值。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BreakViewPlan {
+    /// 真实轴向断开起点（mm）
+    pub break_start_mm: f64,
+    /// 真实轴向断开终点（mm）
+    pub break_end_mm: f64,
+    /// 断开段在图面上显示的长度（mm）
+    pub drawn_span_mm: f64,
+}
+
+impl BreakViewPlan {
+    /// 真实轴向坐标 → 图面绘制坐标（分段线性映射）
+    #[must_use]
+    pub fn axial(&self, z: f64) -> f64 {
+        if z <= self.break_start_mm {
+            z
+        } else if z >= self.break_end_mm {
+            z - (self.break_end_mm - self.break_start_mm) + self.drawn_span_mm
+        } else {
+            self.break_start_mm
+                + (z - self.break_start_mm)
+                    * (self.drawn_span_mm / (self.break_end_mm - self.break_start_mm).max(1.0))
+        }
+    }
+
+    /// 断开后的图面绘制总长
+    #[must_use]
+    pub fn total_drawn_len(&self, total_len_mm: f64) -> f64 {
+        total_len_mm - (self.break_end_mm - self.break_start_mm) + self.drawn_span_mm
+    }
+}
+
+/// 按长径比阈值（默认 `L/D > 8.0`）或手动开关判定是否启用断开缩短画法，
+/// 并选最长筒节中部作为断开区间
+#[must_use]
+pub fn decide_break_view_plan(
+    total_len_mm: f64,
+    max_shell_od_mm: f64,
+    force_enabled: bool,
+    auto_ld_ratio: f64,
+    keep_ratio: f64,
+) -> Option<BreakViewPlan> {
+    let ld = total_len_mm / max_shell_od_mm.max(1.0);
+    if !(force_enabled || ld > auto_ld_ratio.max(1.0)) {
+        return None;
+    }
+    // 在最长筒节段中部取断开区间；两端各保留 keep_ratio 比例
+    let keep = (keep_ratio.clamp(0.05, 0.45) * total_len_mm).max(200.0);
+    let b0 = keep;
+    let b1 = total_len_mm - keep;
+    if b1 - b0 < 600.0 {
+        return None;
+    }
+    let drawn_span = (max_shell_od_mm * 0.9).clamp(300.0, b1 - b0 - 200.0);
+    Some(BreakViewPlan {
+        break_start_mm: b0,
+        break_end_mm: b1,
+        drawn_span_mm: drawn_span,
+    })
+}
 
 /// 主视图与方位图尺寸测量摘要（用于自动图幅/比例计算）
 #[derive(Debug, Clone, Copy)]
@@ -162,6 +228,10 @@ pub(super) fn lookup_bom_item_no(bom: &crate::dto::ExportBomTable, name: &str) -
 }
 
 /// 在图纸上绘制主视图（支持多装配点组合设备，首装配点中心位于 `(center_x, center_y)`）
+///
+/// `plan` 为可选断开缩短映射；`native_dims` 同步登记原生 DWG 尺寸标注语义；
+/// `dim_style` 提供尺寸标注与件号引线样式（箭头/引线长度与排序规则）。
+#[allow(clippy::too_many_arguments)]
 pub fn project_front_view(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -169,6 +239,9 @@ pub fn project_front_view(
     center_x: f64,
     center_y: f64,
     text_h: f64,
+    plan: Option<&BreakViewPlan>,
+    native_dims: &mut Vec<NativeDimensionSpec>,
+    dim_style: &crate::dxf::DimAndBalloonStyle,
 ) {
     let Some(first_ap) = doc.assemblies.first() else {
         return;
@@ -195,6 +268,9 @@ pub fn project_front_view(
             center_y + oy,
             idx == 0,
             text_h,
+            plan,
+            native_dims,
+            dim_style,
         );
     }
 }
