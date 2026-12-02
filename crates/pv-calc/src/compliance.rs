@@ -172,6 +172,8 @@ pub enum VesselCategory {
     ClassII,
     /// 第 III 类压力容器
     ClassIII,
+    /// 划类关键输入无效（如 NaN/Inf），结论为 TBD，不得作为法定类别使用
+    Invalid,
 }
 
 impl VesselCategory {
@@ -184,6 +186,7 @@ impl VesselCategory {
             Self::ClassI => "第 I 类压力容器",
             Self::ClassII => "第 II 类压力容器",
             Self::ClassIII => "第 III 类压力容器",
+            Self::Invalid => "TBD（划类输入无效）",
         }
     }
 
@@ -200,6 +203,7 @@ impl VesselCategory {
             Self::NonSupervised => "无需压力容器制造许可",
             Self::SimplePressureVessel | Self::ClassI | Self::ClassII => "D 级（中低压压力容器）",
             Self::ClassIII => "A2 级（第 III 类低、中压容器）",
+            Self::Invalid => "TBD（划类输入无效）",
         }
     }
 }
@@ -300,9 +304,68 @@ impl Tsg21Classifier {
     /// 对单个压力腔执行 TSG 21-2016 第 1.3 条适用性判定与图 A-1/A-2 精确查图分类
     #[must_use]
     pub fn classify_chamber(input: &ChamberClassificationInput) -> ChamberPlotPoint {
+        let mut invalid_fields = Vec::new();
+        for (name, value) in [
+            ("工作压力", input.working_pressure_mpa),
+            ("设计压力", input.design_pressure_mpa),
+            ("容积", input.volume_m3),
+            ("内直径", input.inner_diameter_mm),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                invalid_fields.push(name);
+            }
+        }
+        if let MediumPhase::LiquidBelowBoilingPoint {
+            gas_space_volume_m3,
+        } = input.phase
+            && (!gas_space_volume_m3.is_finite() || gas_space_volume_m3 < 0.0)
+        {
+            invalid_fields.push("气相空间容积");
+        }
+        if !invalid_fields.is_empty() {
+            let reason = format!(
+                "TBD：划类关键输入无效（{}含 NaN/Inf 或负值），不得输出法定类别",
+                invalid_fields.join("、")
+            );
+            return ChamberPlotPoint {
+                chamber_name: input.chamber_name.clone(),
+                chart_id: "TBD".to_string(),
+                volume_m3: if input.volume_m3.is_finite() && input.volume_m3 >= 0.0 {
+                    input.volume_m3
+                } else {
+                    0.0
+                },
+                design_pressure_mpa: if input.design_pressure_mpa.is_finite()
+                    && input.design_pressure_mpa >= 0.0
+                {
+                    input.design_pressure_mpa
+                } else {
+                    0.0
+                },
+                pv_mpa_m3: 0.0,
+                category: VesselCategory::Invalid,
+                margin_to_next_class_pct: None,
+                near_boundary_warning: false,
+                reason,
+            };
+        }
+
         let v = input.volume_m3.max(0.0);
         let p_design = input.design_pressure_mpa;
         let pv = p_design.max(0.0) * v;
+        if !pv.is_finite() {
+            return ChamberPlotPoint {
+                chamber_name: input.chamber_name.clone(),
+                chart_id: "TBD".to_string(),
+                volume_m3: v,
+                design_pressure_mpa: p_design,
+                pv_mpa_m3: 0.0,
+                category: VesselCategory::Invalid,
+                margin_to_next_class_pct: None,
+                near_boundary_warning: false,
+                reason: "TBD：设计压力与容积乘积超出有限数值范围，划类输入无效".to_string(),
+            };
+        }
 
         if input.working_pressure_mpa < 0.1 {
             return ChamberPlotPoint {
@@ -457,10 +520,18 @@ impl Tsg21Classifier {
         let mut points = Vec::with_capacity(chambers.len());
         let mut warnings = Vec::new();
         let mut final_cat = VesselCategory::NonSupervised;
+        let mut has_invalid_chamber = false;
 
         for ch in chambers {
             let pt = Self::classify_chamber(ch);
-            if pt.category > final_cat {
+            if pt.category == VesselCategory::Invalid {
+                has_invalid_chamber = true;
+                warnings.push(format!(
+                    "【划类 TBD】腔体 '{}'：{}",
+                    pt.chamber_name, pt.reason
+                ));
+            }
+            if pt.category != VesselCategory::Invalid && pt.category > final_cat {
                 final_cat = pt.category;
             }
             if pt.near_boundary_warning {
@@ -476,8 +547,13 @@ impl Tsg21Classifier {
         let recommended_ndt_ratio_pct = match final_cat {
             VesselCategory::ClassIII => 100.0,
             VesselCategory::ClassII | VesselCategory::ClassI => 20.0,
-            VesselCategory::SimplePressureVessel | VesselCategory::NonSupervised => 0.0,
+            VesselCategory::SimplePressureVessel
+            | VesselCategory::NonSupervised
+            | VesselCategory::Invalid => 0.0,
         };
+        if has_invalid_chamber {
+            final_cat = VesselCategory::Invalid;
+        }
 
         Tsg21ClassificationResult {
             final_category: final_cat,
@@ -485,7 +561,7 @@ impl Tsg21Classifier {
             requires_gov_inspection: final_cat.requires_gov_inspection(),
             min_license_level: final_cat.min_license_level().to_string(),
             recommended_ndt_ratio_pct,
-            classification_tbd: false,
+            classification_tbd: has_invalid_chamber,
             chambers: points,
             warnings,
         }
@@ -516,8 +592,9 @@ impl Tsg21Classifier {
                 "TBD：{}；不以设计压力顶替工作压力，不以固定相态降档，划类不可签发",
                 missing.join("、")
             );
+            let tbd_pv = doc.meta.design_pressure_a_mpa.max(0.0) * vol_m3;
             return Tsg21ClassificationResult {
-                final_category: VesselCategory::NonSupervised,
+                final_category: VesselCategory::Invalid,
                 category_name: "TBD（划类输入不完整）".to_string(),
                 requires_gov_inspection: false,
                 min_license_level: "TBD（待补真实工作压力与介质相态）".to_string(),
@@ -526,10 +603,20 @@ impl Tsg21Classifier {
                 chambers: vec![ChamberPlotPoint {
                     chamber_name: "壳程主腔".to_string(),
                     chart_id: "TBD".to_string(),
-                    volume_m3: vol_m3,
-                    design_pressure_mpa: doc.meta.design_pressure_a_mpa,
-                    pv_mpa_m3: doc.meta.design_pressure_a_mpa.max(0.0) * vol_m3,
-                    category: VesselCategory::NonSupervised,
+                    volume_m3: if vol_m3.is_finite() && vol_m3 >= 0.0 {
+                        vol_m3
+                    } else {
+                        0.0
+                    },
+                    design_pressure_mpa: if doc.meta.design_pressure_a_mpa.is_finite()
+                        && doc.meta.design_pressure_a_mpa >= 0.0
+                    {
+                        doc.meta.design_pressure_a_mpa
+                    } else {
+                        0.0
+                    },
+                    pv_mpa_m3: if tbd_pv.is_finite() { tbd_pv } else { 0.0 },
+                    category: VesselCategory::Invalid,
                     margin_to_next_class_pct: None,
                     near_boundary_warning: false,
                     reason: reason.clone(),
@@ -1208,6 +1295,71 @@ mod tests {
     }
 
     #[test]
+    fn tsg21_invalid_numeric_inputs_fail_closed_across_chambers() {
+        let make_chamber = |name: &str| ChamberClassificationInput {
+            chamber_name: name.to_string(),
+            working_pressure_mpa: 0.8,
+            design_pressure_mpa: 0.8,
+            volume_m3: 10.0,
+            inner_diameter_mm: 1000.0,
+            hazard_group: MediumHazardGroup::Group2General,
+            phase: MediumPhase::GasOrLiquefiedGas,
+            is_simple_vessel_eligible: false,
+        };
+
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for field in ["working_pressure", "design_pressure", "volume", "diameter"] {
+                let mut chamber = make_chamber("无效腔");
+                match field {
+                    "working_pressure" => chamber.working_pressure_mpa = invalid,
+                    "design_pressure" => chamber.design_pressure_mpa = invalid,
+                    "volume" => chamber.volume_m3 = invalid,
+                    "diameter" => chamber.inner_diameter_mm = invalid,
+                    _ => {}
+                }
+                let point = Tsg21Classifier::classify_chamber(&chamber);
+                assert_eq!(point.category, VesselCategory::Invalid, "{field}={invalid}");
+                assert_eq!(point.chart_id, "TBD", "{field}={invalid}");
+                assert!(serde_json::to_string(&point).is_ok(), "{field}={invalid}");
+            }
+
+            let mut chamber = make_chamber("无效低温液体腔");
+            chamber.phase = MediumPhase::LiquidBelowBoilingPoint {
+                gas_space_volume_m3: invalid,
+            };
+            assert_eq!(
+                Tsg21Classifier::classify_chamber(&chamber).category,
+                VesselCategory::Invalid
+            );
+            assert!(serde_json::to_string(&Tsg21Classifier::classify_chamber(&chamber)).is_ok());
+        }
+
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut invalid_chamber = make_chamber("异常腔");
+            invalid_chamber.working_pressure_mpa = invalid;
+            let result =
+                Tsg21Classifier::classify_multi_chamber(&[make_chamber("正常腔"), invalid_chamber]);
+            assert_eq!(result.final_category, VesselCategory::Invalid);
+            assert!(result.classification_tbd);
+            assert!(!result.requires_gov_inspection);
+            assert!(
+                result
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("异常腔"))
+            );
+        }
+
+        let mut overflow = make_chamber("乘积溢出腔");
+        overflow.design_pressure_mpa = f64::MAX;
+        overflow.volume_m3 = f64::MAX;
+        assert_eq!(
+            Tsg21Classifier::classify_chamber(&overflow).category,
+            VesselCategory::Invalid
+        );
+    }
+
+    #[test]
     fn document_classification_uses_real_working_pressure_at_scope_boundary() {
         let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
         doc.meta.design_pressure_a_mpa = 0.8;
@@ -1241,7 +1393,29 @@ mod tests {
         assert!(result.warnings[0].contains("介质相态"));
         assert!(!result.requires_gov_inspection);
 
+        for invalid_pressure in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            doc.meta.set_working_pressure_mpa(Some(invalid_pressure));
+            let invalid = Tsg21Classifier::classify_document_from_meta(&doc);
+            assert!(invalid.classification_tbd);
+            assert_eq!(invalid.final_category, VesselCategory::Invalid);
+            assert!(!invalid.requires_gov_inspection);
+            assert!(serde_json::to_string(&invalid).is_ok());
+        }
+
         doc.meta.set_working_pressure_mpa(Some(0.3));
+        doc.meta
+            .set_medium_phase(Some(TechSpecMediumPhase::GasOrLiquefiedGas));
+        doc.meta.design_pressure_a_mpa = f64::NAN;
+        let invalid_design_pressure = Tsg21Classifier::classify_document_from_meta(&doc);
+        assert!(invalid_design_pressure.classification_tbd);
+        assert_eq!(
+            invalid_design_pressure.final_category,
+            VesselCategory::Invalid
+        );
+        assert!(serde_json::to_string(&invalid_design_pressure).is_ok());
+
+        doc.meta.set_working_pressure_mpa(Some(0.3));
+        doc.meta.design_pressure_a_mpa = 0.8;
         doc.meta
             .set_medium_phase(Some(TechSpecMediumPhase::LiquidBelowBoilingPoint));
         let liquid = Tsg21Classifier::classify_document_from_meta(&doc);
@@ -1463,5 +1637,67 @@ mod tests {
             infer_medium_hazard_group(&doc),
             MediumHazardGroup::Group1ToxicOrExplosive
         );
+    }
+
+    #[test]
+    fn tsg21_negative_inputs_fail_closed_across_chambers_and_meta() {
+        let make_chamber = |name: &str| ChamberClassificationInput {
+            chamber_name: name.to_string(),
+            working_pressure_mpa: 0.8,
+            design_pressure_mpa: 0.8,
+            volume_m3: 10.0,
+            inner_diameter_mm: 1000.0,
+            hazard_group: MediumHazardGroup::Group2General,
+            phase: MediumPhase::GasOrLiquefiedGas,
+            is_simple_vessel_eligible: false,
+        };
+
+        for field in ["working_pressure", "design_pressure", "volume", "diameter"] {
+            let mut chamber = make_chamber("负值腔");
+            match field {
+                "working_pressure" => chamber.working_pressure_mpa = -0.05,
+                "design_pressure" => chamber.design_pressure_mpa = -0.1,
+                "volume" => chamber.volume_m3 = -1.5,
+                "diameter" => chamber.inner_diameter_mm = -200.0,
+                _ => {}
+            }
+            let point = Tsg21Classifier::classify_chamber(&chamber);
+            assert_eq!(point.category, VesselCategory::Invalid, "{field}");
+            assert_eq!(point.chart_id, "TBD", "{field}");
+            assert!(point.volume_m3 >= 0.0, "{field}");
+            assert!(point.design_pressure_mpa >= 0.0, "{field}");
+            assert!(point.reason.contains("负值"), "{field}: {}", point.reason);
+        }
+
+        let mut negative_gas_space = make_chamber("负气相容积腔");
+        negative_gas_space.phase = MediumPhase::LiquidBelowBoilingPoint {
+            gas_space_volume_m3: -0.01,
+        };
+        let gas_point = Tsg21Classifier::classify_chamber(&negative_gas_space);
+        assert_eq!(gas_point.category, VesselCategory::Invalid);
+        assert!(gas_point.reason.contains("气相空间容积"));
+
+        let multi =
+            Tsg21Classifier::classify_multi_chamber(&[make_chamber("正常腔"), negative_gas_space]);
+        assert_eq!(multi.final_category, VesselCategory::Invalid);
+        assert!(multi.classification_tbd);
+        assert!(!multi.requires_gov_inspection);
+
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.design_pressure_a_mpa = 0.8;
+        doc.meta
+            .set_medium_phase(Some(TechSpecMediumPhase::GasOrLiquefiedGas));
+        doc.meta.set_working_pressure_mpa(Some(-0.2));
+        let neg_wp = Tsg21Classifier::classify_document_from_meta(&doc);
+        assert!(neg_wp.classification_tbd);
+        assert_eq!(neg_wp.final_category, VesselCategory::Invalid);
+        assert!(!neg_wp.requires_gov_inspection);
+
+        doc.meta.set_working_pressure_mpa(Some(0.3));
+        doc.meta.design_pressure_a_mpa = -0.5;
+        let neg_dp = Tsg21Classifier::classify_document_from_meta(&doc);
+        assert!(neg_dp.classification_tbd);
+        assert_eq!(neg_dp.final_category, VesselCategory::Invalid);
+        assert_eq!(neg_dp.chambers[0].design_pressure_mpa, 0.0);
     }
 }

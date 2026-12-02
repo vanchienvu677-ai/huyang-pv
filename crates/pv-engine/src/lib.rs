@@ -45,10 +45,11 @@ pub use pv_calc::{
     PIPE_SCHEDULE_TABLE, PipeScheduleRecord, SiloDesignInput, SiloDetailedInput,
     SiloDetailedResult, SiloEngine, StrengthCalcReport, StrengthEstimator, StrengthReportEngine,
     TowerPlatformBatchConfig, TowerWindSeismicEngine, TowerWindSeismicInput,
-    TowerWindSeismicResult, ValidationIssue, check_coil_nozzle_avoidance,
-    default_ladder_width_for_standard, estimate_document_insulation_paint,
-    guardrail_height_for_standard, list_gb150_materials, lookup_flange_mawp_20592,
-    lookup_gb150_material, lookup_pipe_schedule, recommend_nozzle_projection_mm,
+    TowerWindSeismicResult, Tsg21ClassificationResult, ValidationIssue, VesselCategory,
+    check_coil_nozzle_avoidance, default_ladder_width_for_standard,
+    estimate_document_insulation_paint, guardrail_height_for_standard, list_gb150_materials,
+    lookup_flange_mawp_20592, lookup_gb150_material, lookup_pipe_schedule,
+    recommend_nozzle_projection_mm,
 };
 pub use pv_export::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
 pub use pv_export::{
