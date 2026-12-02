@@ -24,6 +24,9 @@
 //!   17. M12/M16 接地螺栓与 NPT 丝扣管嘴焊接节点（HG/T 20583-2020 / HG/T 20675）
 
 use crate::dxf::WeldNodeLibraryOptions;
+use crate::dxf::layout::symbols::{
+    WeldBasicSymbol, draw_roughness_symbol, draw_section_symbol, draw_weld_symbol,
+};
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_model::{AttachmentKind, LiningKind, MainComponentKind, PvDocument, TubeBundleKind};
 use pv_standards::StandardsCatalog;
@@ -399,11 +402,6 @@ pub fn extract_welding_detail_params(doc: &PvDocument) -> WeldingDetailParams {
     }
 }
 
-/// 在图纸指定矩形基点 `(origin_x, origin_y)` 处排布标准焊接节点与接地板详图区
-///
-/// 每行最多排 3 张详图卡，超过 3 张时自动向上生长多行，保证水平总宽不溢出；
-/// 自动标注 `I处放大`、`II处放大`... 与主视图局部放大索引圈一一对应；
-/// 返回详图区占用的水平总宽度（模型空间 mm）。
 /// 按节点库开关过滤详图清单：`None` 表示全量保留（兼容旧调用）；
 /// `Some(lib)` 时按「坡口系列 / 管板节点 / 补强圈与通气孔 / 衬里翻边 / 结构节点」五组开关裁剪，
 /// 与 GB/T 985.1（坡口系列）、GB/T 151（管板节点）、NB/T 11025（补强圈与通气孔）、
@@ -445,6 +443,13 @@ pub fn filter_details_by_library(
         .collect()
 }
 
+/// 在图纸指定矩形基点 `(origin_x, origin_y)` 处排布标准焊接节点与接地板详图区
+///
+/// 每行最多排 3 张详图卡，超过 3 张时自动向上生长多行，保证水平总宽不溢出；
+/// 自动标注 `I处放大`、`II处放大`... 与主视图局部放大索引圈一一对应；
+/// 焊缝类卡挂 GB/T 324 焊接符号、管板/U 型管断面卡挂 A-A 剖切符号、
+/// 法兰密封面与管板加工面卡挂 GB/T 131 粗糙度符号（评审 P2-1：符号库端到端挂图）；
+/// 返回详图区占用的水平总宽度（模型空间 mm）。
 pub fn draw_standard_welding_details(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -555,6 +560,67 @@ pub fn draw_standard_welding_details(
             WeldingDetailKind::NptThreadedBossAndGroundBolt => {
                 draw_npt_boss_and_ground_bolt_detail(sheet, x, y, card_w, card_h, scale, text_h);
             }
+        }
+
+        // 评审 P2-1：符号库端到端挂图——焊缝类卡挂 GB/T 324 焊接符号
+        let weld_sym = match *kind {
+            WeldingDetailKind::AbButtWeld => {
+                // 与卡内坡口逻辑一致：δ>16mm 双面 X 型，否则单面 V 型（GB/T 985.1-2008）
+                Some(if params.shell_thickness_mm > 16.0 {
+                    WeldBasicSymbol::GrooveDoubleV
+                } else {
+                    WeldBasicSymbol::GrooveV
+                })
+            }
+            WeldingDetailKind::UnequalThicknessTaperWeld => Some(WeldBasicSymbol::GrooveBevel),
+            WeldingDetailKind::NozzleShellWeld { .. }
+            | WeldingDetailKind::SkirtHeadLapWeld
+            | WeldingDetailKind::StiffeningRingIntermittentWeld
+            | WeldingDetailKind::SaddleShellWeld
+            | WeldingDetailKind::EarOrLegSupportWeld
+            | WeldingDetailKind::HalfPipeCoilOrJacketWeld
+            | WeldingDetailKind::LiftingLugWeld => Some(WeldBasicSymbol::Fillet),
+            _ => None,
+        };
+        if let Some(basic) = weld_sym {
+            draw_weld_symbol(
+                sheet,
+                x + card_w * 0.55,
+                y + 4.5 * scale,
+                text_h * 0.62,
+                basic,
+                Some("GB/T 324"),
+            );
+        }
+        // 管板 / U 型管断面卡：GB/T 4458.1 A-A 剖切符号
+        if matches!(
+            *kind,
+            WeldingDetailKind::TubesheetShellTubeWeld | WeldingDetailKind::UtubeBendZoneDetail
+        ) {
+            draw_section_symbol(
+                sheet,
+                x + card_w * 0.20,
+                y + card_h - 6.8 * scale,
+                x + card_w * 0.80,
+                y + card_h - 6.8 * scale,
+                "A-A",
+                text_h * 0.55,
+            );
+        }
+        // 机加工面（法兰密封面 / 管板加工面）：GB/T 131 表面粗糙度符号
+        // HG/T 20592 突面密封面 Ra3.2 为常规要求（TODO(溯源): 逐 DN 复核 Ra 档位上限）
+        if matches!(
+            *kind,
+            WeldingDetailKind::ManholeOrEquipmentFlangeSeal
+                | WeldingDetailKind::TubesheetShellTubeWeld
+        ) {
+            draw_roughness_symbol(
+                sheet,
+                x + card_w * 0.66,
+                y + card_h * 0.42,
+                text_h * 0.62,
+                Some("Ra3.2"),
+            );
         }
     }
 
