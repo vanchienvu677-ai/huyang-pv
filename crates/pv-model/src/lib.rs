@@ -1460,8 +1460,7 @@ mod tests {
         assert!((radial_expand_mm - 8.0).abs() < 1e-9);
 
         // 旧版 JSON 无该字段 → serde(default) 回退 0.0，有效直径等于基准直径
-        let legacy =
-            r#"{"inner_diameter_mm": 600.0, "outer_diameter_mm": 660.0, "thickness_mm": 3.0}"#;
+        let legacy = r#"{"Gasket": {"inner_diameter_mm": 600.0, "outer_diameter_mm": 660.0, "thickness_mm": 3.0}}"#;
         let legacy_kind: MainComponentKind =
             serde_json::from_str(legacy).map_err(|e| format!("旧数据反序列化失败: {e}"))?;
         let MainComponentKind::Gasket {
