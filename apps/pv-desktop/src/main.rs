@@ -7,6 +7,7 @@ mod ai_agent;
 mod ai_file_ingest;
 mod ai_modeling_panel;
 mod ai_prefs;
+mod ai_settings_dialog;
 mod app_commands;
 mod app_overlays;
 mod app_state;
@@ -2157,7 +2158,7 @@ impl eframe::App for PvStudioApp {
         // 统一结算本帧产生的 UI 动作
         self.settle_ui_actions(&ctx, frame_actions);
 
-        // 6. 浮层：Esc 单层消费链（后开先关：参数弹窗 → 项目弹窗 → 右键菜单 → 测距/选中）
+        // 6. 浮层：Esc 单层消费链（AI 设置弹窗 → 参数弹窗 → 项目弹窗 → 右键菜单 → 测距/选中）
         let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let top_modal_open = self.dialogs.pending_export_action.is_some()
             || self.dialogs.pending_delete_action.is_some()
@@ -2168,14 +2169,12 @@ impl eframe::App for PvStudioApp {
             || self.dialogs.show_about_dialog
             || self.dialogs.show_palette
             || self.ui.viewport_context_menu.is_some();
-        // 参数弹窗可能由项目弹窗再打开（如公式计算书），Esc 必须先关参数弹窗，
-        // 否则会把下层项目弹窗关掉、把上层留在屏幕上。
-        let active_esc = esc_pressed && !top_modal_open;
+        let active_esc = esc_pressed && !top_modal_open && !self.agent.ai_modeling.show_settings;
         let project_esc = active_esc && self.dialogs.active_dialog.is_none();
-
         self.show_viewport_context_menu(&ctx);
         show_active_dialog(self, &ctx, active_esc);
         ai_modeling_panel::show_detached_ai_window(self, &ctx);
+        ai_settings_dialog::show_ai_settings_modal(self, &ctx, esc_pressed && !top_modal_open);
         show_project_dialog(self, &ctx, project_esc);
         show_command_palette(self, &ctx);
         self.show_about_window(&ctx);

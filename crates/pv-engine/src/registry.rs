@@ -212,10 +212,26 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "view.config_bg",
-            title: "设置：视口与显示设置（背景/字高/配色）",
+            title: "设置：显示与交互设置（背景/标注/鼠标导航）",
             category: "设置",
             shortcut: "",
-            description: "调整视口背景、3D 管口字高、显示精度与预览工程图底色",
+            description: "调整视口背景、3D 管口字高、显示精度、工程图底色与鼠标导航预设",
+            palette_visible: true,
+        },
+        RegisteredCommand {
+            id: "view.config_input",
+            title: "设置：鼠标导航与触控板偏好",
+            category: "设置",
+            shortcut: "",
+            description: "直达显示与交互设置「导航与触控板」页，切换 CAD/SolidWorks/AutoCAD 键位",
+            palette_visible: true,
+        },
+        RegisteredCommand {
+            id: "ai.settings",
+            title: "设置：AI 建模与 Agent 设置",
+            category: "设置",
+            shortcut: "",
+            description: "打开 AI 引擎与模型、安全权限、MCP 实时桥接与界面偏好细化配置弹窗",
             palette_visible: true,
         },
         RegisteredCommand {

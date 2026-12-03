@@ -55,8 +55,22 @@ impl PvStudioApp {
                     self.open_active_dialog(ActiveDialog::ViewportConfig {
                         scheme,
                         scheme_path: crate::default_config_file_path("viewport_scheme.json"),
+                        tab: 0,
                     });
                 }
+            }
+            "view.config_input" => {
+                if let Some(tab) = self.engine.current() {
+                    let scheme = tab.viewport.export_color_scheme("当前视口方案");
+                    self.open_active_dialog(ActiveDialog::ViewportConfig {
+                        scheme,
+                        scheme_path: crate::default_config_file_path("viewport_scheme.json"),
+                        tab: 2,
+                    });
+                }
+            }
+            "ai.settings" => {
+                self.agent.ai_modeling.show_settings = true;
             }
             "mode.toggle_workshop" => {
                 let next = self

@@ -3,6 +3,7 @@
 mod calc_tools;
 mod expr_eval;
 pub(crate) mod nozzle_workbench;
+mod viewport_config;
 
 use super::*;
 
@@ -1796,254 +1797,22 @@ pub(super) fn try_show_tool_dialog(
         ActiveDialog::ViewportConfig {
             scheme,
             scheme_path,
+            tab: active_tab,
         } => {
-            // `Dlg_Config`：视口背景 + 管口字高 + 显示精度 + 工程图底色 + 配色方案持久化
-            #[derive(Clone, Copy, PartialEq, Eq)]
-            enum CfgFooterAct {
-                None,
-                ResetDefault,
-                Cancel,
-                Apply,
-            }
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let outcome = viewport_config::render_viewport_config_dialog(
+                app,
                 ctx,
-                "pv_dlg_tools_mod_5",
-                "视口与显示设置 · 背景、字高与配色方案",
-                [465.0, 455.0],
+                scheme,
+                scheme_path,
+                active_tab,
                 &mut keep_open,
-                |ui| {
-                    ui.label(RichText::new("1. 视口背景模式（线框模式下建议切换纯色）").strong());
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut scheme.background.gradient, false, "纯色");
-                        ui.radio_value(&mut scheme.background.gradient, true, "渐变（经典青蓝）");
-                        ui.separator();
-                        ui.label("顶:");
-                        ui.color_edit_button_srgb(&mut scheme.background.top_rgb);
-                        ui.label("底:");
-                        ui.color_edit_button_srgb(&mut scheme.background.bottom_rgb);
-                    });
-                    ui.horizontal(|ui| {
-                        if ui.small_button("经典青蓝").clicked() {
-                            scheme.background = BackgroundConfig::default();
-                        }
-                        if ui.small_button("纯白出图").clicked() {
-                            scheme.background = BackgroundConfig {
-                                gradient: false,
-                                top_rgb: [255, 255, 255],
-                                bottom_rgb: [255, 255, 255],
-                            };
-                        }
-                        if ui.small_button("浅灰护眼").clicked() {
-                            scheme.background = BackgroundConfig {
-                                gradient: false,
-                                top_rgb: [236, 240, 246],
-                                bottom_rgb: [236, 240, 246],
-                            };
-                        }
-                        if ui.small_button("深空暗色").clicked() {
-                            scheme.background = BackgroundConfig {
-                                gradient: true,
-                                top_rgb: [36, 44, 56],
-                                bottom_rgb: [18, 24, 32],
-                            };
-                        }
-                    });
-
-                    ui.separator();
-                    ui.label(RichText::new("2. 3D 管口符号、模型显示精度与工程预览底色").strong());
-                    Grid::new("dlg_cfg_display_grid")
-                        .num_columns(2)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label("3D 管口符号字高 (px):");
-                            ui.add(
-                                egui::Slider::new(&mut scheme.nozzle_label_font_size, 8.0..=24.0)
-                                    .step_by(0.5),
-                            );
-                            ui.end_row();
-                            ui.label("管口符号样式:");
-                            ui.horizontal(|ui| {
-                                ui.radio_value(&mut scheme.nozzle_label_pill, false, "无框黑字");
-                                ui.radio_value(&mut scheme.nozzle_label_pill, true, "淡黄胶囊标牌");
-                            });
-                            ui.end_row();
-                            ui.label("模型显示精度 (默认 3):");
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut scheme.display_precision, 1..=5)
-                                        .suffix(" 档"),
-                                )
-                                .changed()
-                                && pv_engine::set_mesh_precision(scheme.display_precision)
-                                && let Some(tab) = app.engine.current_mut()
-                            {
-                                tab.rebuild_scene();
-                            }
-                            ui.end_row();
-                            ui.label("预览工程图配色:");
-                            let mut dark_cad = diagrams::is_dark_cad_diagram_mode();
-                            if ui
-                                .checkbox(&mut dark_cad, "经典 CAD 黑底 (不选为默认蓝图白底)")
-                                .changed()
-                            {
-                                diagrams::set_dark_cad_diagram_mode(dark_cad);
-                            }
-                            ui.end_row();
-                            ui.label("曲面轮廓勾边:");
-                            if let Some(tab) = app.engine.current_mut() {
-                                ui.checkbox(
-                                    &mut tab.viewport.show_silhouettes,
-                                    "视角切线自动勾勒 1.5px 轮廓线 (Silhouette)",
-                                );
-                            }
-                            ui.end_row();
-                        });
-                    ui.label(
-                        RichText::new(
-                            "注：显示精度仅影响三维曲面显示光滑度，不影响实体重量与工程计算精度。",
-                        )
-                        .size(10.8)
-                        .color(theme::TEXT_MUTED),
-                    );
-
-                    ui.separator();
-                    ui.label(RichText::new("3. 元件配色板（7 色）与方案文件保存/加载").strong());
-                    ui.horizontal(|ui| {
-                        for col in &mut scheme.part_palette {
-                            ui.color_edit_button_srgb(col);
-                        }
-                        if ui.small_button("套用到全机").clicked() {
-                            let pal = scheme.part_palette;
-                            if let Some(tab) = app.engine.current() {
-                                let mut idx = 0usize;
-                                for ap in &tab.doc.assemblies {
-                                    for mc in &ap.main_chain {
-                                        let c = pal[idx % pal.len()];
-                                        let mut v = mc.visual;
-                                        v.r = c[0];
-                                        v.g = c[1];
-                                        v.b = c[2];
-                                        extra_cmds.push(EngineCommand::SetPartVisual {
-                                            node_id: mc.id,
-                                            visual: v,
-                                        });
-                                        idx += 1;
-                                        for att in &mc.attachments {
-                                            let ac = pal[idx % pal.len()];
-                                            let mut av = att.visual;
-                                            av.r = ac[0];
-                                            av.g = ac[1];
-                                            av.b = ac[2];
-                                            extra_cmds.push(EngineCommand::SetPartVisual {
-                                                node_id: att.id,
-                                                visual: av,
-                                            });
-                                            idx += 1;
-                                        }
-                                    }
-                                }
-                                app.engine.status_message =
-                                    "已按当前 7 色配色板更新整机构件颜色".to_string();
-                            }
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("方案文件:");
-                        ui.add(egui::TextEdit::singleline(scheme_path).desired_width(215.0));
-                        if ui.small_button("保存").clicked() {
-                            match serde_json::to_string_pretty(scheme) {
-                                Ok(json) => {
-                                    app.request_export_text_file(
-                                        "视口配色与显示方案 (JSON)",
-                                        scheme_path.trim().to_string(),
-                                        json,
-                                    );
-                                }
-                                Err(e) => {
-                                    app.engine.status_message = format!("序列化配色方案失败：{e}")
-                                }
-                            }
-                        }
-                        if ui.small_button("加载").clicked() {
-                            match std::fs::read_to_string(scheme_path.trim()) {
-                                Ok(raw) => {
-                                    match serde_json::from_str::<ViewportColorScheme>(&raw) {
-                                        Ok(loaded) => {
-                                            *scheme = loaded;
-                                            if pv_engine::set_mesh_precision(
-                                                scheme.display_precision,
-                                            ) && let Some(tab) = app.engine.current_mut()
-                                            {
-                                                tab.rebuild_scene();
-                                            }
-                                            app.engine.status_message =
-                                                format!("已加载配色与显示方案：{scheme_path}");
-                                        }
-                                        Err(e) => {
-                                            app.engine.status_message =
-                                                format!("解析配色方案失败：{e}")
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    app.engine.status_message = format!("读取配色方案失败：{e}")
-                                }
-                            }
-                        }
-                    });
-                },
-                |ui| {
-                    let mut res = CfgFooterAct::None;
-                    ui.horizontal(|ui| {
-                        if ui.button("恢复默认").clicked() {
-                            res = CfgFooterAct::ResetDefault;
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("取消").clicked() {
-                                res = CfgFooterAct::Cancel;
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("确定并应用").color(Color32::WHITE),
-                                    )
-                                    .fill(theme::ACCENT_BLUE),
-                                )
-                                .clicked()
-                            {
-                                res = CfgFooterAct::Apply;
-                            }
-                        });
-                    });
-                    if res == CfgFooterAct::None
-                        && ui.input_mut(|i| {
-                            i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
-                        })
-                    {
-                        res = CfgFooterAct::Apply;
-                    }
-                    res
-                },
-            )
-            .unwrap_or(CfgFooterAct::None);
-            match act {
-                CfgFooterAct::None => {}
-                CfgFooterAct::ResetDefault => {
-                    *scheme = ViewportColorScheme::default();
-                    diagrams::set_dark_cad_diagram_mode(false);
-                    if pv_engine::set_mesh_precision(scheme.display_precision)
-                        && let Some(tab) = app.engine.current_mut()
-                    {
-                        tab.rebuild_scene();
-                    }
-                }
-                CfgFooterAct::Cancel => {
-                    close_clicked = true;
-                }
-                CfgFooterAct::Apply => {
-                    apply_scheme = Some(scheme.clone());
-                    close_clicked = true;
-                }
+            );
+            extra_cmds.extend(outcome.extra_cmds);
+            if let Some(s) = outcome.apply_scheme {
+                apply_scheme = Some(s);
+            }
+            if outcome.close_clicked {
+                close_clicked = true;
             }
         }
         ActiveDialog::TubeLayout(state) => {

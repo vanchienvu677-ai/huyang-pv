@@ -6,7 +6,7 @@ use crate::inspector_panel::InspectorTab;
 use egui::{RichText, Ui};
 use pv_engine::EngineCommand;
 use pv_ui_kit::theme;
-use pv_viewport::{DisplayMode, NavigationPreset, StandardView};
+use pv_viewport::{DisplayMode, StandardView};
 
 /// 平台化快捷键提示：macOS 使用 ⌘/⇧ 符号，其余平台使用 Ctrl/Shift。
 fn shortcut_label(keys: &str) -> String {
@@ -753,8 +753,13 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         });
     });
 
-    // 6. 设置（纯粹软件与项目配置偏好）
+    // 6. 设置（按「工程与图档 / 视口与交互 / AI 协同」清晰分组）
     ui.menu_button("设置", |ui| {
+        ui.label(
+            RichText::new("工程与图档规范")
+                .size(theme::FONT_LABEL)
+                .color(theme::TEXT_MUTED),
+        );
         if ui.button("设备主材预设...").clicked() {
             app.open_material_preset_dialog();
             ui.close();
@@ -768,8 +773,17 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         ui.separator();
-        if ui.button("视口与显示设置...").clicked() {
+        ui.label(
+            RichText::new("视口与交互")
+                .size(theme::FONT_LABEL)
+                .color(theme::TEXT_MUTED),
+        );
+        if ui.button("显示与交互设置...").clicked() {
             app.trigger_registered_command(ui.ctx(), "view.config_bg");
+            ui.close();
+        }
+        if ui.button("鼠标导航与触控板偏好...").clicked() {
+            app.trigger_registered_command(ui.ctx(), "view.config_input");
             ui.close();
         }
         if ui.button("一键随机区分配色").clicked() {
@@ -777,29 +791,15 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         ui.separator();
-        ui.menu_button("导航与交互偏好", |ui| {
-            if let Some(tab) = app.engine.current_mut() {
-                ui.label(
-                    RichText::new("鼠标导航按键方案")
-                        .size(theme::FONT_LABEL)
-                        .color(theme::TEXT_MUTED),
-                );
-                for preset in NavigationPreset::ALL {
-                    let resp = ui
-                        .selectable_label(tab.viewport.nav_preset == preset, preset.label())
-                        .on_hover_text(preset.hint());
-                    if resp.clicked() {
-                        tab.viewport.nav_preset = preset;
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                ui.checkbox(
-                    &mut tab.viewport.trackpad_two_finger_orbit,
-                    "触摸板双指默认旋转（关则滚轮缩放）",
-                );
-            }
-        });
+        ui.label(
+            RichText::new("AI 协同助手")
+                .size(theme::FONT_LABEL)
+                .color(theme::TEXT_MUTED),
+        );
+        if ui.button("AI 建模与 Agent 设置...").clicked() {
+            app.trigger_registered_command(ui.ctx(), "ai.settings");
+            ui.close();
+        }
     });
 
     // 7. 帮助

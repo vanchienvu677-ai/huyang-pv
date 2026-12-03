@@ -545,17 +545,16 @@ pub enum ActiveDialog {
         csv_paste: String,
         /// 本地 CSV/TSV 文件路径
         csv_file_path: String,
-        /// 最近一次导入的结构化预检报告（成功行 + 跳过行明细并列，绝不静默丢行）
+        /// 最近一次导入的结构化预检报告（成功行+跳过行并列）
         precheck: tools::nozzle_workbench::NozzleCsvPrecheck,
-        /// 当前页签（0 = 管口总表 | 1 = CSV 导入与预检）
         tab: usize,
-        /// 上次回写/同步的结果摘要
         last_outcome: String,
     },
-    /// 1:1 复刻高惠手册 §3.7 & §3.10 `Dlg_Config` 视口背景、字高、显示精度与配色方案弹窗
+    /// 显示与交互设置（视口背景、管口字高、精度、配色方案与鼠标导航预设）
     ViewportConfig {
         scheme: ViewportColorScheme,
         scheme_path: String,
+        tab: usize,
     },
     /// 换热器 2D 交互式布管画布弹窗
     TubeLayout(Box<TubeLayoutDialogState>),
