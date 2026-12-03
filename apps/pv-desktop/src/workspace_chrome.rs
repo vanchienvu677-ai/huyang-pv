@@ -52,6 +52,8 @@ pub fn show_status_bar_panel(
     let (drc_err, drc_issues) = cached_drc_issues(engine, &mut ui_state.drc_bar_cache);
     let drc_cnt = drc_issues.len();
 
+    let active_jobs = io.bg_pipeline.active_jobs();
+
     egui::Panel::bottom("ghpv_status_bar")
         .exact_size(27.0)
         .frame(
@@ -177,6 +179,46 @@ pub fn show_status_bar_panel(
                                     .clicked()
                             {
                                 actions.push(UiAction::OpenDirectory(dir.clone()));
+                            }
+                            for job in &active_jobs {
+                                egui::Frame::new()
+                                    .fill(egui::Color32::from_rgb(232, 242, 255))
+                                    .stroke(egui::Stroke::new(
+                                        1.0,
+                                        egui::Color32::from_rgb(147, 197, 253),
+                                    ))
+                                    .corner_radius(egui::CornerRadius::same(3))
+                                    .inner_margin(egui::Margin::symmetric(5, 1))
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        let pct_txt = if job.progress_pct > 0 {
+                                            format!("{}%", job.progress_pct)
+                                        } else {
+                                            format!("{}s", job.elapsed_secs)
+                                        };
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "⏳ {} ({pct_txt})",
+                                                job.label
+                                            ))
+                                            .size(theme::FONT_LABEL)
+                                            .color(theme::ACCENT_DARK),
+                                        );
+                                        if ui
+                                            .small_button(
+                                                egui::RichText::new("×")
+                                                    .size(theme::FONT_LABEL)
+                                                    .color(egui::Color32::from_rgb(185, 28, 28)),
+                                            )
+                                            .on_hover_text(format!(
+                                                "取消后台任务：{}",
+                                                job.kind.display_name()
+                                            ))
+                                            .clicked()
+                                        {
+                                            actions.push(UiAction::CancelBackgroundJob(job.kind));
+                                        }
+                                    });
                             }
                             ui.add(
                                 egui::Label::new(
@@ -406,7 +448,10 @@ fn show_document_tab_bar(
                             }
                             if ui
                                 .button(egui::RichText::new("＋").size(theme::FONT_TITLE))
-                                .on_hover_text("新建空白设备文档 (Ctrl+N)")
+                                .on_hover_text(format!(
+                                    "新建空白设备文档 ({})",
+                                    pv_engine::SHORTCUT_NEW
+                                ))
                                 .clicked()
                             {
                                 actions.push(UiAction::NewEmptyDocument);

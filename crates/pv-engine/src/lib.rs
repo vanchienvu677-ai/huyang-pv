@@ -25,13 +25,17 @@ mod wizard;
 
 pub use commands::{AiCommand, AppCommand, EngineCommand};
 pub use delivery_bundle::DeliveryBundleSummary;
+pub use dispatch_export::load_document_tab_from_path;
 use document_tab::normalize_doc_path_key;
 pub use document_tab::{DocumentTab, ReferenceMeshLayer};
 pub use engine_error::EngineError;
 pub use export_commands::{
     ExportCommand, apply_export_command_target, command_path_fields, export_command_path_fields,
 };
-pub use registry::RegisteredCommand;
+pub use registry::{
+    RegisteredCommand, SHORTCUT_NEW, SHORTCUT_OPEN, SHORTCUT_REDO, SHORTCUT_SAVE, SHORTCUT_SAVE_AS,
+    SHORTCUT_UNDO, format_shortcut_for_platform, platform_shortcut,
+};
 pub use wizard::{
     BatchNozzleParseOutcome, BatchNozzleRowAnnotations, BatchNozzleRowParsed,
     BatchNozzleSkippedLine, BatchNozzleSpec, EquipmentWizardSpec, WIZARD_FIELD_LIMITS,

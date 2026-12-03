@@ -314,9 +314,9 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .map(|t| (t.undo_depth(), t.redo_depth()))
             .unwrap_or((0, 0));
         let undo_lbl = if undo_depth > 0 {
-            format!("撤销 ({} · 剩余 {undo_depth} 步)", shortcut_label("Z"))
+            format!("撤销 ({} · 剩余 {undo_depth} 步)", pv_engine::SHORTCUT_UNDO)
         } else {
-            format!("撤销 ({})", shortcut_label("Z"))
+            format!("撤销 ({})", pv_engine::SHORTCUT_UNDO)
         };
         if ui
             .add_enabled(undo_depth > 0, egui::Button::new(undo_lbl))
@@ -326,9 +326,9 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         let redo_lbl = if redo_depth > 0 {
-            format!("重做 ({} · 剩余 {redo_depth} 步)", shortcut_label("Y"))
+            format!("重做 ({} · 剩余 {redo_depth} 步)", pv_engine::SHORTCUT_REDO)
         } else {
-            format!("重做 ({})", shortcut_label("Y"))
+            format!("重做 ({})", pv_engine::SHORTCUT_REDO)
         };
         if ui
             .add_enabled(redo_depth > 0, egui::Button::new(redo_lbl))

@@ -25,6 +25,91 @@ fn palette_visible_default() -> bool {
     true
 }
 
+/// 新建快捷键展示文案（macOS 渲染 `⌘N`，Windows/Linux 渲染 `Ctrl+N`）
+pub const SHORTCUT_NEW: &str = if cfg!(target_os = "macos") {
+    "⌘N"
+} else {
+    "Ctrl+N"
+};
+/// 打开快捷键展示文案（macOS 渲染 `⌘O`，Windows/Linux 渲染 `Ctrl+O`）
+pub const SHORTCUT_OPEN: &str = if cfg!(target_os = "macos") {
+    "⌘O"
+} else {
+    "Ctrl+O"
+};
+/// 保存快捷键展示文案（macOS 渲染 `⌘S`，Windows/Linux 渲染 `Ctrl+S`）
+pub const SHORTCUT_SAVE: &str = if cfg!(target_os = "macos") {
+    "⌘S"
+} else {
+    "Ctrl+S"
+};
+/// 另存为快捷键展示文案（macOS 渲染 `⌘⇧S`，Windows/Linux 渲染 `Ctrl+Shift+S`）
+pub const SHORTCUT_SAVE_AS: &str = if cfg!(target_os = "macos") {
+    "⌘⇧S"
+} else {
+    "Ctrl+Shift+S"
+};
+/// 撤销快捷键展示文案（macOS 渲染 `⌘Z`，Windows/Linux 渲染 `Ctrl+Z`）
+pub const SHORTCUT_UNDO: &str = if cfg!(target_os = "macos") {
+    "⌘Z"
+} else {
+    "Ctrl+Z"
+};
+/// 重做快捷键展示文案（macOS 渲染 `⌘⇧Z`，Windows/Linux 渲染 `Ctrl+Y`）
+pub const SHORTCUT_REDO: &str = if cfg!(target_os = "macos") {
+    "⌘⇧Z"
+} else {
+    "Ctrl+Y"
+};
+
+/// 将语义快捷键修饰符渲染为指定平台显示文案（`is_macos`: `⌘` / 重做 `⌘⇧Z`，非 macOS: `Ctrl` / `Ctrl+Y`）
+#[must_use]
+pub fn format_shortcut_for_platform(semantic: &str, is_macos: bool) -> String {
+    let normalized = semantic.trim();
+    if normalized.is_empty() {
+        return String::new();
+    }
+    if is_macos {
+        match normalized {
+            "Ctrl+Y" | "Mod+Y" | "Ctrl+Shift+Z" | "Mod+Shift+Z" => return "⌘⇧Z".to_string(),
+            "Ctrl+Shift+S" | "Mod+Shift+S" => return "⌘⇧S".to_string(),
+            _ => {}
+        }
+        let mut out = String::new();
+        for part in normalized.split('+') {
+            match part.trim() {
+                "Ctrl" | "Mod" | "Cmd" => out.push('⌘'),
+                "Shift" => out.push('⇧'),
+                "Alt" | "Option" => out.push('⌥'),
+                key => out.push_str(key),
+            }
+        }
+        out
+    } else {
+        match normalized {
+            "⌘⇧Z" | "Mod+Shift+Z" | "Ctrl+Shift+Z" | "Mod+Y" => return "Ctrl+Y".to_string(),
+            "⌘⇧S" | "Mod+Shift+S" => return "Ctrl+Shift+S".to_string(),
+            _ => {}
+        }
+        let mut parts: Vec<&str> = Vec::new();
+        for part in normalized.split('+') {
+            match part.trim() {
+                "Mod" | "Cmd" | "⌘" => parts.push("Ctrl"),
+                "⇧" => parts.push("Shift"),
+                "⌥" => parts.push("Alt"),
+                other => parts.push(other),
+            }
+        }
+        parts.join("+")
+    }
+}
+
+/// 按当前编译目标平台渲染语义快捷键文案
+#[must_use]
+pub fn platform_shortcut(semantic: &str) -> String {
+    format_shortcut_for_platform(semantic, cfg!(target_os = "macos"))
+}
+
 /// 列出全部已注册命令（供命令面板搜索与未来 MCP `list_commands`）
 #[must_use]
 pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
@@ -33,7 +118,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             id: "file.new",
             title: "新建空白压力容器文档",
             category: "文件",
-            shortcut: "Ctrl+N",
+            shortcut: SHORTCUT_NEW,
             description: "新建未命名 .pvdoc 多文档标签页",
             palette_visible: true,
         },
@@ -153,7 +238,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             id: "edit.undo",
             title: "编辑：撤销上一步操作",
             category: "编辑",
-            shortcut: "Ctrl+Z",
+            shortcut: SHORTCUT_UNDO,
             description: "回退一步命令事务",
             palette_visible: true,
         },
@@ -161,7 +246,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             id: "edit.redo",
             title: "编辑：重做操作",
             category: "编辑",
-            shortcut: "Ctrl+Y",
+            shortcut: SHORTCUT_REDO,
             description: "重做已撤销的命令事务",
             palette_visible: true,
         },
@@ -265,7 +350,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             id: "file.save",
             title: "保存当前压力容器文档 (.pvdoc)",
             category: "文件",
-            shortcut: "Ctrl+S",
+            shortcut: SHORTCUT_SAVE,
             description: "将当前激活文档原子写入磁盘 .pvdoc 文件",
             palette_visible: true,
         },
@@ -273,7 +358,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             id: "file.save_as",
             title: "另存为压力容器文档 (.pvdoc)",
             category: "文件",
-            shortcut: "Ctrl+Shift+S",
+            shortcut: SHORTCUT_SAVE_AS,
             description: "呼出系统原生保存框另存当前激活文档为 .pvdoc",
             palette_visible: true,
         },
@@ -281,7 +366,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             id: "file.open",
             title: "打开本地压力容器文档 (.pvdoc)",
             category: "文件",
-            shortcut: "Ctrl+O",
+            shortcut: SHORTCUT_OPEN,
             description: "从磁盘加载 .pvdoc 文档并在新标签页打开",
             palette_visible: true,
         },
@@ -878,4 +963,32 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             palette_visible: false,
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platform_shortcut_renders_macos_cmd_and_windows_ctrl() {
+        assert_eq!(format_shortcut_for_platform("Mod+N", true), "⌘N");
+        assert_eq!(format_shortcut_for_platform("Ctrl+Z", true), "⌘Z");
+        assert_eq!(format_shortcut_for_platform("Ctrl+Y", true), "⌘⇧Z");
+        assert_eq!(format_shortcut_for_platform("Mod+Shift+S", true), "⌘⇧S");
+
+        assert_eq!(format_shortcut_for_platform("Mod+N", false), "Ctrl+N");
+        assert_eq!(format_shortcut_for_platform("Ctrl+Z", false), "Ctrl+Z");
+        assert_eq!(format_shortcut_for_platform("Mod+Shift+Z", false), "Ctrl+Y");
+        assert_eq!(format_shortcut_for_platform("⌘⇧S", false), "Ctrl+Shift+S");
+
+        let redo = registered_commands()
+            .iter()
+            .find(|c| c.id == "edit.redo")
+            .map(|c| c.shortcut);
+        if cfg!(target_os = "macos") {
+            assert_eq!(redo, Some("⌘⇧Z"));
+        } else {
+            assert_eq!(redo, Some("Ctrl+Y"));
+        }
+    }
 }

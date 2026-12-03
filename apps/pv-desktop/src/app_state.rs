@@ -319,6 +319,10 @@ pub struct IoCoordinator {
     pub native_picker: AsyncNativePicker,
     pub export_prefs: ExportPreferences,
     pub bg_pipeline: BackgroundTaskPipeline,
+    /// 当前后台强度校核签名（防止同一文档+参数在计算完成前每帧重复触发）
+    pub pending_strength_key: Option<(u64, u64, pv_engine::MediumHazardGroup, bool)>,
+    /// 状态栏主动取消/失败的强度校核签名（仅同签名抑制自动重生，参数或版本变更即解除）
+    pub cancelled_strength_key: Option<(u64, u64, pv_engine::MediumHazardGroup, bool)>,
 }
 
 impl IoCoordinator {
@@ -340,6 +344,8 @@ impl IoCoordinator {
             native_picker: AsyncNativePicker::default(),
             export_prefs,
             bg_pipeline: BackgroundTaskPipeline::default(),
+            pending_strength_key: None,
+            cancelled_strength_key: None,
         }
     }
 }
@@ -400,6 +406,7 @@ pub enum UiAction {
     ShowInspectorPanel(bool),
     ResizeTreePanel(f32),
     ResizeInspectorPanel(f32),
+    CancelBackgroundJob(crate::background_tasks::TaskKind),
 }
 
 #[cfg(test)]
