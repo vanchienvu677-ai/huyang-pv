@@ -466,3 +466,23 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
   3. 四道棘轮存量债务削减（按只降不升原则逐版压低 rs/md 禁用词、TMA 放行及拆分超 3000 行超大模块）；
   4. 子树级 `Arc` 撤销快照深化（接续原结构解耦遗留项）与跨页签异步作业多工况压测。
 - **旁装试用交付**：`~/Applications/PVStudio-v2.5.0.app`（严格旁装，未触碰 `/Applications/PVStudio.app`）。
+
+### v2.5.0 闲时复核留痕（2026-12-03 18:33，offpeak-a5870bc1）
+
+收口后由闲时延续运行对集成工位当前 HEAD `2c882b5`（发布点 `9e660c4` 之后另有 8 个特性提交：
+弹窗重入死锁修复、打包冒烟探测、部件图/BOM 异步化、AI 设置/时间线/导入底模扩展等）做再验证：
+
+- **六步终验全绿**：fmt / check / layers / clippy / test / audit-gates 全部退出码 0；
+  `cargo test --workspace` 实测 **1008 passed / 0 failed**（较发布点 +25，随发布后提交自然增长）。
+- **audit-gates 棘轮**：禁用词 rs **345**（发布基线 346，降 1 行）/ md 66、超 1500 行存量 54、
+  TMA 160、零测试 crate 20 全有单测、桌面硬编码路径 2——均未回升。
+- **metrics**：`test_total 1009`（发布点 984）、`registry_entries 108`（106）、
+  `variants 61`、AI 基准 18 例准确率 1.0。
+- **遗留分支补清**：LEDGER 前文称「feat/v250-* 分支均已清理」，实查尚余 4 个 t1 泳道分支
+  （`feat/v250-t1-calc/-desktop-p0/-kernel-gpu/-sec-export`），经 `merge-base --is-ancestor`
+  验证均为 `feat/v2.5.0` 祖先后删除；至此 `feat/v250-*` 本地分支计数归零。
+- **红线复核**：`/Applications/PVStudio.app` 与 `SolidCraft压力容器插件` 目录时间戳均早于本升级
+  流水线，未触碰；旁装包 `~/Applications/PVStudio-v2.5.0.app` Info.plist 版本号 `2.5.0`。
+- **发布后提交归属**：`1dd2d3a`~`2c882b5` 共 8 个提交为其他会话在集成工位上的续作
+  （属 v2.5.0 发布后的增量演进），本复核只验不改；票间锁 `/tmp/pv_v250_ticket.lock` 由本运行
+  接管并随复核完成释放。
