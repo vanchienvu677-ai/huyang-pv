@@ -241,7 +241,7 @@ smoke_ok=false
 # 10 秒内轮询 /health（50 次 × 0.2s；GUI 冷启动偶发超 2 秒，放宽窗口）
 i=0
 while [ "$i" -lt 50 ]; do
-  if curl -s --max-time 1 "http://127.0.0.1:$smoke_port/health" | grep -q '{'; then
+  if curl -s --noproxy '*' --max-time 1 "http://127.0.0.1:$smoke_port/health" | grep -q '{'; then
     smoke_ok=true
     break
   fi
