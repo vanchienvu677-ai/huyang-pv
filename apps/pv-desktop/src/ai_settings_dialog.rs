@@ -540,7 +540,7 @@ fn render_offline_engine_section(ui: &mut Ui) {
             for line in [
                 "• 几何改动：平移/旋转管口、修改壁厚/口径/长度、增加/删除鞍座与接管、批量换材",
                 "• 核查与试算：测量构件净距、设置液位百分比、压力试算、全机门禁自检",
-                "• 多源导入：通过「+ 文件」导入 Excel(.xlsx) / Word(.docx) / CSV / JSON / DXF",
+                "• 多源导入：通过「+ 文件」导入 PDF / 图片 OCR / Excel(.xlsx,.xls) / Word(.docx,.doc) / CSV / JSON / DXF",
                 "• 事务撤销：全部模型更改统一走 EngineCommand 栈，随时支持 Ctrl+Z 撤销",
             ] {
                 ui.label(RichText::new(line).size(10.3).color(theme::TEXT_SECONDARY));

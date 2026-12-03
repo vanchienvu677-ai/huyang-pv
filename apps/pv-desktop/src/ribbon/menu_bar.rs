@@ -276,14 +276,14 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui
-            .button("批量建模（设备一览表 .xlsx/.csv 或条件文件）...")
+            .button("批量建模（设备一览表 .xlsx/.xls/.pdf/.csv 或图片条件）...")
             .clicked()
         {
             app.ui.show_inspector_panel = true;
             app.ui.inspector_tab = InspectorTab::AiModeling;
             app.agent.ai_modeling.show_attach_bar = true;
             app.engine.status_message =
-                "请在右侧 AI 建模栏点击「浏览」选取设备一览表 (.xlsx/.csv) 或直接拖入条件文件夹"
+                "请在右侧 AI 建模栏点击「浏览」选取条件文件（支持 .pdf / 图片 OCR / .xls / .xlsx / .doc / .docx / .csv）"
                     .to_string();
             ui.close();
         }

@@ -1562,7 +1562,7 @@ pub fn pick_ai_condition_file_native() -> Option<String> {
     {
         let out = std::process::Command::new("osascript")
             .arg("-e")
-            .arg("POSIX path of (choose file with prompt \"选择工程条件或参考模型 (.xlsx/.docx/.csv/.dxf/.json/.txt/.pvdoc/.ghpv)\")")
+            .arg("POSIX path of (choose file with prompt \"选择工程条件/图纸或参考模型 (.pdf/.png/.jpg/.xlsx/.xls/.docx/.doc/.csv/.dxf/.json/.txt/.pvdoc)\")")
             .output()
             .ok()?;
         if !out.status.success() {
@@ -1575,7 +1575,7 @@ pub fn pick_ai_condition_file_native() -> Option<String> {
     {
         run_windows_winforms_dialog(
             "$d = New-Object System.Windows.Forms.OpenFileDialog; \
-             $d.Filter = '工程条件/模型 (*.xlsx;*.docx;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv)|*.xlsx;*.docx;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv|所有文件 (*.*)|*.*'; \
+             $d.Filter = '工程条件/图纸/模型 (*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff;*.xlsx;*.xls;*.docx;*.doc;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv)|*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff;*.xlsx;*.xls;*.docx;*.doc;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv|所有文件 (*.*)|*.*'; \
              if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }",
         )
     }
@@ -1584,8 +1584,8 @@ pub fn pick_ai_condition_file_native() -> Option<String> {
         let out = std::process::Command::new("zenity")
             .args([
                 "--file-selection",
-                "--title=选择工程条件或参考模型",
-                "--file-filter=工程文件 | *.xlsx *.docx *.csv *.tsv *.dxf *.json *.txt *.md *.pvdoc *.ghpv",
+                "--title=选择工程条件、图片或参考模型",
+                "--file-filter=工程文件 | *.pdf *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff *.xlsx *.xls *.docx *.doc *.csv *.tsv *.dxf *.json *.txt *.md *.pvdoc *.ghpv",
             ])
             .output()
             .ok()?;

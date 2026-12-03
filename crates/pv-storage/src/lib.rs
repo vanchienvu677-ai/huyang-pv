@@ -8,16 +8,22 @@
 pub mod app_paths;
 pub mod atomic_fs;
 pub mod correction_store;
+pub mod document_ocr;
 pub mod docx_text;
 pub mod enterprise_store;
 pub mod error;
 pub mod ghpv;
+pub mod legacy_office;
 pub mod pvdoc;
 pub mod repository;
 pub mod safe_zip;
 pub mod template_store;
 pub mod xlsx_text;
 
+pub use document_ocr::{
+    extract_image_plain_text, extract_pdf_plain_text, extract_pdf_text_from_bytes,
+    is_supported_image_ext,
+};
 pub use docx_text::{extract_docx_plain_text, extract_docx_text_from_bytes};
 pub use error::StorageError;
 pub use ghpv::{
@@ -26,6 +32,10 @@ pub use ghpv::{
     load_ghpv, load_ghpv_with_geometry_and_report, load_ghpv_with_preview, load_ghpv_with_report,
     parse_ghpv_archive, parse_ghpv_bytes, parse_ghpv_bytes_with_report, save_ghpv,
     save_ghpv_with_preview,
+};
+pub use legacy_office::{
+    extract_doc_plain_text, extract_doc_text_from_bytes, extract_xls_sheets,
+    extract_xls_sheets_from_bytes,
 };
 pub use pvdoc::{
     MAX_SUPPORTED_SCHEMA_VERSION, load_document, load_pvdoc, save_document, save_pvdoc,

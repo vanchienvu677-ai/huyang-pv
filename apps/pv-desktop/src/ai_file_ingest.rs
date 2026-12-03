@@ -1,10 +1,27 @@
-//! AI 工艺建模多源工程文件摄入器（零新增外部依赖，支持 Excel .xlsx、Word .docx、CSV/TSV、DesignSpec/SW6 JSON、DXF 文本表、.pvdoc/.ghpv 底模与 TXT/MD 工艺条件）
+//! AI 工艺建模多源工程文件摄入器（零新增外部依赖，支持 Excel .xlsx/.xls、Word .docx/.doc、PDF、图片 OCR、CSV/TSV、DesignSpec/SW6 JSON、DXF 文本表、.pvdoc/.ghpv 底模与 TXT/MD 工艺条件）
 
 use crate::PvStudioApp;
 use crate::ai_modeling_panel::AiChatMessage;
 use pv_ai::planner::{Planner as _, PlannerInput, TemplatePlanner};
 use pv_engine::{EngineCommand, ExportCommand};
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+/// 后台异步文件读取 / OCR 作业结果
+#[derive(Debug)]
+struct AsyncFileIngestOutcome {
+    path: String,
+    format_label: String,
+    empty_hint: String,
+    result: Result<String, String>,
+}
+
+/// 异步文档解析/OCR 句柄（避免 PDF/图片识别阻塞 UI 主线程）
+#[derive(Debug)]
+pub struct AsyncFileIngestJob {
+    pub label: String,
+    rx: Receiver<AsyncFileIngestOutcome>,
+}
 
 /// 统一入口：根据扩展名自动分派工程文件解析与 AI 建模闭环
 pub(crate) fn ingest_file_into_ai_chat(app: &mut PvStudioApp, raw_path: &str) {
@@ -30,10 +47,102 @@ pub(crate) fn ingest_file_into_ai_chat(app: &mut PvStudioApp, raw_path: &str) {
         "json" => ingest_json_file(app, path),
         "dxf" => ingest_dxf_text_file(app, path),
         "docx" => ingest_docx_condition_file(app, path),
-        "xlsx" => ingest_xlsx_condition_file(app, path),
+        "xlsx" => ingest_excel_condition_file(app, path, false),
+        "xls" => ingest_excel_condition_file(app, path, true),
+        "doc" => start_async_text_extract(
+            app,
+            path,
+            "Word 旧版文档 (.doc)",
+            "请确认文档包含可编辑文字（加密或纯扫图请转 PDF/图片）",
+            |p| pv_engine::extract_doc_plain_text(p).map_err(|e| e.to_string()),
+        ),
+        "pdf" => start_async_text_extract(
+            app,
+            path,
+            "PDF 工程文件 (.pdf)",
+            "未识别出有效文字（若为加密 PDF，请先解除打开密码）",
+            |p| pv_engine::extract_pdf_plain_text(p).map_err(|e| e.to_string()),
+        ),
+        other if pv_engine::is_supported_image_ext(other) => start_async_text_extract(
+            app,
+            path,
+            "图片 OCR 识别",
+            "请确保图片文字清晰；非 macOS 平台需本机安装 tesseract OCR",
+            |p| pv_engine::extract_image_plain_text(p).map_err(|e| e.to_string()),
+        ),
         "txt" | "md" => ingest_text_condition_file(app, path),
         _ => ingest_csv_or_spec_csv(app, path),
     }
+}
+
+/// 在后台线程执行耗时较长的 PDF / 图片 OCR / `.doc` 转换，避免阻塞主渲染线程
+fn start_async_text_extract<F>(
+    app: &mut PvStudioApp,
+    path: &str,
+    format_label: &str,
+    empty_hint: &str,
+    extractor: F,
+) where
+    F: FnOnce(&Path) -> Result<String, String> + Send + 'static,
+{
+    let file_name = Path::new(path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(path)
+        .to_string();
+    let owned_path = path.to_string();
+    let owned_label = format_label.to_string();
+    let owned_hint = empty_hint.to_string();
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("pv-ai-file-ocr".to_string())
+        .spawn(move || {
+            let result = extractor(Path::new(&owned_path));
+            let _ = tx.send(AsyncFileIngestOutcome {
+                path: owned_path,
+                format_label: owned_label,
+                empty_hint: owned_hint,
+                result,
+            });
+        })
+        .ok();
+    app.agent.ai_modeling.pending_file_ingest = Some(AsyncFileIngestJob {
+        label: format!("{format_label} · {file_name}"),
+        rx,
+    });
+}
+
+/// 轮询后台文档抽取/OCR 任务并结算进 AI 建模流
+pub(crate) fn poll_async_file_ingest(app: &mut PvStudioApp, ctx: &egui::Context) {
+    let outcome = {
+        let Some(job) = &app.agent.ai_modeling.pending_file_ingest else {
+            return;
+        };
+        match job.rx.try_recv() {
+            Ok(out) => Some(out),
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => None,
+        }
+    };
+    app.agent.ai_modeling.pending_file_ingest = None;
+    let Some(out) = outcome else {
+        push_read_error(app, "后台文档读取", "读取线程意外中断");
+        return;
+    };
+    match out.result {
+        Ok(text) => ingest_extracted_text_document(
+            app,
+            &out.path,
+            &text,
+            &out.format_label,
+            &out.empty_hint,
+        ),
+        Err(err) => push_read_error(app, &out.format_label, &err),
+    }
+    ctx.request_repaint();
 }
 
 /// 1. 既有工程文件（`.pvdoc` / `.ghpv`）：加载并反提 `DesignSpec` 作为参考底模（以旧改新）
@@ -283,7 +392,7 @@ fn ingest_dxf_text_file(app: &mut PvStudioApp, path: &str) {
     }
 }
 
-/// 4b. Word 工艺条件书（`.docx`）：零新增依赖提取段落与表格文本，交由 `TemplatePlanner` 规划建模
+/// 4b. Word / PDF / 图片 OCR 文本提取统一规划与管口回退闭环
 fn ingest_docx_condition_file(app: &mut PvStudioApp, path: &str) {
     let text = match pv_engine::extract_docx_plain_text(Path::new(path)) {
         Ok(s) => s,
@@ -292,65 +401,144 @@ fn ingest_docx_condition_file(app: &mut PvStudioApp, path: &str) {
             return;
         }
     };
+    ingest_extracted_text_document(
+        app,
+        path,
+        &text,
+        "Word 工艺条件书 (.docx)",
+        "请确认文档内为可编辑文本/表格（纯图片扫描件请转为 PDF 或截图后直接导入 OCR）",
+    );
+}
+
+fn ingest_extracted_text_document(
+    app: &mut PvStudioApp,
+    path: &str,
+    text: &str,
+    format_label: &str,
+    empty_hint: &str,
+) {
     if text.trim().is_empty() {
         app.agent.ai_modeling.messages.push(AiChatMessage {
             is_user: false,
-            summary: "未从 Word (.docx) 文档中提取到有效文字内容。".to_string(),
+            summary: format!("未从「{format_label}」中提取到有效文字内容。"),
             executed_steps: Vec::new(),
-            review_items: vec![
-                "请确认文档内为可编辑文本/表格（纯图片扫描件需先转为文字）".to_string(),
-            ],
+            review_items: vec![empty_hint.to_string()],
         });
         return;
     }
+
+    let list_entries = pv_ai::planner::batch_build::parse_equipment_list_csv(text, format_label);
+    if list_entries.len() >= 2 {
+        run_batch_build_and_report(app, &list_entries, format_label);
+        return;
+    }
+
     let input = PlannerInput {
-        nl: Some(text.clone()),
+        nl: Some(text.to_string()),
         csv: None,
         templates: Vec::new(),
     };
     match TemplatePlanner.plan(&input) {
-        Ok(spec) => run_spec_build_and_report(app, &spec, "Word 工艺条件书 (.docx)"),
+        Ok(spec) => run_spec_build_and_report(app, &spec, format_label),
         Err(e) => {
-            let preview: Vec<&str> = text.lines().take(6).collect();
-            let _ = append_ai_failure_log("docx_plan_failed", path, &format!("{e:?}"));
+            if try_attach_nozzles_from_text(app, text, format_label) {
+                return;
+            }
+            let preview: Vec<String> = text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .take(16)
+                .map(|l| format!("识别文本：{l}"))
+                .collect();
+            let _ = append_ai_failure_log("doc_plan_failed", path, &format!("{e:?}"));
             app.agent.ai_modeling.messages.push(AiChatMessage {
                 is_user: false,
-                summary: format!("已提取 Word 条件书文本，但未识别出完整设备规格：{e:?}"),
-                executed_steps: vec![format!("提取片段：{}", preview.join(" | "))],
+                summary: format!(
+                    "已识别「{format_label}」文字内容，但未能自动匹配完整设备型式（可复制下方识别文本追问 AI 建模）。"
+                ),
+                executed_steps: preview,
                 review_items: vec![
-                    "请在对话框补充设备型式（立式/卧式/塔器/换热器）与内径、直段长".to_string(),
+                    "请在对话框补充设备型式（如：立式容器 / 卧式储罐 / 固定管板换热器）与内径/直段长".to_string(),
                 ],
             });
         }
     }
 }
 
-/// 4c. Excel 工艺条件表与管口表（`.xlsx`）：零新增依赖提取多工作表，优先整机规划，回退纯管口表批量挂载
-fn ingest_xlsx_condition_file(app: &mut PvStudioApp, path: &str) {
-    // 优先检测设备一览表或多工作表批量建机
-    if let Ok(batch_entries) = pv_ai::planner::batch_build::parse_xlsx_batch_specs(Path::new(path))
-        && batch_entries.len() >= 2
-    {
-        run_batch_build_and_report(app, &batch_entries, "Excel 批量设备表 (.xlsx)");
-        return;
+fn try_attach_nozzles_from_text(app: &mut PvStudioApp, text: &str, source_label: &str) -> bool {
+    let default_mat =
+        crate::dialog_helpers::primary_shell_material(app).unwrap_or_else(|| "Q345R".to_string());
+    let default_proj = app.suggested_diameter_mm() * 0.5
+        + pv_engine::recommend_nozzle_projection_mm(100.0, 1.6, 0.0);
+    let specs = pv_engine::parse_nozzle_csv_text(text, &default_mat, default_proj);
+    if specs.is_empty() {
+        return false;
     }
-    let sheets = match pv_engine::extract_xlsx_sheets(Path::new(path)) {
-        Ok(s) => s,
-        Err(e) => {
-            push_read_error(app, "Excel 条件表 (.xlsx)", &e.to_string());
-            return;
+    let count = specs.len();
+    let Some(pid) = crate::dialogs::resolve_target_main_id(app) else {
+        app.agent.ai_modeling.messages.push(AiChatMessage {
+            is_user: false,
+            summary: format!("已从「{source_label}」解析出 {count} 个管口，但当前文档尚无主构件。"),
+            executed_steps: Vec::new(),
+            review_items: vec!["请先建立筒体或封头后再导入纯管口表".to_string()],
+        });
+        return true;
+    };
+    app.dispatch_core_command(EngineCommand::BatchAttachNozzles {
+        parent_main_id: pid,
+        nozzles: specs,
+    });
+    app.agent.ai_modeling.messages.push(AiChatMessage {
+        is_user: false,
+        summary: format!("已从「{source_label}」批量挂载 {count} 个管口至当前主壳体。"),
+        executed_steps: vec![format!(
+            "BatchAttachNozzles × {count}（支持 Ctrl+Z 整批撤销）"
+        )],
+        review_items: vec!["建议执行「全机门禁自检」核对管口与环焊缝/盘管净距".to_string()],
+    });
+    true
+}
+
+/// 4c. Excel 工艺条件表与管口表（`.xlsx` / `.xls` 共用链路）
+fn ingest_excel_condition_file(app: &mut PvStudioApp, path: &str, is_legacy_xls: bool) {
+    let (ext_label, sheets) = if is_legacy_xls {
+        match pv_engine::extract_xls_sheets(Path::new(path)) {
+            Ok(s) => ("Excel 条件表 (.xls)", s),
+            Err(e) => {
+                push_read_error(app, "Excel 条件表 (.xls)", &e.to_string());
+                return;
+            }
+        }
+    } else {
+        match pv_engine::extract_xlsx_sheets(Path::new(path)) {
+            Ok(s) => ("Excel 条件表 (.xlsx)", s),
+            Err(e) => {
+                push_read_error(app, "Excel 条件表 (.xlsx)", &e.to_string());
+                return;
+            }
         }
     };
+
+    if let Ok(batch_entries) =
+        pv_ai::planner::batch_build::parse_sheets_batch_specs(&sheets, ext_label)
+        && batch_entries.len() >= 2
+    {
+        run_batch_build_and_report(app, &batch_entries, ext_label);
+        return;
+    }
+
     let flat_text = pv_engine::format_xlsx_sheets_as_text(&sheets);
     if flat_text.trim().is_empty() {
         app.agent.ai_modeling.messages.push(AiChatMessage {
             is_user: false,
-            summary: "未从 Excel (.xlsx) 工作表中提取到有效单元格文本。".to_string(),
+            summary: format!("未从「{ext_label}」工作表中提取到有效单元格文本。"),
             executed_steps: Vec::new(),
             review_items: vec!["请确认工作表中包含非空工艺参数或管口表数据".to_string()],
         });
         return;
     }
+
     let sheet_cnt = sheets.len();
     let input = PlannerInput {
         nl: Some(flat_text.clone()),
@@ -358,54 +546,24 @@ fn ingest_xlsx_condition_file(app: &mut PvStudioApp, path: &str) {
         templates: Vec::new(),
     };
     match TemplatePlanner.plan(&input) {
-        Ok(spec) => run_spec_build_and_report(
-            app,
-            &spec,
-            &format!("Excel 条件表 (.xlsx, {sheet_cnt} 个工作表)"),
-        ),
+        Ok(spec) => {
+            run_spec_build_and_report(app, &spec, &format!("{ext_label} ({sheet_cnt} 个工作表)"))
+        }
         Err(e) => {
-            // 回退尝试按纯管口表解析（支持仅含管口清单的 Excel 文件直接批量挂载）
-            let default_mat = crate::dialog_helpers::primary_shell_material(app)
-                .unwrap_or_else(|| "Q345R".to_string());
-            let default_proj = app.suggested_diameter_mm() * 0.5
-                + pv_engine::recommend_nozzle_projection_mm(100.0, 1.6, 0.0);
-            let specs = pv_engine::parse_nozzle_csv_text(&flat_text, &default_mat, default_proj);
-            if !specs.is_empty() {
-                let count = specs.len();
-                let Some(pid) = crate::dialogs::resolve_target_main_id(app) else {
-                    app.agent.ai_modeling.messages.push(AiChatMessage {
-                        is_user: false,
-                        summary: format!(
-                            "已从 Excel 解析出 {count} 个管口，但当前文档尚无主构件。"
-                        ),
-                        executed_steps: Vec::new(),
-                        review_items: vec!["请先建立筒体或封头后再导入纯管口表 Excel".to_string()],
-                    });
-                    return;
-                };
-                app.dispatch_core_command(EngineCommand::BatchAttachNozzles {
-                    parent_main_id: pid,
-                    nozzles: specs,
-                });
-                app.agent.ai_modeling.messages.push(AiChatMessage {
-                    is_user: false,
-                    summary: format!("已从 Excel (.xlsx) 批量挂载 {count} 个管口至当前主壳体。"),
-                    executed_steps: vec![format!(
-                        "BatchAttachNozzles × {count}（支持 Ctrl+Z 整批撤销）"
-                    )],
-                    review_items: vec![
-                        "建议执行「全机门禁自检」核对管口与环焊缝/盘管净距".to_string(),
-                    ],
-                });
+            if try_attach_nozzles_from_text(app, &flat_text, ext_label) {
                 return;
             }
             let preview: Vec<&str> = flat_text.lines().take(6).collect();
-            let _ = append_ai_failure_log("xlsx_plan_failed", path, &format!("{e:?}"));
+            let _ = append_ai_failure_log("excel_plan_failed", path, &format!("{e:?}"));
             app.agent.ai_modeling.messages.push(AiChatMessage {
                 is_user: false,
-                summary: format!("已提取 Excel ({sheet_cnt} 个工作表) 文本，但未识别出完整设备规格或管口表：{e:?}"),
+                summary: format!(
+                    "已提取 {ext_label} ({sheet_cnt} 个工作表) 文本，但未识别出完整设备规格或管口表：{e:?}"
+                ),
                 executed_steps: vec![format!("提取片段：{}", preview.join(" | "))],
-                review_items: vec!["请在对话框补充设备型式与内径/直段长，或确认管口表包含「位号、DN」列".to_string()],
+                review_items: vec![
+                    "请在对话框补充设备型式与内径/直段长，或确认管口表包含「位号、DN」列".to_string(),
+                ],
             });
         }
     }
@@ -616,8 +774,8 @@ pub(crate) fn is_ai_condition_file(path: &Path) -> bool {
         .unwrap_or_default();
     matches!(
         ext.as_str(),
-        "xlsx" | "docx" | "csv" | "tsv" | "json" | "dxf" | "txt" | "md"
-    )
+        "xlsx" | "xls" | "docx" | "doc" | "pdf" | "csv" | "tsv" | "json" | "dxf" | "txt" | "md"
+    ) || pv_engine::is_supported_image_ext(&ext)
 }
 
 /// 追加脱敏 AI 建模失败/偏差轨迹至 AppPaths 标准日志目录 `ai_failures.jsonl`
@@ -793,5 +951,18 @@ EOF
         assert_eq!(texts.len(), 2);
         assert_eq!(texts[0], "设计压力 1.6 MPa");
         assert_eq!(texts[1], "卧式容器 Φ1600 直段长 4000 壁厚 14 Q345R");
+    }
+
+    #[test]
+    fn recognizes_pdf_images_and_legacy_office_condition_files() {
+        for ext in [
+            "pdf", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "xls", "doc", "xlsx", "docx",
+        ] {
+            assert!(
+                is_ai_condition_file(Path::new(&format!("spec.{ext}"))),
+                "应识别 .{ext} 为可导入工程文件"
+            );
+        }
+        assert!(!is_ai_condition_file(Path::new("model.stl")));
     }
 }

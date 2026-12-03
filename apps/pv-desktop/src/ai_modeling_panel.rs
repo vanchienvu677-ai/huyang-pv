@@ -84,6 +84,7 @@ pub struct AiModelingState {
     /// 可撤销 AI 对话卡片索引 -> 生效时绑定的 `(tab_uid, scene_revision)`（防标签重排或模型推进后误撤最新修改）
     pub undoable_msg_revisions: HashMap<usize, (u64, u64)>,
     pub picker: crate::project_dialogs::AsyncNativePicker,
+    pub pending_file_ingest: Option<crate::ai_file_ingest::AsyncFileIngestJob>,
     /// AI 非敏感偏好加载与指纹/快照变更检测（`crate::ai_prefs`）
     pub prefs_loaded: bool,
     pub saved_prefs_hash: u64,
@@ -148,6 +149,7 @@ impl Default for AiModelingState {
             test_conn_status: None,
             undoable_msg_revisions: HashMap::new(),
             picker: crate::project_dialogs::AsyncNativePicker::default(),
+            pending_file_ingest: None,
             prefs_loaded: false,
             saved_prefs_hash: 0,
             saved_prefs_snapshot: String::new(),
@@ -749,13 +751,13 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut app.agent.ai_modeling.attach_path_draft)
-                    .hint_text("路径（.xlsx/.docx/.csv/.json/.dxf/.pvdoc/.ghpv/.txt）...")
+                    .hint_text("路径（.pdf/.png/.jpg/.xlsx/.xls/.docx/.doc/.csv/.json/.dxf/.pvdoc）...")
                     .desired_width((ui.available_width() - 108.0).max(80.0)),
             );
             let pick_lbl = if ai_picker_busy { "…" } else { "浏览" };
             if ui
                 .add_enabled(!ai_picker_busy, egui::Button::new(pick_lbl).small())
-                .on_hover_text("打开系统文件选择框选取 Excel/Word/CSV/DXF/JSON/模型文件")
+                .on_hover_text("打开系统文件选择框选取 PDF/图片/Excel(.xlsx,.xls)/Word(.docx,.doc)/CSV/DXF/JSON/模型文件")
                 .clicked()
             {
                 app.agent.ai_modeling.picker.start(
@@ -768,6 +770,17 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                 crate::ai_file_ingest::ingest_file_into_ai_chat(app, &path);
                 app.agent.ai_modeling.show_attach_bar = false;
             }
+        });
+    }
+    if let Some(job) = &app.agent.ai_modeling.pending_file_ingest {
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(
+                RichText::new(format!("正在解析并识别 {} ...", job.label))
+                    .size(10.0)
+                    .color(theme::ACCENT_DARK),
+            );
         });
     }
 
@@ -884,7 +897,7 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
     ui.horizontal(|ui| {
         if ui
             .small_button("+ 文件")
-            .on_hover_text("导入 Excel(.xlsx)/Word(.docx)/CSV/JSON/DXF/.pvdoc/.ghpv")
+            .on_hover_text("导入 PDF / 图片 OCR / Excel(.xlsx,.xls) / Word(.docx,.doc) / CSV / JSON / DXF / .pvdoc / .ghpv")
             .clicked()
         {
             app.agent.ai_modeling.show_attach_bar = !app.agent.ai_modeling.show_attach_bar;
@@ -1631,6 +1644,7 @@ fn start_llm_agent_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Conte
 
 /// 每帧在 UI 主线程非阻塞轮询后台智能体（API 与 ACP）事件并同步视口活动状态
 pub fn poll_ai_agent_events(app: &mut PvStudioApp, ctx: &egui::Context) {
+    crate::ai_file_ingest::poll_async_file_ingest(app, ctx);
     poll_api_runner_events(app, ctx);
     poll_acp_events(app, ctx);
 }

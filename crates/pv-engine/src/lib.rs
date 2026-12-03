@@ -81,10 +81,10 @@ use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, MainComponent, MainComponentKind, MfgStatus,
     NamedCheckpoint, Orientation, PartVisual, PvDocument, ReviewNote, WorkMode, presets,
 };
-use pv_storage::save_pvdoc;
 pub use pv_storage::{
-    XlsxSheetRows, extract_docx_plain_text, extract_xlsx_plain_text, extract_xlsx_sheets,
-    format_xlsx_sheets_as_text,
+    XlsxSheetRows, extract_doc_plain_text, extract_docx_plain_text, extract_image_plain_text,
+    extract_pdf_plain_text, extract_xls_sheets, extract_xlsx_plain_text, extract_xlsx_sheets,
+    format_xlsx_sheets_as_text, is_supported_image_ext, save_pvdoc,
 };
 
 #[cfg(feature = "solidcore-brep")]
