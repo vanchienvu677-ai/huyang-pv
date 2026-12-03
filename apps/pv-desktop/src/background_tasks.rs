@@ -662,6 +662,57 @@ fn prune_old_backups(backup_dir: &PathBuf, keep_count: usize) {
     }
 }
 
+/// 在后台管线派发可取消导出作业（供 2D 部件图集、BOM Excel 等大产物导出共用，避免阻塞 60fps UI 帧）
+pub(crate) fn spawn_cancellable_export_job(
+    bg_pipeline: &mut BackgroundTaskPipeline,
+    kind: TaskKind,
+    tab_uid: u64,
+    doc_revision: u64,
+    title: String,
+    work: Box<dyn FnOnce() -> Result<String, String> + Send>,
+) {
+    let label = title.clone();
+    bg_pipeline.spawn_job(
+        kind,
+        tab_uid,
+        doc_revision,
+        title,
+        Box::new(move |token, progress| {
+            if token.is_cancelled() {
+                return Err(format!("{label} 已取消"));
+            }
+            progress.set_pct(20);
+            let res = work();
+            if token.is_cancelled() {
+                return Err(format!("{label} 已取消"));
+            }
+            progress.set_pct(100);
+            res
+        }),
+    );
+}
+
+/// 启动后台 BOM Excel 导出作业并更新状态栏进度提示（避免在对话框渲染帧阻塞写盘）
+pub(crate) fn start_async_bom_xlsx_export(
+    app: &mut crate::PvStudioApp,
+    path: String,
+    work: Box<dyn FnOnce() -> Result<String, String> + Send>,
+) {
+    let (uid, rev) = app
+        .engine
+        .current()
+        .map_or((0, 0), |t| (t.tab_uid, t.scene.revision));
+    spawn_cancellable_export_job(
+        &mut app.io.bg_pipeline,
+        TaskKind::PackageExport,
+        uid,
+        rev,
+        "BOM Excel 导出".to_string(),
+        work,
+    );
+    app.engine.status_message = format!("⏳ 已在后台启动 BOM Excel 导出：{path}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -858,6 +909,50 @@ mod tests {
             .take_payload::<AsyncDirScanPayload>()
             .ok_or_else(|| "应能正确还原 AsyncDirScanPayload".to_string())?;
         assert_eq!(payload.models, vec!["a.pvdoc".to_string()]);
+        Ok(())
+    }
+
+    #[test]
+    fn cancellable_export_job_finishes_and_drops_when_cancelled() -> Result<(), String> {
+        let mut pipe = BackgroundTaskPipeline::default();
+        spawn_cancellable_export_job(
+            &mut pipe,
+            TaskKind::PackageExport,
+            7,
+            2,
+            "BOM Excel 导出".to_string(),
+            Box::new(|| Ok("已导出 test.xlsx".to_string())),
+        );
+        let mut got = None;
+        for _ in 0..50 {
+            if let Some(ev) = pipe.poll_jobs().into_iter().next() {
+                got = Some(ev);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let ev = got.ok_or_else(|| "应收到异步导出完成事件".to_string())?;
+        assert!(!ev.cancelled);
+        assert_eq!(ev.outcome.as_deref(), Ok("已导出 test.xlsx"));
+
+        // 启动后立即取消：不得把正常结果当作有效事件回传
+        spawn_cancellable_export_job(
+            &mut pipe,
+            TaskKind::DwgExport,
+            7,
+            2,
+            "部件图集导出".to_string(),
+            Box::new(|| {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                Ok("应被取消拦截".to_string())
+            }),
+        );
+        pipe.cancel_job(TaskKind::DwgExport);
+        assert!(pipe.active_job_revision(TaskKind::DwgExport).is_none());
+        for _ in 0..10 {
+            assert!(pipe.poll_jobs().is_empty());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         Ok(())
     }
 }

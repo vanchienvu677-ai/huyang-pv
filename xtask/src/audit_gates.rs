@@ -711,17 +711,171 @@ fn check_hardcoded_paths(root: &Path) -> Vec<String> {
     violations
 }
 
-/// 汇总执行四道棘轮门禁：任一违规即整体失败
+/// `egui::Context` 持锁闭包的常见方法后缀
+const EGUI_CTX_LOCK_CALLS: &[&str] = &[
+    ".data(",
+    ".data_mut(",
+    ".memory(",
+    ".memory_mut(",
+    ".fonts(",
+    ".fonts_mut(",
+    ".input(",
+    ".input_mut(",
+    ".output(",
+    ".output_mut(",
+    ".options(",
+    ".options_mut(",
+];
+
+/// 在持锁闭包内部禁止调用的二次加锁入口或上下文重入模式
+const REENTRANT_LOCK_TRIGGERS: &[&str] = &[
+    "ctx.",
+    "ui.ctx()",
+    "clear_dialog_sheet_preview(",
+    "clear_live_preview_debounce(",
+    "live_preview_dispatch(",
+    "render_dialog_sheet_preview(",
+    "key_col_width(",
+];
+
+/// 去掉 Rust 源码中的注释与字符串字面量，仅保留纯代码标识文本与换行，供关键字精确检测
+fn code_tokens_only(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let mut out = String::with_capacity(n);
+    let mut i = 0usize;
+    while i < n {
+        let before = i;
+        if skip_comment_or_literal(bytes, &mut i) {
+            for &b in &bytes[before..i] {
+                if b == b'\n' {
+                    out.push('\n');
+                }
+            }
+            continue;
+        }
+        let step = text[i..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&text[i..i + step]);
+        i += step;
+    }
+    out
+}
+
+/// 检查一段已剥除测试区和注释字符串的纯代码文本中，是否存在在 `egui::Context` 持锁闭包内
+/// 再次请求 `ctx` 锁的重入风险点，返回 1-based 行号列表
+#[must_use]
+fn find_reentrant_egui_ctx_locks(text: &str) -> Vec<usize> {
+    let stripped = strip_test_items(text);
+    let bytes = stripped.as_bytes();
+    let n = bytes.len();
+    let mut hits = Vec::new();
+    let mut i = 0usize;
+    let mut line_no = 1usize;
+
+    while i < n {
+        let before = i;
+        if skip_comment_or_literal(bytes, &mut i) {
+            line_no += bytes[before..i].iter().filter(|&&b| b == b'\n').count();
+            continue;
+        }
+        if bytes[i] == b'\n' {
+            line_no += 1;
+        }
+        let matched = EGUI_CTX_LOCK_CALLS
+            .iter()
+            .find(|pat| bytes[i..].starts_with(pat.as_bytes()));
+        if let Some(pat) = matched {
+            let mut arg_start = i + pat.len();
+            while arg_start < n && bytes[arg_start].is_ascii_whitespace() {
+                arg_start += 1;
+            }
+            let is_closure = bytes.get(arg_start) == Some(&b'|')
+                || (bytes[arg_start..].starts_with(b"move")
+                    && bytes
+                        .get(arg_start + 4)
+                        .is_some_and(u8::is_ascii_whitespace)
+                    && bytes[arg_start + 5..]
+                        .iter()
+                        .find(|b| !b.is_ascii_whitespace())
+                        == Some(&b'|'));
+            if is_closure {
+                let mut j = i + pat.len();
+                let mut paren_depth = 1usize;
+                while j < n && paren_depth > 0 {
+                    if skip_comment_or_literal(bytes, &mut j) {
+                        continue;
+                    }
+                    match bytes[j] {
+                        b'(' => paren_depth += 1,
+                        b')' => paren_depth -= 1,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                let body = code_tokens_only(&stripped[arg_start..j]);
+                let reentrant = REENTRANT_LOCK_TRIGGERS.iter().any(|trig| {
+                    body.match_indices(trig).any(|(pos, _)| {
+                        pos == 0
+                            || !body.as_bytes()[pos - 1].is_ascii_alphanumeric()
+                                && body.as_bytes()[pos - 1] != b'_'
+                    })
+                });
+                if reentrant {
+                    hits.push(line_no);
+                }
+            }
+        }
+        let step = stripped[i..].chars().next().map_or(1, char::len_utf8);
+        i += step;
+    }
+    hits
+}
+
+/// ⑤ 拦截桌面/UI crate 中 `egui::Context` 同线程持锁重入风险
+fn check_egui_ctx_reentrant_locks(root: &Path) -> Vec<String> {
+    let mut violations = Vec::new();
+    let mut files = Vec::new();
+    for rel_dir in [
+        "apps/pv-desktop/src",
+        "crates/pv-ui-kit/src",
+        "crates/pv-viewport-egui/src",
+    ] {
+        collect_files_by_ext(&root.join(rel_dir), "rs", &mut files);
+    }
+    files.sort();
+    for path in files {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        for ln in find_reentrant_egui_ctx_locks(&text) {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(path.as_path())
+                .to_string_lossy()
+                .replace('\\', "/");
+            violations.push(format!(
+                "[egui重入锁风险] {rel}:{ln} 在 Context 持锁闭包内再次调用 ctx/清理函数，须移至锁外防止主线程死锁"
+            ));
+        }
+    }
+    if violations.is_empty() {
+        println!("✅ 棘轮⑤egui重入锁：桌面与 UI 模块持锁闭包 0 处同线程重入风险");
+    }
+    violations
+}
+
+/// 汇总执行五道棘轮与安全门禁：任一违规即整体失败
 pub(crate) fn run_audit_gates(root: &Path) -> Result<(), Vec<String>> {
-    println!("=== PVStudio 四道硬核棘轮门禁（audit-gates）===");
+    println!("=== PVStudio 硬核棘轮与安全门禁（audit-gates）===");
     let mut violations = Vec::new();
     violations.extend(check_banned_terms(root));
     violations.extend(check_file_lengths(root));
     violations.extend(check_too_many_arguments(root));
     violations.extend(check_zero_test_crates(root));
     violations.extend(check_hardcoded_paths(root));
+    violations.extend(check_egui_ctx_reentrant_locks(root));
     if violations.is_empty() {
-        println!("✅ audit-gates 四道棘轮全部通过（基线只降不升）");
+        println!("✅ audit-gates 全部门禁通过（基线只降不升）");
         Ok(())
     } else {
         Err(violations)
@@ -731,9 +885,10 @@ pub(crate) fn run_audit_gates(root: &Path) -> Result<(), Vec<String>> {
 #[cfg(test)]
 mod audit_gates_tests {
     use super::{
-        FILE_LEN_BASELINE, FILE_LEN_HARD_LIMIT, check_file_length_counts, check_hardcoded_paths,
-        check_zero_test_crates, compare_counts_to_baseline, count_too_many_arguments_lines,
-        is_comment_line, line_hits_banned_term, strip_test_items,
+        FILE_LEN_BASELINE, FILE_LEN_HARD_LIMIT, check_egui_ctx_reentrant_locks,
+        check_file_length_counts, check_hardcoded_paths, check_zero_test_crates,
+        compare_counts_to_baseline, count_too_many_arguments_lines, is_comment_line,
+        line_hits_banned_term, strip_test_items,
     };
     use std::env;
     use std::fs;
@@ -884,5 +1039,32 @@ mod audit_gates_tests {
         let violations = check_hardcoded_paths(&root);
         assert_eq!(violations.len(), 1, "{violations:?}");
         assert!(violations[0].contains("feature.rs") && violations[0].contains("硬编码路径新增"));
+    }
+
+    #[test]
+    fn egui_ctx_reentrant_lock_gate_blocks_nested_calls_and_allows_safe_closures() {
+        let root = temp_workspace("eguilock");
+        write_file(
+            &root.join("apps/pv-desktop/src/bad.rs"),
+            "fn close(ctx: &egui::Context) {\n\
+                 ctx.data_mut(|d| {\n\
+                     d.remove_temp::<usize>(k);\n\
+                     clear_dialog_sheet_preview(ctx, s);\n\
+                 });\n\
+             }\n",
+        );
+        write_file(
+            &root.join("apps/pv-desktop/src/good.rs"),
+            "fn close_ok(ctx: &egui::Context) {\n\
+                 ctx.data_mut(|d| d.remove_temp::<usize>(k));\n\
+                 clear_dialog_sheet_preview(ctx, s);\n\
+                 let _ = pixmap.data_mut();\n\
+             }\n\
+             #[cfg(test)]\n\
+             mod tests { fn t(ctx: &egui::Context) { ctx.data_mut(|_| clear_dialog_sheet_preview(ctx, s)); } }\n",
+        );
+        let violations = check_egui_ctx_reentrant_locks(&root);
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(violations[0].contains("bad.rs:2") && violations[0].contains("egui重入锁风险"));
     }
 }

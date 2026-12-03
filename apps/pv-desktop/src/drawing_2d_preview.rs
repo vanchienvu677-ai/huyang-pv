@@ -495,8 +495,7 @@ pub fn show_drawing_2d_preview_window(
                                             .collect()
                                     })
                                     .unwrap_or_default();
-                                // 部件图集直调导出：携带单张图幅/比例覆盖与加工图绘制模式，
-                                // 同步产出部件图清单目录（xlsx/csv）
+                                // 部件图集后台导出：携带单张图幅/比例覆盖与加工图模式，避免大图集阻塞 UI 主循环
                                 if let Some(tab) = app.engine.current() {
                                     let mut paper_overrides = part_paper_overrides.clone();
                                     paper_overrides.retain(|k, _| selected.iter().any(|s| s == k));
@@ -512,30 +511,45 @@ pub fn show_drawing_2d_preview_window(
                                             pv_export::dxf::part_drawings::MachiningDrawingMode::Proportional
                                         },
                                     };
-                                    match pv_export::dxf::part_drawings::export_part_drawings_bundle(
-                                        &output_dir,
-                                        &tab.doc,
-                                        &tab.scene,
-                                        opts.encoding,
-                                        true,
-                                        pv_engine::DwgVersion::R2018,
-                                        Some(&selected),
-                                        Some(&collect_opts),
-                                        None,
-                                    ) {
-                                        Ok(rep) => {
-                                            *last_part_export_note = Some(format!(
+                                    let doc_snap = tab.doc.clone();
+                                    let scene_snap = tab.scene.clone();
+                                    let uid = tab.tab_uid;
+                                    let rev = tab.scene.revision;
+                                    let encoding = opts.encoding;
+                                    let sel_count = selected.len();
+                                    let out_dir_bg = output_dir.clone();
+                                    crate::background_tasks::spawn_cancellable_export_job(
+                                        &mut app.io.bg_pipeline,
+                                        crate::background_tasks::TaskKind::DwgExport,
+                                        uid,
+                                        rev,
+                                        "部件图集导出".to_string(),
+                                        Box::new(move || {
+                                            let rep = pv_export::dxf::part_drawings::export_part_drawings_bundle(
+                                                &out_dir_bg,
+                                                &doc_snap,
+                                                &scene_snap,
+                                                encoding,
+                                                true,
+                                                pv_engine::DwgVersion::R2018,
+                                                Some(&selected),
+                                                Some(&collect_opts),
+                                                None,
+                                            )
+                                            .map_err(|e| format!("部件图集导出失败: {e}"))?;
+                                            Ok(format!(
                                                 "部件图集导出完成：{} 张图纸 + {} 个清单目录 → {}",
                                                 rep.part_count,
                                                 rep.catalog_files.len(),
                                                 rep.output_dir
-                                            ));
-                                        }
-                                        Err(e) => {
-                                            *last_part_export_note =
-                                                Some(format!("部件图集导出失败: {e}"));
-                                        }
-                                    }
+                                            ))
+                                        }),
+                                    );
+                                    let hint = format!(
+                                        "⏳ 已在后台导出部件图集（{sel_count} 张 DXF+DWG）→ {output_dir}（可继续建模或从状态栏取消）"
+                                    );
+                                    *last_part_export_note = Some(hint.clone());
+                                    app.engine.status_message = hint;
                                 }
                             }
                             PreviewMode::Engineering => {

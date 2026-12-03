@@ -81,9 +81,9 @@ pub struct AiModelingState {
     /// 可撤销 AI 对话卡片索引 -> 生效时绑定的 `(tab_uid, scene_revision)`（防标签重排或模型推进后误撤最新修改）
     pub undoable_msg_revisions: HashMap<usize, (u64, u64)>,
     pub picker: crate::project_dialogs::AsyncNativePicker,
-    /// AI 非敏感偏好是否已完成首帧加载（`ai_prefs` 会话内持久化，见 `crate::ai_prefs`）
+    /// AI 非敏感偏好加载与指纹/快照变更检测（`crate::ai_prefs`）
     pub prefs_loaded: bool,
-    /// 上一帧偏好快照文本（`ai_prefs` 变更检测用，变更即原子写盘）
+    pub saved_prefs_hash: u64,
     pub saved_prefs_snapshot: String,
 }
 
@@ -108,12 +108,7 @@ impl Default for AiModelingState {
                 is_user: false,
                 summary: "已就绪（支持 ACP 本机代理直连、OpenAI 兼容 API 智能体及离线确定性工程指令，全部改动支持 Ctrl+Z 撤销）。可直接输入需求，或通过「+ 添加文件」导入 Excel(.xlsx)/Word(.docx)/CSV/JSON/DXF/.pvdoc/.ghpv 协同建模。".to_string(),
                 executed_steps: Vec::new(),
-                review_items: vec![
-                    "示例 1：增加一个右边的鞍座，距离第一个鞍座1000".to_string(),
-                    "示例 2：N1,N2 往右移动 300；N1 方位角改为 90".to_string(),
-                    "示例 3：测量 N1 到 N2 的净距；试算压力 2.0 MPa".to_string(),
-                    "示例 4：把筒体壁厚改为 18；液位设为 65%；全机门禁自检".to_string(),
-                ],
+            review_items: vec!["示例 1：增加一个右边的鞍座，距离第一个鞍座1000".to_string(), "示例 2：N1,N2 往右移动 300；N1 方位角改为 90".to_string(), "示例 3：测量 N1 到 N2 的净距；试算压力 2.0 MPa".to_string(), "示例 4：把筒体壁厚改为 18；液位设为 65%；全机门禁自检".to_string()],
             }],
             input_draft: String::new(),
             attach_path_draft: crate::default_output_file_path("nozzles.csv"),
@@ -148,6 +143,7 @@ impl Default for AiModelingState {
             undoable_msg_revisions: HashMap::new(),
             picker: crate::project_dialogs::AsyncNativePicker::default(),
             prefs_loaded: false,
+            saved_prefs_hash: 0,
             saved_prefs_snapshot: String::new(),
         }
     }

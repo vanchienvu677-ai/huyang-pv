@@ -1979,19 +1979,17 @@ pub(super) fn try_show_tech_quote_bom(
                 && let Some(ref rep) = cached.report
             {
                 let path = app.export_file_path(&format!("{}_BOM材料清单.xlsx", rep.equipment_tag));
-                match write_bom_detail_xlsx_to_file(
-                    &path,
-                    rep,
-                    &rep.equipment_tag,
-                    &cached.equipment_name,
-                ) {
-                    Ok(()) => {
-                        app.engine.status_message = format!("已导出 BOM Excel (.xlsx)：{path}");
-                    }
-                    Err(e) => {
-                        app.engine.status_message = format!("BOM Excel 导出失败：{e}");
-                    }
-                }
+                let (rep_bg, tag_bg, eq_bg, p_bg) = (
+                    Arc::clone(rep),
+                    rep.equipment_tag.clone(),
+                    cached.equipment_name.clone(),
+                    path.clone(),
+                );
+                let job = Box::new(move || {
+                    write_bom_detail_xlsx_to_file(&p_bg, &rep_bg, &tag_bg, &eq_bg)
+                        .map(|()| format!("已导出 BOM Excel (.xlsx)：{p_bg}"))
+                });
+                crate::background_tasks::start_async_bom_xlsx_export(app, path, job);
             }
             if let Some((item_name, noz_group)) = dbl_focus_target {
                 let target_nid = app.engine.current().and_then(|tab| {

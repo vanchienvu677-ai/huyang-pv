@@ -82,9 +82,27 @@ pub(crate) fn apply_prefs(state: &mut AiModelingState, prefs: &AiPrefs) {
     state.agent_config.enabled_llm = prefs.run_mode == AiRunMode::OpenAiApi;
 }
 
-/// AI 偏好同步入口：首帧加载磁盘偏好并套用，此后每帧比对快照、变更即原子写盘。
-///
-/// 每帧在 AI 建模正文渲染首行调用；快照相同则零 IO。
+/// 零堆分配白名单偏好 FNV-1a 指纹：空闲帧直接比较 u64 指纹，免除每帧 JSON 序列化开销
+#[must_use]
+pub(crate) fn prefs_fingerprint(state: &AiModelingState) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    };
+    feed(run_mode_to_str(state.run_mode).as_bytes());
+    feed(preset_to_str(state.acp_config.preset).as_bytes());
+    feed(state.acp_config.custom_command.as_bytes());
+    feed(state.acp_config.custom_args.as_bytes());
+    feed(&[u8::from(state.acp_config.attach_mcp_server)]);
+    h
+}
+
+/// AI 偏好同步入口：首帧加载磁盘偏好并套用，此后空闲帧仅做零分配指纹比对，变更即原子写盘。
 pub(crate) fn sync_ai_prefs(state: &mut AiModelingState) {
     if !state.prefs_loaded {
         state.prefs_loaded = true;
@@ -93,6 +111,11 @@ pub(crate) fn sync_ai_prefs(state: &mut AiModelingState) {
             apply_prefs(state, &prefs);
         }
         state.saved_prefs_snapshot = prefs_snapshot(state);
+        state.saved_prefs_hash = prefs_fingerprint(state);
+        return;
+    }
+    let fp = prefs_fingerprint(state);
+    if fp == state.saved_prefs_hash && !state.saved_prefs_snapshot.is_empty() {
         return;
     }
     let snapshot = prefs_snapshot(state);
@@ -100,6 +123,7 @@ pub(crate) fn sync_ai_prefs(state: &mut AiModelingState) {
         write_prefs_atomic(&snapshot);
         state.saved_prefs_snapshot = snapshot;
     }
+    state.saved_prefs_hash = fp;
 }
 
 /// 原子写盘偏好（同目录临时文件 + rename，仿最近文件列表写法）
@@ -206,6 +230,17 @@ mod tests {
         assert_eq!(prefs.custom_command, "", "缺失的自定义命令应回落空串");
         assert_eq!(prefs.custom_args, "", "缺失的自定义参数应回落空串");
         Ok(())
+    }
+
+    #[test]
+    fn prefs_fingerprint_detects_whitelist_changes_and_ignores_forbidden_flags() {
+        let mut st = AiModelingState::default();
+        let h0 = prefs_fingerprint(&st);
+        st.acp_config.auto_approve_all = !st.acp_config.auto_approve_all;
+        assert_eq!(prefs_fingerprint(&st), h0, "非白名单敏感开关不得扰动指纹");
+
+        st.acp_config.custom_command.push_str(" --fast");
+        assert_ne!(prefs_fingerprint(&st), h0, "白名单字段变化必须立即改变指纹");
     }
 
     /// 构造一份带非默认白名单取值（并置位违禁自动批准开关）的真实快照 JSON，
