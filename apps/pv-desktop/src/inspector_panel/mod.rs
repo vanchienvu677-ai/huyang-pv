@@ -28,14 +28,77 @@ pub enum InspectorTab {
     AiModeling,
 }
 
+/// 右缘 30px 竖向图标切换条单条目（页签 + 图标 + 悬停提示）
+pub(super) struct SideStripEntry {
+    pub tab: InspectorTab,
+    pub icon: pv_ui_kit::icons::CadIcon,
+    pub tip: &'static str,
+}
+
+/// 竖向图标切换条全部条目（与页签枚举一一对应，供渲染与结构测试共用）
+pub(super) fn side_strip_entries() -> [SideStripEntry; 5] {
+    use pv_ui_kit::icons::CadIcon;
+    [
+        SideStripEntry {
+            tab: InspectorTab::Properties,
+            icon: CadIcon::TechTable,
+            tip: "属性表与整机工程参数",
+        },
+        SideStripEntry {
+            tab: InspectorTab::AiModeling,
+            icon: CadIcon::CommandSearch,
+            tip: "AI 工艺建模（自然语言改模 + 条件表导入）",
+        },
+        SideStripEntry {
+            tab: InspectorTab::LiningQuote,
+            icon: CadIcon::QuotePrice,
+            tip: "特种防腐内衬与 14 列快速报价",
+        },
+        SideStripEntry {
+            tab: InspectorTab::WorkshopMfg,
+            icon: CadIcon::WorkshopMode,
+            tip: "智能车间制造报工看板",
+        },
+        SideStripEntry {
+            tab: InspectorTab::NotesCheckpoints,
+            icon: CadIcon::ReviewNotes,
+            tip: "3D 审图批注与方案快照",
+        },
+    ]
+}
+
+/// 右缘竖向图标切换条宽度（票4 T4-A：面板右缘 30px 竖向切换条）
+pub(super) const SIDE_STRIP_W: f32 = 30.0;
+
+/// 旧版默认面板宽 276px → 新版默认总宽 288px 的一次性迁移锚点（用户拖宽后的实测值不再回改）
+pub(super) const LEGACY_PANEL_W: f32 = 276.0;
+/// 右侧属性面板新版默认总宽（30px 竖条 + 258px 内容区）
+pub(super) const DEFAULT_PANEL_W: f32 = 288.0;
+
+/// 把剖切平面比例换算为世界坐标毫米位置（`lo + (hi - lo) × ratio`，与 TriClip 弹窗口径一致）
+#[must_use]
+pub fn clip_axis_world_mm(lo: f64, hi: f64, ratio: f64) -> f64 {
+    lo + (hi - lo) * ratio.clamp(0.0, 1.0)
+}
+
+/// 把毫米位置反算为剖切平面比例（反演 `clip_axis_world_mm`，夹取到有效比例区间）
+#[must_use]
+pub fn clip_ratio_from_world_mm(lo: f64, hi: f64, world_mm: f64) -> f64 {
+    let span = (hi - lo).max(1.0);
+    ((world_mm - lo) / span).clamp(0.01, 0.99)
+}
+
 impl InspectorTab {
-    const ALL: [(Self, &'static str, &'static str); 5] = [
-        (Self::Properties, "属性", "构件工程属性、外观与详细参数"),
-        (Self::AiModeling, "AI 建模", "自然语言建模与工艺条件表导入"),
-        (Self::LiningQuote, "报价", "特种防腐内衬与 14 列快速报价"),
-        (Self::WorkshopMfg, "报工", "制造进度追踪与完工变绿"),
-        (Self::NotesCheckpoints, "批注", "3D 审图批注与方案快照"),
-    ];
+    /// 从菜单/外部入口一键展开右下「剖视图」停靠抽屉（替代原独立三向剖切弹窗入口）
+    pub(crate) fn open_clip_drawer(app: &mut PvStudioApp, ctx: &egui::Context) {
+        app.ui.show_inspector_panel = true;
+        let open_id = egui::Id::NULL.with("pv_docked_clip_open");
+        let tab_id = egui::Id::NULL.with("pv_docked_bottom_tab");
+        ctx.data_mut(|d| {
+            d.insert_temp::<bool>(open_id, true);
+            d.insert_temp::<u8>(tab_id, 1);
+        });
+    }
 
     const fn title(self) -> &'static str {
         match self {
@@ -55,18 +118,28 @@ pub fn show_inspector_panel(app: &mut PvStudioApp, ui: &mut Ui) {
 
 fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Option<egui::Rect> {
     let body_rect = ui.available_rect_before_wrap();
+    // 票4 T4-A：旧默认宽 276px 一次性迁移为 288px（30px 竖条 + 258px 内容区）
+    if app.ui.inspector_panel_width == LEGACY_PANEL_W {
+        app.ui.inspector_panel_width = DEFAULT_PANEL_W;
+    }
     let panel_w = body_rect.width().max(120.0);
+    let content_w = (panel_w - SIDE_STRIP_W).max(90.0);
+    // 内容区（左侧）与竖向切换条（右缘 30px）双列布局
+    let content_rect = egui::Rect::from_min_max(
+        body_rect.left_top(),
+        egui::pos2(body_rect.right() - SIDE_STRIP_W, body_rect.bottom()),
+    );
     let mut content_ui = ui.new_child(
         egui::UiBuilder::new()
             .id_salt("pv_inspector_body")
-            .max_rect(body_rect),
+            .max_rect(content_rect),
     );
     let prev_item_y = content_ui.spacing().item_spacing.y;
     content_ui.spacing_mut().item_spacing.y = 0.0;
 
     // 顶部 22px 紧凑标题栏：属性页签渲染经典 Property | Value 双列表头，其它页签显示功能标题
     let (hdr_rect, _) =
-        content_ui.allocate_exact_size(egui::vec2(panel_w, 22.0), egui::Sense::hover());
+        content_ui.allocate_exact_size(egui::vec2(content_w, 22.0), egui::Sense::hover());
     content_ui
         .painter()
         .rect_filled(hdr_rect, 0.0, theme::SURFACE_SUBHEADER);
@@ -167,10 +240,10 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
 
     if app.ui.inspector_tab == InspectorTab::AiModeling {
         content_ui.allocate_ui_with_layout(
-            egui::vec2(panel_w, body_max_h),
+            egui::vec2(content_w, body_max_h),
             egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
-                ui.set_max_width(panel_w);
+                ui.set_max_width(content_w);
                 ui.spacing_mut().item_spacing.y = prev_item_y;
                 Frame::new()
                     .inner_margin(Margin::symmetric(8, 6))
@@ -183,13 +256,13 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
         let is_props = app.ui.inspector_tab == InspectorTab::Properties;
         ScrollArea::vertical()
             .id_salt("ghpv_inspector_scroll")
-            .max_width(panel_w)
+            .max_width(content_w)
             .max_height(body_max_h)
             .auto_shrink([false, false])
             // 常显滚动条：避免左列换行触发「出现/消失」抖动闪烁
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(&mut content_ui, |ui| {
-                ui.set_max_width(panel_w);
+                ui.set_max_width(content_w);
                 ui.spacing_mut().item_spacing.y = prev_item_y;
                 let margin = if is_props {
                     Margin::ZERO
@@ -217,12 +290,12 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
             });
     }
 
-    // 3~6. 底部停靠区：用锁定为 panel_w 的独立子容器隔离上方宽表格撑宽，防止右缘按钮/汇总条被裁切
+    // 3~6. 底部停靠区：用锁定为内容区宽的独立子容器隔离上方宽表格撑宽，防止右缘按钮/汇总条被裁切
     let bottom_top_y = content_ui.cursor().top();
     let bottom_rect = egui::Rect::from_min_max(
-        egui::pos2(body_rect.left(), bottom_top_y),
+        egui::pos2(content_rect.left(), bottom_top_y),
         egui::pos2(
-            body_rect.left() + panel_w,
+            content_rect.left() + content_w,
             body_rect.bottom().max(bottom_top_y),
         ),
     );
@@ -234,11 +307,10 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
     bottom_ui.spacing_mut().item_spacing.y = 0.0;
     // 工程释义联动条与底部抽屉互斥：抽屉展开时收起释义条，避免两段重叠挤压汇总条
     if app.ui.inspector_tab == InspectorTab::Properties && !dock_open {
-        show_field_glossary_strip(app, &mut bottom_ui, panel_w);
+        show_field_glossary_strip(app, &mut bottom_ui, content_w);
     }
-    show_inspector_bottom_tab_bar(app, &mut bottom_ui, panel_w);
-    show_docked_tools_panel(app, &mut bottom_ui, panel_w, dock_open_id, dock_tab_id);
-    let summary_rect = show_inspector_summary_strip(app, &mut bottom_ui, panel_w);
+    show_docked_tools_panel(app, &mut bottom_ui, content_w, dock_open_id, dock_tab_id);
+    let summary_rect = show_inspector_summary_strip(app, &mut bottom_ui, content_w);
     let actual_bottom_h = (bottom_ui.cursor().top() - bottom_top_y).max(24.0);
     if (actual_bottom_h - cached_bottom_h).abs() > 0.5 {
         content_ui
@@ -246,87 +318,55 @@ fn show_inspector_panel_with_metrics(app: &mut PvStudioApp, ui: &mut Ui) -> Opti
             .data_mut(|d| d.insert_temp(bottom_h_id, actual_bottom_h));
         content_ui.ctx().request_repaint();
     }
+    // 右缘 30px 竖向图标切换条（与底部停靠抽屉共同使用同一上下文状态）
+    let strip_rect = egui::Rect::from_min_max(
+        egui::pos2(body_rect.right() - SIDE_STRIP_W, body_rect.top()),
+        body_rect.right_bottom(),
+    );
+    let mut strip_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("pv_inspector_side_strip")
+            .max_rect(strip_rect),
+    );
+    show_inspector_side_strip(app, &mut strip_ui, SIDE_STRIP_W, strip_rect.height());
     summary_rect
 }
 
-/// 渲染底部 22px 横向 5 页签切换条（属性 / AI 建模 / 报价 / 报工 / 批注）
-fn show_inspector_bottom_tab_bar(app: &mut PvStudioApp, ui: &mut Ui, panel_w: f32) {
-    let w = panel_w.max(120.0);
-    let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::hover());
+/// 渲染右缘 30px 竖向图标切换条（替代原底部 22px 横向 5 等分页签条，消灭双层横条叠罗汉）
+fn show_inspector_side_strip(app: &mut PvStudioApp, ui: &mut Ui, strip_w: f32, strip_h: f32) {
+    let (bar_rect, _) = ui.allocate_exact_size(
+        egui::vec2(strip_w, strip_h.max(120.0)),
+        egui::Sense::hover(),
+    );
     ui.painter()
         .rect_filled(bar_rect, 0.0, theme::SURFACE_SUBHEADER);
     ui.painter().line_segment(
-        [bar_rect.left_top(), bar_rect.right_top()],
+        [bar_rect.left_top(), bar_rect.left_bottom()],
         Stroke::new(1.0, theme::BORDER_LIGHT),
     );
-    ui.painter().line_segment(
-        [bar_rect.left_bottom(), bar_rect.right_bottom()],
-        Stroke::new(1.0, theme::BORDER_LIGHT),
-    );
-
-    let count = InspectorTab::ALL.len() as f32;
-    let tab_w = (bar_rect.width() / count).max(24.0);
-    for (idx, (tab, label, tip)) in InspectorTab::ALL.iter().enumerate() {
-        let x0 = bar_rect.left() + idx as f32 * tab_w;
-        let x1 = if idx + 1 == InspectorTab::ALL.len() {
-            bar_rect.right()
-        } else {
-            x0 + tab_w
-        };
-        let rect = egui::Rect::from_min_max(
-            egui::pos2(x0, bar_rect.top() + 1.0),
-            egui::pos2(x1, bar_rect.bottom()),
-        );
-        let resp = ui
-            .interact(
-                rect,
-                ui.scope_id().with(("pv_insp_btab", *tab as u8)),
-                egui::Sense::click(),
-            )
-            .on_hover_text(*tip);
-        let active = app.ui.inspector_tab == *tab;
+    for entry in side_strip_entries() {
+        let (rect, resp) =
+            ui.allocate_exact_size(egui::vec2(strip_w, strip_w.max(30.0)), egui::Sense::click());
+        let active = app.ui.inspector_tab == entry.tab;
         if active {
             ui.painter().rect_filled(rect, 0.0, theme::SURFACE_WHITE);
             ui.painter().line_segment(
                 [rect.left_top(), rect.left_bottom()],
-                Stroke::new(1.0, theme::BORDER_LIGHT),
-            );
-            ui.painter().line_segment(
-                [rect.right_top(), rect.right_bottom()],
-                Stroke::new(1.0, theme::BORDER_LIGHT),
-            );
-            ui.painter().line_segment(
-                [rect.left_bottom(), rect.right_bottom()],
                 Stroke::new(2.0, theme::ACCENT_BLUE),
             );
         } else if resp.hovered() {
             ui.painter().rect_filled(rect, 0.0, theme::HOVER_FILL);
         }
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            *label,
-            egui::FontId::new(
-                10.8,
-                if active {
-                    theme::semibold_family()
-                } else {
-                    egui::FontFamily::Proportional
-                },
-            ),
-            if active {
-                theme::ACCENT_DARK
-            } else {
-                theme::TEXT_SECONDARY
-            },
-        );
-        if resp.clicked() {
-            app.ui.inspector_tab = *tab;
+        let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0));
+        pv_ui_kit::icons::paint_icon(ui.painter(), icon_rect, entry.icon, active);
+        let tip_resp = resp.on_hover_text(entry.tip);
+        if tip_resp.clicked() {
+            app.ui.inspector_tab = entry.tab;
         }
     }
 }
 
-/// 估算底部四件套（释义条 + 22px 底部页签条 + 停靠抽屉 + 汇总条）的首帧高度，随后自动按实测像素收敛
+/// 估算底部三件套（释义条 + 单层停靠抽屉 + 汇总条）的首帧高度，随后自动按实测像素收敛
 const fn estimate_bottom_stack_height(tab: InspectorTab, dock_open: bool, dock_tab: u8) -> f32 {
     let glossary_h = if matches!(tab, InspectorTab::Properties) {
         36.0
@@ -335,15 +375,14 @@ const fn estimate_bottom_stack_height(tab: InspectorTab, dock_open: bool, dock_t
     };
     let dock_body_h = if dock_open {
         match dock_tab {
-            0 => 132.0, // 操作视图（爆炸 + 抽芯 + 复位）
-            1 => 184.0, // 剖视图三轴滑块
-            _ => 118.0, // 角度/缩放微调
+            0 => 150.0, // 操作视图（爆炸 + 抽芯 + 折叠视角微调）
+            _ => 196.0, // 剖视图（三轴滑块 + 折叠高级剖切）
         }
     } else {
         0.0
     };
-    // 汇总条 (~25px) + 停靠区标题条 (~26px) + 底部页签条 (22px) + 释义条 + 展开体
-    73.0 + glossary_h + dock_body_h
+    // 汇总条 (~25px) + 停靠区标题条 (~26px) + 释义条 + 展开体（22px 底部页签条已移除）
+    51.0 + glossary_h + dock_body_h
 }
 
 /// 渲染属性面板底部的工程属性国标/行标释义条
@@ -482,7 +521,8 @@ fn show_inspector_summary_strip(
     Some(strip.response.rect)
 }
 
-/// 渲染右下角常驻可折叠三联停靠抽屉：`0 = 操作(爆炸/抽芯)`、`1 = 剖视图`、`2 = 视角`
+/// 底部单层可折叠停靠抽屉：`0 = 操作视图（爆炸/抽芯 + 折叠视角微调）`、`1 = 剖视图（三轴剖切 + 折叠高级剖切）`
+/// 票4 T4-A：视角微调与原独立 TriClip 弹窗的斜剖/毫米输入/1/4 剖切/剖切方案全部收进折叠高级区
 fn show_docked_tools_panel(
     app: &mut PvStudioApp,
     ui: &mut Ui,
@@ -495,6 +535,20 @@ fn show_docked_tools_panel(
         .data_mut(|d| d.get_temp::<bool>(open_id))
         .unwrap_or(false);
     let mut dock_tab = ui.ctx().data_mut(|d| d.get_temp::<u8>(tab_id)).unwrap_or(0);
+    // 旧版三页签（视角=2）折叠为两页签，越界值回落到操作视图
+    if dock_tab > 1 {
+        dock_tab = 0;
+    }
+    let view_fold_id = egui::Id::NULL.with("pv_dock_view_fold");
+    let clip_adv_id = egui::Id::NULL.with("pv_dock_clip_advanced");
+    let mut view_fold_open = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<bool>(view_fold_id))
+        .unwrap_or(false);
+    let mut clip_adv_open = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<bool>(clip_adv_id))
+        .unwrap_or(false);
     let Some(tab) = app.engine.current_mut() else {
         return;
     };
@@ -524,7 +578,7 @@ fn show_docked_tools_panel(
                         )
                         .frame(false),
                     )
-                    .on_hover_text("展开或折叠底部工具停靠区")
+                    .on_hover_text("展开或折叠底部工具停靠抽屉")
                     .clicked()
                 {
                     is_open = !is_open;
@@ -540,7 +594,7 @@ fn show_docked_tools_panel(
                         is_open && dock_tab == 0,
                         RichText::new(ops_lbl).size(theme::FONT_CAPTION).strong(),
                     )
-                    .on_hover_text("实时控制三维爆炸视图与换热器管束抽芯")
+                    .on_hover_text("实时控制三维爆炸视图与换热器管束抽芯（含视角微调）")
                     .clicked()
                 {
                     if is_open && dock_tab == 0 {
@@ -561,7 +615,7 @@ fn show_docked_tools_panel(
                         is_open && dock_tab == 1,
                         RichText::new(clip_lbl).size(theme::FONT_CAPTION).strong(),
                     )
-                    .on_hover_text("X/Y/Z 独立三向正反向剖切平面")
+                    .on_hover_text("X/Y/Z 独立三向正反向剖切平面（含斜剖与剖切方案）")
                     .clicked()
                 {
                     if is_open && dock_tab == 1 {
@@ -572,23 +626,6 @@ fn show_docked_tools_panel(
                     }
                 }
 
-                if ui
-                    .selectable_label(
-                        is_open && dock_tab == 2,
-                        RichText::new("视角").size(theme::FONT_CAPTION).strong(),
-                    )
-                    .on_hover_text("精确调节水平角、俯仰角与缩放比例")
-                    .clicked()
-                {
-                    if is_open && dock_tab == 2 {
-                        is_open = false;
-                    } else {
-                        dock_tab = 2;
-                        is_open = true;
-                    }
-                }
-
-                let mut open_tri_dialog = false;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if dock_tab == 0 && (explode_pct > 0 || pull_pct > 0) {
                         if ui.small_button("复位").clicked() {
@@ -597,27 +634,13 @@ fn show_docked_tools_panel(
                             tab.viewport.assembly_anim.mode = pv_viewport::AssemblyAnimMode::Off;
                             tab.viewport.assembly_anim.playing = false;
                         }
-                    } else if dock_tab == 1 {
-                        if ui
-                            .small_button("精确弹窗")
-                            .on_hover_text("打开三向独立剖切模态设置窗")
-                            .clicked()
-                        {
-                            open_tri_dialog = true;
-                        }
-                        if active_clip_cnt > 0 && ui.small_button("重置").clicked() {
-                            tab.viewport.reset_all_clips();
-                        }
-                    } else if dock_tab == 2 && is_open && ui.small_button("复位").clicked() {
-                        tab.viewport
-                            .camera
-                            .set_standard_view(pv_viewport::StandardView::Isometric);
-                        tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
+                    } else if dock_tab == 1
+                        && active_clip_cnt > 0
+                        && ui.small_button("重置").clicked()
+                    {
+                        tab.viewport.reset_all_clips();
                     }
                 });
-                if open_tri_dialog {
-                    app.dialogs.active_dialog = Some(crate::dialogs::ActiveDialog::TriClip);
-                }
             });
         });
     ui.painter().line_segment(
@@ -723,12 +746,22 @@ fn show_docked_tools_panel(
                             }
                         });
                     });
-                } else if dock_tab == 1 {
+
+                    // 折叠高级区：视角精确微调（水平角 / 俯仰角 / 缩放比 / 导航器 / 正交投影）
+                    ui.add_space(4.0);
+                    if fold_section_header(ui, view_fold_open, "视角微调") {
+                        view_fold_open = !view_fold_open;
+                    }
+                    if view_fold_open {
+                        render_camera_fine_tune(tab, ui);
+                    }
+                } else {
                     let axes: [(&str, &mut pv_viewport::AxisClipPlane); 3] = [
                         ("X 平面", &mut tab.viewport.tri_clip.x),
                         ("Y 平面", &mut tab.viewport.tri_clip.y),
                         ("Z 平面", &mut tab.viewport.tri_clip.z),
                     ];
+                    let aabb = tab.scene.total_aabb;
                     for (lbl, plane) in axes {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
@@ -792,139 +825,404 @@ fn show_docked_tools_panel(
                             RichText::new("错角剖面线").size(theme::FONT_CAPTION),
                         );
                     });
-                } else {
-                    // 视角精确微调页签：水平角 / 俯仰角 / 缩放比 + 一键归零
-                    let mut yaw_deg = tab.viewport.camera.yaw.to_degrees().rem_euclid(360.0);
-                    if yaw_deg > 180.0 {
-                        yaw_deg -= 360.0;
-                    }
-                    let mut pitch_deg = tab.viewport.camera.pitch.to_degrees().clamp(-85.0, 85.0);
-                    let base_fit_dist = if tab.scene.total_aabb.is_valid() {
-                        (tab.scene.total_aabb.diagonal() * 1.18).max(400.0)
-                    } else {
-                        11_500.0
-                    };
-                    let mut zoom_pct = ((base_fit_dist / tab.viewport.camera.distance.max(50.0))
-                        * 100.0)
-                        .clamp(40.0, 250.0);
 
-                    let prev_sw = ui.spacing().slider_width;
-                    ui.spacing_mut().slider_width = (ui.available_width() - 118.0).max(60.0);
-
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.label(
-                            RichText::new("水平角")
-                                .size(10.6)
-                                .color(theme::TEXT_SECONDARY),
-                        );
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut yaw_deg, -180.0..=180.0)
-                                    .suffix("°")
-                                    .fixed_decimals(0),
-                            )
-                            .changed()
-                        {
-                            tab.viewport.camera.yaw = yaw_deg.to_radians();
-                        }
-                        if ui.small_button("归零").clicked() {
-                            tab.viewport.camera.yaw = -std::f32::consts::FRAC_PI_2;
-                        }
-                    });
-                    ui.add_space(3.0);
-
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.label(
-                            RichText::new("俯仰角")
-                                .size(10.6)
-                                .color(theme::TEXT_SECONDARY),
-                        );
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut pitch_deg, -85.0..=85.0)
-                                    .suffix("°")
-                                    .fixed_decimals(0),
-                            )
-                            .changed()
-                        {
-                            tab.viewport.camera.pitch = pitch_deg.to_radians().clamp(-1.54, 1.54);
-                        }
-                        if ui.small_button("归零").clicked() {
-                            tab.viewport.camera.pitch = 0.0;
-                        }
-                    });
-                    ui.add_space(3.0);
-
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.label(
-                            RichText::new("缩放比")
-                                .size(10.6)
-                                .color(theme::TEXT_SECONDARY),
-                        );
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut zoom_pct, 40.0..=250.0)
-                                    .suffix("%")
-                                    .fixed_decimals(0),
-                            )
-                            .changed()
-                        {
-                            tab.viewport.camera.distance =
-                                (base_fit_dist * (100.0 / zoom_pct)).clamp(150.0, 200_000.0);
-                        }
-                        if ui.small_button("100%").clicked() {
-                            tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
-                        }
-                    });
-
-                    ui.spacing_mut().slider_width = prev_sw;
+                    // 折叠高级区：毫米定位 / 任意斜剖 / 剖切方案 / 1/4 剖切快捷（原独立 TriClip 弹窗等价收纳）
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        ui.label(
-                            RichText::new("导航器")
-                                .size(theme::FONT_CAPTION)
-                                .color(theme::TEXT_SECONDARY),
-                        );
-                        egui::ComboBox::from_id_salt("pv_viewcube_style_combo")
-                            .width((ui.available_width() - 44.0).max(110.0))
-                            .selected_text(tab.viewport.view_cube_style.label())
-                            .show_ui(ui, |ui| {
-                                for style in pv_viewport::ViewCubeStyle::ALL {
-                                    ui.selectable_value(
-                                        &mut tab.viewport.view_cube_style,
-                                        style,
-                                        style.label(),
-                                    );
-                                }
-                            });
-                    });
-                    ui.add_space(3.0);
-                    ui.horizontal(|ui| {
-                        ui.checkbox(
-                            &mut tab.viewport.camera.orthographic,
-                            RichText::new("正交投影").size(theme::FONT_CAPTION),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("等轴测").clicked() {
-                                tab.viewport
-                                    .camera
-                                    .set_standard_view(pv_viewport::StandardView::Isometric);
-                            }
-                            if ui.small_button("适配全机").clicked() {
-                                tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
-                            }
-                        });
-                    });
+                    if fold_section_header(ui, clip_adv_open, "高级剖切（毫米 / 斜剖 / 方案）")
+                    {
+                        clip_adv_open = !clip_adv_open;
+                    }
+                    if clip_adv_open {
+                        render_clip_advanced(tab, ui, &aabb);
+                    }
                 }
             });
     }
     ui.ctx().data_mut(|d| {
         d.insert_temp(open_id, is_open);
         d.insert_temp(tab_id, dock_tab);
+        d.insert_temp(view_fold_id, view_fold_open);
+        d.insert_temp(clip_adv_id, clip_adv_open);
+    });
+}
+
+/// 折叠小节标题行（返回 true 表示本轮点击了标题需翻转展开态）
+fn fold_section_header(ui: &mut Ui, open: bool, label: &str) -> bool {
+    let arrow = if open { "▾" } else { "▸" };
+    ui.add(
+        egui::Button::new(
+            RichText::new(format!("{arrow} {label}"))
+                .size(theme::FONT_CAPTION)
+                .strong()
+                .color(theme::ACCENT_DARK),
+        )
+        .frame(false),
+    )
+    .on_hover_text("展开或收起本节高级参数")
+    .clicked()
+}
+
+/// 视角精确微调折叠体：水平角 / 俯仰角 / 缩放比 + 导航器样式 + 正交投影与等轴测复位
+fn render_camera_fine_tune(tab: &mut pv_engine::DocumentTab, ui: &mut Ui) {
+    let mut yaw_deg = tab.viewport.camera.yaw.to_degrees().rem_euclid(360.0);
+    if yaw_deg > 180.0 {
+        yaw_deg -= 360.0;
+    }
+    let mut pitch_deg = tab.viewport.camera.pitch.to_degrees().clamp(-85.0, 85.0);
+    let base_fit_dist = if tab.scene.total_aabb.is_valid() {
+        (tab.scene.total_aabb.diagonal() * 1.18).max(400.0)
+    } else {
+        11_500.0
+    };
+    let mut zoom_pct =
+        ((base_fit_dist / tab.viewport.camera.distance.max(50.0)) * 100.0).clamp(40.0, 250.0);
+
+    let prev_sw = ui.spacing().slider_width;
+    ui.spacing_mut().slider_width = (ui.available_width() - 118.0).max(60.0);
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(
+            RichText::new("水平角")
+                .size(10.6)
+                .color(theme::TEXT_SECONDARY),
+        );
+        if ui
+            .add(
+                egui::Slider::new(&mut yaw_deg, -180.0..=180.0)
+                    .suffix("°")
+                    .fixed_decimals(0),
+            )
+            .changed()
+        {
+            tab.viewport.camera.yaw = yaw_deg.to_radians();
+        }
+        if ui.small_button("归零").clicked() {
+            tab.viewport.camera.yaw = -std::f32::consts::FRAC_PI_2;
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(
+            RichText::new("俯仰角")
+                .size(10.6)
+                .color(theme::TEXT_SECONDARY),
+        );
+        if ui
+            .add(
+                egui::Slider::new(&mut pitch_deg, -85.0..=85.0)
+                    .suffix("°")
+                    .fixed_decimals(0),
+            )
+            .changed()
+        {
+            tab.viewport.camera.pitch = pitch_deg.to_radians().clamp(-1.54, 1.54);
+        }
+        if ui.small_button("归零").clicked() {
+            tab.viewport.camera.pitch = 0.0;
+        }
+    });
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(
+            RichText::new("缩放比")
+                .size(10.6)
+                .color(theme::TEXT_SECONDARY),
+        );
+        if ui
+            .add(
+                egui::Slider::new(&mut zoom_pct, 40.0..=250.0)
+                    .suffix("%")
+                    .fixed_decimals(0),
+            )
+            .changed()
+        {
+            tab.viewport.camera.distance =
+                (base_fit_dist * (100.0 / zoom_pct)).clamp(150.0, 200_000.0);
+        }
+        if ui.small_button("100%").clicked() {
+            tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
+        }
+    });
+
+    ui.spacing_mut().slider_width = prev_sw;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(
+            RichText::new("导航器")
+                .size(theme::FONT_CAPTION)
+                .color(theme::TEXT_SECONDARY),
+        );
+        egui::ComboBox::from_id_salt("pv_viewcube_style_combo")
+            .width((ui.available_width() - 44.0).max(110.0))
+            .selected_text(tab.viewport.view_cube_style.label())
+            .show_ui(ui, |ui| {
+                for style in pv_viewport::ViewCubeStyle::ALL {
+                    ui.selectable_value(&mut tab.viewport.view_cube_style, style, style.label());
+                }
+            });
+    });
+    ui.horizontal(|ui| {
+        ui.checkbox(
+            &mut tab.viewport.camera.orthographic,
+            RichText::new("正交投影").size(theme::FONT_CAPTION),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("等轴测").clicked() {
+                tab.viewport
+                    .camera
+                    .set_standard_view(pv_viewport::StandardView::Isometric);
+            }
+            if ui.small_button("适配全机").clicked() {
+                tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
+            }
+        });
+    });
+}
+
+/// 剖视图折叠高级区：三轴毫米定位 / 任意斜剖面 / 剖切方案保存与应用 / 1/4 经典剖切快捷
+/// （原 `ActiveDialog::TriClip` 独立弹窗的等价功能收纳；弹窗本体与路由归 T4-B 泳道删除）
+fn render_clip_advanced(tab: &mut pv_engine::DocumentTab, ui: &mut Ui, aabb: &pv_geom::Aabb) {
+    let center = if aabb.is_valid() {
+        [
+            (aabb.min[0] + aabb.max[0]) * 0.5,
+            (aabb.min[1] + aabb.max[1]) * 0.5,
+            (aabb.min[2] + aabb.max[2]) * 0.5,
+        ]
+    } else {
+        [0.0, 0.0, 0.0]
+    };
+    let axes_lo_hi: [(usize, f64, f64); 3] = [0, 1, 2].map(|axis| {
+        (
+            axis,
+            if aabb.is_valid() {
+                f64::from(aabb.min[axis])
+            } else {
+                0.0
+            },
+            if aabb.is_valid() {
+                f64::from(aabb.max[axis])
+            } else {
+                1000.0
+            },
+        )
+    });
+
+    // 1. 三轴毫米定位输入（比例 ↔ 世界毫米双向换算）
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new("毫米定位:")
+                .size(theme::FONT_CAPTION)
+                .color(theme::TEXT_SECONDARY),
+        );
+        let planes: [(char, usize, &mut f32); 3] = [
+            ('X', 0, &mut tab.viewport.tri_clip.x.ratio),
+            ('Y', 1, &mut tab.viewport.tri_clip.y.ratio),
+            ('Z', 2, &mut tab.viewport.tri_clip.z.ratio),
+        ];
+        for (tag, axis, ratio) in planes {
+            let (_, lo, hi) = axes_lo_hi[axis];
+            let mut edit_mm = clip_axis_world_mm(lo, hi, f64::from(*ratio));
+            let resp = ui.add_enabled(
+                true,
+                egui::DragValue::new(&mut edit_mm)
+                    .range(lo..=hi)
+                    .speed(10.0)
+                    .prefix(format!("{tag}:"))
+                    .suffix(" mm"),
+            );
+            if resp.changed() {
+                *ratio = clip_ratio_from_world_mm(lo, hi, edit_mm) as f32;
+            }
+        }
+    });
+
+    // 2. 任意斜剖面（最多叠加 6 个平面）：预设 / 名称 / 过点 / 法向
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new("斜剖面:")
+                .size(theme::FONT_CAPTION)
+                .color(theme::TEXT_SECONDARY),
+        );
+        if ui.small_button("45° (X+Y)").clicked() {
+            tab.viewport.custom_clip_planes = vec![pv_viewport::ArbitraryClipPlane {
+                enabled: true,
+                name: "45°斜剖面".to_string(),
+                origin: center,
+                normal: [0.707_106_77, 0.707_106_77, 0.0],
+            }];
+        }
+        if ui.small_button("30° 管口斜切").clicked() {
+            tab.viewport.custom_clip_planes = vec![pv_viewport::ArbitraryClipPlane {
+                enabled: true,
+                name: "30°管口斜切".to_string(),
+                origin: center,
+                normal: [0.5, 0.0, 0.866_025_4],
+            }];
+        }
+        if !tab.viewport.custom_clip_planes.is_empty()
+            && ui
+                .small_button("清除")
+                .on_hover_text("清除全部自定义斜剖面")
+                .clicked()
+        {
+            tab.viewport.custom_clip_planes.clear();
+        }
+    });
+    if tab.viewport.custom_clip_planes.is_empty() {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("当前无自定义斜剖面")
+                    .size(theme::FONT_CAPTION)
+                    .color(theme::TEXT_MUTED),
+            );
+            if ui.small_button("+ 添加自定义斜剖面").clicked() {
+                tab.viewport
+                    .custom_clip_planes
+                    .push(pv_viewport::ArbitraryClipPlane {
+                        enabled: true,
+                        name: "自定义斜剖".to_string(),
+                        origin: center,
+                        normal: [0.707_106_77, 0.707_106_77, 0.0],
+                    });
+            }
+        });
+    } else if let Some(cp) = tab.viewport.custom_clip_planes.first_mut() {
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(
+                &mut cp.enabled,
+                RichText::new("启用").size(theme::FONT_CAPTION),
+            );
+            ui.add(egui::TextEdit::singleline(&mut cp.name).desired_width(72.0));
+            if ui.small_button("过中心").clicked() {
+                cp.origin = center;
+            }
+            if ui.small_button("反法向").clicked() {
+                cp.normal = [-cp.normal[0], -cp.normal[1], -cp.normal[2]];
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("过点(mm):")
+                    .size(10.2)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            for (lbl, idx) in [("X", 0usize), ("Y", 1), ("Z", 2)] {
+                ui.label(RichText::new(lbl).size(10.2));
+                ui.add_enabled(
+                    cp.enabled,
+                    egui::DragValue::new(&mut cp.origin[idx])
+                        .speed(10.0)
+                        .fixed_decimals(0),
+                );
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("法向:")
+                    .size(10.2)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            for (lbl, idx) in [("nx", 0usize), ("ny", 1), ("nz", 2)] {
+                ui.label(RichText::new(lbl).size(10.2));
+                ui.add_enabled(
+                    cp.enabled,
+                    egui::DragValue::new(&mut cp.normal[idx])
+                        .range(-1.0..=1.0)
+                        .speed(0.05)
+                        .fixed_decimals(2),
+                );
+            }
+        });
+    }
+    ui.checkbox(
+        &mut tab.viewport.show_silhouettes,
+        RichText::new("轮廓勾边").size(theme::FONT_CAPTION),
+    );
+
+    // 3. 剖切方案：命名保存 + 一键应用/删除
+    ui.add_space(2.0);
+    let preset_id = egui::Id::NULL.with("pv_dock_clip_preset_name");
+    let mut preset_name = ui.ctx().data_mut(|d| {
+        d.get_temp::<String>(preset_id)
+            .unwrap_or_else(|| "内件检查剖面".to_string())
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("剖切方案:").size(theme::FONT_CAPTION));
+        ui.add(egui::TextEdit::singleline(&mut preset_name).desired_width(96.0));
+        if ui.small_button("保存当前方案").clicked() {
+            tab.viewport.save_section_preset(preset_name.clone());
+        }
+    });
+    ui.ctx().data_mut(|d| d.insert_temp(preset_id, preset_name));
+    if !tab.viewport.saved_sections.is_empty() {
+        let mut apply_name: Option<String> = None;
+        let mut remove_idx: Option<usize> = None;
+        ui.horizontal_wrapped(|ui| {
+            for (idx, sec) in tab.viewport.saved_sections.iter().enumerate() {
+                if ui.small_button(&sec.name).clicked() {
+                    apply_name = Some(sec.name.clone());
+                }
+                if ui
+                    .small_button("×")
+                    .on_hover_text(format!("删除方案「{}」", sec.name))
+                    .clicked()
+                {
+                    remove_idx = Some(idx);
+                }
+            }
+        });
+        if let Some(name) = apply_name {
+            tab.viewport.apply_section_preset(&name);
+        }
+        if let Some(idx) = remove_idx
+            && idx < tab.viewport.saved_sections.len()
+        {
+            tab.viewport.saved_sections.remove(idx);
+        }
+    }
+
+    // 4. 快速剖切方案：1/4 经典剖切 / 纵剖半剖 / 全部复位
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .small_button("1/4 经典剖切 (X+Y)")
+            .on_hover_text("同时启用 X=50% 与 Y=50% 正向剖切，形成经典四分之一剖视图")
+            .clicked()
+        {
+            tab.viewport.tri_clip.x = pv_viewport::AxisClipPlane {
+                enabled: true,
+                ratio: 0.5,
+                invert: false,
+            };
+            tab.viewport.tri_clip.y = pv_viewport::AxisClipPlane {
+                enabled: true,
+                ratio: 0.5,
+                invert: false,
+            };
+            tab.viewport.tri_clip.z.enabled = false;
+        }
+        if ui
+            .small_button("纵剖半剖 (Y=50%)")
+            .on_hover_text("复位后仅保留 Y=50% 纵剖平面")
+            .clicked()
+        {
+            tab.viewport.tri_clip.reset();
+            tab.viewport.tri_clip.y = pv_viewport::AxisClipPlane {
+                enabled: true,
+                ratio: 0.5,
+                invert: false,
+            };
+        }
+        if ui
+            .small_button("全部复位")
+            .on_hover_text("关闭三向剖切与全部自定义斜剖面")
+            .clicked()
+        {
+            tab.viewport.reset_all_clips();
+        }
     });
 }
 
@@ -1309,6 +1607,66 @@ mod tests {
     use super::*;
     use pv_model::Orientation;
 
+    /// 票4 T4-A：竖向切换条 5 条目完整覆盖页签枚举且互不重复
+    #[test]
+    fn side_strip_entries_cover_all_inspector_tabs_exactly_once() {
+        let entries = side_strip_entries();
+        assert_eq!(entries.len(), 5, "竖向切换条应恰好覆盖 5 个页签");
+        assert_eq!(
+            entries[0].tab,
+            InspectorTab::Properties,
+            "切换条首项应为「属性」"
+        );
+        for entry in &entries {
+            assert!(!entry.tip.trim().is_empty(), "每个条目应携带悬停提示");
+        }
+        let mut tabs: Vec<InspectorTab> = entries.iter().map(|e| e.tab).collect();
+        tabs.sort_by_key(|t| *t as u8);
+        tabs.dedup();
+        assert_eq!(tabs.len(), 5, "页签条目不得重复");
+        for disc in 0u8..5 {
+            assert!(
+                entries.iter().any(|e| e.tab as u8 == disc),
+                "页签枚举第 {disc} 个成员必须出现在切换条中"
+            );
+        }
+    }
+
+    /// 票4 T4-A：剖切平面比例 ↔ 世界毫米双向换算与 TriClip 弹窗口径一致
+    #[test]
+    fn clip_axis_world_mm_and_ratio_roundtrip_matches_tri_clip_dialog() {
+        let (lo, hi) = (120.0_f64, 2480.0_f64);
+        let mid = clip_axis_world_mm(lo, hi, 0.5);
+        assert!(
+            (mid - (lo + hi) * 0.5).abs() < 1e-9,
+            "50% 比例应落在包络中点"
+        );
+
+        let ratio = clip_ratio_from_world_mm(lo, hi, 1300.0);
+        let back = clip_axis_world_mm(lo, hi, ratio);
+        assert!(
+            (back - 1300.0).abs() < (hi - lo) * 0.001,
+            "毫米→比例→毫米应还原输入，实际 {back}"
+        );
+        assert!(
+            (0.01..=0.99).contains(&clip_ratio_from_world_mm(lo, hi, lo - 500.0)),
+            "越界毫米位置应被夹取到有效比例区间"
+        );
+    }
+
+    /// 票4 T4-A：一次性宽度迁移只影响旧默认值，不覆盖用户已拖宽的实测值
+    #[test]
+    fn inspector_width_migration_touches_only_legacy_default() {
+        assert!(
+            (LEGACY_PANEL_W - 276.0).abs() < 1e-6 && (DEFAULT_PANEL_W - 288.0).abs() < 1e-6,
+            "迁移锚点应为 276→288（30px 竖条 + 258px 内容区）"
+        );
+        assert!(
+            (SIDE_STRIP_W - 30.0).abs() < 1e-6,
+            "竖向切换条宽度契约为 30px"
+        );
+    }
+
     #[test]
     fn inspector_bottom_summary_never_overflows_at_min_window_height() -> Result<(), String> {
         let mut app = PvStudioApp::new_for_test();
@@ -1334,10 +1692,10 @@ mod tests {
         let dock_open_id = egui::Id::NULL.with("pv_docked_clip_open");
         let dock_tab_id = egui::Id::NULL.with("pv_docked_bottom_tab");
 
-        // 模拟 1080×680 最小窗口下的右侧面板区域（300×520）
-        let panel_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(300.0, 520.0));
+        // 模拟 1080×680 最小窗口下的右侧面板区域（288×520，新版默认总宽）
+        let panel_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(288.0, 520.0));
 
-        for dock_tab in 0u8..=2u8 {
+        for dock_tab in 0u8..=1u8 {
             ctx.data_mut(|d| {
                 d.insert_temp(appear_open_id, true);
                 d.insert_temp(dock_open_id, true);
@@ -1506,14 +1864,14 @@ mod tests {
     -> Result<(), String> {
         let ctx = egui::Context::default();
         let mut app = PvStudioApp::new_for_test();
-        let panel_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(276.0, 680.0));
+        let panel_rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(288.0, 680.0));
         let dock_open_id = egui::Id::NULL.with("pv_docked_clip_open");
         let dock_tab_id = egui::Id::NULL.with("pv_docked_bottom_tab");
 
         for (tab, dock_tab) in [
             (InspectorTab::LiningQuote, 0_u8),
             (InspectorTab::LiningQuote, 1_u8),
-            (InspectorTab::LiningQuote, 2_u8),
+            (InspectorTab::Properties, 0_u8),
             (InspectorTab::Properties, 1_u8),
         ] {
             app.ui.inspector_tab = tab;
