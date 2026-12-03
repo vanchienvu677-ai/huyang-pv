@@ -3,8 +3,8 @@
 use super::*;
 use crate::dialog_helpers::{
     TypeDiagramParams, gh_conformance_banner_ui, gh_validation_banner, override_banner_ui,
-    saddle_type_options, spec_field_row_ui, spec_form_notes_save, spec_form_session,
-    type_picker_button_ui,
+    saddle_type_options, spec_field_row_ui_with_disabled_hover, spec_form_align_standard,
+    spec_form_notes_save, spec_form_session, type_picker_button_ui,
 };
 use pv_standards::{SaddleActual, check_saddle_conformance, saddle_field_spec_group};
 
@@ -160,6 +160,8 @@ pub(super) fn try_show_saddle_dialog(
         spec,
     } = dlg
     {
+        // 命中鞍座弹窗即由本处理器认领（编排器据此不再逐帧回滚预览事务）
+        handled = true;
         let pctx = resolve_parent_context(app, *edit_id);
         let is_edit = edit_id.is_some();
         let sym_id = egui::Id::NULL.with(("pv_saddle_symmetric_pair", edit_id.unwrap_or(0)));
@@ -337,6 +339,26 @@ pub(super) fn try_show_saddle_dialog(
                         &spec_group,
                         &[("center_height_h", *center_height_mm), ("base_width_b1", *width_mm)],
                     );
+                    // ②「按标准锁定尺寸 / 按标准刷新」复位语义：覆盖字段同样回标准值并解除
+                    // 覆盖标记（与法兰/视镜「按国标同步」口径一致），避免「锁定但非标」矛盾
+                    if hdr_out.standard_applied {
+                        let std_pairs: Vec<(&str, f64)> = spec_group
+                            .fields
+                            .iter()
+                            .filter(|f| {
+                                matches!(f.code.as_str(), "center_height_h" | "base_width_b1")
+                            })
+                            .filter_map(|f| match &f.default {
+                                pv_standards::FieldValue::Num(v) => Some((f.code.as_str(), *v)),
+                                _ => None,
+                            })
+                            .collect();
+                        spec_form_align_standard(
+                            &mut spec_form,
+                            &std_pairs,
+                            &["center_height_h", "base_width_b1"],
+                        );
+                    }
 
                     ui.add_space(5.0);
                     let rm = (parent_di + shell_thk) * 0.5;
@@ -494,7 +516,14 @@ pub(super) fn try_show_saddle_dialog(
                                     ui.label("轴向位置:");
                                     ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0).suffix("mm"));
                                     ui.end_row();
-                                    let _ = spec_field_row_ui(ui, &spec_group, &mut spec_form, "center_height_h", !dim_locked);
+                                    let _ = spec_field_row_ui_with_disabled_hover(
+                                        ui,
+                                        &spec_group,
+                                        &mut spec_form,
+                                        "center_height_h",
+                                        !dim_locked,
+                                        "已按 NB/T 47065.1 锁定中心高；取消「按标准锁定尺寸」可非标覆写",
+                                    );
                                     ui.end_row();
                                     ui.label("包角 α:");
                                     ui.horizontal(|ui| {
@@ -508,7 +537,14 @@ pub(super) fn try_show_saddle_dialog(
                                         }
                                     });
                                     ui.end_row();
-                                    let _ = spec_field_row_ui(ui, &spec_group, &mut spec_form, "base_width_b1", !dim_locked);
+                                    let _ = spec_field_row_ui_with_disabled_hover(
+                                        ui,
+                                        &spec_group,
+                                        &mut spec_form,
+                                        "base_width_b1",
+                                        !dim_locked,
+                                        "已按 NB/T 47065.1 锁定底板宽；取消「按标准锁定尺寸」可非标覆写",
+                                    );
                                     ui.end_row();
                                     if !is_edit {
                                         let parent_len_show = pctx
@@ -753,6 +789,60 @@ pub(super) fn try_show_saddle_dialog(
         state.apply_bg = apply_bg;
     }
     handled
+}
+
+#[cfg(test)]
+mod route_claim_tests {
+    use super::*;
+
+    fn route_frame_state() -> DialogFrameState {
+        DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: true,
+            close_clicked: false,
+            submit_cmd: None,
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        }
+    }
+
+    /// D1 回归：鞍座弹窗打开时处理器必须认领路由（返回 true）——
+    /// 返回 false 会让编排器误判「无处理器认领」而逐帧回滚实时预览事务
+    #[test]
+    fn saddle_dialog_route_claims_when_open() -> Result<(), String> {
+        let mut app = PvStudioApp::new_for_test();
+        let ctx = Context::default();
+        let mut dlg = ActiveDialog::Saddle {
+            edit_id: None,
+            name: "鞍座1".to_string(),
+            material: "Q235B".to_string(),
+            axial_offset_mm: 800.0,
+            center_height_mm: 700.0,
+            wrap_angle_deg: 120.0,
+            width_mm: 170.0,
+            spec: SaddleDetailSpec::default(),
+        };
+        let mut state = route_frame_state();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut claimed = false;
+        let mut out = ctx.run_ui(raw, |_ui| {
+            claimed = try_show_saddle_dialog(&mut dlg, &mut app, &ctx, &mut state);
+        });
+        out.textures_delta.clear();
+        assert!(claimed, "鞍座弹窗打开时处理器必须认领路由（返回 true）");
+        Ok(())
+    }
 }
 
 #[cfg(test)]

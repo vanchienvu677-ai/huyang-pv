@@ -36,6 +36,8 @@ pub(super) fn try_show_sight_glass_dialog(
         flange_material,
     } = dlg
     {
+        // 命中视镜弹窗即由本处理器认领（编排器据此不再逐帧回滚预览事务）
+        handled = true;
         let pctx = resolve_parent_context(app, *edit_id);
         let is_ob = *glass_kind == SightGlassKind::Oblong;
         let std_sg = StandardsCatalog::find_sight_glass(
@@ -370,4 +372,57 @@ pub(super) fn try_show_sight_glass_dialog(
     }
     state.extra_cmds.extend(extra_cmds);
     handled
+}
+
+#[cfg(test)]
+mod route_claim_tests {
+    use super::*;
+
+    /// D1 回归：视镜弹窗打开时处理器必须认领路由（返回 true）
+    #[test]
+    fn sight_glass_dialog_route_claims_when_open() -> Result<(), String> {
+        let mut app = PvStudioApp::new_for_test();
+        let ctx = Context::default();
+        let mut dlg = ActiveDialog::SightGlass {
+            edit_id: None,
+            name: "视镜1".to_string(),
+            material: "Q235B".to_string(),
+            glass_kind: SightGlassKind::Circular,
+            dn_mm: 80.0,
+            slot_length_mm: 0.0,
+            projection_mm: 300.0,
+            axial_offset_mm: 500.0,
+            angle_deg: 90.0,
+            pn_mpa: 0.6,
+            glass_material: "钢化硼硅玻璃".to_string(),
+            flange_material: "Q235B".to_string(),
+        };
+        let mut state = DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: true,
+            close_clicked: false,
+            submit_cmd: None,
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        };
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut claimed = false;
+        let mut out = ctx.run_ui(raw, |_ui| {
+            claimed = try_show_sight_glass_dialog(&mut dlg, &mut app, &ctx, &mut state);
+        });
+        out.textures_delta.clear();
+        assert!(claimed, "视镜弹窗打开时处理器必须认领路由（返回 true）");
+        Ok(())
+    }
 }

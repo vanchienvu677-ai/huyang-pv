@@ -153,6 +153,37 @@ pub fn gh_modal_body_max_height(screen_h: f32) -> f32 {
 mod tests {
     use super::*;
 
+    /// 矮屏属性式断言（原 modal_layout_tests 覆盖随函数下沉回归）：任意屏高下
+    /// 正文加 chrome 余量不超屏，或回落 220px 保底
+    #[test]
+    fn modal_body_height_holds_invariant_across_short_screens() {
+        for screen_h in [300.0_f32, 520.0, 680.0, 719.0] {
+            let body = gh_modal_body_max_height(screen_h);
+            assert!(
+                body + GH_MODAL_BODY_SCREEN_RESERVE <= screen_h || body == GH_MODAL_BODY_MIN_H,
+                "{screen_h}px 矮屏正文 {body}px 加上 chrome 不得超出屏幕"
+            );
+        }
+    }
+
+    /// 弹窗宽高钳位属性式断言：任意期望尺寸经钳位后不超安全边界
+    #[test]
+    fn window_clamp_size_holds_invariant() {
+        let ctx = egui::Context::default();
+        for (w, h) in [
+            (1200.0_f32, 900.0_f32),
+            (460.0, 320.0),
+            (100.0, 50.0),
+            (5000.0, 3000.0),
+        ] {
+            let [cw, ch] = gh_window_clamp_size(&ctx, w, h);
+            assert!(
+                cw <= w.max(460.0) && ch <= h.max(320.0),
+                "{w}x{h} → {cw}x{ch} 越界"
+            );
+        }
+    }
+
     /// 80ms 防抖判定：指针按住或窗口未满时不得派发，交互结束且稳定到期才放行
     #[test]
     fn live_preview_debounce_requires_stable_window_and_pointer_release() {

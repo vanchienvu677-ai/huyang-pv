@@ -214,6 +214,21 @@ pub fn spec_field_row_ui(
     code: &str,
     editable: bool,
 ) -> bool {
+    spec_field_row_ui_with_disabled_hover(ui, group, state, code, editable, "")
+}
+
+/// 单字段行渲染（带禁用态悬停提示通道）。
+///
+/// `disabled_hover` 非空且 `editable=false` 时，控件挂 `on_disabled_hover_text`
+/// 锁定原因引导（如鞍座「已按 NB/T 47065.1 锁定中心高…」）；可编辑态不显示。
+pub fn spec_field_row_ui_with_disabled_hover(
+    ui: &mut Ui,
+    group: &FieldSpecGroup,
+    state: &mut SpecFormState,
+    code: &str,
+    editable: bool,
+    disabled_hover: &str,
+) -> bool {
     let Some(spec) = group.spec(code) else {
         return false;
     };
@@ -233,7 +248,7 @@ pub fn spec_field_row_ui(
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        changed = render_field_control(ui, spec, state, editable);
+        changed = render_field_control(ui, spec, state, editable, disabled_hover);
         if is_override {
             badge_nonstandard(ui);
         }
@@ -296,12 +311,22 @@ pub fn override_banner_ui(ui: &mut Ui, group: &FieldSpecGroup, state: &SpecFormS
     true
 }
 
+/// 禁用态悬停提示挂载（锁定原因引导，空串不挂）
+fn with_disabled_hover(resp: egui::Response, disabled_hover: &str) -> egui::Response {
+    if !disabled_hover.is_empty() {
+        resp.on_disabled_hover_text(disabled_hover)
+    } else {
+        resp
+    }
+}
+
 /// 按字段类型渲染编辑控件（数值 DragValue / 枚举集快选 / 自由文本）
 fn render_field_control(
     ui: &mut Ui,
     spec: &FieldSpec,
     state: &mut SpecFormState,
     editable: bool,
+    disabled_hover: &str,
 ) -> bool {
     let mut changed = false;
     match &spec.default {
@@ -314,7 +339,7 @@ fn render_field_control(
             if let FieldRange::Range { min, max } = &spec.range {
                 dv = dv.range(*min..=*max);
             }
-            let resp = ui.add_enabled(editable, dv);
+            let resp = with_disabled_hover(ui.add_enabled(editable, dv), disabled_hover);
             if resp.changed() {
                 state.values.set_num(&spec.code, v);
                 if editable {
@@ -337,12 +362,14 @@ fn render_field_control(
                 }
             } else {
                 for opt in spec.allowed_text_values() {
-                    if ui
-                        .add_enabled(
+                    if with_disabled_hover(
+                        ui.add_enabled(
                             editable,
                             egui::Button::selectable(cur == opt.as_str(), opt.as_str()),
-                        )
-                        .clicked()
+                        ),
+                        disabled_hover,
+                    )
+                    .clicked()
                     {
                         state.values.set_text(&spec.code, opt);
                         if editable {

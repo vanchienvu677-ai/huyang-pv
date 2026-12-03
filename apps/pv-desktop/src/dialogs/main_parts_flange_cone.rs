@@ -861,7 +861,8 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             .default_open(false)
                             .show(ui, |ui| {
                                 ui.add_enabled_ui(!lock_vf, |ui| {
-                                    // ② 细部尺寸由骨架网格渲染（δ/h2/h1/R/d/f1/f2/f3/L），来源悬停可溯
+                                    // ② 细部尺寸由骨架网格渲染（δ/h2/h1/R/d/f1/f2/f3），来源悬停可溯；
+                                    // 螺柱长 L 沿用基线语义不受锁定灰置约束（锁定态始终可编辑），单独渲染
                                     let mut detail_group = spec_group.clone();
                                     detail_group.fields.retain(|f| {
                                         matches!(
@@ -874,10 +875,10 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                                 | "facing_f1_mm"
                                                 | "facing_f2_mm"
                                                 | "facing_f3_mm"
-                                                | "stud_length_mm"
                                         )
                                     });
                                     let _ = spec_param_form_ui(ui, &detail_group, &mut spec_form, !lock_vf);
+                                    let _ = spec_field_row_ui(ui, &spec_group, &mut spec_form, "stud_length_mm", true);
                                     ui.add_space(2.0);
                                     ui.label(
                                         RichText::new(format!(
