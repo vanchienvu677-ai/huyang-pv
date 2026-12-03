@@ -135,10 +135,13 @@ pub struct PluginRegistry {
 }
 
 impl PluginRegistry {
-    /// 扫描默认 `plugins/` 目录发现所有有效插件
+    /// 扫描用户数据目录 `plugins/` 发现所有有效插件（统一收口至 `AppPaths::resolve()`）
     #[must_use]
     pub fn discover_default() -> Self {
-        Self::discover_in_dir(Path::new("plugins"))
+        let dir = pv_storage::app_paths::AppPaths::resolve()
+            .data_dir
+            .join("plugins");
+        Self::discover_in_dir(&dir)
     }
 
     /// 扫描指定目录下的 `<subdir>/plugin.json`

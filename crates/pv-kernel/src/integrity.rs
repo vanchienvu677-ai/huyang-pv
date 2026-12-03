@@ -399,7 +399,7 @@ pub(crate) fn check_document_geometry_integrity(
             && part.visual.visible
             && part.visual.alpha >= 245
             && !part.mesh.vertices.is_empty()
-            && !part.mesh.is_watertight_closed()
+            && !part.mesh.is_closed_solid()
         {
             warnings.push(ModelingWarning {
                 node_id: Some(part.node_id),

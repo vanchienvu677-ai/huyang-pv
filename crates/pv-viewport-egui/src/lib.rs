@@ -7,16 +7,38 @@
 //! - 测量模式单击：表面两点精准测距（mm 虚线标注）
 //! - 右上角可点击 3D 中文 ViewCube（前/后/左/右/上/下）+ 左下角 XYZ 三轴坐标
 
+mod ref_canvas_overlay;
+
 use egui::{
     Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2,
 };
 use glam::Vec3;
-use pv_kernel::{EvaluatedScene, pick_ray_with_clip_equations};
+use pv_kernel::{EvaluatedScene, PickFilter, pick_ray_with_filter};
 use pv_model::{NodeId, WorkMode};
 use pv_ui_kit::theme;
-use pv_viewport::{MeasurementPair, NavigationPreset, StandardView, ViewCubeStyle, ViewportState};
+use pv_viewport::{
+    IsolateMode, MeasurementPair, NavigationPreset, StandardView, ViewCubeStyle, ViewportState,
+};
 use pv_viewport_gpu::CadViewportCallback;
 use std::sync::Arc;
+
+/// 3D 视口左上角选择面包屑单项（点击直切对应节点；`node_id == None` 表示设备根节点）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewportBreadcrumbSegment {
+    /// 显示标签（设备 / 装配点 / 主构件 / 附属件）
+    pub label: String,
+    /// 对应文档节点 ID（设备根节点为 `None`）
+    pub node_id: Option<NodeId>,
+}
+
+const VIEWPORT_BREADCRUMB_TEMP_KEY: &str = "pv_viewport_breadcrumb_segments";
+
+/// 由宿主每帧同步当前文档的「设备 > 装配点 > 主构件 > 附属件」面包屑路径至 egui 上下文
+pub fn set_viewport_breadcrumbs(ctx: &egui::Context, segments: Vec<ViewportBreadcrumbSegment>) {
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::NULL.with(VIEWPORT_BREADCRUMB_TEMP_KEY), segments);
+    });
+}
 
 /// 视口本帧产生的交互输出事件
 #[derive(Debug, Default)]
@@ -75,16 +97,35 @@ pub fn show_cad_viewport(
     } else {
         None
     };
-    // 设计模式左上角轻量化状态 HUD 胶囊预排布（精确命中框，不遮挡其余 3D 画布交互）
+    // 设计模式左上角先排布轻量「选择面包屑」，再在其下方排布状态 HUD 胶囊（零重叠、不穿透 3D 拾取）
+    let (breadcrumb_chips, hud_start_y) = if work_mode == WorkMode::Design {
+        let mut raw_segs = ui
+            .ctx()
+            .data_mut(|d| {
+                d.get_temp::<Vec<ViewportBreadcrumbSegment>>(
+                    egui::Id::NULL.with(VIEWPORT_BREADCRUMB_TEMP_KEY),
+                )
+            })
+            .unwrap_or_default();
+        if raw_segs.is_empty() && !scene.parts.is_empty() {
+            raw_segs = fallback_breadcrumbs_from_scene(&scene, selected);
+        }
+        layout_design_breadcrumbs(ui.painter(), rect, &raw_segs)
+    } else {
+        (Vec::new(), rect.top() + 10.0)
+    };
     let hud_chips = if work_mode == WorkMode::Design {
-        layout_design_hud_chips(ui.painter(), rect, &scene, vp_state)
+        layout_design_hud_chips(ui.painter(), rect, &scene, vp_state, hud_start_y)
     } else {
         Vec::new()
     };
+    let iso_pill_rect = view_cube_iso_pill_rect(cube_rect);
     let pointer_in_cube = response.hover_pos().is_some_and(|p| {
         cube_rect.expand(4.0).contains(p)
+            || iso_pill_rect.contains(p)
             || home_rect.contains(p)
             || view_dock_rect.is_some_and(|dr| dr.contains(p))
+            || breadcrumb_chips.iter().any(|b| b.rect.contains(p))
             || hud_chips.iter().any(|c| c.rect.contains(p))
     });
 
@@ -176,29 +217,34 @@ pub fn show_cad_viewport(
 
         let pick_camera = vp_state.camera;
         let pick_clip_eqs = vp_state.active_clip_equations(&scene.total_aabb);
-        let pick_explode = vp_state.explode_factor;
-        let pick_bundle_pull = vp_state.bundle_pull_factor;
-
-        let pick_at = |pos: Pos2| {
-            let ndc_x = ((pos.x - rect.left()) / rect.width().max(1.0)) * 2.0 - 1.0;
-            let ndc_y = 1.0 - ((pos.y - rect.top()) / rect.height().max(1.0)) * 2.0;
-            let aspect = rect.width() / rect.height().max(1.0);
-            let (ray_o, ray_d) = pick_camera.screen_ray(ndc_x, ndc_y, aspect);
-            pick_ray_with_clip_equations(
-                &scene,
-                ray_o,
-                ray_d,
-                pick_explode,
-                pick_bundle_pull,
-                &pick_clip_eqs,
-            )
+        let stage_explode_factors = {
+            let f = build_pick_filter(vp_state);
+            (f.explode_factors_by_stage, f.bundle_pull_factor)
         };
 
-        // 左键单击：测量模式记录表面点，常规模式执行 CPU 射线精确拾取（点空白区清空选中）
+        let ray_at = |pos: Pos2| {
+            let ndc_x = ((pos.x - rect.left()) / rect.width().max(1.0)) * 2.0 - 1.0;
+            let ndc_y = 1.0 - ((pos.y - rect.top()) / rect.height().max(1.0)) * 2.0;
+            pick_camera.screen_ray(ndc_x, ndc_y, rect.width() / rect.height().max(1.0))
+        };
+        let pick_at = |vp: &ViewportState, pos: Pos2| {
+            let (ray_o, ray_d) = ray_at(pos);
+            let filter = build_pick_filter(vp);
+            pick_ray_with_filter(&scene, ray_o, ray_d, &pick_clip_eqs, &filter)
+        };
+
+        // 左键单击：底图校准 / 测量模式记录表面点 / 常规 CPU 射线精确拾取
         if response.clicked_by(PointerButton::Primary)
             && let Some(pos) = response.interact_pointer_pos()
         {
-            if let Some(hit) = pick_at(pos) {
+            let (ray_o, ray_d) = ray_at(pos);
+            if ref_canvas_overlay::handle_calibration_click(
+                vp_state,
+                ray_o,
+                ray_d,
+                &mut events.measure_toast,
+            ) {
+            } else if let Some(hit) = pick_at(vp_state, pos) {
                 if vp_state.measure_mode {
                     if let Some(start) = vp_state.pending_measure_start.take() {
                         let pair = MeasurementPair {
@@ -233,7 +279,7 @@ pub fn show_cad_viewport(
         // 左键双击：直接打开命中构件的参数设置弹窗（对齐高惠手册 4.2 节）
         if response.double_clicked_by(PointerButton::Primary)
             && let Some(pos) = response.interact_pointer_pos()
-            && let Some(hit) = pick_at(pos)
+            && let Some(hit) = pick_at(vp_state, pos)
         {
             events.picked_node = Some(hit.node_id);
             events.double_clicked_node = Some(hit.node_id);
@@ -243,7 +289,7 @@ pub fn show_cad_viewport(
         if response.clicked_by(PointerButton::Secondary)
             && let Some(pos) = response.interact_pointer_pos()
         {
-            let hit_id = pick_at(pos).map(|h| h.node_id);
+            let hit_id = pick_at(vp_state, pos).map(|h| h.node_id);
             if let Some(id) = hit_id {
                 events.picked_node = Some(id);
             }
@@ -268,8 +314,10 @@ pub fn show_cad_viewport(
             let aspect = rect.width() / rect.height().max(1.0);
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             scene.revision.hash(&mut hasher);
-            pick_explode.to_bits().hash(&mut hasher);
-            pick_bundle_pull.to_bits().hash(&mut hasher);
+            for factor in stage_explode_factors.0 {
+                factor.to_bits().hash(&mut hasher);
+            }
+            stage_explode_factors.1.to_bits().hash(&mut hasher);
             rect.left().to_bits().hash(&mut hasher);
             rect.top().to_bits().hash(&mut hasher);
             rect.width().to_bits().hash(&mut hasher);
@@ -289,7 +337,7 @@ pub fn show_cad_viewport(
             let hit_pt = match cached {
                 Some(c) if c.key == key && c.hpos_bits == hpos_bits => c.hit_pt,
                 _ => {
-                    let pt = pick_at(hpos).map(|h| h.point_mm);
+                    let pt = pick_at(vp_state, hpos).map(|h| h.point_mm);
                     ui.data_mut(|d| {
                         d.insert_temp(
                             cache_id,
@@ -495,33 +543,16 @@ pub fn show_cad_viewport(
         }
     }
 
-    // 5. 绘制整机重心坐标球（高惠 V1.9 设备重心显示）
+    // 4.5 绘制 3D 视口可校准平面参考底图 + 5. 整机重心坐标球
+    ref_canvas_overlay::paint_reference_canvas(vp_state, &painter, vp_origin, vp_size);
     if vp_state.show_cg_marker {
-        let cg = Vec3::new(
-            scene.summary.cg_world_mm[0] as f32,
-            scene.summary.cg_world_mm[1] as f32,
-            scene.summary.cg_world_mm[2] as f32,
+        ref_canvas_overlay::paint_cg_marker(
+            vp_state,
+            scene.summary.cg_world_mm,
+            &painter,
+            vp_origin,
+            vp_size,
         );
-        if let Some([sx, sy]) = vp_state.camera.project_to_screen(cg, vp_origin, vp_size) {
-            let p = pos2(sx, sy);
-            painter.circle_filled(p, 7.0, Color32::from_rgb(245, 166, 35));
-            painter.circle_stroke(p, 7.0, Stroke::new(2.0, Color32::from_rgb(185, 32, 32)));
-            painter.line_segment(
-                [pos2(p.x - 11.0, p.y), pos2(p.x + 11.0, p.y)],
-                Stroke::new(1.5, Color32::BLACK),
-            );
-            painter.line_segment(
-                [pos2(p.x, p.y - 11.0), pos2(p.x, p.y + 11.0)],
-                Stroke::new(1.5, Color32::BLACK),
-            );
-            painter.text(
-                pos2(p.x + 12.0, p.y - 10.0),
-                Align2::LEFT_CENTER,
-                format!("CG ({:.0}, {:.0}, {:.0})", cg.x, cg.y, cg.z),
-                FontId::proportional(11.0),
-                Color32::from_rgb(152, 24, 24),
-            );
-        }
     }
 
     // 6. 绘制两点表面测量线段与 L / ΔX / ΔY / ΔZ 分量读数（含悬停实时预览线）
@@ -702,17 +733,18 @@ pub fn show_cad_viewport(
                     galley,
                     Color32::BLACK,
                 );
-                if let Some(tid) = note.target_node {
-                    let pin_resp = ui
-                        .interact(
-                            pin_rect,
-                            ui.scope_id().with(("note_pin", note.id)),
-                            Sense::click(),
-                        )
-                        .on_hover_text(format!("[{}] {}", note.author, note.content));
-                    if pin_resp.clicked() {
+                let pin_resp = ui
+                    .interact(
+                        pin_rect,
+                        ui.scope_id().with(("note_pin", note.id)),
+                        Sense::click(),
+                    )
+                    .on_hover_text(format!("[{}] {}", note.author, note.content));
+                if pin_resp.clicked() {
+                    if let Some(tid) = note.target_node {
                         events.picked_node = Some(tid);
                     }
+                    events.clear_selection = false;
                 }
             }
         }
@@ -749,6 +781,7 @@ pub fn show_cad_viewport(
             Color32::from_rgb(18, 122, 56),
         );
     } else {
+        draw_and_handle_design_breadcrumbs(ui, &painter, &breadcrumb_chips, selected, &mut events);
         draw_and_handle_design_hud(ui, &painter, &hud_chips, vp_state, &mut events);
     }
 
@@ -1732,10 +1765,7 @@ fn draw_interactive_view_cube(
     }
 
     // ViewCube 顶部药丸按钮：一键切换至经典等轴测视角 (ISO)
-    let iso_pill_rect = Rect::from_center_size(
-        pos2(cube_rect.center().x, cube_rect.top() - 1.0),
-        Vec2::new(54.0, 16.0),
-    );
+    let iso_pill_rect = view_cube_iso_pill_rect(cube_rect);
     let iso_resp = ui
         .interact(
             iso_pill_rect,
@@ -1846,12 +1876,219 @@ struct DesignHudChip {
     text_col: Color32,
 }
 
+struct BreadcrumbChip {
+    index: usize,
+    row: usize,
+    rect: Rect,
+    sep_pos: Option<Pos2>,
+    label: String,
+    full_label: String,
+    node_id: Option<NodeId>,
+    is_last: bool,
+}
+
+/// 安全按字符数截断过长的面包屑标签，避免左右溢出遮挡分隔符
+fn truncate_breadcrumb_label(s: &str, max_chars: usize) -> String {
+    let char_count = s.chars().count();
+    if char_count <= max_chars {
+        s.to_string()
+    } else {
+        let prefix: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{prefix}…")
+    }
+}
+
+fn fallback_breadcrumbs_from_scene(
+    scene: &EvaluatedScene,
+    selected: Option<NodeId>,
+) -> Vec<ViewportBreadcrumbSegment> {
+    let mut segs = vec![ViewportBreadcrumbSegment {
+        label: "整机设备".to_string(),
+        node_id: None,
+    }];
+    if let Some(sel) = selected
+        && let Some(part) = scene.parts.iter().find(|p| p.node_id == sel)
+    {
+        if !part.type_label.trim().is_empty() && part.type_label != part.name {
+            segs.push(ViewportBreadcrumbSegment {
+                label: part.type_label.clone(),
+                node_id: Some(part.node_id),
+            });
+        }
+        segs.push(ViewportBreadcrumbSegment {
+            label: part.name.clone(),
+            node_id: Some(part.node_id),
+        });
+    }
+    segs
+}
+
+/// 排布设计模式左上角轻量选择面包屑条，并返回下一个叠加层（状态 HUD）可用的安全起点 Y 坐标
+fn layout_design_breadcrumbs(
+    painter: &egui::Painter,
+    vp_rect: Rect,
+    segments: &[ViewportBreadcrumbSegment],
+) -> (Vec<BreadcrumbChip>, f32) {
+    if segments.is_empty() {
+        return (Vec::new(), vp_rect.top() + 10.0);
+    }
+    let font = FontId::proportional(11.0);
+    let max_x = (vp_rect.right() - 136.0).max(vp_rect.left() + 140.0);
+    let mut x = vp_rect.left() + 12.0;
+    let mut y = vp_rect.top() + 10.0;
+    let mut row = 0usize;
+    let chip_h = 21.0_f32;
+    let mut chips = Vec::with_capacity(segments.len());
+
+    for (idx, seg) in segments.iter().enumerate() {
+        let sep_w = if idx == 0 { 0.0 } else { 12.0 };
+        let display_label = truncate_breadcrumb_label(&seg.label, 18);
+        let galley =
+            painter.layout_no_wrap(display_label.clone(), font.clone(), theme::TEXT_PRIMARY);
+        let w = (galley.size().x + 12.0).clamp(30.0, 176.0);
+        if x + sep_w + w > max_x && x > vp_rect.left() + 14.0 {
+            x = vp_rect.left() + 12.0;
+            y += chip_h + 4.0;
+            row += 1;
+        }
+        let sep_pos = if idx > 0 {
+            let p = pos2(x + sep_w * 0.5, y + chip_h * 0.5);
+            x += sep_w;
+            Some(p)
+        } else {
+            None
+        };
+        let r = Rect::from_min_size(pos2(x, y), Vec2::new(w, chip_h));
+        chips.push(BreadcrumbChip {
+            index: idx,
+            row,
+            rect: r,
+            sep_pos,
+            label: display_label,
+            full_label: seg.label.clone(),
+            node_id: seg.node_id,
+            is_last: idx + 1 == segments.len(),
+        });
+        x += w + 2.0;
+    }
+    (chips, y + chip_h + 5.0)
+}
+
+fn draw_and_handle_design_breadcrumbs(
+    ui: &mut Ui,
+    painter: &egui::Painter,
+    chips: &[BreadcrumbChip],
+    selected: Option<NodeId>,
+    events: &mut ViewportEvents,
+) {
+    if chips.is_empty() {
+        return;
+    }
+    // 逐行铺设浅白半透明圆角条带底托，无论单行还是窄屏折行均清晰衬托文字不粘模型
+    let max_row = chips.iter().map(|c| c.row).max().unwrap_or(0);
+    for r in 0..=max_row {
+        let row_chips: Vec<&BreadcrumbChip> = chips.iter().filter(|c| c.row == r).collect();
+        if let (Some(first), Some(last)) = (row_chips.first(), row_chips.last()) {
+            let min_x = first.sep_pos.map_or(first.rect.left() - 3.0, |sp| {
+                (sp.x - 6.0).min(first.rect.left() - 3.0)
+            });
+            let bg_rect = Rect::from_min_max(
+                pos2(min_x, first.rect.top() - 2.0),
+                pos2(last.rect.right() + 3.0, last.rect.bottom() + 2.0),
+            );
+            painter.rect(
+                bg_rect,
+                CornerRadius::same(11),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 224),
+                Stroke::new(0.8, Color32::from_rgba_unmultiplied(190, 204, 220, 220)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    let font = FontId::proportional(11.0);
+    for chip in chips {
+        if let Some(sp) = chip.sep_pos {
+            painter.text(
+                sp,
+                Align2::CENTER_CENTER,
+                "›",
+                font.clone(),
+                theme::TEXT_MUTED,
+            );
+        }
+        let clickable = chip.node_id.is_some() || selected.is_some();
+        let resp = ui.interact(
+            chip.rect,
+            ui.scope_id().with(("vp_breadcrumb", chip.index)),
+            if clickable {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        let resp = if clickable {
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(if chip.node_id.is_some() {
+                    format!("点击直切选中「{}」", chip.full_label)
+                } else {
+                    format!("{} · 点击取消构件子选中，返回整机视图", chip.full_label)
+                })
+        } else {
+            resp
+        };
+        let hovered = clickable && resp.hovered();
+        if hovered || chip.is_last {
+            painter.rect(
+                chip.rect,
+                CornerRadius::same(9),
+                if hovered {
+                    theme::HOVER_FILL
+                } else {
+                    Color32::from_rgba_unmultiplied(235, 244, 255, 210)
+                },
+                Stroke::new(
+                    0.8,
+                    if hovered {
+                        theme::ACCENT_BLUE
+                    } else {
+                        Color32::from_rgba_unmultiplied(186, 210, 238, 180)
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let text_col = if hovered || chip.is_last {
+            theme::ACCENT_DARK
+        } else {
+            theme::TEXT_SECONDARY
+        };
+        let clipped = painter.with_clip_rect(chip.rect.shrink2(Vec2::new(3.0, 0.0)));
+        clipped.text(
+            chip.rect.center(),
+            Align2::CENTER_CENTER,
+            &chip.label,
+            font.clone(),
+            text_col,
+        );
+        if resp.clicked() {
+            if let Some(nid) = chip.node_id {
+                events.picked_node = Some(nid);
+                events.clear_selection = false;
+            } else if selected.is_some() {
+                events.picked_node = None;
+                events.clear_selection = true;
+            }
+        }
+    }
+}
+
 /// 计算设计模式左上角状态胶囊（仅在视图修正激活时出现对应可点击复位标签）
 fn layout_design_hud_chips(
     painter: &egui::Painter,
     vp_rect: Rect,
     scene: &EvaluatedScene,
     vp_state: &ViewportState,
+    start_y: f32,
 ) -> Vec<DesignHudChip> {
     let mut specs: Vec<(
         ViewportHudAction,
@@ -1964,7 +2201,7 @@ fn layout_design_hud_chips(
     let mut chips = Vec::with_capacity(specs.len());
     let max_x = (vp_rect.right() - 136.0).max(vp_rect.left() + 120.0);
     let mut x = vp_rect.left() + 12.0;
-    let mut y = vp_rect.top() + 10.0;
+    let mut y = start_y;
     let chip_h = 22.0_f32;
     let font = FontId::proportional(10.8);
 
@@ -2053,5 +2290,437 @@ fn draw_and_handle_design_hud(
                 }
             }
         }
+    }
+}
+
+/// ViewCube 顶部 ISO 轴测药丸按钮的精确屏幕命中框
+#[inline]
+fn view_cube_iso_pill_rect(cube_rect: Rect) -> Rect {
+    Rect::from_center_size(
+        pos2(cube_rect.center().x, cube_rect.top() - 1.0),
+        Vec2::new(54.0, 16.0),
+    )
+}
+
+/// 由 `ViewportState` 构造与 GPU 渲染管线同源的 CPU 拾取过滤器
+fn build_pick_filter(vp_state: &ViewportState) -> PickFilter<'_> {
+    let isolate_visible_nodes =
+        if vp_state.isolate.active && vp_state.isolate.mode == IsolateMode::Hidden {
+            Some(vp_state.isolate.targets.as_slice())
+        } else {
+            None
+        };
+    PickFilter {
+        isolate_visible_nodes,
+        show_fasteners_gaskets: vp_state.show_fasteners_gaskets,
+        explode_factors_by_stage: [
+            vp_state.effective_explode_for_stage(0),
+            vp_state.effective_explode_for_stage(1),
+            vp_state.effective_explode_for_stage(2),
+            vp_state.effective_explode_for_stage(3),
+            vp_state.effective_explode_for_stage(4),
+        ],
+        bundle_pull_factor: vp_state.effective_bundle_pull(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_geom::PhysicalProps;
+    use pv_kernel::RenderPart;
+    use pv_model::{MfgStage, PartVisual, ReviewNote};
+    use pv_viewport::AssemblyAnimMode;
+
+    fn make_unit_box_scene(node_id: NodeId) -> Arc<EvaluatedScene> {
+        let mesh = pv_geom::CadMesh::default();
+        let mut scene = EvaluatedScene::default();
+        scene.parts.push(RenderPart {
+            node_id,
+            sub_part_key: None,
+            name: "测试筒体".to_string(),
+            type_label: "筒体".to_string(),
+            spec: String::new(),
+            is_shell: true,
+            visual: PartVisual::default(),
+            mfg_stage: MfgStage::NotStarted,
+            explode_offset_mm: Vec3::ZERO,
+            bundle_pull_offset_mm: Vec3::ZERO,
+            mesh: mesh.into(),
+            aabb: pv_geom::Aabb {
+                min: [-100.0, -100.0, -100.0],
+                max: [100.0, 100.0, 100.0],
+            },
+            props: PhysicalProps::default(),
+            nozzle_label: None,
+        });
+        scene.total_aabb = pv_geom::Aabb {
+            min: [-100.0, -100.0, -100.0],
+            max: [100.0, 100.0, 100.0],
+        };
+        Arc::new(scene)
+    }
+
+    fn run_headless_click(
+        vp_state: &mut ViewportState,
+        scene: Arc<EvaluatedScene>,
+        notes: &[ReviewNote],
+        click_pos: Option<Pos2>,
+    ) -> ViewportEvents {
+        let ctx = egui::Context::default();
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)));
+        let mut run_frame = |events: Vec<egui::Event>| -> ViewportEvents {
+            let mut out = ViewportEvents::default();
+            let input = egui::RawInput {
+                screen_rect,
+                events,
+                ..Default::default()
+            };
+            let mut full_output = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    out = show_cad_viewport(
+                        ui,
+                        Arc::clone(&scene),
+                        vp_state,
+                        WorkMode::Design,
+                        None,
+                        (0, 0),
+                        notes,
+                    );
+                });
+            });
+            full_output.textures_delta.clear();
+            out
+        };
+
+        // 第一帧预热控件布局与 HitTest 树，使后续帧交互坐标生效
+        let warmup = run_frame(Vec::new());
+        let Some(pos) = click_pos else {
+            return warmup;
+        };
+        let _ = run_frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        run_frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ])
+    }
+
+    #[test]
+    fn test_iso_pill_rect_is_above_cube_and_non_empty() {
+        let cube_rect = Rect::from_min_size(pos2(680.0, 32.0), Vec2::new(84.0, 84.0));
+        let pill = view_cube_iso_pill_rect(cube_rect);
+        assert!(pill.width() >= 50.0 && pill.height() >= 14.0);
+        // 药丸顶部突出 cube_rect.expand(4.0) 之外，必须由独立命中区覆盖
+        assert!(pill.top() < cube_rect.expand(4.0).top());
+    }
+
+    #[test]
+    fn test_build_pick_filter_respects_isolate_hidden_and_fasteners() {
+        let mut vp = ViewportState::default();
+        vp.isolate.active = true;
+        vp.isolate.mode = IsolateMode::Hidden;
+        vp.isolate.targets = vec![42, 99];
+        vp.show_fasteners_gaskets = false;
+
+        let filter = build_pick_filter(&vp);
+        assert_eq!(filter.isolate_visible_nodes, Some([42_u64, 99].as_slice()));
+        assert!(!filter.show_fasteners_gaskets);
+    }
+
+    #[test]
+    fn test_build_pick_filter_ghost_isolate_keeps_all_pickable() {
+        let mut vp = ViewportState::default();
+        vp.isolate.active = true;
+        vp.isolate.mode = IsolateMode::GhostTransparent;
+        vp.isolate.targets = vec![42];
+
+        let filter = build_pick_filter(&vp);
+        assert_eq!(filter.isolate_visible_nodes, None);
+    }
+
+    #[test]
+    fn test_build_pick_filter_staged_assembly_explode_and_bundle_pull() {
+        let mut vp = ViewportState::default();
+        vp.assembly_anim.mode = AssemblyAnimMode::StagedAssembly;
+        vp.assembly_anim.progress = 0.5;
+        vp.bundle_pull_factor = 0.25;
+
+        let filter = build_pick_filter(&vp);
+        assert_eq!(
+            filter.explode_factors_by_stage[0],
+            vp.effective_explode_for_stage(0)
+        );
+        assert_eq!(
+            filter.explode_factors_by_stage[4],
+            vp.effective_explode_for_stage(4)
+        );
+        assert!((filter.bundle_pull_factor - vp.effective_bundle_pull()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_headless_viewport_empty_click_sets_clear_selection() {
+        let mut vp = ViewportState::default();
+        let scene = Arc::new(EvaluatedScene::default());
+        let events = run_headless_click(&mut vp, scene, &[], Some(pos2(200.0, 300.0)));
+        assert!(events.clear_selection, "空白区域单击应触发清空选中");
+        assert_eq!(events.picked_node, None);
+    }
+
+    #[test]
+    fn test_headless_viewport_iso_pill_click_does_not_clear_selection() {
+        let mut vp = ViewportState::default();
+        let scene = Arc::new(EvaluatedScene::default());
+        // 在 CentralPanel 默认 8px margin 下，rect=[8..792, 8..592]
+        // view_cube_rect=(w=96,h=96, right=792-18=774, top=8+24=32) => x=678..774, y=32..128
+        // iso_pill_rect 位于 [x=698..766, y=10..26]，其中 y=14 完全在 cube_rect.expand(4) (top=28) 之上
+        let iso_top_pos = pos2(732.0, 14.0);
+        let events = run_headless_click(&mut vp, scene, &[], Some(iso_top_pos));
+        assert_eq!(
+            events.view_cube_clicked,
+            Some(StandardView::Isometric),
+            "点击 ISO 药丸顶部突出区应真实触发等轴测视角切换"
+        );
+        assert!(
+            !events.clear_selection,
+            "点击 ISO 轴测药丸顶部越界区不得穿透触发 clear_selection"
+        );
+    }
+
+    #[test]
+    fn test_headless_viewport_home_button_does_not_clear_selection() {
+        let mut vp = ViewportState::default();
+        let scene = Arc::new(EvaluatedScene::default());
+        // home_rect 中心大约在 cube_rect.left() - 12 = 682 - 12 = 670, top + 12 = 44
+        let home_pos = pos2(670.0, 44.0);
+        let events = run_headless_click(&mut vp, scene, &[], Some(home_pos));
+        assert!(
+            !events.clear_selection,
+            "点击 ViewCube 主页按钮不得穿透触发 clear_selection"
+        );
+    }
+
+    #[test]
+    fn test_headless_viewport_note_pin_click_clears_clear_selection_flag() {
+        let mut vp = ViewportState {
+            show_review_notes: true,
+            ..Default::default()
+        };
+        vp.camera.target = Vec3::ZERO;
+        let scene = make_unit_box_scene(777);
+        let note = ReviewNote {
+            id: 1,
+            author: "校核".to_string(),
+            content: "检查焊缝".to_string(),
+            target_node: Some(777),
+            resolved: false,
+        };
+        // 先跑一帧让布局稳定
+        let _ = run_headless_click(
+            &mut vp,
+            Arc::clone(&scene),
+            std::slice::from_ref(&note),
+            None,
+        );
+        // target=(0,0,0) 投影在画面中心 (400, 300)，pin_rect 以 pos2(sx, sy - 22.0) 为中心
+        let pin_pos = pos2(400.0, 278.0);
+        let events = run_headless_click(&mut vp, Arc::clone(&scene), &[note], Some(pin_pos));
+        assert_eq!(events.picked_node, Some(777), "点击批注图钉应选中目标节点");
+        assert!(
+            !events.clear_selection,
+            "点击批注图钉时必须强制置 clear_selection = false"
+        );
+
+        // 全局无绑定节点（target_node == None）图钉点击同样不得误触发 clear_selection
+        let global_note = ReviewNote {
+            id: 2,
+            author: "工艺".to_string(),
+            content: "整机核对".to_string(),
+            target_node: None,
+            resolved: false,
+        };
+        let events_global = run_headless_click(&mut vp, scene, &[global_note], Some(pin_pos));
+        assert_eq!(events_global.picked_node, None);
+        assert!(
+            !events_global.clear_selection,
+            "点击无目标节点批注图钉也不得穿透触发 clear_selection"
+        );
+    }
+
+    #[test]
+    fn test_headless_viewport_hud_chips_layout_without_overlap() {
+        let ctx = egui::Context::default();
+        let mut vp = ViewportState::default();
+        vp.camera.orthographic = true;
+        vp.explode_factor = 0.5;
+        vp.bundle_pull_factor = 0.4;
+        let scene = make_unit_box_scene(1);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+            ..Default::default()
+        };
+        let mut full_output = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let vp_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+                let segs = vec![
+                    ViewportBreadcrumbSegment {
+                        label: "固定管板换热器".to_string(),
+                        node_id: None,
+                    },
+                    ViewportBreadcrumbSegment {
+                        label: "立式装配点1".to_string(),
+                        node_id: Some(1),
+                    },
+                    ViewportBreadcrumbSegment {
+                        label: "筒体1".to_string(),
+                        node_id: Some(2),
+                    },
+                ];
+                let (crumbs, next_y) = layout_design_breadcrumbs(ui.painter(), vp_rect, &segs);
+                let chips = layout_design_hud_chips(ui.painter(), vp_rect, &scene, &vp, next_y);
+                assert!(
+                    chips.len() >= 3,
+                    "开启正交/爆炸/抽芯时应排布至少 3 个 HUD 胶囊"
+                );
+                for crumb in &crumbs {
+                    for chip in &chips {
+                        assert!(
+                            !crumb.rect.intersects(chip.rect),
+                            "左上角面包屑与 HUD 胶囊不得重叠: {:?} vs {:?}",
+                            crumb.rect,
+                            chip.rect
+                        );
+                    }
+                }
+                for pair in chips.windows(2) {
+                    assert!(
+                        !pair[0].rect.intersects(pair[1].rect),
+                        "相邻 HUD 胶囊不得重叠: {:?} vs {:?}",
+                        pair[0].rect,
+                        pair[1].rect
+                    );
+                }
+            });
+        });
+        full_output.textures_delta.clear();
+    }
+
+    #[test]
+    fn test_headless_viewport_breadcrumb_click_selects_node_without_clear() {
+        let ctx = egui::Context::default();
+        let mut vp = ViewportState::default();
+        vp.camera.target = Vec3::ZERO;
+        let scene = make_unit_box_scene(10);
+        set_viewport_breadcrumbs(
+            &ctx,
+            vec![
+                ViewportBreadcrumbSegment {
+                    label: "设备1".to_string(),
+                    node_id: None,
+                },
+                ViewportBreadcrumbSegment {
+                    label: "装配点1".to_string(),
+                    node_id: Some(42),
+                },
+                ViewportBreadcrumbSegment {
+                    label: "筒体1".to_string(),
+                    node_id: Some(88),
+                },
+            ],
+        );
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)));
+        let mut target_pos = Pos2::ZERO;
+        // 预热帧计算第二个面包屑中心坐标
+        let mut out1 = ctx.run_ui(
+            egui::RawInput {
+                screen_rect,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let vp_rect = ui.available_rect_before_wrap();
+                    let segs = vec![
+                        ViewportBreadcrumbSegment {
+                            label: "设备1".to_string(),
+                            node_id: None,
+                        },
+                        ViewportBreadcrumbSegment {
+                            label: "装配点1".to_string(),
+                            node_id: Some(42),
+                        },
+                        ViewportBreadcrumbSegment {
+                            label: "筒体1".to_string(),
+                            node_id: Some(88),
+                        },
+                    ];
+                    let (crumbs, _) = layout_design_breadcrumbs(ui.painter(), vp_rect, &segs);
+                    target_pos = crumbs[1].rect.center();
+                    let _ = show_cad_viewport(
+                        ui,
+                        Arc::clone(&scene),
+                        &mut vp,
+                        WorkMode::Design,
+                        Some(88),
+                        (0, 0),
+                        &[],
+                    );
+                });
+            },
+        );
+        out1.textures_delta.clear();
+
+        let mut click_events = ViewportEvents::default();
+        for pressed in [true, false] {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect,
+                    events: vec![
+                        egui::Event::PointerMoved(target_pos),
+                        egui::Event::PointerButton {
+                            pos: target_pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        click_events = show_cad_viewport(
+                            ui,
+                            Arc::clone(&scene),
+                            &mut vp,
+                            WorkMode::Design,
+                            Some(88),
+                            (0, 0),
+                            &[],
+                        );
+                    });
+                },
+            );
+            out.textures_delta.clear();
+        }
+        assert_eq!(
+            click_events.picked_node,
+            Some(42),
+            "点击面包屑「装配点1」应触发切选对应节点 ID=42"
+        );
+        assert!(
+            !click_events.clear_selection,
+            "点击面包屑不得穿透触发 clear_selection"
+        );
     }
 }

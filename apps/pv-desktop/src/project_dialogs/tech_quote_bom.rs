@@ -1,129 +1,29 @@
-//! 技术特性表 + GB/T 150 材料库、14 列报价单与高惠三视图 BOM 业务弹窗
+//! 技术特性表 + 技术要求拼装、14 列报价单与高惠三视图 BOM 业务弹窗
 
 use super::tech_spec_dialog::{
-    SOURCE_CATEGORY, SOURCE_TEST, SOURCE_VOLUME, SOURCE_WEIGHT, TechSpecForm,
-    validate_tech_spec_cross_fields,
+    SOURCE_CATEGORY, SOURCE_TEST, SOURCE_VOLUME, SOURCE_WEIGHT, TECH_REQ_CUSTOM_KEY,
+    TECH_REQ_DISABLED_KEY, TechSpecDerived, TechSpecForm, build_tech_req_options,
+    load_tech_req_custom_clauses, load_tech_req_disabled_ids, save_tech_req_custom_clauses,
+    save_tech_req_disabled_ids, validate_tech_spec_cross_fields,
 };
 use super::{BomDialogCache, BomViewTab, ProjectDialog, ProjectDialogFrameState, Quote14Cache};
 use crate::PvStudioApp;
 use crate::dialog_helpers::{
-    cad_form_row, cad_modal_window, cad_modal_window_canvas, cad_modal_window_canvas_with_footer,
+    cad_form_row, cad_modal_window_canvas, cad_modal_window_canvas_with_footer,
+    exact_gb150_material, gh_group_box, gh_tab_bar, material_picker_ui,
 };
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
-    EngineCommand, GrooveParams, GrooveType, PricingProfile, QuoteEngine, WeightSource,
-    compute_groove_area, round_cent,
+    EngineCommand, GrooveParams, GrooveType, PricingProfile, QuoteEngine, TechReqCategory,
+    TechReqClause, TechReqOptions, WeightSource, assemble_document_tech_reqs, compute_groove_area,
+    format_tech_reqs_numbered, round_cent,
 };
 use pv_model::policy::csv_escape;
 use pv_model::{ProjectMeta, TechSpecKey, TechSpecMediumGroup, TechSpecMediumPhase};
-use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
+use pv_standards::{CARBON_STEEL_DENSITY_KG_M3, StandardConformance};
 use pv_ui_kit::theme;
 use std::fmt::Write as _;
 use std::sync::Arc;
-
-/// GB/T 150 常用受压元件材料目录条目（供材料库选择器快速检索与一键应用）
-#[derive(Debug, Clone, Copy)]
-struct MaterialCatalogItem {
-    grade: &'static str,
-    standard: &'static str,
-    category: &'static str,
-    density_kg_m3: f64,
-    notes: &'static str,
-}
-
-const GB150_MATERIAL_CATALOG: &[MaterialCatalogItem] = &[
-    MaterialCatalogItem {
-        grade: "Q345R",
-        standard: "GB/T 713-2023 《承压设备用钢板和钢带》",
-        category: "碳素/低合金钢板",
-        density_kg_m3: 7850.0,
-        notes: "最常用中低压容器壳体与封头钢板（-20~475℃）",
-    },
-    MaterialCatalogItem {
-        grade: "Q245R",
-        standard: "GB/T 713-2023 《承压设备用钢板和钢带》",
-        category: "碳素钢板",
-        density_kg_m3: 7850.0,
-        notes: "低压容器与衬胶/衬塑碳钢基体常用钢板",
-    },
-    MaterialCatalogItem {
-        grade: "16MnDR",
-        standard: "GB/T 713-2023 《承压设备用钢板和钢带》",
-        category: "低温压力容器板",
-        density_kg_m3: 7850.0,
-        notes: "低温压力容器用钢板（-40℃ 冲击韧性）",
-    },
-    MaterialCatalogItem {
-        grade: "09MnNiDR",
-        standard: "GB/T 713-2023 《承压设备用钢板和钢带》",
-        category: "深冷低温钢板",
-        density_kg_m3: 7850.0,
-        notes: "低温甲醇洗/液化烃深冷容器（-70℃）",
-    },
-    MaterialCatalogItem {
-        grade: "Q370R",
-        standard: "GB/T 713-2023 《承压设备用钢板和钢带》",
-        category: "高强低合金板",
-        density_kg_m3: 7850.0,
-        notes: "大型液氨/液化气球罐主力球壳钢板",
-    },
-    MaterialCatalogItem {
-        grade: "16MnII",
-        standard: "NB/T 47008-2017 《承压设备用碳素钢和合金钢锻件》",
-        category: "压力容器锻件",
-        density_kg_m3: 7850.0,
-        notes: "设备法兰、平盖与承压接管 II 级锻件",
-    },
-    MaterialCatalogItem {
-        grade: "16MnIII",
-        standard: "NB/T 47008-2017 《承压设备用碳素钢和合金钢锻件》",
-        category: "压力容器锻件",
-        density_kg_m3: 7850.0,
-        notes: "换热器管板、高压法兰 III 级锻件",
-    },
-    MaterialCatalogItem {
-        grade: "20#",
-        standard: "GB/T 9948-2013 《石油裂化用无缝钢管》",
-        category: "承压无缝钢管",
-        density_kg_m3: 7850.0,
-        notes: "石油裂化与压力容器接管用无缝钢管",
-    },
-    MaterialCatalogItem {
-        grade: "S30408",
-        standard: "GB/T 24511-2017 《承压设备用不锈钢和耐热钢钢板和钢带》",
-        category: "奥氏体不锈钢",
-        density_kg_m3: 7930.0,
-        notes: "304 承压不锈钢，耐一般腐蚀与低温工况",
-    },
-    MaterialCatalogItem {
-        grade: "S31603",
-        standard: "GB/T 24511-2017 《承压设备用不锈钢和耐热钢钢板和钢带》",
-        category: "奥氏体不锈钢",
-        density_kg_m3: 7980.0,
-        notes: "316L 超低碳含钼不锈钢，耐氯离子点蚀",
-    },
-    MaterialCatalogItem {
-        grade: "S32168",
-        standard: "GB/T 24511-2017 《承压设备用不锈钢和耐热钢钢板和钢带》",
-        category: "奥氏体不锈钢",
-        density_kg_m3: 7930.0,
-        notes: "321 含钛稳定化不锈钢，抗晶间腐蚀",
-    },
-    MaterialCatalogItem {
-        grade: "Q345R+S31603",
-        standard: "NB/T 47002.1-2019 《压力容器用爆炸焊接复合板 第1部分：不锈钢-钢复合板》",
-        category: "不锈钢复合板",
-        density_kg_m3: 7870.0,
-        notes: "基层 Q345R + 复层 316L 爆炸复合板",
-    },
-    MaterialCatalogItem {
-        grade: "Q235B",
-        standard: "GB/T 3274-2017 《碳素结构钢和低合金结构钢热轧钢板和钢带》",
-        category: "非受压结构钢",
-        density_kg_m3: 7850.0,
-        notes: "鞍座、耳座、梯子平台与常压储罐结构用钢",
-    },
-];
 
 pub(super) fn try_show_tech_quote_bom(
     dlg: &mut ProjectDialog,
@@ -141,12 +41,45 @@ pub(super) fn try_show_tech_quote_bom(
             let errors = validate_tech_spec_cross_fields(meta);
             let can_save = errors.is_empty();
             let form = TechSpecForm::parse(&meta.equipment_type);
-            if cad_modal_window(
+            let mut keep_open = !*close_clicked;
+            let live_derived = app
+                .engine
+                .current()
+                .map(|tab| TechSpecDerived::compute_live(tab, meta));
+            if let Some(ref d) = live_derived {
+                app.dialogs.tech_spec_derived = Some(d.clone());
+            }
+            let sel_id = app.engine.current().and_then(|t| t.selected_node);
+            let shell_mat = app.engine.current().and_then(|t| {
+                t.doc.assemblies.iter().find_map(|ap| {
+                    ap.main_chain.iter().find_map(|mc| {
+                        (!mc.material.trim().is_empty()).then(|| mc.material.clone())
+                    })
+                })
+            });
+            if mat_query.trim().is_empty() {
+                *mat_query = shell_mat.clone().unwrap_or_else(|| "Q345R".to_string());
+            }
+            let preview_doc = app.engine.current().map(|t| {
+                let mut d = t.doc.clone();
+                d.meta = meta.clone();
+                d
+            });
+            let mut apply_node_mat: Option<(pv_model::NodeId, String, f64)> = None;
+            let mut apply_all_mat: Option<(String, f64)> = None;
+            enum TechSpecFooterAction {
+                None,
+                Cancel,
+                Save,
+                ExportSpecCsv,
+                ExportStdCsv,
+            }
+            let footer_act = cad_modal_window_canvas_with_footer(
                 ctx,
                 "pv_proj_tech_spec",
-                "技术特性表与 GB/T 150 材料库",
-                820.0,
-                540.0,
+                "技术特性表与技术要求拼装",
+                [760.0, 565.0],
+                &mut keep_open,
                 |ui| {
                     if !errors.is_empty() {
                         Frame::new()
@@ -179,492 +112,471 @@ pub(super) fn try_show_tech_quote_bom(
                             });
                         ui.add_space(4.0);
                     }
-                    ui.columns(2, |cols| {
-                        // 左栏：可编辑技术特性表
-                        cols[0].label(
-                            RichText::new("一、设备技术特性表（直接编辑保存）")
-                                .size(11.5)
-                                .family(theme::semibold_family())
-                                .color(theme::ACCENT_DARK),
-                        );
-                        cols[0].add_space(4.0);
-                        // 外层 cad_modal_window 已提供纵向滚动，内层只保留横向滚动；
-                        // 用左栏宽度钳住横向内容宽，避免 ScrollArea 把表单撑成无界宽度
-                        let spec_col_w = cols[0].available_width();
-                        ScrollArea::horizontal().id_salt("tech_spec_hscroll").show(
-                            &mut cols[0],
-                            |ui| {
-                                ui.set_max_width(spec_col_w);
-                                let field_w = (ui.available_width() - 96.0).max(120.0);
-                                cad_form_row(ui, 86.0, "设备位号:", |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut meta.equipment_tag)
-                                            .desired_width(field_w),
-                                    );
-                                });
-                                cad_form_row(ui, 86.0, "设备名称:", |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut meta.equipment_name)
-                                            .desired_width(field_w),
-                                    );
-                                });
-                                cad_form_row(ui, 86.0, "建设单位:", |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut meta.client)
-                                            .desired_width(field_w),
-                                    );
-                                });
-                                cad_form_row(ui, 86.0, "设计单位:", |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut meta.company_name)
-                                            .desired_width(field_w),
-                                    );
-                                });
-                                cad_form_row(ui, 86.0, "设计规范:", |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut meta.design_code)
-                                            .desired_width(field_w),
-                                    );
-                                });
-                                cad_form_row(ui, 86.0, "设备型式:", |ui| {
-                                    egui::ComboBox::from_id_salt("tech_spec_form_combo")
-                                        .width(field_w)
-                                        .selected_text(form.label())
-                                        .show_ui(ui, |ui| {
-                                            for option in TechSpecForm::ALL {
-                                                if ui
-                                                    .selectable_label(
-                                                        form == option,
-                                                        option.label(),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    meta.equipment_type =
-                                                        option.label().to_string();
-                                                }
-                                            }
-                                        })
-                                        .response
-                                        .on_hover_text("按设备型式联动显示相关技术特性行");
-                                });
-                                cad_form_row(ui, 86.0, "设备类型:", |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut meta.equipment_type)
-                                            .desired_width(field_w),
-                                    );
-                                });
-                                ui.add_space(4.0);
-                                Grid::new("tech_spec_grid")
-                                    .num_columns(2)
-                                    .spacing([8.0, 5.0])
-                                    .show(ui, |ui| {
-                                        ui.label("设计寿命 (年):");
-                                        ui.add(
-                                            egui::DragValue::new(&mut meta.design_life_years)
-                                                .range(1..=50),
-                                        );
-                                        ui.end_row();
-                                        ui.label("壳/主腔压力 (MPa):");
-                                        ui.add(
-                                            egui::DragValue::new(&mut meta.design_pressure_a_mpa)
-                                                .range(-0.1..=40.0)
-                                                .speed(0.05),
-                                        );
-                                        ui.end_row();
-                                        if form.show_b_chamber() {
-                                            ui.label("管/夹套压力 (MPa):");
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut meta.design_pressure_b_mpa,
-                                                )
-                                                .range(-0.1..=40.0)
-                                                .speed(0.05),
-                                            );
-                                            ui.end_row();
-                                        }
-                                        ui.label("壳/主腔温度 (℃):");
-                                        ui.add(
-                                            egui::DragValue::new(&mut meta.design_temp_a_c)
-                                                .range(-196.0..=650.0)
-                                                .speed(5.0),
-                                        );
-                                        ui.end_row();
-                                        if form.show_b_chamber() {
-                                            ui.label("管/夹套温度 (℃):");
-                                            ui.add(
-                                                egui::DragValue::new(&mut meta.design_temp_b_c)
-                                                    .range(-196.0..=650.0)
-                                                    .speed(5.0),
-                                            );
-                                            ui.end_row();
-                                        }
-                                        ui.label(if form.show_b_chamber() {
-                                            "腐蚀裕量 A/B (mm):"
-                                        } else {
-                                            "腐蚀裕量 A (mm):"
-                                        });
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::DragValue::new(&mut meta.corr_allow_a_mm)
-                                                    .range(0.0..=12.0)
-                                                    .speed(0.5),
-                                            );
-                                            if form.show_b_chamber() {
-                                                ui.label("/");
-                                                ui.add(
-                                                    egui::DragValue::new(&mut meta.corr_allow_b_mm)
-                                                        .range(0.0..=12.0)
-                                                        .speed(0.5),
-                                                );
-                                            }
-                                        });
-                                        ui.end_row();
-                                        if !form.show_b_chamber() {
-                                            ui.label(
-                                                RichText::new(
-                                                    "按当前型式无独立管程/夹套腔，相关行已隐藏",
-                                                )
-                                                .size(10.5)
-                                                .color(theme::TEXT_MUTED),
-                                            );
-                                            ui.end_row();
-                                        }
-                                        ui.label("介质名称:");
-                                        ui.text_edit_singleline(&mut meta.medium);
-                                        ui.end_row();
-                                        ui.label("介质密度 (kg/m³):");
-                                        ui.add(
-                                            egui::DragValue::new(&mut meta.fluid_density_kg_m3)
-                                                .range(1.0..=5000.0)
-                                                .speed(10.0),
-                                        );
-                                        ui.end_row();
-                                        ui.label("焊接接头系数 φ:");
-                                        ui.add(
-                                            egui::DragValue::new(&mut meta.weld_joint_efficiency)
-                                                .range(0.6..=1.0)
-                                                .speed(0.05),
-                                        );
-                                        ui.end_row();
-                                    });
-                                cols_extra_ui(
-                                    ui,
-                                    meta,
-                                    form,
-                                    &mut app.dialogs.tech_spec_custom_key,
-                                    &mut app.dialogs.tech_spec_custom_value,
-                                );
-                            },
-                        );
 
-                        // 右栏：GB/T 150 材料库选择器
-                        cols[1].label(
-                            RichText::new("二、GB/T 150 材料库（一键应用至选中件/全机主壳体）")
-                                .size(12.5)
+                    let tab_id = egui::Id::NULL.with("pv_tech_spec_active_tab");
+                    let mut active_tab = ui
+                        .ctx()
+                        .data_mut(|d| d.get_temp::<usize>(tab_id))
+                        .unwrap_or(0)
+                        .min(2);
+                    gh_tab_bar(
+                        ui,
+                        &mut active_tab,
+                        &["设计参数", "制造检验与环境载荷", "技术要求拼装"],
+                    );
+                    ui.ctx().data_mut(|d| d.insert_temp(tab_id, active_tab));
+                    ui.add_space(6.0);
+
+                    if active_tab == 0 {
+                        let content_w = ui.available_width();
+                        let field_w = (content_w - 130.0).clamp(160.0, 420.0);
+                        cad_form_row(ui, 92.0, "设备位号:", |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut meta.equipment_tag)
+                                    .desired_width(field_w),
+                            );
+                        });
+                        cad_form_row(ui, 92.0, "设备名称:", |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut meta.equipment_name)
+                                    .desired_width(field_w),
+                            );
+                        });
+                        cad_form_row(ui, 92.0, "建设单位:", |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut meta.client).desired_width(field_w),
+                            );
+                        });
+                        cad_form_row(ui, 92.0, "设计单位:", |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut meta.company_name)
+                                    .desired_width(field_w),
+                            );
+                        });
+                        cad_form_row(ui, 92.0, "设计规范:", |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut meta.design_code)
+                                    .desired_width(field_w),
+                            );
+                        });
+                        cad_form_row(ui, 92.0, "设备型式:", |ui| {
+                            egui::ComboBox::from_id_salt("tech_spec_form_combo")
+                                .width(field_w)
+                                .selected_text(form.label())
+                                .show_ui(ui, |ui| {
+                                    for option in TechSpecForm::ALL {
+                                        if ui
+                                            .selectable_label(form == option, option.label())
+                                            .clicked()
+                                        {
+                                            meta.equipment_type = option.label().to_string();
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text("按设备型式联动显示相关技术特性行");
+                        });
+                        cad_form_row(ui, 92.0, "设备类型:", |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut meta.equipment_type)
+                                    .desired_width(field_w),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        Grid::new("tech_spec_grid")
+                            .num_columns(4)
+                            .spacing([12.0, 5.0])
+                            .show(ui, |ui| {
+                                ui.label("设计寿命 (年):");
+                                ui.add(
+                                    egui::DragValue::new(&mut meta.design_life_years).range(1..=50),
+                                );
+                                ui.label("焊接接头系数 φ:");
+                                ui.add(
+                                    egui::DragValue::new(&mut meta.weld_joint_efficiency)
+                                        .range(0.6..=1.0)
+                                        .speed(0.05),
+                                );
+                                ui.end_row();
+
+                                ui.label("壳/主腔压力 (MPa):");
+                                ui.add(
+                                    egui::DragValue::new(&mut meta.design_pressure_a_mpa)
+                                        .range(-0.1..=40.0)
+                                        .speed(0.05),
+                                );
+                                ui.label("壳/主腔温度 (℃):");
+                                ui.add(
+                                    egui::DragValue::new(&mut meta.design_temp_a_c)
+                                        .range(-196.0..=650.0)
+                                        .speed(5.0),
+                                );
+                                ui.end_row();
+
+                                if form.show_b_chamber() {
+                                    ui.label("管/夹套压力 (MPa):");
+                                    ui.add(
+                                        egui::DragValue::new(&mut meta.design_pressure_b_mpa)
+                                            .range(-0.1..=40.0)
+                                            .speed(0.05),
+                                    );
+                                    ui.label("管/夹套温度 (℃):");
+                                    ui.add(
+                                        egui::DragValue::new(&mut meta.design_temp_b_c)
+                                            .range(-196.0..=650.0)
+                                            .speed(5.0),
+                                    );
+                                    ui.end_row();
+                                }
+
+                                ui.label(if form.show_b_chamber() {
+                                    "腐蚀裕量 A/B (mm):"
+                                } else {
+                                    "腐蚀裕量 A (mm):"
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::DragValue::new(&mut meta.corr_allow_a_mm)
+                                            .range(0.0..=12.0)
+                                            .speed(0.5),
+                                    );
+                                    if form.show_b_chamber() {
+                                        ui.label("/");
+                                        ui.add(
+                                            egui::DragValue::new(&mut meta.corr_allow_b_mm)
+                                                .range(0.0..=12.0)
+                                                .speed(0.5),
+                                        );
+                                    }
+                                });
+                                ui.label("介质密度 (kg/m³):");
+                                ui.add(
+                                    egui::DragValue::new(&mut meta.fluid_density_kg_m3)
+                                        .range(1.0..=5000.0)
+                                        .speed(10.0),
+                                );
+                                ui.end_row();
+
+                                ui.label("介质名称:");
+                                ui.text_edit_singleline(&mut meta.medium);
+                                if !form.show_b_chamber() {
+                                    ui.label(
+                                        RichText::new("无独立管程/夹套腔")
+                                            .size(10.5)
+                                            .color(theme::TEXT_MUTED),
+                                    );
+                                    ui.label("");
+                                }
+                                ui.end_row();
+                            });
+
+                        // 派生字段只读回显：随表单设计压温、介质相态及分组实时联动刷新（不改动原文档直到点击保存）。
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.label(
+                            RichText::new("派生字段（随草稿压温实时联动，只读回显）")
+                                .size(11.5)
                                 .strong()
                                 .color(theme::ACCENT_DARK),
                         );
-                        cols[1].add_space(4.0);
-                        cols[1].add(
-                            egui::TextEdit::singleline(mat_query)
-                                .hint_text("搜索牌号/标准/用途（如 Q345R、316、低温、复合板）...")
-                                .desired_width(cols[1].available_width()),
-                        );
-                        cols[1].add_space(4.0);
-                        let q = mat_query.trim().to_lowercase();
-                        let sel_id = app.engine.current().and_then(|t| t.selected_node);
-                        let catalog_col_w = cols[1].available_width();
-                        ScrollArea::horizontal()
-                            .id_salt("mat_catalog_hscroll")
-                            .show(&mut cols[1], |ui| {
-                                ui.set_max_width(catalog_col_w);
-                                for item in GB150_MATERIAL_CATALOG {
-                                    if !q.is_empty()
-                                        && !item.grade.to_lowercase().contains(&q)
-                                        && !item.standard.to_lowercase().contains(&q)
-                                        && !item.category.to_lowercase().contains(&q)
-                                        && !item.notes.to_lowercase().contains(&q)
-                                    {
-                                        continue;
-                                    }
-                                    Frame::new()
-                                        .fill(theme::SURFACE_TOP)
-                                        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-                                        .corner_radius(CornerRadius::same(2))
-                                        .inner_margin(Margin::same(6))
-                                        .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    RichText::new(item.grade)
-                                                        .size(12.5)
-                                                        .strong()
-                                                        .color(theme::ACCENT_DARK),
-                                                );
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "{} | {} | {:.0} kg/m³",
-                                                        item.standard,
-                                                        item.category,
-                                                        item.density_kg_m3
-                                                    ))
-                                                    .size(10.5)
-                                                    .color(theme::TEXT_MUTED),
-                                                );
-                                            });
-                                            ui.label(
-                                                RichText::new(item.notes)
-                                                    .size(11.0)
-                                                    .color(theme::TEXT_SECONDARY),
-                                            );
-                                            ui.horizontal(|ui| {
-                                                if let Some(nid) = sel_id
-                                                    && ui.small_button("应用至选中构件").clicked()
-                                                {
-                                                    cmds.push(
-                                                        EngineCommand::ApplyMaterialToNode {
-                                                            node_id: nid,
-                                                            material: item.grade.to_string(),
-                                                            density_kg_m3: item.density_kg_m3,
-                                                        }
-                                                        .into(),
-                                                    );
-                                                }
-                                                if ui.small_button("一键应用至全机主壳体").clicked()
-                                                {
-                                                    cmds.push(
-                                                        EngineCommand::ApplyMaterialToAllShells {
-                                                            material: item.grade.to_string(),
-                                                            density_kg_m3: item.density_kg_m3,
-                                                        }
-                                                        .into(),
-                                                    );
-                                                }
-                                            });
-                                        });
-                                    ui.add_space(3.0);
+                        let derived = live_derived.as_ref();
+                        Grid::new("tech_spec_derived_grid")
+                            .num_columns(3)
+                            .spacing([12.0, 4.0])
+                            .show(ui, |ui| {
+                                for (label, value, source) in [
+                                    (
+                                        "全容积 (m³):",
+                                        derived
+                                            .and_then(|d| d.full_volume_m3)
+                                            .map(|v| format!("{v:.3}"))
+                                            .unwrap_or_else(|| "—".to_string()),
+                                        SOURCE_VOLUME,
+                                    ),
+                                    (
+                                        "容器类别:",
+                                        derived
+                                            .and_then(|d| d.vessel_category.as_deref())
+                                            .unwrap_or("—")
+                                            .to_string(),
+                                        SOURCE_CATEGORY,
+                                    ),
+                                    (
+                                        "试验压力:",
+                                        derived
+                                            .and_then(|d| d.test_pressure.as_deref())
+                                            .unwrap_or("—")
+                                            .to_string(),
+                                        SOURCE_TEST,
+                                    ),
+                                    (
+                                        "净重 (kg):",
+                                        derived
+                                            .and_then(|d| d.net_weight_kg)
+                                            .map(|v| format!("{v:.1}"))
+                                            .unwrap_or_else(|| "—".to_string()),
+                                        SOURCE_WEIGHT,
+                                    ),
+                                ] {
+                                    ui.label(RichText::new(label).size(11.0).strong());
+                                    ui.label(RichText::new(value).size(11.0));
+                                    ui.label(
+                                        RichText::new(source).size(10.0).color(theme::TEXT_MUTED),
+                                    );
+                                    ui.end_row();
                                 }
                             });
-                    });
 
-                    // 派生字段只读回显：打开弹窗时一次性核算，不随表单编辑变化，也不回写文档。
-                    ui.add_space(6.0);
-                    ui.separator();
-                    ui.label(
-                        RichText::new("派生字段（只读回显）")
+                        // 紧凑单行材料快选（复用公共 material_picker_ui，替代旧右栏 13 张卡片）
+                        ui.add_space(6.0);
+                        gh_group_box(
+                            ui,
+                            "整机/选中构件快速统一材质（GB/T 150 材料库）",
+                            |ui| {
+                                let grade = mat_query.trim();
+                                let rho = exact_gb150_material(
+                                    if grade.is_empty() { "Q345R" } else { grade },
+                                    12.0,
+                                    meta.design_temp_a_c.max(20.0),
+                                )
+                                .density_kg_m3;
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label("目标材料:");
+                                    material_picker_ui(
+                                        ui,
+                                        "tech_spec_mat_picker",
+                                        mat_query,
+                                        shell_mat.as_deref(),
+                                        150.0,
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("ρ = {rho:.0} kg/m³"))
+                                            .size(10.5)
+                                            .color(theme::TEXT_MUTED),
+                                    );
+                                    let picked = mat_query.trim().to_string();
+                                    if let Some(nid) = sel_id
+                                        && ui
+                                            .add_enabled(
+                                                !picked.is_empty(),
+                                                egui::Button::new("应用至选中构件").small(),
+                                            )
+                                            .clicked()
+                                    {
+                                        apply_node_mat = Some((nid, picked.clone(), rho));
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            !picked.is_empty(),
+                                            egui::Button::new("一键应用至全机主壳体").small(),
+                                        )
+                                        .clicked()
+                                    {
+                                        apply_all_mat = Some((picked, rho));
+                                    }
+                                });
+                            },
+                        );
+                    } else if active_tab == 1 {
+                        cols_extra_ui(
+                            ui,
+                            meta,
+                            form,
+                            &mut app.dialogs.tech_spec_custom_key,
+                            &mut app.dialogs.tech_spec_custom_value,
+                        );
+                        ui.add_space(6.0);
+                        let all_stds = pv_standards::StandardsCatalog::all_standard_citations();
+                        egui::CollapsingHeader::new(
+                            RichText::new(format!(
+                                "本系统采用国家标准 / 行业标准总表（{} 项，均含年号与完整标准名称）",
+                                all_stds.len()
+                            ))
                             .size(11.5)
                             .strong()
                             .color(theme::ACCENT_DARK),
-                    );
-                    let derived = app.dialogs.tech_spec_derived.as_ref();
-                    Grid::new("tech_spec_derived_grid")
-                        .num_columns(3)
-                        .spacing([10.0, 4.0])
+                        )
+                        .default_open(false)
                         .show(ui, |ui| {
-                            for (label, value, source) in [
-                                (
-                                    "全容积 (m³):",
-                                    derived
-                                        .and_then(|d| d.full_volume_m3)
-                                        .map(|v| format!("{v:.3}"))
-                                        .unwrap_or_else(|| "—".to_string()),
-                                    SOURCE_VOLUME,
-                                ),
-                                (
-                                    "容器类别:",
-                                    derived
-                                        .and_then(|d| d.vessel_category.as_deref())
-                                        .unwrap_or("—")
-                                        .to_string(),
-                                    SOURCE_CATEGORY,
-                                ),
-                                (
-                                    "试验压力:",
-                                    derived
-                                        .and_then(|d| d.test_pressure.as_deref())
-                                        .unwrap_or("—")
-                                        .to_string(),
-                                    SOURCE_TEST,
-                                ),
-                                (
-                                    "净重 (kg):",
-                                    derived
-                                        .and_then(|d| d.net_weight_kg)
-                                        .map(|v| format!("{v:.1}"))
-                                        .unwrap_or_else(|| "—".to_string()),
-                                    SOURCE_WEIGHT,
-                                ),
-                            ] {
-                                ui.label(RichText::new(label).size(11.0).strong());
-                                ui.label(RichText::new(value).size(11.0));
-                                ui.label(RichText::new(source).size(10.0).color(theme::TEXT_MUTED));
-                                ui.end_row();
-                            }
-                        });
-
-                    ui.add_space(4.0);
-                    let all_stds = pv_standards::StandardsCatalog::all_standard_citations();
-                    egui::CollapsingHeader::new(
-                        RichText::new(format!(
-                            "三、本系统采用国家标准 / 行业标准总表（{} 项，均含年号与完整标准名称）",
-                            all_stds.len()
-                        ))
-                        .size(12.0)
-                        .strong()
-                        .color(theme::ACCENT_DARK),
-                    )
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        let standards_w = ui.available_width();
-                        ScrollArea::horizontal()
-                            .id_salt("adopted_standards_hscroll")
-                            .show(ui, |ui| {
-                                ui.set_max_width(standards_w);
-                                Grid::new("adopted_standards_grid")
-                                    .striped(true)
-                                    .num_columns(3)
-                                    .spacing([12.0, 3.0])
-                                    .show(ui, |ui| {
-                                        ui.label(RichText::new("序号").strong());
-                                        ui.label(RichText::new("标准编号（含年号）").strong());
-                                        ui.label(RichText::new("完整标准名称").strong());
-                                        ui.end_row();
-                                        for (idx, std_ref) in all_stds.iter().enumerate() {
-                                            ui.label(format!("{:02}", idx + 1));
-                                            ui.label(
-                                                RichText::new(std_ref.code_with_year)
-                                                    .strong()
-                                                    .color(theme::ACCENT_DARK),
-                                            );
-                                            ui.label(format!("《{}》", std_ref.full_title));
+                            let standards_w = ui.available_width();
+                            ScrollArea::horizontal()
+                                .id_salt("adopted_standards_hscroll")
+                                .show(ui, |ui| {
+                                    ui.set_max_width(standards_w);
+                                    Grid::new("adopted_standards_grid")
+                                        .striped(true)
+                                        .num_columns(3)
+                                        .spacing([12.0, 3.0])
+                                        .show(ui, |ui| {
+                                            ui.label(RichText::new("序号").strong());
+                                            ui.label(RichText::new("标准编号（含年号）").strong());
+                                            ui.label(RichText::new("完整标准名称").strong());
                                             ui.end_row();
-                                        }
-                                    });
-                            });
-                    });
-
-                    ui.separator();
+                                            for (idx, std_ref) in all_stds.iter().enumerate() {
+                                                ui.label(format!("{:02}", idx + 1));
+                                                ui.label(
+                                                    RichText::new(std_ref.code_with_year)
+                                                        .strong()
+                                                        .color(theme::ACCENT_DARK),
+                                                );
+                                                ui.label(format!("《{}》", std_ref.full_title));
+                                                ui.end_row();
+                                            }
+                                        });
+                                });
+                        });
+                    } else {
+                        render_tech_req_tab(ui, ctx, meta, preview_doc.as_ref());
+                    }
+                },
+                |ui| {
+                    let mut out_act = TechSpecFooterAction::None;
                     ui.horizontal(|ui| {
                         if ui.button("导出技术特性表 CSV").clicked() {
-                            let path = app.export_file_path(&format!("{}_技术特性表.csv", meta.equipment_tag));
-                            let get_extra = |k: &str| {
-                                meta.extra_params.get(k).map(String::as_str).unwrap_or("")
-                            };
-                            // 统一键名覆盖的字段一律经 accessor 读取，避免直接读旧中文键/GHPV 英文键
-                            let number_text = |v: Option<f64>| {
-                                v.map(|x| x.to_string()).unwrap_or_default()
-                            };
-                            let wp_text = number_text(meta.working_pressure_mpa());
-                            let wt_text = number_text(meta.working_temp_c());
-                            let ins_text = number_text(meta.insulation_thickness_mm());
-                            let pwht_text = meta.pwht().unwrap_or("").to_string();
-                            let ndt_text = meta.ndt_requirement().unwrap_or("").to_string();
-                            let csv = format!(
-                                "项目,数值\n设备位号,{}\n设备名称,{}\n建设单位,{}\n设计单位,{}\n设计规范,{}\n设备类型,{}\n设计寿命(年),{}\n壳程设计压力(MPa),{:.3}\n管程设计压力(MPa),{:.3}\n壳程设计温度(℃),{:.1}\n管程设计温度(℃),{:.1}\n腐蚀裕量A(mm),{:.1}\n腐蚀裕量B(mm),{:.1}\n介质名称,{}\n介质密度(kg/m3),{:.1}\n焊接接头系数,{:.2}\n基本风压Po(Pa),{}\n地面粗糙度类别,{}\n抗震设防烈度,{}\n保温层厚度(mm),{}\n场地类别,{}\n基本雪压(Pa),{}\n工作压力(MPa),{}\n工作温度(℃),{}\n充装系数,{}\n焊后热处理,{}\n介质特性,{}\n安全技术规范,{}\n焊接规程,{}\n焊材标准,{}\n无损检测要求,{}\n油漆包装运输,{}\n",
-                                csv_escape(&meta.equipment_tag),
-                                csv_escape(&meta.equipment_name),
-                                csv_escape(&meta.client),
-                                csv_escape(&meta.company_name),
-                                csv_escape(&meta.design_code),
-                                csv_escape(&meta.equipment_type),
-                                meta.design_life_years,
-                                meta.design_pressure_a_mpa,
-                                meta.design_pressure_b_mpa,
-                                meta.design_temp_a_c,
-                                meta.design_temp_b_c,
-                                meta.corr_allow_a_mm,
-                                meta.corr_allow_b_mm,
-                                csv_escape(&meta.medium),
-                                meta.fluid_density_kg_m3,
-                                meta.weld_joint_efficiency,
-                                csv_escape(get_extra("基本风压Po(Pa)")),
-                                csv_escape(get_extra("地面粗糙度类别")),
-                                csv_escape(get_extra("抗震设防烈度")),
-                                csv_escape(&ins_text),
-                                csv_escape(get_extra("场地类别")),
-                                csv_escape(get_extra("基本雪压(Pa)")),
-                                csv_escape(&wp_text),
-                                csv_escape(&wt_text),
-                                csv_escape(get_extra("充装系数")),
-                                csv_escape(&pwht_text),
-                                csv_escape(get_extra("介质特性")),
-                                csv_escape(get_extra("安全技术规范")),
-                                csv_escape(get_extra("焊接规程")),
-                                csv_escape(get_extra("焊材标准")),
-                                csv_escape(&ndt_text),
-                                csv_escape(get_extra("油漆包装运输")),
-                            );
-                            app.request_export_text_file("设备技术特性表 (CSV)", path, csv)
+                            out_act = TechSpecFooterAction::ExportSpecCsv;
                         }
                         if ui.button("导出采用标准清单 CSV").clicked() {
-                            let path = app.export_file_path(&format!("{}_采用标准清单.csv", meta.equipment_tag));
-                            let mut csv = String::from("序号,标准编号(含年号),完整标准名称,完整引用\n");
-                            for (idx, s) in all_stds.iter().enumerate() {
-                                let _ = writeln!(
-                                    csv,
-                                    "{},{},{},{}",
-                                    idx + 1,
-                                    csv_escape(s.code_with_year),
-                                    csv_escape(&format!("《{}》", s.full_title)),
-                                    csv_escape(&s.display_full())
-                                );
-                            }
-                            app.request_export_text_file("采用标准清单 (CSV)", path, csv)
+                            out_act = TechSpecFooterAction::ExportStdCsv;
                         }
-                        Frame::new()
-                            .fill(Color32::from_rgb(234, 238, 243))
-                            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                            .corner_radius(CornerRadius::same(2))
-                            .inner_margin(Margin::symmetric(8, 5))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    if ui
-                                        .add(
-                                            egui::Button::new(RichText::new("取消").size(11.5))
-                                                .min_size(egui::vec2(60.0, 23.0)),
-                                        )
-                                        .clicked()
-                                    {
-                                        *close_clicked = true;
-                                    }
-                                    let save_hint = if can_save {
-                                        "保存技术特性表到当前文档"
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("取消").size(11.5))
+                                        .min_size(egui::vec2(60.0, 23.0)),
+                                )
+                                .clicked()
+                            {
+                                out_act = TechSpecFooterAction::Cancel;
+                            }
+                            let save_hint = if can_save {
+                                "保存技术特性表到当前文档"
+                            } else {
+                                "请先修正顶部校验错误后再保存"
+                            };
+                            if ui
+                                .add_enabled(
+                                    can_save,
+                                    egui::Button::new(
+                                        RichText::new("保存技术特性表")
+                                            .size(11.5)
+                                            .family(theme::semibold_family())
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(if can_save {
+                                        theme::ACCENT_BLUE
                                     } else {
-                                        "请先修正顶部校验错误后再保存"
-                                    };
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new("保存技术特性表")
-                                                    .size(11.5)
-                                                    .family(theme::semibold_family())
-                                                    .color(Color32::WHITE),
-                                            )
-                                            .fill(if can_save {
-                                                theme::ACCENT_BLUE
-                                            } else {
-                                                Color32::from_rgb(160, 170, 182)
-                                            })
-                                            .min_size(egui::vec2(108.0, 23.0)),
-                                        )
-                                        .on_hover_text(save_hint)
-                                        .clicked()
-                                        && can_save
-                                    {
-                                        cmds.push(
-                                            EngineCommand::UpdateProjectMeta { meta: meta.clone() }
-                                                .into(),
-                                        );
-                                        app.dialogs.project_dialog_dirty = false;
-                                        *close_clicked = true;
-                                    }
-                                });
-                            });
+                                        Color32::from_rgb(160, 170, 182)
+                                    })
+                                    .min_size(egui::vec2(108.0, 23.0)),
+                                )
+                                .on_hover_text(save_hint)
+                                .clicked()
+                            {
+                                out_act = TechSpecFooterAction::Save;
+                            }
+                        });
                     });
+                    out_act
                 },
-            ) {
+            );
+            if !keep_open {
                 *close_clicked = true;
+            }
+            if let Some((nid, mat, rho)) = apply_node_mat {
+                cmds.push(
+                    EngineCommand::ApplyMaterialToNode {
+                        node_id: nid,
+                        material: mat,
+                        density_kg_m3: rho,
+                    }
+                    .into(),
+                );
+            }
+            if let Some((mat, rho)) = apply_all_mat {
+                cmds.push(
+                    EngineCommand::ApplyMaterialToAllShells {
+                        material: mat,
+                        density_kg_m3: rho,
+                    }
+                    .into(),
+                );
+            }
+            match footer_act {
+                Some(TechSpecFooterAction::Cancel) => {
+                    *close_clicked = true;
+                }
+                Some(TechSpecFooterAction::Save) if can_save => {
+                    cmds.push(EngineCommand::UpdateProjectMeta { meta: meta.clone() }.into());
+                    app.dialogs.project_dialog_dirty = false;
+                    *close_clicked = true;
+                }
+                Some(TechSpecFooterAction::ExportSpecCsv) => {
+                    let path =
+                        app.export_file_path(&format!("{}_技术特性表.csv", meta.equipment_tag));
+                    let get_extra =
+                        |k: &str| meta.extra_params.get(k).map(String::as_str).unwrap_or("");
+                    let number_text = |v: Option<f64>| v.map(|x| x.to_string()).unwrap_or_default();
+                    let wp_text = number_text(meta.working_pressure_mpa());
+                    let wt_text = number_text(meta.working_temp_c());
+                    let ins_text = number_text(meta.insulation_thickness_mm());
+                    let pwht_text = meta.pwht().unwrap_or("").to_string();
+                    let ndt_text = meta.ndt_requirement().unwrap_or("").to_string();
+                    let csv = format!(
+                        "项目,数值\n设备位号,{}\n设备名称,{}\n建设单位,{}\n设计单位,{}\n设计规范,{}\n设备类型,{}\n设计寿命(年),{}\n壳程设计压力(MPa),{:.3}\n管程设计压力(MPa),{:.3}\n壳程设计温度(℃),{:.1}\n管程设计温度(℃),{:.1}\n腐蚀裕量A(mm),{:.1}\n腐蚀裕量B(mm),{:.1}\n介质名称,{}\n介质密度(kg/m3),{:.1}\n焊接接头系数,{:.2}\n基本风压Po(Pa),{}\n地面粗糙度类别,{}\n抗震设防烈度,{}\n保温层厚度(mm),{}\n场地类别,{}\n基本雪压(Pa),{}\n工作压力(MPa),{}\n工作温度(℃),{}\n充装系数,{}\n焊后热处理,{}\n介质特性,{}\n安全技术规范,{}\n焊接规程,{}\n焊材标准,{}\n无损检测要求,{}\n油漆包装运输,{}\n",
+                        csv_escape(&meta.equipment_tag),
+                        csv_escape(&meta.equipment_name),
+                        csv_escape(&meta.client),
+                        csv_escape(&meta.company_name),
+                        csv_escape(&meta.design_code),
+                        csv_escape(&meta.equipment_type),
+                        meta.design_life_years,
+                        meta.design_pressure_a_mpa,
+                        meta.design_pressure_b_mpa,
+                        meta.design_temp_a_c,
+                        meta.design_temp_b_c,
+                        meta.corr_allow_a_mm,
+                        meta.corr_allow_b_mm,
+                        csv_escape(&meta.medium),
+                        meta.fluid_density_kg_m3,
+                        meta.weld_joint_efficiency,
+                        csv_escape(get_extra("基本风压Po(Pa)")),
+                        csv_escape(get_extra("地面粗糙度类别")),
+                        csv_escape(get_extra("抗震设防烈度")),
+                        csv_escape(&ins_text),
+                        csv_escape(get_extra("场地类别")),
+                        csv_escape(get_extra("基本雪压(Pa)")),
+                        csv_escape(&wp_text),
+                        csv_escape(&wt_text),
+                        csv_escape(get_extra("充装系数")),
+                        csv_escape(&pwht_text),
+                        csv_escape(get_extra("介质特性")),
+                        csv_escape(get_extra("安全技术规范")),
+                        csv_escape(get_extra("焊接规程")),
+                        csv_escape(get_extra("焊材标准")),
+                        csv_escape(&ndt_text),
+                        csv_escape(get_extra("油漆包装运输")),
+                    );
+                    app.request_export_text_file("设备技术特性表 (CSV)", path, csv);
+                }
+                Some(TechSpecFooterAction::ExportStdCsv) => {
+                    let all_stds = pv_standards::StandardsCatalog::all_standard_citations();
+                    let path =
+                        app.export_file_path(&format!("{}_采用标准清单.csv", meta.equipment_tag));
+                    let mut csv = String::from("序号,标准编号(含年号),完整标准名称,完整引用\n");
+                    for (idx, s) in all_stds.iter().enumerate() {
+                        let _ = writeln!(
+                            csv,
+                            "{},{},{},{}",
+                            idx + 1,
+                            csv_escape(s.code_with_year),
+                            csv_escape(&format!("《{}》", s.full_title)),
+                            csv_escape(&s.display_full())
+                        );
+                    }
+                    app.request_export_text_file("采用标准清单 (CSV)", path, csv);
+                }
+                None | Some(TechSpecFooterAction::None | TechSpecFooterAction::Save) => {}
             }
         }
         ProjectDialog::Quote14 {
@@ -1273,6 +1185,8 @@ pub(super) fn try_show_tech_quote_bom(
                 .current()
                 .is_none_or(|t| t.doc.meta.bom_include_tower_internals);
             let mut toggle_internals: Option<bool> = None;
+            let mut dbl_focus_target: Option<(String, Option<String>)> = None;
+            let mut export_xlsx_clicked = false;
             let mut keep_open = !*close_clicked;
             cad_modal_window_canvas(
                 ctx,
@@ -1418,7 +1332,7 @@ pub(super) fn try_show_tech_quote_bom(
                             BomViewTab::MaterialSummary => 1usize,
                             BomViewTab::NozzleGrouped => 2usize,
                         };
-                        crate::dialog_helpers::gh_tab_bar(
+                        gh_tab_bar(
                             ui,
                             &mut bom_tab_idx,
                             &[
@@ -1455,7 +1369,7 @@ pub(super) fn try_show_tech_quote_bom(
                                     .show(ui, |ui| {
                                         Grid::new("gh_bom_detail_grid")
                                             .striped(true)
-                                            .num_columns(13)
+                                            .num_columns(14)
                                             .spacing([8.0, 3.0])
                                             .show(ui, |ui| {
                                                 for h in [
@@ -1472,6 +1386,7 @@ pub(super) fn try_show_tech_quote_bom(
                                                     "内面积(m²)",
                                                     "外面积(m²)",
                                                     "工艺路线",
+                                                    "标准符合性 / 偏差说明",
                                                 ] {
                                                     ui.label(
                                                         RichText::new(h)
@@ -1523,6 +1438,11 @@ pub(super) fn try_show_tech_quote_bom(
                                                                     .to_lowercase()
                                                                     .contains(&q)
                                                                 || it
+                                                                    .standard_status
+                                                                    .format_standard_column()
+                                                                    .to_lowercase()
+                                                                    .contains(&q)
+                                                                || it
                                                                     .nozzle_group
                                                                     .as_deref()
                                                                     .unwrap_or("")
@@ -1544,7 +1464,7 @@ pub(super) fn try_show_tech_quote_bom(
                                                             .strong()
                                                             .color(theme::ACCENT_DARK),
                                                     );
-                                                    for _ in 0..11 {
+                                                    for _ in 0..12 {
                                                         ui.label("");
                                                     }
                                                     ui.end_row();
@@ -1554,36 +1474,75 @@ pub(super) fn try_show_tech_quote_bom(
                                                     let mut sec_out = 0.0;
                                                     for it in &sec_items {
                                                         ui.label(format!("{:02}", item_no));
-                                                        match &it.weight_source {
-                                                            WeightSource::StandardTable {
-                                                                standard,
-                                                            } => {
-                                                                ui.label(
-                                                                    RichText::new(standard)
-                                                                        .size(10.5)
-                                                                        .color(Color32::from_rgb(
-                                                                            16, 132, 58,
-                                                                        )),
-                                                                );
-                                                            }
-                                                            WeightSource::GeometricFallback => {
-                                                                ui.label(
-                                                                    RichText::new(
-                                                                        "自制件（3D解析重）",
-                                                                    )
+                                                        if it.standard_status.is_modified() {
+                                                            ui.label(
+                                                                RichText::new(it.standard_status.format_standard_column())
                                                                     .size(10.5)
-                                                                    .color(theme::TEXT_MUTED),
-                                                                );
-                                                            }
-                                                            WeightSource::Estimated { basis } => {
-                                                                ui.label(
-                                                                    RichText::new(basis)
+                                                                    .strong()
+                                                                    .color(Color32::from_rgb(206, 32, 32)),
+                                                            );
+                                                        } else if matches!(
+                                                            it.standard_status,
+                                                            StandardConformance::CustomNonStandard { .. }
+                                                        ) {
+                                                            ui.label(
+                                                                RichText::new(it.standard_status.format_standard_column())
+                                                                    .size(10.5)
+                                                                    .strong()
+                                                                    .color(Color32::from_rgb(186, 102, 12)),
+                                                            );
+                                                        } else {
+                                                            match &it.weight_source {
+                                                                WeightSource::StandardTable {
+                                                                    standard,
+                                                                } => {
+                                                                    ui.label(
+                                                                        RichText::new(standard)
+                                                                            .size(10.5)
+                                                                            .color(Color32::from_rgb(
+                                                                                16, 132, 58,
+                                                                            )),
+                                                                    );
+                                                                }
+                                                                WeightSource::GeometricFallback => {
+                                                                    ui.label(
+                                                                        RichText::new(
+                                                                            "自制件（3D解析重）",
+                                                                        )
                                                                         .size(10.5)
                                                                         .color(theme::TEXT_MUTED),
-                                                                );
+                                                                    );
+                                                                }
+                                                                WeightSource::Estimated { basis } => {
+                                                                    ui.label(
+                                                                        RichText::new(basis)
+                                                                            .size(10.5)
+                                                                            .color(theme::TEXT_MUTED),
+                                                                    );
+                                                                }
                                                             }
                                                         }
-                                                        ui.label(RichText::new(&it.name).strong());
+                                                        let name_col = if it.standard_status.is_modified() {
+                                                            Color32::from_rgb(185, 28, 28)
+                                                        } else {
+                                                            theme::TEXT_PRIMARY
+                                                        };
+                                                        let name_resp = ui
+                                                            .add(
+                                                                egui::Label::new(
+                                                                    RichText::new(&it.name)
+                                                                        .strong()
+                                                                        .color(name_col),
+                                                                )
+                                                                .sense(egui::Sense::click()),
+                                                            )
+                                                            .on_hover_text("双击此行直接在 3D 视口高亮并聚焦对应构件");
+                                                        if name_resp.double_clicked() {
+                                                            dbl_focus_target = Some((
+                                                                it.name.clone(),
+                                                                it.nozzle_group.clone(),
+                                                            ));
+                                                        }
                                                         ui.label(&it.spec);
                                                         ui.label(
                                                             RichText::new(&it.cutting_size)
@@ -1613,6 +1572,34 @@ pub(super) fn try_show_tech_quote_bom(
                                                                 .size(10.5)
                                                                 .color(theme::TEXT_SECONDARY),
                                                         );
+                                                        match &it.standard_status {
+                                                            StandardConformance::ModifiedFromStandard { .. } => {
+                                                                let dev_s = it
+                                                                    .standard_status
+                                                                    .format_deviation_summary()
+                                                                    .unwrap_or_else(|| "偏离标准需复核".to_string());
+                                                                ui.label(
+                                                                    RichText::new(dev_s)
+                                                                        .size(10.4)
+                                                                        .strong()
+                                                                        .color(Color32::from_rgb(206, 32, 32)),
+                                                                );
+                                                            }
+                                                            StandardConformance::CustomNonStandard { reason, .. } => {
+                                                                ui.label(
+                                                                    RichText::new(format!("非标(按图): {reason}"))
+                                                                        .size(10.4)
+                                                                        .color(Color32::from_rgb(186, 102, 12)),
+                                                                );
+                                                            }
+                                                            StandardConformance::StandardExact { .. } => {
+                                                                ui.label(
+                                                                    RichText::new("✓ 符合标准")
+                                                                        .size(10.4)
+                                                                        .color(Color32::from_rgb(16, 132, 58)),
+                                                                );
+                                                            }
+                                                        }
                                                         ui.end_row();
                                                         sec_wt += it.total_weight_kg;
                                                         sec_in += it.inner_area_m2;
@@ -1645,6 +1632,7 @@ pub(super) fn try_show_tech_quote_bom(
                                                         RichText::new(format!("{sec_out:.3}"))
                                                             .strong(),
                                                     );
+                                                    ui.label("");
                                                     ui.label("");
                                                     ui.end_row();
                                                 }
@@ -1698,6 +1686,7 @@ pub(super) fn try_show_tech_quote_bom(
                                                     ))
                                                     .strong(),
                                                 );
+                                                ui.label("");
                                                 ui.end_row();
                                             });
                                     });
@@ -1823,18 +1812,68 @@ pub(super) fn try_show_tech_quote_bom(
                                                         }
                                                         ui.end_row();
                                                         for it in &g.items {
-                                                            ui.label(&it.name);
+                                                            let nr = ui
+                                                                .add(
+                                                                    egui::Label::new(
+                                                                        RichText::new(&it.name).color(
+                                                                            if it.standard_status.is_modified() {
+                                                                                Color32::from_rgb(206, 32, 32)
+                                                                            } else {
+                                                                                theme::TEXT_PRIMARY
+                                                                            },
+                                                                        ),
+                                                                    )
+                                                                    .sense(egui::Sense::click()),
+                                                                )
+                                                                .on_hover_text("双击聚焦 3D 对应管口/构件");
+                                                            if nr.double_clicked() {
+                                                                dbl_focus_target = Some((
+                                                                    it.name.clone(),
+                                                                    it.nozzle_group.clone(),
+                                                                ));
+                                                            }
                                                             ui.label(&it.material);
                                                             ui.label(&it.spec);
                                                             ui.label(&it.cutting_size);
                                                             ui.label(format!("{:.2}", it.unit_weight_kg));
                                                             ui.label(format!("{:.2}", it.total_weight_kg));
-                                                            let std_txt = match &it.weight_source {
-                                                                WeightSource::StandardTable { standard } => standard.as_str(),
-                                                                WeightSource::GeometricFallback => "自制接管（3D解析重）",
-                                                                WeightSource::Estimated { basis } => basis.as_str(),
-                                                            };
-                                                            ui.label(std_txt);
+                                                            if it.standard_status.is_modified() {
+                                                                let dev_s = it
+                                                                    .standard_status
+                                                                    .format_deviation_summary()
+                                                                    .unwrap_or_default();
+                                                                ui.label(
+                                                                    RichText::new(format!(
+                                                                        "{} ({dev_s})",
+                                                                        it.standard_status.format_standard_column()
+                                                                    ))
+                                                                    .size(10.3)
+                                                                    .color(Color32::from_rgb(206, 32, 32)),
+                                                                );
+                                                            } else if matches!(
+                                                                it.standard_status,
+                                                                StandardConformance::CustomNonStandard { .. }
+                                                            ) {
+                                                                let reason_s = it
+                                                                    .standard_status
+                                                                    .format_deviation_summary()
+                                                                    .unwrap_or_else(|| "按图加工非标件".to_string());
+                                                                ui.label(
+                                                                    RichText::new(format!(
+                                                                        "{} ({reason_s})",
+                                                                        it.standard_status.format_standard_column()
+                                                                    ))
+                                                                    .size(10.3)
+                                                                    .color(Color32::from_rgb(186, 102, 12)),
+                                                                );
+                                                            } else {
+                                                                let std_txt = match &it.weight_source {
+                                                                    WeightSource::StandardTable { standard } => standard.as_str(),
+                                                                    WeightSource::GeometricFallback => "自制接管（3D解析重）",
+                                                                    WeightSource::Estimated { basis } => basis.as_str(),
+                                                                };
+                                                                ui.label(std_txt);
+                                                            }
                                                             ui.end_row();
                                                         }
                                                     });
@@ -1847,6 +1886,19 @@ pub(super) fn try_show_tech_quote_bom(
 
                         ui.separator();
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("导出 BOM Excel (.xlsx)")
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(theme::ACCENT_BLUE),
+                                )
+                                .on_hover_text("导出含「标准符合性/偏差说明」与非标标红高亮的 Excel 清单")
+                                .clicked()
+                            {
+                                export_xlsx_clicked = true;
+                            }
                             if ui.button("导出零部件明细表 CSV").clicked() {
                                 let path = app.export_file_path(&format!("{}_BOM零部件明细表.csv", rep.equipment_tag));
                                 let csv = bom.to_gaohui_detail_csv(&rep.equipment_tag, eq_name);
@@ -1860,7 +1912,7 @@ pub(super) fn try_show_tech_quote_bom(
                             if ui.button("导出平铺 BOM 明细表 CSV").clicked() {
                                 let path = app.export_file_path(&format!("{}_BOM明细表.csv", rep.equipment_tag));
                                 let mut csv = String::from(
-                                    "序号,管口分组,零件名称,材质,规格描述,工艺下料尺寸,单台数量,备件数量,单重(kg),总重(kg),工艺路线,内表面积(m2)-衬里,外表面积(m2)-油漆,内容积(m3),重量来源
+                                    "序号,管口分组,零件名称,材质,规格描述,工艺下料尺寸,单台数量,备件数量,单重(kg),总重(kg),工艺路线,内表面积(m2)-衬里,外表面积(m2)-油漆,内容积(m3),重量来源,标准符合性,偏差说明
 ",
                                 );
                                 for (idx, item) in bom.items.iter().enumerate() {
@@ -1870,9 +1922,14 @@ pub(super) fn try_show_tech_quote_bom(
                                         WeightSource::Estimated { basis } => basis.as_str(),
                                     };
                                     let grp = item.nozzle_group.as_deref().unwrap_or("主体");
+                                    let conf_col = item.standard_status.format_standard_column();
+                                    let dev_col = item
+                                        .standard_status
+                                        .format_deviation_summary()
+                                        .unwrap_or_default();
                                     let _ = writeln!(
                                         csv,
-                                        "{},{},{},{},{},{},{},{},{:.2},{:.2},{},{:.3},{:.3},{:.4},{}",
+                                        "{},{},{},{},{},{},{},{},{:.2},{:.2},{},{:.3},{:.3},{:.4},{},{},{}",
                                         idx + 1,
                                         csv_escape(grp),
                                         csv_escape(&item.name),
@@ -1888,6 +1945,8 @@ pub(super) fn try_show_tech_quote_bom(
                                         item.outer_area_m2,
                                         item.internal_volume_m3,
                                         csv_escape(src),
+                                        csv_escape(&conf_col),
+                                        csv_escape(&dev_col),
                                     );
                                 }
                                 let _ = writeln!(
@@ -1914,6 +1973,35 @@ pub(super) fn try_show_tech_quote_bom(
             );
             if !keep_open {
                 *close_clicked = true;
+            }
+            if export_xlsx_clicked
+                && let Some(cached) = cache.as_ref()
+                && let Some(ref rep) = cached.report
+            {
+                let path = app.export_file_path(&format!("{}_BOM材料清单.xlsx", rep.equipment_tag));
+                let (rep_bg, tag_bg, eq_bg, p_bg) = (
+                    Arc::clone(rep),
+                    rep.equipment_tag.clone(),
+                    cached.equipment_name.clone(),
+                    path.clone(),
+                );
+                let job = Box::new(move || {
+                    write_bom_detail_xlsx_to_file(&p_bg, &rep_bg, &tag_bg, &eq_bg)
+                        .map(|()| format!("已导出 BOM Excel (.xlsx)：{p_bg}"))
+                });
+                crate::background_tasks::start_async_bom_xlsx_export(app, path, job);
+            }
+            if let Some((item_name, noz_group)) = dbl_focus_target {
+                let target_nid = app.engine.current().and_then(|tab| {
+                    find_matching_node_id(&tab.doc, &item_name, noz_group.as_deref())
+                });
+                if let Some(nid) = target_nid
+                    && let Some(tab) = app.engine.current_mut()
+                {
+                    tab.selected_node = Some(nid);
+                    app.engine.fit_selected_node();
+                    app.engine.status_message = format!("已高亮并聚焦 3D 构件：{item_name}");
+                }
             }
             if let Some(v) = toggle_internals
                 && let Some(tab) = app.engine.current()
@@ -1962,7 +2050,231 @@ const TECH_SPEC_CUSTOM_ROWS: &[(&str, &str, &str)] = &[
 
 fn is_builtin_tech_spec_key(key: &str) -> bool {
     TechSpecKey::ALL.iter().any(|k| k.aliases().contains(&key))
+        || TECH_REQ_DISABLED_KEY == key
+        || TECH_REQ_CUSTOM_KEY == key
         || TECH_SPEC_CUSTOM_ROWS.iter().any(|(_, k, _)| *k == key)
+}
+
+/// 渲染「技术要求拼装」页签：按 9 大类分组勾选/禁用条款、编辑项目定制条款并实时编号预览
+fn render_tech_req_tab(
+    ui: &mut egui::Ui,
+    ctx: &Context,
+    meta: &mut ProjectMeta,
+    doc_opt: Option<&pv_model::PvDocument>,
+) {
+    let Some(doc) = doc_opt else {
+        ui.label(
+            RichText::new("当前无活动文档，请先新建或打开压力容器文档后再拼装技术要求。")
+                .color(theme::TEXT_MUTED),
+        );
+        return;
+    };
+
+    let mut disabled_ids = load_tech_req_disabled_ids(meta);
+    let mut custom_clauses = load_tech_req_custom_clauses(meta);
+
+    // 传入空 disabled 列表以获取全部候选条款，供用户勾选/取消勾选；再以实际生效选项生成最终编号全文
+    let all_candidates = assemble_document_tech_reqs(
+        doc,
+        &TechReqOptions {
+            disabled_clause_ids: Vec::new(),
+            custom_clauses: custom_clauses.clone(),
+            enforce_mandatory: false,
+        },
+    );
+
+    ui.label(
+        RichText::new(
+            "自动按当前设备型式、介质工况、主材、热处理及防腐内衬拼装 GB/T 150 / HG/T 规范条款",
+        )
+        .size(11.0)
+        .color(theme::TEXT_MUTED),
+    );
+    ui.add_space(4.0);
+
+    let categories = [
+        TechReqCategory::General,
+        TechReqCategory::HeatExchanger,
+        TechReqCategory::Tower,
+        TechReqCategory::StorageTank,
+        TechReqCategory::Component,
+        TechReqCategory::Medium,
+        TechReqCategory::Material,
+        TechReqCategory::Lining,
+        TechReqCategory::ProjectOverride,
+    ];
+
+    let mut disabled_changed = false;
+    gh_group_box(
+        ui,
+        "按分类启用 / 屏蔽技术要求条款（[强制] 条款按法规不可屏蔽）",
+        |ui| {
+            for cat in categories {
+                let group: Vec<&TechReqClause> = all_candidates
+                    .iter()
+                    .filter(|c| c.category == cat)
+                    .collect();
+                if group.is_empty() {
+                    continue;
+                }
+                ui.label(
+                    RichText::new(format!("▎{} ({} 条)", cat.label(), group.len()))
+                        .size(11.5)
+                        .strong()
+                        .color(theme::ACCENT_DARK),
+                );
+                for clause in group {
+                    let is_disabled =
+                        !clause.mandatory && disabled_ids.iter().any(|id| id == &clause.id);
+                    let mut enabled = !is_disabled;
+                    ui.horizontal_wrapped(|ui| {
+                        let chk = ui
+                            .add_enabled(!clause.mandatory, egui::Checkbox::new(&mut enabled, ""));
+                        if chk.changed() && !clause.mandatory {
+                            if enabled {
+                                disabled_ids.retain(|id| id != &clause.id);
+                            } else if !disabled_ids.iter().any(|id| id == &clause.id) {
+                                disabled_ids.push(clause.id.clone());
+                            }
+                            disabled_changed = true;
+                        }
+                        ui.label(
+                            RichText::new(format!("[{}]", clause.id))
+                                .size(10.5)
+                                .strong()
+                                .color(if clause.mandatory {
+                                    Color32::from_rgb(176, 30, 45)
+                                } else {
+                                    theme::ACCENT_BLUE
+                                }),
+                        );
+                        ui.label(
+                            RichText::new(&clause.title)
+                                .size(11.0)
+                                .strong()
+                                .color(theme::TEXT_PRIMARY),
+                        );
+                        if clause.mandatory {
+                            ui.label(
+                                RichText::new("[强制]")
+                                    .size(10.0)
+                                    .color(Color32::from_rgb(176, 30, 45)),
+                            );
+                        }
+                        ui.label(
+                            RichText::new(format!("({})", clause.standard_ref))
+                                .size(10.0)
+                                .color(theme::TEXT_MUTED),
+                        );
+                    });
+                    ui.indent(format!("tr_desc_{}", clause.id), |ui| {
+                        ui.label(RichText::new(&clause.text_zh).size(10.5).color(if enabled {
+                            theme::TEXT_SECONDARY
+                        } else {
+                            theme::TEXT_MUTED
+                        }));
+                    });
+                }
+                ui.add_space(3.0);
+            }
+        },
+    );
+    if disabled_changed {
+        save_tech_req_disabled_ids(meta, &disabled_ids);
+    }
+
+    ui.add_space(6.0);
+    gh_group_box(
+        ui,
+        "项目自定义附加条款（随技术特性表保存并自动追加至总图末尾）",
+        |ui| {
+            let draft_id = egui::Id::NULL.with("pv_tech_req_custom_draft");
+            let mut draft = ctx
+                .data_mut(|d| d.get_temp::<String>(draft_id))
+                .unwrap_or_default();
+            let mut custom_changed = false;
+            ui.horizontal(|ui| {
+            let input_w = (ui.available_width() - 90.0).max(200.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut draft)
+                    .hint_text("输入补充条款正文，例如：所有法兰密封面发货前涂覆防锈油并加木质盲板保护。")
+                    .desired_width(input_w),
+            );
+            if ui.small_button("添加条款").clicked() {
+                let t = draft.trim();
+                if !t.is_empty() {
+                    custom_clauses.push(t.to_string());
+                    draft.clear();
+                    custom_changed = true;
+                }
+            }
+        });
+            ctx.data_mut(|d| d.insert_temp(draft_id, draft));
+
+            let mut remove_idx: Option<usize> = None;
+            for (idx, line) in custom_clauses.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("PRJ-{:02}", idx + 1))
+                            .size(10.5)
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                    );
+                    let w = (ui.available_width() - 62.0).max(180.0);
+                    if ui
+                        .add(egui::TextEdit::singleline(line).desired_width(w))
+                        .changed()
+                    {
+                        custom_changed = true;
+                    }
+                    if ui.small_button("删除").clicked() {
+                        remove_idx = Some(idx);
+                    }
+                });
+            }
+            if let Some(idx) = remove_idx {
+                custom_clauses.remove(idx);
+                custom_changed = true;
+            }
+            if custom_changed {
+                save_tech_req_custom_clauses(meta, &custom_clauses);
+            }
+        },
+    );
+
+    ui.add_space(6.0);
+    let bilingual_id = egui::Id::NULL.with("pv_tech_req_bilingual");
+    let mut bilingual = ctx
+        .data_mut(|d| d.get_temp::<bool>(bilingual_id))
+        .unwrap_or(false);
+    let effective_opts = build_tech_req_options(meta);
+    let effective = assemble_document_tech_reqs(doc, &effective_opts);
+    let numbered = format_tech_reqs_numbered(&effective, bilingual);
+    let mut preview_text = numbered.join("\n");
+
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!(
+                "实时拼装全文预览（共 {} 条有效条款）",
+                numbered.len()
+            ))
+            .size(11.5)
+            .strong()
+            .color(theme::ACCENT_DARK),
+        );
+        ui.checkbox(&mut bilingual, "附带英文对照");
+        if ui.small_button("复制全文").clicked() {
+            ctx.copy_text(preview_text.clone());
+        }
+    });
+    ctx.data_mut(|d| d.insert_temp(bilingual_id, bilingual));
+    ui.add_space(3.0);
+    ui.add(
+        egui::TextEdit::multiline(&mut preview_text)
+            .desired_width(f32::INFINITY)
+            .desired_rows(8)
+            .interactive(false),
+    );
 }
 
 fn extra_param_text_row(
@@ -2042,7 +2354,7 @@ fn cols_extra_ui(
         .clicked()
     {
         meta.apply_ghpv_industry_defaults();
-        // 该方法只写标准中文键，补一次 accessor 回写以同步 GHPV 英文别名
+        // 该方法只写标准中文键，补一次 accessor 回写以同步标准英文别名
         let ndt = meta.ndt_requirement().map(str::to_string);
         meta.set_ndt_requirement(ndt.as_deref());
         meta.set_insulation_thickness_mm(meta.insulation_thickness_mm());
@@ -2050,7 +2362,7 @@ fn cols_extra_ui(
     ui.add_space(4.0);
 
     ui.label(
-        RichText::new("统一键名字段（写入同步中文键与 GHPV 英文键）")
+        RichText::new("统一键名字段（写入同步中文键与标准英文键）")
             .size(10.5)
             .color(theme::TEXT_MUTED),
     );
@@ -2262,5 +2574,350 @@ fn cols_extra_ui(
                 meta.extra_params.remove(&key);
             }
         });
+    }
+}
+
+/// 在文档主构件和附属件中匹配最贴近指定 BOM 行（先全树精确名称匹配，再按管口分组/子串回落）的节点 ID
+fn find_matching_node_id(
+    doc: &pv_model::PvDocument,
+    item_name: &str,
+    nozzle_group: Option<&str>,
+) -> Option<pv_model::NodeId> {
+    // 第一轮：优先全文档精确匹配，防止 "N1" 抢先截胡 "N10"
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            if mc.name == item_name {
+                return Some(mc.id);
+            }
+            for att in &mc.attachments {
+                if att.name == item_name {
+                    return Some(att.id);
+                }
+            }
+        }
+    }
+    // 第二轮：按管口分组或前缀/子串回落匹配
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            for att in &mc.attachments {
+                if nozzle_group.is_some_and(|g| att.name == g) {
+                    return Some(att.id);
+                }
+            }
+        }
+    }
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            for att in &mc.attachments {
+                if nozzle_group.is_some_and(|g| att.name.starts_with(g))
+                    || item_name.contains(&att.name)
+                {
+                    return Some(att.id);
+                }
+            }
+            if item_name.contains(&mc.name) {
+                return Some(mc.id);
+            }
+        }
+    }
+    None
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn xlsx_col_letter(mut col_idx: usize) -> String {
+    let mut out = String::new();
+    col_idx += 1;
+    while col_idx > 0 {
+        let rem = (col_idx - 1) % 26;
+        out.insert(0, (b'A' + rem as u8) as char);
+        col_idx = (col_idx - 1) / 26;
+    }
+    out
+}
+
+/// 生成符合 OOXML 标准且自动将非标改制/按图行标红高亮的 BOM Excel (`.xlsx`) 字节流
+pub(crate) fn build_bom_detail_xlsx_bytes(
+    report: &pv_engine::QuoteReport,
+    equipment_tag: &str,
+    equipment_name: &str,
+) -> Result<Vec<u8>, String> {
+    let bom = &report.bom;
+    use std::io::Write as _;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+
+        let write_entry =
+            |zw: &mut zip::ZipWriter<&mut std::io::Cursor<Vec<u8>>>, name: &str, body: &str| {
+                zw.start_file(name, opts)
+                    .map_err(|e| format!("写入 {name} 失败: {e}"))?;
+                zw.write_all(body.as_bytes())
+                    .map_err(|e| format!("写出 {name} 内容失败: {e}"))
+            };
+
+        write_entry(
+            &mut zw,
+            "[Content_Types].xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>"#,
+        )?;
+        write_entry(
+            &mut zw,
+            "_rels/.rels",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#,
+        )?;
+        write_entry(
+            &mut zw,
+            "xl/workbook.xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="BOM材料清单" sheetId="1" r:id="rId1"/>
+  </sheets>
+</workbook>"#,
+        )?;
+        write_entry(
+            &mut zw,
+            "xl/_rels/workbook.xml.rels",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"#,
+        )?;
+        // style 0=普通, 1=表头(灰底粗黑), 2=非标改制红字+浅红底, 3=按图非标琥珀字+浅黄底, 4=标准绿字
+        write_entry(
+            &mut zw,
+            "xl/styles.xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="5">
+    <font><sz val="10"/><name val="SimSun"/></font>
+    <font><b/><sz val="10"/><name val="SimSun"/></font>
+    <font><b/><sz val="10"/><color rgb="FFC62020"/><name val="SimSun"/></font>
+    <font><b/><sz val="10"/><color rgb="FFB45309"/><name val="SimSun"/></font>
+    <font><sz val="10"/><color rgb="FF15803D"/><name val="SimSun"/></font>
+  </fonts>
+  <fills count="5">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFF1F2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFBEB"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/></border>
+    <border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="5">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="0" fontId="3" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="1" applyFont="1" applyBorder="1"/>
+  </cellXfs>
+</styleSheet>"#,
+        )?;
+
+        let mut sheet = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>"#,
+        );
+        let append_row = |sheet: &mut String, row_num: usize, cells: &[(String, usize)]| {
+            let _ = writeln!(sheet, "    <row r=\"{row_num}\">");
+            for (c_idx, (val, style)) in cells.iter().enumerate() {
+                let col_ref = format!("{}{}", xlsx_col_letter(c_idx), row_num);
+                let esc = xml_escape(val);
+                let _ = writeln!(
+                    sheet,
+                    "      <c r=\"{col_ref}\" t=\"inlineStr\" s=\"{style}\"><is><t>{esc}</t></is></c>"
+                );
+            }
+            let _ = writeln!(sheet, "    </row>");
+        };
+
+        append_row(
+            &mut sheet,
+            1,
+            &[
+                (format!("设备位号: {equipment_tag}"), 1),
+                (format!("设备名称: {equipment_name}"), 1),
+                (format!("整机净重: {:.2} kg", bom.total_net_weight_kg), 1),
+            ],
+        );
+        let headers = [
+            "件号",
+            "结构分组",
+            "管口位号",
+            "图号/标准号",
+            "标准符合性",
+            "偏差说明",
+            "零件名称",
+            "规格描述",
+            "工艺下料尺寸",
+            "材料",
+            "单台数量",
+            "备件数",
+            "单重(kg)",
+            "总重(kg)",
+            "内面积(m²)",
+            "外面积(m²)",
+            "内容积(m³)",
+            "工艺路线",
+        ];
+        let hdr_cells: Vec<(String, usize)> =
+            headers.iter().map(|h| ((*h).to_string(), 1)).collect();
+        append_row(&mut sheet, 2, &hdr_cells);
+
+        for (idx, it) in bom.items.iter().enumerate() {
+            let row_num = idx + 3;
+            let row_style = if it.standard_status.is_modified() {
+                2
+            } else if matches!(
+                it.standard_status,
+                StandardConformance::CustomNonStandard { .. }
+            ) {
+                3
+            } else {
+                0
+            };
+            let conf_style = if it.standard_status.is_modified() {
+                2
+            } else if matches!(
+                it.standard_status,
+                StandardConformance::CustomNonStandard { .. }
+            ) {
+                3
+            } else {
+                4
+            };
+            let conf_txt = it.standard_status.format_standard_column();
+            let dev_txt = it
+                .standard_status
+                .format_deviation_summary()
+                .unwrap_or_else(|| match &it.standard_status {
+                    StandardConformance::CustomNonStandard { reason, .. } => reason.clone(),
+                    _ => "符合标准".to_string(),
+                });
+            let std_raw = match &it.weight_source {
+                WeightSource::StandardTable { standard } => standard.clone(),
+                WeightSource::GeometricFallback => "自制件(3D解析重)".to_string(),
+                WeightSource::Estimated { basis } => basis.clone(),
+            };
+            let vals = [
+                (format!("{:02}", idx + 1), row_style),
+                (it.category.gaohui_section().to_string(), row_style),
+                (
+                    it.nozzle_group.clone().unwrap_or_else(|| "-".into()),
+                    row_style,
+                ),
+                (std_raw, row_style),
+                (conf_txt, conf_style),
+                (dev_txt, conf_style),
+                (it.name.clone(), row_style),
+                (it.spec.clone(), row_style),
+                (it.cutting_size.clone(), row_style),
+                (it.material.clone(), row_style),
+                (it.quantity.to_string(), row_style),
+                (it.spare_quantity.to_string(), row_style),
+                (format!("{:.2}", it.unit_weight_kg), row_style),
+                (format!("{:.2}", it.total_weight_kg), row_style),
+                (format!("{:.3}", it.inner_area_m2), row_style),
+                (format!("{:.3}", it.outer_area_m2), row_style),
+                (format!("{:.4}", it.internal_volume_m3), row_style),
+                (it.process_route.clone(), row_style),
+            ];
+            append_row(&mut sheet, row_num, &vals);
+        }
+        sheet.push_str("  </sheetData>\n</worksheet>");
+        write_entry(&mut zw, "xl/worksheets/sheet1.xml", &sheet)?;
+        zw.finish().map_err(|e| format!("封装 xlsx 失败: {e}"))?;
+    }
+    Ok(buf.into_inner())
+}
+
+fn write_bom_detail_xlsx_to_file(
+    path: &str,
+    report: &pv_engine::QuoteReport,
+    equipment_tag: &str,
+    equipment_name: &str,
+) -> Result<(), String> {
+    let bytes = build_bom_detail_xlsx_bytes(report, equipment_tag, equipment_name)?;
+    if let Some(parent) = std::path::Path::new(path).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(path, bytes).map_err(|e| format!("保存 {path} 失败: {e}"))
+}
+
+#[cfg(test)]
+mod t2c_bom_tests {
+    use super::*;
+    use pv_standards::{DimDeviation, StandardConformance};
+
+    #[test]
+    fn test_bom_excel_export_highlights_nonstandard_and_deviations() {
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        let tab = pv_engine::DocumentTab::from_document(doc.clone());
+        let rep = QuoteEngine::evaluate(&tab.doc, &tab.scene, &tab.pricing_profile);
+        assert!(rep.is_ok());
+        if let Ok(mut report) = rep {
+            // 构造一条偏离标准的非标改制项用于验证 Excel 非标列与红字样式导出
+            if let Some(first) = report.bom.items.first_mut() {
+                first.standard_status = StandardConformance::ModifiedFromStandard {
+                    base_standard: "HG/T 20592-2009".to_string(),
+                    deviations: vec![DimDeviation {
+                        field: "外径D".to_string(),
+                        actual_mm: 230.0,
+                        standard_mm: 220.0,
+                    }],
+                    custom_drawing_no: None,
+                };
+            }
+            let bytes_res = build_bom_detail_xlsx_bytes(&report, "V-1101", "衬氟立式储罐");
+            assert!(bytes_res.is_ok());
+            if let Ok(bytes) = bytes_res {
+                let arch_res = zip::ZipArchive::new(std::io::Cursor::new(bytes));
+                assert!(arch_res.is_ok());
+                if let Ok(mut arch) = arch_res {
+                    use std::io::Read as _;
+                    let mut sheet_xml = String::new();
+                    let s1 = arch.by_name("xl/worksheets/sheet1.xml");
+                    assert!(s1.is_ok());
+                    if let Ok(mut f) = s1 {
+                        let _ = f.read_to_string(&mut sheet_xml);
+                    }
+                    assert!(sheet_xml.contains("标准符合性"));
+                    assert!(sheet_xml.contains("偏差说明"));
+                    assert!(sheet_xml.contains("非标(改自 HG/T 20592-2009)"));
+                    assert!(sheet_xml.contains("s=\"2\""));
+                }
+            }
+        }
+        // 双击聚焦查找可用性测试
+        doc.assemblies[0].name = "主装配".to_string();
+        if let Some(mc) = doc.assemblies[0].main_chain.first() {
+            let found = find_matching_node_id(&doc, &mc.name, None);
+            assert_eq!(found, Some(mc.id));
+        }
     }
 }

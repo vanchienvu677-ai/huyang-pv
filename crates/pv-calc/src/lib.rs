@@ -15,6 +15,7 @@ pub mod ladder_platform;
 pub mod lifting_lug;
 pub mod liquid;
 pub mod nozzle_drc;
+pub mod saddle_zick;
 pub mod seam_layout;
 pub mod silo;
 pub mod spherical_tank;
@@ -28,8 +29,9 @@ pub mod wound_tube;
 
 use pv_geom::formulas::{cone_props, cylinder_internal_volume_m3, elliptical_head_2to1_volume_m3};
 use pv_lining::{
-    LiningFabricationCard, LiningLayoutEngine, LiningProcessEngine, LiningSystem,
-    NozzleLiningInput, PolyolefinGrade, VesselLiningAreaInput, VesselLiningAreaSummary,
+    DishedHeadLiningInput, LiningFabricationCard, LiningLayoutEngine, LiningProcessEngine,
+    LiningSystem, NozzleLiningInput, PolyolefinGrade, VesselLiningAreaInput,
+    VesselLiningAreaSummary,
 };
 use pv_model::{AttachmentKind, LiningKind, LiningSpec, MainComponentKind, PvDocument};
 use std::f64::consts::PI;
@@ -59,6 +61,7 @@ pub use liquid::{
     LiquidLevelResult, document_max_level_mm, liquid_level_for_document, sat_vapor_pressure_mpa,
 };
 pub use nozzle_drc::{CoilNozzleConflict, check_coil_nozzle_avoidance};
+pub use saddle_zick::{SaddleStressCheckItem, SaddleZickEngine, SaddleZickInput, SaddleZickResult};
 pub use silo::{
     FormulaReport, FormulaSection, FormulaStep, SiloCalcResult, SiloDesignInput, SiloDetailedInput,
     SiloDetailedResult, SiloEngine,
@@ -81,17 +84,63 @@ pub use tower_wind::{TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSei
 pub use validation::{DocumentValidator, IssueSeverity, ValidationIssue};
 pub use wound_tube::{WoundLayerSpec, WoundTubeCalcResult, WoundTubeEngine, WoundTubeInput};
 
-/// 将 `pv-model::LiningSpec` 映射为 `pv-lining::LiningSystem`
+/// PTFE 内衬工艺区分选项（板衬热风焊 vs 模压/等静压紧衬）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PtfeLiningMode {
+    /// 钠化 PTFE 板材贴衬 + PFA 热风焊（备料损耗系数 1.15）
+    #[default]
+    SheetBonded,
+    /// PTFE 模压 / 等静压推挤紧衬（备料损耗系数 1.10，耐负压工况首选）
+    MoldedTight,
+}
+
+/// 根据文档参数自动推断 PTFE 工艺型式：显式配置 `__lining_ptfe_mode` > 负压/全真空工况自动紧衬 > 默认板贴衬
 #[must_use]
-pub fn lining_spec_to_system(spec: &LiningSpec) -> LiningSystem {
+pub fn infer_document_ptfe_mode(doc: &PvDocument) -> PtfeLiningMode {
+    if let Some(raw) = doc.meta.extra_params.get("__lining_ptfe_mode") {
+        let up = raw.trim().to_ascii_lowercase();
+        if up.contains("tight")
+            || up.contains("mold")
+            || raw.contains("紧衬")
+            || raw.contains("模压")
+        {
+            return PtfeLiningMode::MoldedTight;
+        }
+        if up.contains("sheet")
+            || up.contains("bond")
+            || raw.contains("贴衬")
+            || raw.contains("板衬")
+        {
+            return PtfeLiningMode::SheetBonded;
+        }
+    }
+    if doc.meta.design_pressure_a_mpa < -1e-6 {
+        return PtfeLiningMode::MoldedTight;
+    }
+    PtfeLiningMode::SheetBonded
+}
+
+/// 将 `pv-model::LiningSpec` 按指定 PTFE 工艺模式映射为 `pv-lining::LiningSystem`
+#[must_use]
+pub fn lining_spec_to_system_with_mode(
+    spec: &LiningSpec,
+    ptfe_mode: Option<PtfeLiningMode>,
+) -> LiningSystem {
     let thk = spec.thickness_mm.max(0.0);
     let kv = spec.spark_test_kv.max(0.0);
     match spec.kind {
         LiningKind::None => LiningSystem::None,
-        LiningKind::Ptfe => LiningSystem::PtfeSheetBonded {
-            thickness_mm: if thk > 0.0 { thk } else { 4.0 },
-            adhesive_type: "高温改性环氧胶泥".to_string(),
-            spark_voltage_kv: if kv > 0.0 { kv } else { 15.0 },
+        LiningKind::Ptfe => match ptfe_mode.unwrap_or(PtfeLiningMode::SheetBonded) {
+            PtfeLiningMode::SheetBonded => LiningSystem::PtfeSheetBonded {
+                thickness_mm: if thk > 0.0 { thk } else { 4.0 },
+                adhesive_type: "高温改性环氧胶泥".to_string(),
+                spark_voltage_kv: if kv > 0.0 { kv } else { 15.0 },
+            },
+            PtfeLiningMode::MoldedTight => LiningSystem::PtfeMoldedTight {
+                thickness_mm: if thk > 0.0 { thk } else { 4.0 },
+                max_vacuum_mpa: -0.095,
+                spark_voltage_kv: if kv > 0.0 { kv } else { 15.0 },
+            },
         },
         LiningKind::Pfa => LiningSystem::PfaMolded {
             thickness_mm: if thk > 0.0 { thk } else { 4.5 },
@@ -143,9 +192,58 @@ pub fn lining_spec_to_system(spec: &LiningSpec) -> LiningSystem {
     }
 }
 
-/// 从 `PvDocument` 提取全部内表面几何并核算整机衬胶/衬氟面积与衬层重量
+/// 将 `pv-model::LiningSpec` 映射为 `pv-lining::LiningSystem`（默认 PTFE 走钠化板贴衬口径）
 #[must_use]
-pub fn evaluate_document_lining_area(doc: &PvDocument) -> VesselLiningAreaSummary {
+pub fn lining_spec_to_system(spec: &LiningSpec) -> LiningSystem {
+    lining_spec_to_system_with_mode(spec, None)
+}
+
+/// 计算单个球面/碟形/球冠封头内表面积（m²，严格区分半球 / 球冠 / 碟形，复用 pv-lining 单一旋转曲面积分公式）
+fn dished_head_inner_area_m2(
+    head_kind: pv_model::SphericalHeadKind,
+    inner_diameter_mm: f64,
+    crown_radius_mm: f64,
+    knuckle_radius_mm: f64,
+    straight_flange_mm: f64,
+) -> f64 {
+    match head_kind {
+        pv_model::SphericalHeadKind::Hemispherical => DishedHeadLiningInput::exact_inner_area_m2(
+            inner_diameter_mm,
+            crown_radius_mm,
+            0.0,
+            straight_flange_mm,
+            true,
+        ),
+        pv_model::SphericalHeadKind::SphericalCap => DishedHeadLiningInput::exact_inner_area_m2(
+            inner_diameter_mm,
+            crown_radius_mm,
+            0.0,
+            straight_flange_mm,
+            false,
+        ),
+        pv_model::SphericalHeadKind::Torispherical => {
+            let eff_kr = if knuckle_radius_mm > 1e-3 {
+                knuckle_radius_mm
+            } else {
+                inner_diameter_mm * 0.1
+            };
+            DishedHeadLiningInput::exact_inner_area_m2(
+                inner_diameter_mm,
+                crown_radius_mm,
+                eff_kr,
+                straight_flange_mm,
+                false,
+            )
+        }
+    }
+}
+
+/// 从 `PvDocument` 提取全部内表面几何并核算整机衬胶/衬氟面积与衬层重量（支持显式传入 PTFE 贴衬/紧衬模式）
+#[must_use]
+pub fn evaluate_document_lining_area_with_mode(
+    doc: &PvDocument,
+    ptfe_mode: Option<PtfeLiningMode>,
+) -> VesselLiningAreaSummary {
     let mut input = VesselLiningAreaInput::default();
     for ap in &doc.assemblies {
         for mc in &ap.main_chain {
@@ -165,6 +263,34 @@ pub fn evaluate_document_lining_area(doc: &PvDocument) -> VesselLiningAreaSummar
                     input
                         .elliptical_heads
                         .push((inner_diameter_mm, straight_flange_mm));
+                }
+                MainComponentKind::SphericalDishedHead {
+                    head_kind,
+                    inner_diameter_mm,
+                    crown_radius_mm,
+                    knuckle_radius_mm,
+                    straight_flange_mm,
+                    ..
+                } => {
+                    let area_m2 = dished_head_inner_area_m2(
+                        head_kind,
+                        inner_diameter_mm,
+                        crown_radius_mm,
+                        knuckle_radius_mm,
+                        straight_flange_mm,
+                    );
+                    input.dished_heads.push(DishedHeadLiningInput {
+                        inner_diameter_mm,
+                        crown_radius_mm,
+                        knuckle_radius_mm,
+                        straight_flange_mm,
+                        surface_area_m2: area_m2,
+                    });
+                }
+                MainComponentKind::SphereShell {
+                    inner_diameter_mm, ..
+                } => {
+                    input.sphere_shells_di_mm.push(inner_diameter_mm);
                 }
                 MainComponentKind::Cone {
                     d1_mm,
@@ -188,18 +314,26 @@ pub fn evaluate_document_lining_area(doc: &PvDocument) -> VesselLiningAreaSummar
                     projection_mm,
                     wall_thickness_mm,
                     angle_deg,
+                    is_manhole,
+                    ref flange_spec,
                     ..
                 } = att.kind
                 {
-                    let pipe_od = dn_mm + 2.0 * wall_thickness_mm;
+                    let (ri_mm, ro_mm) =
+                        flange_spec.effective_pipe_radii_mm(dn_mm, wall_thickness_mm, is_manhole);
+                    let pipe_od = ro_mm * 2.0;
+                    let pipe_thk = (ro_mm - ri_mm).max(1.0);
+                    let dn_u = dn_mm.round().max(0.0) as u32;
+                    let flare_od = pv_standards::find_lining_flange_spec(dn_u)
+                        .map_or(0.0, |spec| spec.flare_od_mm);
                     input.nozzles.push(NozzleLiningInput {
                         tag: att.name.clone(),
                         pipe_od_mm: pipe_od,
-                        pipe_thickness_mm: wall_thickness_mm,
+                        pipe_thickness_mm: pipe_thk,
                         projection_len_mm: projection_mm,
-                        internal_projection_mm: 0.0,
+                        internal_projection_mm: flange_spec.internal_projection_mm.max(0.0),
                         clock_angle_deg: angle_deg,
-                        flange_lining_lip_od_mm: 0.0,
+                        flange_lining_lip_od_mm: flare_od,
                         internal_corner_radius_r_mm: 8.0,
                     });
                 }
@@ -207,14 +341,22 @@ pub fn evaluate_document_lining_area(doc: &PvDocument) -> VesselLiningAreaSummar
         }
     }
 
-    let system = lining_spec_to_system(&doc.lining);
+    let eff_mode = ptfe_mode.unwrap_or_else(|| infer_document_ptfe_mode(doc));
+    let system = lining_spec_to_system_with_mode(&doc.lining, Some(eff_mode));
     LiningLayoutEngine::compute_vessel_lining_area(&input, &system)
+}
+
+/// 从 `PvDocument` 提取全部内表面几何并核算整机衬胶/衬氟面积与衬层重量
+#[must_use]
+pub fn evaluate_document_lining_area(doc: &PvDocument) -> VesselLiningAreaSummary {
+    evaluate_document_lining_area_with_mode(doc, None)
 }
 
 /// 为 `PvDocument` 生成标准化湖阳内衬制造工艺卡
 #[must_use]
 pub fn build_document_lining_card(doc: &PvDocument) -> Option<LiningFabricationCard> {
-    let system = lining_spec_to_system(&doc.lining);
+    let eff_mode = infer_document_ptfe_mode(doc);
+    let system = lining_spec_to_system_with_mode(&doc.lining, Some(eff_mode));
     LiningProcessEngine::generate_fabrication_card(&doc.meta.equipment_tag, &system)
 }
 
@@ -427,6 +569,114 @@ mod tests {
         assert!(
             (vol - chamber_count as f64).abs() < 1e-9,
             "内容积应优先消费模型计算快照（期望 {chamber_count}，实际 {vol}）"
+        );
+    }
+
+    #[test]
+    fn test_lining_area_covers_sphere_and_dished_head() {
+        let mut doc = pv_model::presets::preset_spherical_tank();
+        doc.lining = LiningSpec {
+            kind: LiningKind::Ptfe,
+            thickness_mm: 4.0,
+            spark_test_kv: 15.0,
+            vent_hole: true,
+            extend_bolts: true,
+        };
+        let sphere_sum = evaluate_document_lining_area(&doc);
+        assert!(
+            sphere_sum.sphere_shell_area_m2 > 200.0,
+            "球罐球壳衬里面积应覆盖 π·Di²，实际 {}",
+            sphere_sum.sphere_shell_area_m2
+        );
+
+        let mut dished_doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        dished_doc.lining = doc.lining.clone();
+        let head_id = dished_doc.alloc_id();
+        if let Some(ap) = dished_doc.assemblies.first_mut() {
+            ap.main_chain.push(pv_model::MainComponent {
+                id: head_id,
+                name: "半球封头".to_string(),
+                material: "Q345R".to_string(),
+                density_kg_m3: 7850.0,
+                kind: MainComponentKind::SphericalDishedHead {
+                    head_kind: pv_model::SphericalHeadKind::Hemispherical,
+                    inner_diameter_mm: 1600.0,
+                    crown_radius_mm: 800.0,
+                    knuckle_radius_mm: 0.0,
+                    thickness_mm: 14.0,
+                    straight_flange_mm: 25.0,
+                    flipped: false,
+                    standard: "GB/T 25198-2023".to_string(),
+                },
+                visual: pv_model::PartVisual::default(),
+                mfg: pv_model::MfgStatus::default(),
+                attachments: Vec::new(),
+            });
+            // 设置某接管具有内伸长 L2=120mm 及显式 A 配管系列，应显著大于无内伸场景
+            if let Some(mc) = ap.main_chain.iter_mut().find(|m| !m.attachments.is_empty())
+                && let Some(att) = mc.attachments.iter_mut().find(|a| {
+                    matches!(
+                        a.kind,
+                        AttachmentKind::Nozzle {
+                            is_manhole: false,
+                            ..
+                        }
+                    )
+                })
+                && let AttachmentKind::Nozzle { flange_spec, .. } = &mut att.kind
+            {
+                flange_spec.internal_projection_mm = 120.0;
+                flange_spec.pipe_series = "A".to_string();
+            }
+        }
+
+        let bonded =
+            evaluate_document_lining_area_with_mode(&dished_doc, Some(PtfeLiningMode::SheetBonded));
+        let molded =
+            evaluate_document_lining_area_with_mode(&dished_doc, Some(PtfeLiningMode::MoldedTight));
+        assert!(bonded.head_area_m2 > 4.0);
+        assert!(bonded.nozzle_area_m2 > 0.0);
+        assert!(
+            bonded
+                .nozzle_flaring_blanks
+                .iter()
+                .any(|b| b.pipe_lining_axial_len_mm > 120.0 && b.flaring_lip_od_mm > 0.0)
+        );
+        assert!((bonded.wastage_factor - 1.15).abs() < 1e-6);
+        assert!((molded.wastage_factor - 1.10).abs() < 1e-6);
+        assert!(bonded.total_gross_area_m2 > molded.total_gross_area_m2);
+
+        // 验证 SphericalCap(缺省 crown_radius=0 不翻倍整球) 与 Torispherical 精确分段积分面积
+        let cap_zero = dished_head_inner_area_m2(
+            pv_model::SphericalHeadKind::SphericalCap,
+            1000.0,
+            0.0,
+            0.0,
+            0.0,
+        );
+        assert!(
+            cap_zero > 1.2 && cap_zero < 1.65,
+            "SphericalCap 缺省 Ri 不得翻倍成整球面积(3.14 m²)，实际 {cap_zero}"
+        );
+        let cap_1000 = dished_head_inner_area_m2(
+            pv_model::SphericalHeadKind::SphericalCap,
+            1000.0,
+            1000.0,
+            0.0,
+            0.0,
+        );
+        assert!((cap_1000 - 0.8418).abs() < 0.01);
+
+        let tori = dished_head_inner_area_m2(
+            pv_model::SphericalHeadKind::Torispherical,
+            1000.0,
+            1000.0,
+            100.0,
+            0.0,
+        );
+        assert!(
+            (tori - 0.9900).abs() < 0.01,
+            "Di=1000/Ri=1000/r=100 碟形精确积分面积应约 0.990 m²，实际 {tori}"
         );
     }
 }

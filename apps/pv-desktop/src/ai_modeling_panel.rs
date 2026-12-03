@@ -12,9 +12,9 @@ use crate::acp_client::{
     discover_installed_presets,
 };
 use crate::ai_agent::{
-    AgentEvent, AiAgentConfig, AiAgentRunner, AiProviderPreset, build_agent_system_prompt,
-    resolve_env_api_key, run_tool_on_engine,
+    AgentEvent, AiAgentConfig, AiAgentRunner, build_agent_system_prompt, run_tool_on_engine,
 };
+use crate::ai_settings_dialog::{AiQuickChipsMode, AiSettingsTab};
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_ai::runtime::ai_tools::{AiToolContext, dispatch_ai_tool};
 use pv_engine::EngineCommand;
@@ -56,6 +56,9 @@ pub struct AiModelingState {
     pub attach_path_draft: String,
     pub show_attach_bar: bool,
     pub show_settings: bool,
+    pub settings_tab: AiSettingsTab,
+    pub quick_chips_mode: AiQuickChipsMode,
+    pub collapse_history_steps: bool,
     pub detached_window: bool,
     pub run_mode: AiRunMode,
     pub agent_config: AiAgentConfig,
@@ -80,10 +83,21 @@ pub struct AiModelingState {
     pub test_conn_status: Option<(bool, String)>,
     /// 可撤销 AI 对话卡片索引 -> 生效时绑定的 `(tab_uid, scene_revision)`（防标签重排或模型推进后误撤最新修改）
     pub undoable_msg_revisions: HashMap<usize, (u64, u64)>,
+    /// 对话卡片索引 -> 本轮受影响/触及构件节点列表（用于卡片「定位高亮」一键联动视口）
+    pub msg_touched_nodes: HashMap<usize, Vec<pv_model::NodeId>>,
+    /// 正在执行中的工具所触及构件列表
+    pub pending_touched_nodes: Vec<pv_model::NodeId>,
+    /// 发起后台推理时锚定的 `(tab_uid, scene_revision)`（防止切页后写错文档）
+    pub pending_origin_lock: Option<(u64, u64)>,
+    /// 近期附带的图片 Base64 DataURL（供下一次 API 多模态请求消费后清空）
+    pub pending_vision_images: Vec<String>,
+    /// 缺失参数内联微确认表单状态
+    pub clarify_form: crate::ai_micro_form::AiClarifyFormState,
     pub picker: crate::project_dialogs::AsyncNativePicker,
-    /// AI 非敏感偏好是否已完成首帧加载（`ai_prefs` 会话内持久化，见 `crate::ai_prefs`）
+    pub pending_file_ingest: Option<crate::ai_file_ingest::AsyncFileIngestJob>,
+    /// AI 非敏感偏好加载与指纹/快照变更检测（`crate::ai_prefs`）
     pub prefs_loaded: bool,
-    /// 上一帧偏好快照文本（`ai_prefs` 变更检测用，变更即原子写盘）
+    pub saved_prefs_hash: u64,
     pub saved_prefs_snapshot: String,
 }
 
@@ -106,19 +120,17 @@ impl Default for AiModelingState {
         Self {
             messages: vec![AiChatMessage {
                 is_user: false,
-                summary: "已就绪（支持 ACP 本机代理直连、OpenAI 兼容 API 智能体及离线确定性工程指令，全部改动支持 Ctrl+Z 撤销）。可直接输入需求，或通过「+ 添加文件」导入 Excel(.xlsx)/Word(.docx)/CSV/JSON/DXF/.pvdoc/.ghpv 协同建模。".to_string(),
+                summary: "已就绪（支持 ACP 本地代理、OpenAI API 与离线指令，全部模型改动可 Ctrl+Z 撤销）。点击下方引导芯片或左下角「⚡ 模板」可快速填入指令，点击「+ 文件」支持导入图表与工艺条件。".to_string(),
                 executed_steps: Vec::new(),
-                review_items: vec![
-                    "示例 1：增加一个右边的鞍座，距离第一个鞍座1000".to_string(),
-                    "示例 2：N1,N2 往右移动 300；N1 方位角改为 90".to_string(),
-                    "示例 3：测量 N1 到 N2 的净距；试算压力 2.0 MPa".to_string(),
-                    "示例 4：把筒体壁厚改为 18；液位设为 65%；全机门禁自检".to_string(),
-                ],
+                review_items: Vec::new(),
             }],
             input_draft: String::new(),
             attach_path_draft: crate::default_output_file_path("nozzles.csv"),
             show_attach_bar: false,
             show_settings: false,
+            settings_tab: AiSettingsTab::Engine,
+            quick_chips_mode: AiQuickChipsMode::AutoEmptyOnly,
+            collapse_history_steps: true,
             detached_window: false,
             run_mode,
             agent_config,
@@ -146,14 +158,21 @@ impl Default for AiModelingState {
             pending_mutated: false,
             test_conn_status: None,
             undoable_msg_revisions: HashMap::new(),
+            msg_touched_nodes: HashMap::new(),
+            pending_touched_nodes: Vec::new(),
+            pending_origin_lock: None,
+            pending_vision_images: Vec::new(),
+            clarify_form: crate::ai_micro_form::AiClarifyFormState::default(),
             picker: crate::project_dialogs::AsyncNativePicker::default(),
+            pending_file_ingest: None,
             prefs_loaded: false,
+            saved_prefs_hash: 0,
             saved_prefs_snapshot: String::new(),
         }
     }
 }
 
-/// 渲染独立悬浮「AI 工艺建模」窗口（对标 GHPV 2.1「独立窗口」按钮）
+/// 渲染独立悬浮「AI 工艺建模」窗口
 pub fn show_detached_ai_window(app: &mut PvStudioApp, ctx: &egui::Context) {
     if !app.agent.ai_modeling.detached_window {
         return;
@@ -163,7 +182,7 @@ pub fn show_detached_ai_window(app: &mut PvStudioApp, ctx: &egui::Context) {
         ctx,
         "pv_dlg_ai_detached",
         "AI 工艺建模 — 独立窗口 (工艺理解 · 参数建模)",
-        [420.0, 560.0],
+        [480.0, 640.0],
         &mut open,
         |ui| {
             render_ai_modeling_body(app, ui, true);
@@ -283,11 +302,54 @@ impl AiBottomStackProbe {
     }
 }
 
+/// 高频快捷指令模板（供引导芯片与输入框旁「模板」菜单共用）
+const AI_QUICK_TEMPLATES: &[(&str, &str)] = &[
+    ("+右鞍座", "增加一个右边的鞍座，距离第一个鞍座1000"),
+    ("管口移位", "N1,N2 往右移动 300"),
+    ("改壁厚", "把筒体壁厚改为 18"),
+    ("测距", "测量 N1 到 N2 的净距"),
+    ("试算", "试算压力 2.0 MPa"),
+    ("液位60%", "液位设为 60%"),
+    ("门禁核查", "全机门禁自检"),
+];
+
+fn reset_ai_conversation(app: &mut PvStudioApp) {
+    if let Some(runner) = app.agent.ai_modeling.agent_runner.take() {
+        runner
+            .cancel_flag
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(sess) = &app.agent.ai_modeling.acp_session {
+        if app.agent.ai_modeling.acp_busy {
+            sess.cancel();
+        }
+        sess.reset_session();
+    }
+    let keep_detached = app.agent.ai_modeling.detached_window;
+    let keep_quick_mode = app.agent.ai_modeling.quick_chips_mode;
+    let keep_collapse = app.agent.ai_modeling.collapse_history_steps;
+    app.agent.ai_modeling.messages = AiModelingState::default().messages;
+    app.agent.ai_modeling.input_draft.clear();
+    app.agent.ai_modeling.acp_streaming_reply.clear();
+    app.agent.ai_modeling.acp_pending_permission = None;
+    app.agent.ai_modeling.acp_queued_prompt = None;
+    app.agent.ai_modeling.acp_first_turn = true;
+    app.agent.ai_modeling.acp_busy = false;
+    app.agent.ai_modeling.pending_progress = None;
+    app.agent.ai_modeling.pending_steps.clear();
+    app.agent.ai_modeling.pending_mutated = false;
+    app.agent.ai_modeling.undoable_msg_revisions.clear();
+    app.agent.ai_modeling.detached_window = keep_detached;
+    app.agent.ai_modeling.quick_chips_mode = keep_quick_mode;
+    app.agent.ai_modeling.collapse_history_steps = keep_collapse;
+    app.agent.agent_activity.is_busy = false;
+}
+
 fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool) {
     // 非敏感偏好会话内持久化：首帧加载、此后每帧比对快照变更即原子写盘
     crate::ai_prefs::sync_ai_prefs(&mut app.agent.ai_modeling);
-    // 顶部会话栏（对标 GHPV 2.1：AI 建模 + 运行模式徽标 / 报告 / 独立窗口 / 新建对话 / 设置）
-    ui.horizontal_wrapped(|ui| {
+    // 顶部会话栏（AI 建模 + 运行状态胶囊 / ⚙ 设置 / 新建 / 更多 ▾）
+    ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(
             RichText::new("AI 建模")
@@ -296,7 +358,7 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                 .color(theme::ACCENT_DARK),
         );
         let (mode_lbl, mode_color) = match app.agent.ai_modeling.run_mode {
-            AiRunMode::Offline => ("离线指令".to_string(), theme::TEXT_MUTED),
+            AiRunMode::Offline => ("离线".to_string(), theme::TEXT_MUTED),
             AiRunMode::Acp => {
                 if app.agent.ai_modeling.acp_connected {
                     let who = if app.agent.ai_modeling.acp_agent_label.is_empty() {
@@ -304,11 +366,11 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                     } else {
                         app.agent.ai_modeling.acp_agent_label.clone()
                     };
-                    (format!("ACP · {who}"), theme::WORKSHOP_GREEN)
+                    (format!("ACP·{who}"), theme::WORKSHOP_GREEN)
                 } else {
                     (
                         format!(
-                            "ACP · {} (未连)",
+                            "ACP·{} (未连)",
                             app.agent.ai_modeling.acp_config.preset.label()
                         ),
                         Color32::from_rgb(168, 92, 16),
@@ -317,424 +379,126 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
             }
             AiRunMode::OpenAiApi => {
                 if app.agent.ai_modeling.agent_config.has_usable_credentials() {
-                    ("API 智能体".to_string(), theme::WORKSHOP_GREEN)
+                    ("API".to_string(), theme::WORKSHOP_GREEN)
                 } else {
-                    ("API 待配 Key".to_string(), Color32::from_rgb(168, 92, 16))
+                    ("API 未配Key".to_string(), Color32::from_rgb(168, 92, 16))
                 }
             }
         };
-        ui.label(
-            RichText::new(format!("[{mode_lbl}]"))
-                .size(9.8)
-                .color(mode_color),
-        );
+        if ui
+            .add(
+                egui::Button::new(
+                    RichText::new(format!("[{mode_lbl}]"))
+                        .size(9.8)
+                        .color(mode_color),
+                )
+                .frame(false),
+            )
+            .on_hover_text("点击打开「AI 建模与 Agent 设置」检查或切换引擎")
+            .clicked()
+        {
+            app.agent.ai_modeling.settings_tab = AiSettingsTab::Engine;
+            app.agent.ai_modeling.show_settings = true;
+        }
+        if app.agent.ai_modeling.acp_config.auto_approve_all
+            && ui
+                .add(
+                    egui::Button::new(
+                        RichText::new("[免审批]")
+                            .size(9.6)
+                            .strong()
+                            .color(Color32::from_rgb(217, 119, 6)),
+                    )
+                    .frame(false),
+                )
+                .on_hover_text(
+                    "当前仅画布可逆建模免审批；文件写删/终端/网络请求仍需确认（点击管理安全权限）",
+                )
+                .clicked()
+        {
+            app.agent.ai_modeling.settings_tab = AiSettingsTab::Security;
+            app.agent.ai_modeling.show_settings = true;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
-            if ui.small_button("设置").clicked() {
-                app.agent.ai_modeling.show_settings = !app.agent.ai_modeling.show_settings;
-            }
+            ui.menu_button(RichText::new("更多 ▾").size(10.3), |ui| {
+                if is_detached {
+                    if ui.button("收回至右侧停靠栏").clicked() {
+                        app.agent.ai_modeling.detached_window = false;
+                        ui.close();
+                    }
+                } else if ui.button("弹出独立悬浮窗...").clicked() {
+                    app.agent.ai_modeling.detached_window = true;
+                    ui.close();
+                }
+                if ui.button("导出执行核查报告 (.md)...").clicked() {
+                    export_ai_report_markdown(app);
+                    ui.close();
+                }
+                ui.separator();
+                let mut show_chips_always =
+                    app.agent.ai_modeling.quick_chips_mode == AiQuickChipsMode::AlwaysShow;
+                if ui
+                    .checkbox(&mut show_chips_always, "常驻显示快捷指令条")
+                    .changed()
+                {
+                    app.agent.ai_modeling.quick_chips_mode = if show_chips_always {
+                        AiQuickChipsMode::AlwaysShow
+                    } else {
+                        AiQuickChipsMode::AutoEmptyOnly
+                    };
+                    ui.close();
+                }
+            });
             if ui
-                .small_button("报告")
-                .on_hover_text("导出本次 AI 建模执行明细与待复核报告 (.md)")
+                .small_button("⚙ 设置")
+                .on_hover_text("打开 AI 引擎、权限、MCP 桥接与界面细化设置弹窗")
                 .clicked()
             {
-                export_ai_report_markdown(app);
-            }
-            if !is_detached
-                && ui
-                    .small_button("独立窗口")
-                    .on_hover_text("弹出独立悬浮窗口，方便边看右侧属性边对话建模")
-                    .clicked()
-            {
-                app.agent.ai_modeling.detached_window = true;
+                app.agent.ai_modeling.show_settings = true;
             }
             if ui
                 .small_button("新建")
                 .on_hover_text("清空当前对话并开启新会话")
                 .clicked()
             {
-                if let Some(runner) = app.agent.ai_modeling.agent_runner.take() {
-                    runner
-                        .cancel_flag
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-                if let Some(sess) = &app.agent.ai_modeling.acp_session {
-                    if app.agent.ai_modeling.acp_busy {
-                        sess.cancel();
-                    }
-                    sess.reset_session();
-                }
-                let keep_detached = app.agent.ai_modeling.detached_window;
-                app.agent.ai_modeling.messages = AiModelingState::default().messages;
-                app.agent.ai_modeling.input_draft.clear();
-                app.agent.ai_modeling.acp_streaming_reply.clear();
-                app.agent.ai_modeling.acp_pending_permission = None;
-                app.agent.ai_modeling.acp_queued_prompt = None;
-                app.agent.ai_modeling.acp_first_turn = true;
-                app.agent.ai_modeling.acp_busy = false;
-                app.agent.ai_modeling.pending_progress = None;
-                app.agent.ai_modeling.pending_steps.clear();
-                app.agent.ai_modeling.pending_mutated = false;
-                app.agent.ai_modeling.undoable_msg_revisions.clear();
-                app.agent.ai_modeling.detached_window = keep_detached;
-                app.agent.agent_activity.is_busy = false;
+                reset_ai_conversation(app);
             }
         });
     });
 
-    if app.agent.ai_modeling.show_settings {
-        ui.add_space(3.0);
-        Frame::new()
-            .fill(theme::SURFACE_TOP)
-            .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-            .corner_radius(CornerRadius::same(4))
-            .inner_margin(Margin::symmetric(6, 5))
-            .show(ui, |ui| {
-                // 三段式运行引擎切换
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
-                    ui.label(RichText::new("模式:").size(10.3).strong().color(theme::ACCENT_DARK));
-                    for (mode, lbl) in [
-                        (AiRunMode::Acp, "ACP 本地代理"),
-                        (AiRunMode::OpenAiApi, "API 直连"),
-                        (AiRunMode::Offline, "离线指令"),
-                    ] {
-                        let active = app.agent.ai_modeling.run_mode == mode;
-                        if ui.selectable_label(active, RichText::new(lbl).size(10.2)).clicked() {
-                            app.agent.ai_modeling.run_mode = mode;
-                            app.agent.ai_modeling.agent_config.enabled_llm = mode == AiRunMode::OpenAiApi;
-                        }
-                    }
-                });
-                ui.separator();
-
-                match app.agent.ai_modeling.run_mode {
-                    AiRunMode::Acp => {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(3.0, 2.0);
-                            ui.label(RichText::new("代理:").size(10.3).color(theme::TEXT_SECONDARY));
-                            for preset in [
-                                AcpAgentPreset::Codex,
-                                AcpAgentPreset::ClaudeCode,
-                                AcpAgentPreset::OpenCode,
-                                AcpAgentPreset::Gemini,
-                                AcpAgentPreset::Custom,
-                            ] {
-                                let installed = app
-                                    .agent.ai_modeling
-                                    .acp_detected
-                                    .iter()
-                                    .find(|(p, _)| *p == preset)
-                                    .is_some_and(|(_, ok)| *ok);
-                                let lbl = if preset == AcpAgentPreset::Custom || !installed {
-                                    preset.label().to_string()
-                                } else {
-                                    format!("● {}", preset.label())
-                                };
-                                let selected = app.agent.ai_modeling.acp_config.preset == preset;
-                                if ui
-                                    .selectable_label(selected, RichText::new(lbl).size(10.0))
-                                    .on_hover_text(if installed {
-                                        "已在本机探测到该 ACP 代理"
-                                    } else if preset == AcpAgentPreset::Custom {
-                                        "手动填入任意兼容 ACP v1 的命令行代理"
-                                    } else {
-                                        "未在 PATH / Homebrew / ~/.local/bin 中检测到，可先安装后重扫"
-                                    })
-                                    .clicked()
-                                    && app.agent.ai_modeling.acp_config.preset != preset
-                                {
-                                    app.agent.ai_modeling.acp_config.preset = preset;
-                                    // 切换代理时断开旧会话，避免混淆
-                                    app.agent.ai_modeling.acp_session = None;
-                                    app.agent.ai_modeling.acp_connected = false;
-                                    app.agent.ai_modeling.acp_models.clear();
-                                    app.agent.ai_modeling.acp_current_model.clear();
-                                    app.agent.ai_modeling.acp_agent_label.clear();
-                                    app.agent.ai_modeling.acp_auth_label.clear();
-                                }
-                            }
-                        });
-
-                        if app.agent.ai_modeling.acp_config.preset == AcpAgentPreset::Custom {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("命令:").size(10.3));
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut app.agent.ai_modeling.acp_config.custom_command)
-                                        .hint_text("如 codex-acp 或 /path/to/agent")
-                                        .desired_width(155.0),
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("参数:").size(10.3));
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut app.agent.ai_modeling.acp_config.custom_args)
-                                        .hint_text("可选，空格分隔（如 --acp）")
-                                        .desired_width(155.0),
-                                );
-                            });
-                        }
-
-                        ui.checkbox(
-                            &mut app.agent.ai_modeling.acp_config.attach_mcp_server,
-                            RichText::new("会话启动时自动挂载 huyang-pv 实时 MCP 控制工具").size(10.1),
-                        );
-                        ui.horizontal_wrapped(|ui| {
-                            ui.checkbox(
-                                &mut app.agent.ai_modeling.acp_config.auto_approve_mcp_tools,
-                                RichText::new("自动放行建模/测距/自检工具").size(10.1),
-                            );
-                            ui.checkbox(
-                                &mut app.agent.ai_modeling.acp_config.auto_approve_all,
-                                RichText::new("全部免审批").size(10.1),
-                            );
-                        });
-                        // 审核 P1-S3：全部免审批开启时显示高危提示（文件写删/终端/网络仍需人工确认）
-                        if app.agent.ai_modeling.acp_config.auto_approve_all {
-                            ui.label(
-                                RichText::new(
-                                    "⚠ 高危模式：全部免审批已开启（仅画布内可逆建模操作自动放行，文件写入删除 / 终端 / 网络请求仍需人工确认；该开关不跨会话保留）",
-                                )
-                                .size(10.0)
-                                .color(Color32::from_rgb(217, 119, 6)),
-                            );
-                        }
-
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
-                            let btn_lbl = if app.agent.ai_modeling.acp_connected {
-                                "重连 ACP"
-                            } else {
-                                "连接 ACP"
-                            };
-                            if ui.small_button(btn_lbl).clicked() {
-                                connect_acp_session(app, ui.ctx());
-                            }
-                            if app.agent.ai_modeling.acp_session.is_some()
-                                && ui.small_button("断开").clicked()
-                            {
-                                app.agent.ai_modeling.acp_session = None;
-                                app.agent.ai_modeling.acp_connected = false;
-                                app.agent.ai_modeling.acp_busy = false;
-                                app.agent.ai_modeling.pending_progress = None;
-                                app.agent.ai_modeling.acp_status = "已手动断开 ACP 会话".to_string();
-                                app.agent.agent_activity.is_busy = false;
-                            }
-                            if ui.small_button("扫描本机代理").clicked() {
-                                app.agent.ai_modeling.acp_detected = discover_installed_presets()
-                                    .into_iter()
-                                    .map(|(p, path)| (p, path.is_some()))
-                                    .collect();
-                            }
-                        });
-
-                        if !app.agent.ai_modeling.acp_models.is_empty() {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("模型:").size(10.3));
-                                let current_id = app.agent.ai_modeling.acp_current_model.clone();
-                                let selected_label = app
-                                    .agent.ai_modeling
-                                    .acp_models
-                                    .iter()
-                                    .find(|m| m.model_id == current_id)
-                                    .map(|m| m.name.as_str())
-                                    .unwrap_or(if current_id.is_empty() {
-                                        "默认模型"
-                                    } else {
-                                        current_id.as_str()
-                                    });
-                                let mut picked_model: Option<String> = None;
-                                egui::ComboBox::from_id_salt(("pv_acp_model_combo", is_detached))
-                                    .selected_text(selected_label)
-                                    .width(175.0)
-                                    .show_ui(ui, |ui| {
-                                        for m in &app.agent.ai_modeling.acp_models {
-                                            if ui
-                                                .selectable_label(
-                                                    m.model_id == current_id,
-                                                    format!("{} ({})", m.name, m.model_id),
-                                                )
-                                                .clicked()
-                                            {
-                                                picked_model = Some(m.model_id.clone());
-                                            }
-                                        }
-                                    });
-                                if let Some(mid) = picked_model {
-                                    app.agent.ai_modeling.acp_current_model = mid.clone();
-                                    if let Some(sess) = &app.agent.ai_modeling.acp_session {
-                                        sess.set_model(mid);
-                                    }
-                                }
-                            });
-                        }
-
-                        if !app.agent.ai_modeling.acp_status.is_empty() {
-                            let st_color = if app.agent.ai_modeling.acp_connected {
-                                theme::WORKSHOP_GREEN
-                            } else {
-                                theme::TEXT_SECONDARY
-                            };
-                            ui.label(
-                                RichText::new(&app.agent.ai_modeling.acp_status)
-                                    .size(9.8)
-                                    .color(st_color),
-                            );
-                        }
-                        if !app.agent.ai_modeling.acp_auth_label.is_empty() {
-                            ui.label(
-                                RichText::new(format!("鉴权状态：{}", app.agent.ai_modeling.acp_auth_label))
-                                    .size(9.6)
-                                    .color(theme::TEXT_MUTED),
-                            );
-                        }
-                    }
-                    AiRunMode::OpenAiApi => {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(3.0, 2.0);
-                            ui.label(RichText::new("预设:").size(10.3).color(theme::TEXT_SECONDARY));
-                            for preset in [
-                                AiProviderPreset::DeepSeek,
-                                AiProviderPreset::OpenAi,
-                                AiProviderPreset::Qwen,
-                                AiProviderPreset::Ollama,
-                                AiProviderPreset::Custom,
-                            ] {
-                                let selected = app.agent.ai_modeling.agent_config.provider == preset;
-                                if ui.selectable_label(selected, RichText::new(preset.label()).size(10.0)).clicked() {
-                                    app.agent.ai_modeling.agent_config.provider = preset;
-                                    app.agent.ai_modeling.agent_config.api_endpoint = preset.default_endpoint().to_string();
-                                    app.agent.ai_modeling.agent_config.api_model = preset.default_model().to_string();
-                                    app.agent.ai_modeling.test_conn_status = None;
-                                }
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("模型:").size(10.3));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut app.agent.ai_modeling.agent_config.api_model)
-                                    .desired_width(155.0),
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("接口:").size(10.3));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut app.agent.ai_modeling.agent_config.api_endpoint)
-                                    .desired_width(155.0),
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Key:").size(10.3));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut app.agent.ai_modeling.agent_config.api_key)
-                                    .password(true)
-                                    .hint_text(if resolve_env_api_key().is_some() {
-                                        "已检测到环境变量密钥（留空自动复用）"
-                                    } else {
-                                        "输入 sk-... 或留空使用 Ollama 本地"
-                                    })
-                                    .desired_width(155.0),
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("轮次:").size(10.3));
-                            ui.add(
-                                egui::DragValue::new(&mut app.agent.ai_modeling.agent_config.max_tool_rounds)
-                                    .range(1..=16),
-                            );
-                            if ui.small_button("测试连接").clicked() {
-                                match AiAgentRunner::start_connection_test(
-                                    &app.agent.ai_modeling.agent_config,
-                                    ui.ctx().clone(),
-                                ) {
-                                    Ok(runner) => {
-                                        app.agent.ai_modeling.agent_runner = Some(runner);
-                                        app.agent.ai_modeling.test_conn_status =
-                                            Some((true, "正在探测接口连通性...".to_string()));
-                                    }
-                                    Err(e) => {
-                                        app.agent.ai_modeling.test_conn_status = Some((false, e));
-                                    }
-                                }
-                            }
-                        });
-                        if let Some((ok, msg)) = &app.agent.ai_modeling.test_conn_status {
-                            ui.label(
-                                RichText::new(msg)
-                                    .size(9.8)
-                                    .color(if *ok {
-                                        theme::WORKSHOP_GREEN
-                                    } else {
-                                        Color32::from_rgb(186, 54, 48)
-                                    }),
-                            );
-                        }
-                    }
-                    AiRunMode::Offline => {
-                        ui.label(
-                            RichText::new("当前为离线确定性工程指令模式（无需网络与密钥），支持平移/旋转/壁厚/增删构件/换材/测距/试算与门禁自检。")
-                                .size(10.0)
-                                .color(theme::TEXT_SECONDARY),
-                        );
-                    }
+    // 快捷指令引导芯片：默认仅在空对话引导时显示，进入对话后让出视野
+    let should_show_chips = match app.agent.ai_modeling.quick_chips_mode {
+        AiQuickChipsMode::AlwaysShow => true,
+        AiQuickChipsMode::AutoEmptyOnly => app.agent.ai_modeling.messages.len() <= 1,
+        AiQuickChipsMode::MenuOnly => false,
+    };
+    if should_show_chips {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+            for &(lbl, tpl) in AI_QUICK_TEMPLATES {
+                if ui
+                    .small_button(RichText::new(lbl).size(10.1))
+                    .on_hover_text(tpl)
+                    .clicked()
+                {
+                    app.agent.ai_modeling.input_draft = tpl.to_string();
                 }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.checkbox(
-                        &mut app.agent.agent_activity.cursor_visible,
-                        RichText::new("视口显示 AI 协同活动徽标").size(10.2),
-                    );
-                });
-                let bridge_note = if let Some(port) = app.agent.agent_activity.bridge_port {
-                    format!("MCP 实时桥接：127.0.0.1:{port}（外部 Agent 可直接操控当前视口）")
-                } else {
-                    format!("MCP 实时桥接：{}", app.agent.agent_activity.bridge_status)
-                };
-                ui.label(RichText::new(bridge_note).size(9.8).color(theme::TEXT_MUTED));
-            });
-    }
-
-    ui.add_space(4.0);
-
-    // 快捷指令芯片（1-click 填入常用建模/改图/测距/试算指令）
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
-        for (lbl, tpl) in [
-            ("+右鞍座", "增加一个右边的鞍座，距离第一个鞍座1000"),
-            ("管口移位", "N1,N2 往右移动 300"),
-            ("改壁厚", "把筒体壁厚改为 18"),
-            ("测距", "测量 N1 到 N2 的净距"),
-            ("试算", "试算压力 2.0 MPa"),
-            ("液位60%", "液位设为 60%"),
-            ("门禁核查", "全机门禁自检"),
-        ] {
-            if ui
-                .small_button(RichText::new(lbl).size(10.3))
-                .on_hover_text(tpl)
-                .clicked()
-            {
-                app.agent.ai_modeling.input_draft = tpl.to_string();
             }
-        }
-    });
+        });
+    }
 
     ui.add_space(4.0);
     ui.separator();
     ui.add_space(4.0);
 
-    // 审核 P1-S3：全部免审批开启期间，对话区顶部常驻高危横幅
-    if app.agent.ai_modeling.acp_config.auto_approve_all {
-        ui.label(
-            RichText::new("⚠ 免审批模式运行中：文件写入删除 / 终端 / 网络请求仍需人工确认")
-                .size(10.0)
-                .color(Color32::from_rgb(217, 119, 6)),
-        );
-        ui.add_space(2.0);
-    }
-
     // 对话记录区
     let mut logged_feedback: Option<String> = None;
     let mut undo_msg_idx: Option<usize> = None;
+    let mut highlight_nodes: Option<Vec<pv_model::NodeId>> = None;
+    let total_msgs = app.agent.ai_modeling.messages.len();
+    let collapse_history = app.agent.ai_modeling.collapse_history_steps;
     // 输入栈实测高度缓存：条件状态条 / 权限卡出现或消失时消息区下一帧自动让位，
     // 发送按钮不再被顶出面板；同时取消 440 上限，大屏时消息区吃满剩余高度
     let bottom_fit = AiBottomStackFit::new(is_detached);
@@ -759,8 +523,8 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(if msg.is_user { "工程师指令" } else { "AI 工艺建模" })
-                                    .size(10.2)
+                                RichText::new(if msg.is_user { "工程师指令" } else { "AI 建模助手" })
+                                    .size(10.1)
                                     .strong()
                                     .color(if msg.is_user {
                                         theme::ACCENT_DARK
@@ -785,8 +549,8 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                                             .add_enabled(
                                                 rev_matches,
                                                 egui::Button::new(
-                                                    RichText::new("撤销本轮")
-                                                        .size(9.8)
+                                                    RichText::new("撤销")
+                                                        .size(9.6)
                                                         .color(btn_color),
                                                 )
                                                 .frame(false),
@@ -794,22 +558,38 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                                             .on_hover_text(if rev_matches {
                                                 "撤销本条 AI 执行的模型修改（等同 Ctrl+Z）"
                                             } else {
-                                                "模型版本已推进或已切换标签页，为防止误撤最新改动，请使用 Ctrl+Z 按历史顺序撤销"
+                                                "模型版本已推进或已切换标签页，请使用 Ctrl+Z 按历史顺序撤销"
                                             });
                                         if rev_matches && resp.clicked() {
                                             undo_msg_idx = Some(idx);
                                         }
                                     }
+                                    if let Some(nodes) = app.agent.ai_modeling.msg_touched_nodes.get(&idx)
+                                        && !nodes.is_empty()
+                                        && ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(format!("定位({})", nodes.len()))
+                                                        .size(9.6)
+                                                        .color(theme::ACCENT_DARK),
+                                                )
+                                                .frame(false),
+                                            )
+                                            .on_hover_text("在 3D 视口选中并聚焦本轮改动构件")
+                                            .clicked()
+                                    {
+                                        highlight_nodes = Some(nodes.clone());
+                                    }
                                     if ui
                                         .add(
                                             egui::Button::new(
-                                                RichText::new("记录偏差")
-                                                    .size(9.8)
+                                                RichText::new("偏差")
+                                                    .size(9.6)
                                                     .color(Color32::from_rgb(168, 92, 16)),
                                             )
                                             .frame(false),
                                         )
-                                        .on_hover_text("将本条建模偏差沉淀至本地日志目录 ai_failures.jsonl，供后续软件优化与回归测试")
+                                        .on_hover_text("将本条建模偏差记录至本地日志目录 ai_failures.jsonl")
                                         .clicked()
                                     {
                                         logged_feedback = Some(format!("{} | {:?}", msg.summary, msg.review_items));
@@ -817,7 +597,7 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                                     if ui
                                         .add(
                                             egui::Button::new(
-                                                RichText::new("复制").size(9.8).color(theme::TEXT_MUTED),
+                                                RichText::new("复制").size(9.6).color(theme::TEXT_MUTED),
                                             )
                                             .frame(false),
                                         )
@@ -842,18 +622,21 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                                 .color(theme::TEXT_PRIMARY),
                         );
                         if !msg.executed_steps.is_empty() {
+                            let auto_open = !collapse_history
+                                || idx + 1 == total_msgs
+                                || !msg.review_items.is_empty();
                             egui::CollapsingHeader::new(
                                 RichText::new(format!("执行明细 ({} 项)", msg.executed_steps.len()))
-                                    .size(10.4)
+                                    .size(10.2)
                                     .color(theme::WORKSHOP_GREEN),
                             )
                             .id_salt(("ai_exec_detail", is_detached, idx))
-                            .default_open(true)
+                            .default_open(auto_open)
                             .show(ui, |ui| {
                                 for step in &msg.executed_steps {
                                     ui.label(
                                         RichText::new(format!("• {step}"))
-                                            .size(10.3)
+                                            .size(10.2)
                                             .color(theme::TEXT_PRIMARY),
                                     );
                                 }
@@ -873,7 +656,10 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                 ui.add_space(5.0);
             }
 
-            if app.agent.ai_modeling.acp_busy || !app.agent.ai_modeling.acp_streaming_reply.is_empty() {
+            let live_busy = app.agent.ai_modeling.acp_busy
+                || !app.agent.ai_modeling.acp_streaming_reply.is_empty()
+                || app.agent.ai_modeling.agent_runner.is_some();
+            if live_busy {
                 Frame::new()
                     .fill(theme::SURFACE_TOP)
                     .stroke(Stroke::new(0.9, theme::ACCENT_BLUE))
@@ -883,8 +669,14 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.spinner();
+                            let stage_txt = app
+                                .agent
+                                .ai_modeling
+                                .pending_progress
+                                .as_deref()
+                                .unwrap_or("AI 工艺建模 · 实时生成中");
                             ui.label(
-                                RichText::new("AI 工艺建模 · 实时生成中")
+                                RichText::new(stage_txt)
                                     .size(10.2)
                                     .strong()
                                     .color(theme::ACCENT_BLUE),
@@ -909,7 +701,22 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                     });
                 ui.add_space(5.0);
             }
+            crate::ai_micro_form::render_clarify_micro_form(app, ui);
         });
+
+    if let Some(nodes) = highlight_nodes
+        && let Some(first) = nodes.first().copied()
+    {
+        if let Some(tab) = app.engine.current_mut() {
+            tab.selected_node = Some(first);
+        }
+        app.ui.selected_assembly_idx = None;
+        app.engine.fit_selected_node();
+        app.engine.status_message = format!(
+            "已在视口高亮并定位构件 #{first}（共 {} 项关联）",
+            nodes.len()
+        );
+    }
 
     if let Some(detail) = logged_feedback {
         match crate::ai_file_ingest::append_ai_failure_log(
@@ -937,11 +744,14 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                     .is_some_and(|t| t.tab_uid == bound_uid && t.scene.revision == bound_rev)
             });
         if still_matches {
-            app.engine.dispatch(EngineCommand::Undo);
-            app.agent.ai_modeling.undoable_msg_revisions.remove(&idx);
-            app.agent
-                .agent_activity
-                .record_activity("undo", "已通过对话卡片撤销 AI 修改", None);
+            if app.dispatch_core_command(EngineCommand::Undo) {
+                app.agent.ai_modeling.undoable_msg_revisions.remove(&idx);
+                app.agent.agent_activity.record_activity(
+                    "undo",
+                    "已通过对话卡片撤销 AI 修改",
+                    None,
+                );
+            }
         } else {
             app.agent.ai_modeling.undoable_msg_revisions.remove(&idx);
             app.engine.status_message =
@@ -980,12 +790,20 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
             );
         });
 
-    if let Some((_, picked)) = app.agent.ai_modeling.picker.poll()
+    if let Some((target, picked)) = app.agent.ai_modeling.picker.poll()
         && let Some(chosen) = picked
     {
-        app.agent.ai_modeling.attach_path_draft = chosen.clone();
-        crate::ai_file_ingest::ingest_file_into_ai_chat(app, &chosen);
-        app.agent.ai_modeling.show_attach_bar = false;
+        if target == crate::project_dialogs::NativePickTarget::AiWorkspaceDir {
+            let p = std::path::PathBuf::from(chosen.trim());
+            if p.is_dir() {
+                app.engine.status_message = format!("已切换 AI 工作区沙盒目录：{}", p.display());
+                app.agent.workspace_root = p;
+            }
+        } else {
+            app.agent.ai_modeling.attach_path_draft = chosen.clone();
+            crate::ai_file_ingest::ingest_file_into_ai_chat(app, &chosen);
+            app.agent.ai_modeling.show_attach_bar = false;
+        }
     }
     let ai_picker_busy = app.agent.ai_modeling.picker.is_busy();
     if ai_picker_busy {
@@ -997,13 +815,13 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut app.agent.ai_modeling.attach_path_draft)
-                    .hint_text("路径（.xlsx/.docx/.csv/.json/.dxf/.pvdoc/.ghpv/.txt）...")
+                    .hint_text("路径（.pdf/.png/.jpg/.xlsx/.xls/.docx/.doc/.csv/.json/.dxf/.pvdoc）...")
                     .desired_width((ui.available_width() - 108.0).max(80.0)),
             );
             let pick_lbl = if ai_picker_busy { "…" } else { "浏览" };
             if ui
                 .add_enabled(!ai_picker_busy, egui::Button::new(pick_lbl).small())
-                .on_hover_text("打开系统文件选择框选取 Excel/Word/CSV/DXF/JSON/模型文件")
+                .on_hover_text("打开系统文件选择框选取 PDF/图片/Excel(.xlsx,.xls)/Word(.docx,.doc)/CSV/DXF/JSON/模型文件")
                 .clicked()
             {
                 app.agent.ai_modeling.picker.start(
@@ -1016,6 +834,17 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                 crate::ai_file_ingest::ingest_file_into_ai_chat(app, &path);
                 app.agent.ai_modeling.show_attach_bar = false;
             }
+        });
+    }
+    if let Some(job) = &app.agent.ai_modeling.pending_file_ingest {
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(
+                RichText::new(format!("正在解析并识别 {} ...", job.label))
+                    .size(10.0)
+                    .color(theme::ACCENT_DARK),
+            );
         });
     }
 
@@ -1120,7 +949,7 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
         egui::TextEdit::multiline(&mut app.agent.ai_modeling.input_draft)
             .desired_rows(3)
             .desired_width(ui.available_width())
-            .hint_text("输入建模或修改要求（Cmd/Ctrl+Enter 发送）...\n如：N1 往左移动 400；测量 N1 到 N2 净距；试算压力 2.0 MPa"),
+            .hint_text("输入建模或修改要求（Cmd/Ctrl+Enter 发送）..."),
     );
 
     let mut should_send = !is_agent_running
@@ -1131,28 +960,38 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
     ui.add_space(3.0);
     ui.horizontal(|ui| {
         if ui
-            .small_button("+ 添加文件")
-            .on_hover_text("导入 Excel(.xlsx) 条件/管口表、Word(.docx) 条件书、CSV/TSV 表、DesignSpec/SW6 JSON、2D DXF 图纸、TXT/MD 或 .pvdoc/.ghpv 参考底模")
+            .small_button("+ 文件")
+            .on_hover_text("导入 PDF / 图片 OCR / Excel(.xlsx,.xls) / Word(.docx,.doc) / CSV / JSON / DXF / .pvdoc / .ghpv")
             .clicked()
         {
             app.agent.ai_modeling.show_attach_bar = !app.agent.ai_modeling.show_attach_bar;
         }
+        ui.menu_button(RichText::new("⚡ 模板").size(10.2), |ui| {
+            for &(lbl, tpl) in AI_QUICK_TEMPLATES {
+                if ui.button(format!("{lbl}  —  {tpl}")).clicked() {
+                    app.agent.ai_modeling.input_draft = tpl.to_string();
+                    ui.close();
+                }
+            }
+        });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let can_send = !is_agent_running && !app.agent.ai_modeling.input_draft.trim().is_empty();
+            let can_send =
+                !is_agent_running && !app.agent.ai_modeling.input_draft.trim().is_empty();
             let send_lbl = match app.agent.ai_modeling.run_mode {
-                AiRunMode::Acp => "ACP 协同执行",
-                AiRunMode::OpenAiApi => "API 协同执行",
-                AiRunMode::Offline => "发送执行",
+                AiRunMode::Acp => "ACP 执行",
+                AiRunMode::OpenAiApi => "API 执行",
+                AiRunMode::Offline => "发送",
             };
             if ui
                 .add_enabled(
                     can_send,
-                    egui::Button::new(RichText::new(send_lbl).color(Color32::WHITE))
-                        .fill(if can_send {
+                    egui::Button::new(RichText::new(send_lbl).color(Color32::WHITE)).fill(
+                        if can_send {
                             theme::ACCENT_BLUE
                         } else {
                             theme::BORDER_LIGHT
-                        }),
+                        },
+                    ),
                 )
                 .clicked()
             {
@@ -1223,13 +1062,32 @@ fn export_ai_report_markdown(app: &mut PvStudioApp) {
 }
 
 /// 本地确定性自然语言工程指令解析与事务执行引擎（整段多行指令合并为单次 Ctrl+Z 撤销）
-fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
+pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
     app.agent.ai_modeling.messages.push(AiChatMessage {
         is_user: true,
         summary: prompt.trim().to_string(),
         executed_steps: Vec::new(),
         review_items: Vec::new(),
     });
+
+    // 审图只读模式下若收到非纯只读/非直接撤销的 AI 修改指令，强制先切入「AI 试改预览态」并打改前基线快照
+    let trimmed_prompt = prompt.trim();
+    let lower_prompt = trimmed_prompt.to_ascii_lowercase();
+    let is_pure_undo_redo = matches!(
+        lower_prompt.as_str(),
+        "撤销" | "上一步" | "undo" | "重做" | "下一步" | "redo"
+    );
+    let is_pure_readonly_check = is_pure_readonly_review_prompt(trimmed_prompt);
+    if app.review.review_mode_active
+        && app.review.ai_trial_preview.is_none()
+        && !is_pure_undo_redo
+        && !is_pure_readonly_check
+    {
+        let target_node = app.engine.current().and_then(|t| t.selected_node);
+        let saved_draft = app.agent.ai_modeling.input_draft.clone();
+        app.begin_ai_trial_for_note(None, target_node, trimmed_prompt.to_string());
+        app.agent.ai_modeling.input_draft = saved_draft;
+    }
 
     let mut undo_tx = app.engine.begin_undo_transaction();
     let mut mutated_model = false;
@@ -1251,16 +1109,23 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
-            let tctx = AiToolContext {
-                workspace_root: Some(&ws_root),
-                allow_disk_io: false,
-            };
-            match dispatch_ai_tool(&mut app.engine, "undo", &json!({}), &tctx) {
-                Ok(r) => {
-                    executed.push(r.summary_line);
-                    any_mutated = false;
+            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+                let _ = app.dispatch_core_command(EngineCommand::Undo);
+                review.push(
+                    "审图只读模式下已拦截直接撤销，请使用「AI 试改」或切换至设计模式".to_string(),
+                );
+            } else {
+                let tctx = AiToolContext {
+                    workspace_root: Some(&ws_root),
+                    allow_disk_io: false,
+                };
+                match dispatch_ai_tool(&mut app.engine, "undo", &json!({}), &tctx) {
+                    Ok(r) => {
+                        executed.push(r.summary_line);
+                        any_mutated = false;
+                    }
+                    Err((_c, e)) => review.push(format!("撤销失败：{e}")),
                 }
-                Err((_c, e)) => review.push(format!("撤销失败：{e}")),
             }
             undo_tx = app.engine.begin_undo_transaction();
             continue;
@@ -1271,16 +1136,23 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
-            let tctx = AiToolContext {
-                workspace_root: Some(&ws_root),
-                allow_disk_io: false,
-            };
-            match dispatch_ai_tool(&mut app.engine, "redo", &json!({}), &tctx) {
-                Ok(r) => {
-                    executed.push(r.summary_line);
-                    any_mutated = true;
+            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+                let _ = app.dispatch_core_command(EngineCommand::Redo);
+                review.push(
+                    "审图只读模式下已拦截直接重做，请使用「AI 试改」或切换至设计模式".to_string(),
+                );
+            } else {
+                let tctx = AiToolContext {
+                    workspace_root: Some(&ws_root),
+                    allow_disk_io: false,
+                };
+                match dispatch_ai_tool(&mut app.engine, "redo", &json!({}), &tctx) {
+                    Ok(r) => {
+                        executed.push(r.summary_line);
+                        any_mutated = true;
+                    }
+                    Err((_c, e)) => review.push(format!("重做失败：{e}")),
                 }
-                Err((_c, e)) => review.push(format!("重做失败：{e}")),
             }
             undo_tx = app.engine.begin_undo_transaction();
             continue;
@@ -1302,6 +1174,11 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 any_mutated |= mutated_model;
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
+            }
+            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+                review.push("审图批注只读模式下禁止直接保存快照，请先开启「AI 试改」".to_string());
+                undo_tx = app.engine.begin_undo_transaction();
+                continue;
             }
             let mut label = line.to_string();
             for key in [
@@ -1342,6 +1219,11 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 any_mutated |= mutated_model;
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
+            }
+            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+                review.push("审图批注只读模式下禁止直接恢复快照，请先开启「AI 试改」".to_string());
+                undo_tx = app.engine.begin_undo_transaction();
+                continue;
             }
             let idx = extract_last_number(line)
                 .map(|v| v.max(0.0) as usize)
@@ -1474,8 +1356,7 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 dispatch_atomic_batch(app, "AI 批量删除附属件", cmds);
                 mutated_model = true;
             } else if let Some(sel_id) = app.engine.current().and_then(|t| t.selected_node) {
-                app.engine
-                    .dispatch(EngineCommand::DeleteNode { node_id: sel_id });
+                app.dispatch_core_command(EngineCommand::DeleteNode { node_id: sel_id });
                 executed.push(format!("已删除当前选中构件 #{sel_id}（可 Ctrl+Z 撤销）"));
                 deleted += 1;
                 mutated_model = true;
@@ -1590,7 +1471,7 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
             {
                 let new_off = (base_offset + offset_delta).max(100.0);
                 let name = format!("鞍座(AI+{offset_delta:.0})");
-                app.engine.dispatch(EngineCommand::AttachToMain {
+                app.dispatch_core_command(EngineCommand::AttachToMain {
                     parent_main_id: pid,
                     name: name.clone(),
                     material: "Q235B".to_string(),
@@ -1632,7 +1513,7 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
                 let di = app.suggested_diameter_mm();
                 let rec_proj =
                     (di * 0.5 + pv_engine::recommend_nozzle_projection_mm(dn, 1.6, 0.0)).max(400.0);
-                app.engine.dispatch(EngineCommand::AttachToMain {
+                app.dispatch_core_command(EngineCommand::AttachToMain {
                     parent_main_id: pid,
                     name: tag.clone(),
                     material: crate::dialog_helpers::primary_shell_material(app)
@@ -1683,9 +1564,18 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
             continue;
         }
 
-        review.push(format!(
-            "暂未识别指令「{line}」（支持：平移/旋转管口、改壁厚/口径/长度、增删鞍座/接管、换材、设液位、门禁自检）"
-        ));
+        if crate::ai_micro_form::try_seed_clarify_form_from_prompt(
+            &mut app.agent.ai_modeling.clarify_form,
+            line,
+        ) {
+            review.push(format!(
+                "检测到建机需求「{line}」，已展开下方微确认卡片，请补全参数后一键生成"
+            ));
+        } else {
+            review.push(format!(
+                "暂未识别指令「{line}」（支持：平移/旋转管口、改壁厚/口径/长度、增删鞍座/接管、换材、设液位、门禁自检）"
+            ));
+        }
     }
 
     if let Some(tx) = undo_tx {
@@ -1726,9 +1616,64 @@ fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &str) {
     }
 }
 
+/// 判断自然语言指令是否为纯只读检查/校核/诊断（含任何改模、写快照、删除、导入或撤销动作词均返回 false）
+fn is_pure_readonly_review_prompt(prompt: &str) -> bool {
+    const READONLY_VERBS: &[&str] = &[
+        "检查", "校核", "校验", "查看", "诊断", "查阅", "测距", "测量",
+    ];
+    const MUTATE_VERBS: &[&str] = &[
+        "改",
+        "设",
+        "增",
+        "添",
+        "加",
+        "删",
+        "移",
+        "翻",
+        "复",
+        "插",
+        "建",
+        "创",
+        "替",
+        "换",
+        "恢复",
+        "保存",
+        "撤销",
+        "重做",
+        "快照",
+        "检查点",
+        "批量",
+        "导入",
+        "新建",
+        "生成",
+        "undo",
+        "redo",
+    ];
+    let lines: Vec<&str> = prompt
+        .split(['\n', ';', '；'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    !lines.is_empty()
+        && lines.iter().all(|line| {
+            let lower = line.to_ascii_lowercase();
+            READONLY_VERBS.iter().any(|v| line.contains(v))
+                && !MUTATE_VERBS.iter().any(|m| lower.contains(m))
+        })
+}
+
 /// 启动后台 LLM 多轮 Tool-Calling 会话
 fn start_llm_agent_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Context) {
     let trimmed = prompt.trim();
+    if app.review.review_mode_active
+        && app.review.ai_trial_preview.is_none()
+        && !is_pure_readonly_review_prompt(trimmed)
+    {
+        let target_node = app.engine.current().and_then(|t| t.selected_node);
+        let saved_draft = app.agent.ai_modeling.input_draft.clone();
+        app.begin_ai_trial_for_note(None, target_node, trimmed.to_string());
+        app.agent.ai_modeling.input_draft = saved_draft;
+    }
     app.agent.ai_modeling.messages.push(AiChatMessage {
         is_user: true,
         summary: trimmed.to_string(),
@@ -1736,11 +1681,24 @@ fn start_llm_agent_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Conte
         review_items: Vec::new(),
     });
 
+    let origin_lock = app.engine.current().map(|t| (t.tab_uid, t.scene.revision));
+    let mut vision_images = std::mem::take(&mut app.agent.ai_modeling.pending_vision_images);
+    if app
+        .agent
+        .ai_modeling
+        .agent_config
+        .attach_viewport_screenshot
+        && let Some(snap_url) = crate::ai_micro_form::render_viewport_snapshot_data_url(&app.engine)
+    {
+        vision_images.push(snap_url);
+    }
+
     let sys_prompt = build_agent_system_prompt(&app.engine);
     match AiAgentRunner::start_chat_session(
         &app.agent.ai_modeling.agent_config,
         sys_prompt,
         trimmed.to_string(),
+        vision_images,
         ctx.clone(),
     ) {
         Ok(runner) => {
@@ -1748,6 +1706,8 @@ fn start_llm_agent_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Conte
             app.agent.ai_modeling.pending_progress =
                 Some("正在联系大模型规划工艺工具调用...".to_string());
             app.agent.ai_modeling.pending_steps.clear();
+            app.agent.ai_modeling.pending_touched_nodes.clear();
+            app.agent.ai_modeling.pending_origin_lock = origin_lock;
             app.agent.ai_modeling.pending_mutated = false;
             app.agent.agent_activity.is_busy = true;
             app.agent.agent_activity.record_activity(
@@ -1772,6 +1732,7 @@ fn start_llm_agent_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Conte
 
 /// 每帧在 UI 主线程非阻塞轮询后台智能体（API 与 ACP）事件并同步视口活动状态
 pub fn poll_ai_agent_events(app: &mut PvStudioApp, ctx: &egui::Context) {
+    crate::ai_file_ingest::poll_async_file_ingest(app, ctx);
     poll_api_runner_events(app, ctx);
     poll_acp_events(app, ctx);
 }
@@ -1812,14 +1773,42 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                 tool_name,
                 arguments,
             } => {
-                let (reply_json, touched, step_desc, mutated) = run_tool_on_engine(
-                    &mut app.engine,
-                    &tool_name,
-                    &arguments,
-                    &app.agent.workspace_root,
-                );
+                let read_only_review =
+                    app.review.review_mode_active && app.review.ai_trial_preview.is_none();
+                let tab_switched = app
+                    .agent
+                    .ai_modeling
+                    .pending_origin_lock
+                    .is_some_and(|(uid, _)| app.engine.current().is_none_or(|t| t.tab_uid != uid));
+                let (reply_json, touched, step_desc, mutated) = if tab_switched
+                    && !crate::control_bridge::is_readonly_mcp_tool(&tool_name)
+                {
+                    let msg = format!(
+                        "当前激活文档已切换，已拦截跨页写工具「{tool_name}」，请切回原标签页后重发"
+                    );
+                    (
+                        json!({ "ok": false, "error": msg }).to_string(),
+                        None,
+                        msg,
+                        false,
+                    )
+                } else {
+                    run_tool_on_engine(
+                        &mut app.engine,
+                        &tool_name,
+                        &arguments,
+                        &app.agent.workspace_root,
+                        read_only_review,
+                        app.agent.allow_ai_disk_write,
+                    )
+                };
                 app.agent.ai_modeling.pending_steps.push(step_desc.clone());
                 app.agent.ai_modeling.pending_mutated |= mutated;
+                if let Some(nid) = touched
+                    && !app.agent.ai_modeling.pending_touched_nodes.contains(&nid)
+                {
+                    app.agent.ai_modeling.pending_touched_nodes.push(nid);
+                }
                 if app.agent.agent_activity.auto_focus_touched
                     && let Some(nid) = touched
                     && let Some(tab) = app.engine.current_mut()
@@ -1844,7 +1833,9 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                 review_items,
             } => {
                 let steps = std::mem::take(&mut app.agent.ai_modeling.pending_steps);
+                let touched_list = std::mem::take(&mut app.agent.ai_modeling.pending_touched_nodes);
                 let mutated = std::mem::take(&mut app.agent.ai_modeling.pending_mutated);
+                app.agent.ai_modeling.pending_origin_lock = None;
                 let msg_idx = app.agent.ai_modeling.messages.len();
                 app.agent.ai_modeling.messages.push(AiChatMessage {
                     is_user: false,
@@ -1852,6 +1843,12 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items,
                 });
+                if !touched_list.is_empty() {
+                    app.agent
+                        .ai_modeling
+                        .msg_touched_nodes
+                        .insert(msg_idx, touched_list);
+                }
                 if mutated && let Some(tab) = app.engine.current() {
                     app.agent
                         .ai_modeling
@@ -1867,7 +1864,9 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
             }
             AgentEvent::Failed(err) => {
                 let steps = std::mem::take(&mut app.agent.ai_modeling.pending_steps);
+                let touched_list = std::mem::take(&mut app.agent.ai_modeling.pending_touched_nodes);
                 let mutated = std::mem::take(&mut app.agent.ai_modeling.pending_mutated);
+                app.agent.ai_modeling.pending_origin_lock = None;
                 let msg_idx = app.agent.ai_modeling.messages.len();
                 app.agent.ai_modeling.messages.push(AiChatMessage {
                     is_user: false,
@@ -1875,6 +1874,12 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items: Vec::new(),
                 });
+                if !touched_list.is_empty() {
+                    app.agent
+                        .ai_modeling
+                        .msg_touched_nodes
+                        .insert(msg_idx, touched_list);
+                }
                 if mutated && let Some(tab) = app.engine.current() {
                     app.agent
                         .ai_modeling
@@ -1911,7 +1916,7 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
 }
 
 /// 连接或重启 ACP 本地代理会话并挂载 `huyang-pv` 实时 MCP Server
-fn connect_acp_session(app: &mut PvStudioApp, ctx: &egui::Context) {
+pub(crate) fn connect_acp_session(app: &mut PvStudioApp, ctx: &egui::Context) {
     app.agent.ai_modeling.acp_session = None;
     app.agent.ai_modeling.acp_connected = false;
     app.agent.ai_modeling.acp_pending_permission = None;
@@ -1972,9 +1977,9 @@ fn send_acp_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Context) {
         app.agent.ai_modeling.acp_first_turn = false;
         let sys_ctx = build_agent_system_prompt(&app.engine);
         format!(
-            "[HuyangPV 桌面端实时协作上下文]\n\
-             你正在通过 MCP 工具（huyang-pv）直接操控 HuyangPV 桌面端 3D 视口。\n\
-             请优先直接调用 `huyang-pv` MCP 工具（如 `skill_reference`、`inspect_design`、`list_commands`、`describe_command`、`measure`、`batch`、`check_parameters`、`screenshot`）完成查阅、建模、测距与自检，无需遍历无关代码仓库文件。\n\
+            "[PVStudio 桌面端实时协作上下文]\n\
+             你正在通过 MCP 工具（pvstudio）直接操控 PVStudio 桌面端 3D 视口。\n\
+             请优先直接调用 `pvstudio` MCP 工具（如 `skill_reference`、`inspect_design`、`list_commands`、`describe_command`、`measure`、`batch`、`check_parameters`、`screenshot`）完成查阅、建模、测距与自检，无需遍历无关代码仓库文件。\n\
              {sys_ctx}\n\n\
              [工程师当前指令]\n{trimmed}"
         )
@@ -2064,8 +2069,8 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                 }
                 let mcp_note = if mcp_attached {
                     match app.agent.agent_activity.bridge_port {
-                        Some(p) => format!("已挂载 huyang-pv MCP (127.0.0.1:{p})"),
-                        None => "已挂载 huyang-pv 无头 MCP".to_string(),
+                        Some(p) => format!("已挂载 PVStudio MCP (127.0.0.1:{p})"),
+                        None => "已挂载 PVStudio 无头 MCP".to_string(),
                     }
                 } else {
                     "未找到 pv-cli，仅纯对话模式".to_string()
@@ -2146,6 +2151,11 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                 {
                     app.agent.ai_modeling.pending_mutated = true;
                 }
+                if let Some(nid) = app.agent.agent_activity.last_touched_node
+                    && !app.agent.ai_modeling.pending_touched_nodes.contains(&nid)
+                {
+                    app.agent.ai_modeling.pending_touched_nodes.push(nid);
+                }
                 app.agent
                     .agent_activity
                     .record_activity("acp_tool", line, None);
@@ -2161,6 +2171,7 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     reply = format!("ACP 会话轮次已结束（stopReason: {stop_reason}）。");
                 }
                 let steps = std::mem::take(&mut app.agent.ai_modeling.pending_steps);
+                let touched_list = std::mem::take(&mut app.agent.ai_modeling.pending_touched_nodes);
                 let mutated = std::mem::take(&mut app.agent.ai_modeling.pending_mutated);
                 let msg_idx = app.agent.ai_modeling.messages.len();
                 app.agent.ai_modeling.messages.push(AiChatMessage {
@@ -2169,6 +2180,12 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items: Vec::new(),
                 });
+                if !touched_list.is_empty() {
+                    app.agent
+                        .ai_modeling
+                        .msg_touched_nodes
+                        .insert(msg_idx, touched_list);
+                }
                 if mutated && let Some(tab) = app.engine.current() {
                     app.agent
                         .ai_modeling
@@ -2422,11 +2439,11 @@ fn dispatch_atomic_batch(app: &mut PvStudioApp, label: &str, commands: Vec<Engin
         0 => {}
         1 => {
             if let Some(cmd) = commands.into_iter().next() {
-                app.engine.dispatch(cmd);
+                app.dispatch_core_command(cmd);
             }
         }
         _ => {
-            app.engine.dispatch(EngineCommand::BatchTransaction {
+            app.dispatch_core_command(EngineCommand::BatchTransaction {
                 label: label.to_string(),
                 commands,
             });
@@ -2846,7 +2863,7 @@ mod tests {
     fn undoable_ai_card_stays_bound_by_tab_uid_when_earlier_tab_closes() {
         let mut app = PvStudioApp::new_for_test();
         let before_len = app.engine.tabs.len();
-        app.engine.dispatch(EngineCommand::OpenPreset {
+        app.dispatch_core_command(EngineCommand::OpenPreset {
             key: "v1101".to_string(),
         });
         assert_eq!(app.engine.tabs.len(), before_len + 1);
@@ -2874,7 +2891,7 @@ mod tests {
         assert!(app.engine.current().is_some_and(|t| {
             bound.is_some_and(|(uid, rev)| t.tab_uid == uid && t.scene.revision == rev)
         }));
-        app.engine.dispatch(EngineCommand::Undo);
+        app.dispatch_core_command(EngineCommand::Undo);
         let rev_undone = app.engine.current().map_or(0, |t| t.scene.revision);
         assert_ne!(rev_undone, rev_after);
     }

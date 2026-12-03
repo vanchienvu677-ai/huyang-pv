@@ -1418,12 +1418,13 @@ fn custom_part_update_rebuilds_external_mesh_when_source_changed() {
 /// 票4 X2：批量管口预置行全部为显式值——不得被预检标注误判为默认/推断
 #[test]
 fn batch_nozzles_preset_rows_carry_no_default_or_inferred_flags() -> Result<(), &'static str> {
-    let dlg = ActiveDialog::new_batch_nozzles(1600.0);
-    let ActiveDialog::BatchNozzles { rows, .. } = &dlg else {
-        return Err("new_batch_nozzles 应构造 BatchNozzles 弹窗");
+    let doc = pv_model::presets::empty_document(0);
+    let dlg = ActiveDialog::new_nozzle_workbench(&doc, 1600.0, 0);
+    let ActiveDialog::NozzleWorkbench { new_rows, .. } = &dlg else {
+        return Err("new_nozzle_workbench 应构造 NozzleWorkbench 弹窗");
     };
-    assert!(!rows.is_empty());
-    for r in rows {
+    assert!(!new_rows.is_empty());
+    for r in new_rows {
         let a = &r.annotations;
         assert!(!a.projection_mm_is_default, "预置行外伸应为显式值");
         assert!(!a.wall_thickness_mm_is_inferred, "预置行壁厚应为显式值");
@@ -1435,4 +1436,36 @@ fn batch_nozzles_preset_rows_carry_no_default_or_inferred_flags() -> Result<(), 
         assert!(!a.repad_forced_by_manhole);
     }
     Ok(())
+}
+
+/// 回归测试：筒体与锥壳弹窗关闭/提交清理 `clear_dialog_sheet_preview` 不得在
+/// `ctx.data_mut` 闭包内重入 `ctx.data_mut` 锁导致主线程死锁
+#[test]
+fn closing_cylinder_and_cone_dialogs_never_deadlock_ctx_data_lock() -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    std::thread::spawn(move || {
+        let mut app = PvStudioApp::new_for_test();
+        let ctx = Context::default();
+        for (label, dlg) in [
+            ("cylinder", ActiveDialog::new_cylinder(1600.0)),
+            ("cone", ActiveDialog::new_cone(1600.0)),
+        ] {
+            app.dialogs.active_dialog = Some(dlg);
+            let mut out_open = ctx.run_ui(egui::RawInput::default(), |ui| {
+                show_active_dialog(&mut app, ui.ctx(), false);
+            });
+            out_open.textures_delta.clear();
+            let mut out_close = ctx.run_ui(egui::RawInput::default(), |ui| {
+                show_active_dialog(&mut app, ui.ctx(), true);
+            });
+            out_close.textures_delta.clear();
+            if app.dialogs.active_dialog.is_some() {
+                let _ = tx.send(Err(format!("{label} 弹窗按 Esc 后未能正常关闭")));
+                return;
+            }
+        }
+        let _ = tx.send(Ok(()));
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .map_err(|e| format!("弹窗关闭帧发生超时（疑似 ctx.data_mut 同线程重入死锁）: {e}"))?
 }

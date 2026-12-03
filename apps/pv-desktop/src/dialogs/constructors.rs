@@ -2,6 +2,60 @@
 
 use super::*;
 
+/// 将项目级默认管法兰标准代码解析为 `(标准代码, FlangeStandard, 是否 Class 体系)`
+fn resolve_flange_standard_from_code(raw: &str) -> (String, FlangeStandard, bool) {
+    let trimmed = raw.trim();
+    if let Some((code, _, std_enum, is_cls)) =
+        PIPE_FLANGE_STANDARD_OPTIONS.iter().find(|(code, _, _, _)| {
+            code.eq_ignore_ascii_case(trimmed)
+                || (trimmed.contains("20623") && code.contains("20623A"))
+        })
+    {
+        return ((*code).to_string(), *std_enum, *is_cls);
+    }
+    if trimmed.contains("3406") {
+        let want_cls = trimmed.to_ascii_lowercase().contains("class");
+        if let Some((code, _, std_enum, is_cls)) = PIPE_FLANGE_STANDARD_OPTIONS
+            .iter()
+            .find(|(c, _, _, is_c)| c.contains("3406") && *is_c == want_cls)
+        {
+            return ((*code).to_string(), *std_enum, *is_cls);
+        }
+    }
+    if trimmed.contains("20615") || trimmed.to_ascii_uppercase().contains("B16.5") {
+        let code = if trimmed.is_empty() {
+            "HG/T 20615-2009".to_string()
+        } else {
+            trimmed.to_string()
+        };
+        return (code, FlangeStandard::Hgt20615_2009, true);
+    }
+    (
+        if trimmed.is_empty() {
+            "HG/T 20592-2009".to_string()
+        } else {
+            trimmed.to_string()
+        },
+        FlangeStandard::Hgt20592_2009,
+        false,
+    )
+}
+
+/// 按项目默认等效 PN (MPa) 匹配最接近的 ASME / HG/T 20615 Class 等级
+fn nearest_class_rating_for_pn(pn_mpa: f64) -> u32 {
+    const RATINGS: [u32; 5] = [150, 300, 600, 900, 1500];
+    let mut best = 150;
+    let mut best_diff = f64::INFINITY;
+    for r in RATINGS {
+        let diff = (class_to_pn_mpa(r) - pn_mpa).abs();
+        if diff < best_diff {
+            best_diff = diff;
+            best = r;
+        }
+    }
+    best
+}
+
 impl ActiveDialog {
     /// 新建椭圆封头弹窗
     #[must_use]
@@ -72,6 +126,7 @@ impl ActiveDialog {
 
     /// 从当前文档回填构件复层与单构件设计条件（编辑态读持久值，新建态继承项目总工况并自动生成防重名顺序编号）
     pub fn hydrate_from_doc(&mut self, doc: &pv_model::PvDocument) {
+        self.apply_project_defaults(&doc.meta);
         match self {
             Self::EllipticalHead {
                 edit_id,
@@ -996,17 +1051,45 @@ impl ActiveDialog {
         }
     }
 
-    /// 智能上下文新建接管/人孔弹窗（自动递增位号、继承主壳体材料与合理外伸高度）
+    /// 智能上下文新建接管/人孔弹窗（自动递增位号、继承主壳体材料、项目默认法兰标准与公称压力）
     #[must_use]
     pub fn new_nozzle_smart(app: &PvStudioApp, is_manhole: bool) -> Self {
         let di = app.suggested_diameter_mm();
-        let mat = primary_shell_material(app).unwrap_or_else(|| "Q345R".to_string());
+        let meta_opt = app.engine.current().map(|t| &t.doc.meta);
+        let pipe_mat = meta_opt
+            .map(|m| m.material_preset.nozzle_pipe.clone())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| primary_shell_material(app))
+            .unwrap_or_else(|| "Q345R".to_string());
+        let repad_mat = meta_opt
+            .map(|m| m.material_preset.shell_plate.clone())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| primary_shell_material(app))
+            .unwrap_or_else(|| "Q345R".to_string());
+        let (std_code, std_enum, is_cls) = meta_opt
+            .map(|m| resolve_flange_standard_from_code(&m.default_flange_standard))
+            .unwrap_or_else(|| {
+                (
+                    "HG/T 20592-2009".to_string(),
+                    FlangeStandard::Hgt20592_2009,
+                    false,
+                )
+            });
+        let pn_mpa = meta_opt
+            .map(|m| m.default_pn_mpa)
+            .filter(|p| *p > 0.0)
+            .unwrap_or(if is_cls { 2.0 } else { 1.6 });
+        let class_rating = if is_cls {
+            nearest_class_rating_for_pn(pn_mpa)
+        } else {
+            150
+        };
         let tag = suggest_next_nozzle_tag(app, is_manhole);
         let proj = (di * 0.5 + 260.0).max(500.0);
         Self::Nozzle {
             edit_id: None,
             name: tag,
-            material: mat,
+            material: pipe_mat,
             dn_mm: if is_manhole { 450.0 } else { 150.0 },
             projection_mm: proj,
             wall_thickness_mm: if is_manhole { 12.0 } else { 8.0 },
@@ -1014,20 +1097,18 @@ impl ActiveDialog {
             from_end: false,
             angle_deg: 0.0,
             has_repad: is_manhole,
-            pn_mpa: 1.6,
+            pn_mpa,
             is_manhole,
-            flange_standard: FlangeStandard::Hgt20592_2009,
-            flange_standard_code: "HG/T 20592-2009".to_string(),
+            flange_standard: std_enum,
+            flange_standard_code: std_code,
             flange_type: FlangeType::WeldNeck,
-            class_rating: 150,
+            class_rating,
             facing: "RF".to_string(),
-            flange_material: app
-                .engine
-                .current()
-                .map(|t| t.doc.meta.material_preset.flange_forging.clone())
+            flange_material: meta_opt
+                .map(|m| m.material_preset.flange_forging.clone())
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| "16MnIII".to_string()),
-            repad_material: primary_shell_material(app).unwrap_or_else(|| "Q345R".to_string()),
+            repad_material: repad_mat,
             internal_projection_mm: 0.0,
             eccentricity_mm: 0.0,
             has_blind_flange: is_manhole,
@@ -1207,9 +1288,9 @@ impl ActiveDialog {
         }
     }
 
-    /// 新建批量管口表导入/编辑弹窗
+    /// 新建统一「管口表管理工作台」弹窗（票 4 T4-B：合并批量管口导入 + 管口表双向联动）
     #[must_use]
-    pub fn new_batch_nozzles(di_mm: f64) -> Self {
+    pub fn new_nozzle_workbench(doc: &pv_model::PvDocument, di_mm: f64, tab: usize) -> Self {
         /// 预置行包装为解析行（标注全默认 = 全部显式值，不标默认/推断）
         fn preset_row(spec: BatchNozzleSpec) -> pv_engine::BatchNozzleRowParsed {
             pv_engine::BatchNozzleRowParsed {
@@ -1218,8 +1299,9 @@ impl ActiveDialog {
             }
         }
         let proj = (di_mm * 0.5 + 320.0).max(650.0);
-        Self::BatchNozzles {
-            rows: vec![
+        Self::NozzleWorkbench {
+            schedule_rows: extract_nozzle_schedule(doc),
+            new_rows: vec![
                 preset_row(BatchNozzleSpec {
                     name: "N1(进料)".to_string(),
                     dn_mm: 150.0,
@@ -1262,15 +1344,52 @@ impl ActiveDialog {
             ],
             csv_paste: "位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料,法兰标准,型式,密封面\nV1,80,950,6,300,0,0,1.6,20#,HG/T 20592-2009,WN,RF\nD1,100,950,8,1700,180,0,1.6,20#,HG/T 20592-2009,SO,RF".to_string(),
             csv_file_path: crate::default_output_file_path("nozzles.csv"),
+            precheck: tools::nozzle_workbench::NozzleCsvPrecheck::default(),
+            tab: tab.min(1),
+            last_outcome: String::new(),
         }
     }
 
-    /// SEC-21：从当前文档提取管口表，打开双向驱动编辑弹窗
+    /// 新建统一「工程计算器」弹窗——初始停在「标准公式计算书」页签
     #[must_use]
-    pub fn new_nozzle_schedule_editor(doc: &pv_model::PvDocument) -> Self {
-        Self::NozzleScheduleEditor {
-            rows: extract_nozzle_schedule(doc),
-            last_outcome: String::new(),
+    pub fn new_formula_calculator(report: pv_engine::FormulaReport, decimals: usize) -> Self {
+        Self::EngineeringCalculator {
+            active_tab: 0,
+            report: Some(report),
+            math_mode: true,
+            decimals,
+            export_hint: String::new(),
+            custom_title: "圆筒内压计算厚度".to_string(),
+            custom_expr: "P * D / (2 * S * phi - P) + C".to_string(),
+            custom_unit: "mm".to_string(),
+            custom_vars: vec![
+                ("P".to_string(), 1.6),
+                ("D".to_string(), 1200.0),
+                ("S".to_string(), 170.0),
+                ("phi".to_string(), 1.0),
+                ("C".to_string(), 2.8),
+            ],
+        }
+    }
+
+    /// 新建统一「工程计算器」弹窗——初始停在「自定义表达式」页签
+    #[must_use]
+    pub fn new_custom_calculator(
+        custom_title: String,
+        custom_expr: String,
+        custom_unit: String,
+        custom_vars: Vec<(String, f64)>,
+    ) -> Self {
+        Self::EngineeringCalculator {
+            active_tab: 1,
+            report: None,
+            math_mode: true,
+            decimals: 3,
+            export_hint: String::new(),
+            custom_title,
+            custom_expr,
+            custom_unit,
+            custom_vars,
         }
     }
 
@@ -1349,6 +1468,45 @@ impl ActiveDialog {
             width_mm: 160.0,
             thickness_mm: 10.0,
             start_angle_deg: 0.0,
+        }
+    }
+
+    /// 仅新建态自动继承当前项目级默认法兰标准、公称压力与 7 部位主材预设（编辑已有构件时不覆盖）
+    pub fn apply_project_defaults(&mut self, meta: &pv_model::ProjectMeta) {
+        self.apply_material_preset(&meta.material_preset);
+        let (std_code, std_enum, is_cls) =
+            resolve_flange_standard_from_code(&meta.default_flange_standard);
+        match self {
+            Self::Nozzle {
+                edit_id: None,
+                flange_standard,
+                flange_standard_code,
+                flange_type,
+                class_rating,
+                pn_mpa,
+                ..
+            } => {
+                *flange_standard_code = std_code;
+                *flange_standard = std_enum;
+                let allowed = flange_types_for_standard(std_enum);
+                if !allowed.contains(flange_type) {
+                    *flange_type = FlangeType::WeldNeck;
+                }
+                if meta.default_pn_mpa > 0.0 {
+                    *pn_mpa = meta.default_pn_mpa;
+                }
+                if is_cls && *pn_mpa > 0.0 {
+                    *class_rating = nearest_class_rating_for_pn(*pn_mpa);
+                }
+            }
+            Self::EquipmentFlange {
+                edit_id: None,
+                pn_mpa,
+                ..
+            } if meta.default_pn_mpa > 0.0 => {
+                *pn_mpa = meta.default_pn_mpa;
+            }
+            _ => {}
         }
     }
 
@@ -1583,8 +1741,8 @@ impl ActiveDialog {
                     *material = preset.internal_part.clone();
                 }
             }
-            Self::BatchNozzles { rows, .. } if !preset.nozzle_pipe.trim().is_empty() => {
-                for r in rows.iter_mut() {
+            Self::NozzleWorkbench { new_rows, .. } if !preset.nozzle_pipe.trim().is_empty() => {
+                for r in new_rows.iter_mut() {
                     r.spec.material = preset.nozzle_pipe.clone();
                 }
             }
@@ -1602,3 +1760,108 @@ impl ActiveDialog {
 #[cfg(test)]
 #[path = "constructors_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod t2a_defaults_tests {
+    use super::*;
+
+    #[test]
+    fn test_new_nozzle_and_saddle_inherit_project_defaults() {
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        doc.meta.default_flange_standard = "HG/T 20615-2009".to_string();
+        doc.meta.default_pn_mpa = 5.0;
+        doc.meta.material_preset = pv_model::MaterialPreset {
+            shell_plate: "S31603".to_string(),
+            nozzle_pipe: "S31603".to_string(),
+            flange_forging: "S31603(锻)".to_string(),
+            fastener_bolt: "35CrMoA".to_string(),
+            gasket: "PTFE包覆垫".to_string(),
+            support_steel: "Q355B".to_string(),
+            internal_part: "S31603".to_string(),
+            clad_layer: "S31603".to_string(),
+        };
+
+        let mut nozzle = ActiveDialog::new_nozzle(false);
+        nozzle.hydrate_from_doc(&doc);
+        assert!(matches!(nozzle, ActiveDialog::Nozzle { .. }));
+        if let ActiveDialog::Nozzle {
+            material,
+            flange_material,
+            repad_material,
+            flange_standard,
+            flange_standard_code,
+            class_rating,
+            pn_mpa,
+            ..
+        } = nozzle
+        {
+            assert_eq!(material, "S31603");
+            assert_eq!(flange_material, "S31603(锻)");
+            assert_eq!(repad_material, "S31603");
+            assert_eq!(flange_standard, FlangeStandard::Hgt20615_2009);
+            assert_eq!(flange_standard_code, "HG/T 20615-2009");
+            assert_eq!(class_rating, 300, "5.0MPa 美标应自动匹配 CL300");
+            assert!((pn_mpa - 5.0).abs() < 1e-9);
+        }
+
+        // SH/T 3406-2022 必须归一化匹配下拉可选列表代码 "SH/T 3406-2022 (PN)"
+        let (sh_code, _, sh_cls) = resolve_flange_standard_from_code("SH/T 3406-2022");
+        assert_eq!(sh_code, "SH/T 3406-2022 (PN)");
+        assert!(!sh_cls);
+
+        let mut manhole = ActiveDialog::new_nozzle(true);
+        manhole.hydrate_from_doc(&doc);
+        assert!(matches!(manhole, ActiveDialog::Nozzle { .. }));
+        if let ActiveDialog::Nozzle {
+            material,
+            flange_standard_code,
+            ..
+        } = manhole
+        {
+            assert_eq!(material, "S31603");
+            assert_eq!(flange_standard_code, "HG/T 20615-2009");
+        }
+
+        let mut saddle = ActiveDialog::new_saddle(1600.0);
+        saddle.hydrate_from_doc(&doc);
+        assert!(matches!(saddle, ActiveDialog::Saddle { .. }));
+        if let ActiveDialog::Saddle { material, .. } = saddle {
+            assert_eq!(material, "Q355B");
+        }
+
+        let mut flange = ActiveDialog::new_flange(1600.0);
+        flange.hydrate_from_doc(&doc);
+        assert!(matches!(flange, ActiveDialog::EquipmentFlange { .. }));
+        if let ActiveDialog::EquipmentFlange {
+            material, pn_mpa, ..
+        } = flange
+        {
+            assert_eq!(material, "S31603(锻)");
+            assert!((pn_mpa - 5.0).abs() < 1e-9);
+        }
+
+        let mut gasket = ActiveDialog::new_gasket(1600.0);
+        gasket.hydrate_from_doc(&doc);
+        assert!(matches!(gasket, ActiveDialog::Gasket { .. }));
+        if let ActiveDialog::Gasket { material, .. } = gasket {
+            assert_eq!(material, "PTFE包覆垫");
+        }
+
+        for mut sup in [
+            ActiveDialog::new_support_leg(),
+            ActiveDialog::new_support_lug(),
+            ActiveDialog::new_platform(false),
+            ActiveDialog::new_ladder(false),
+        ] {
+            sup.hydrate_from_doc(&doc);
+            let mat = match sup {
+                ActiveDialog::SupportLeg { material, .. }
+                | ActiveDialog::SupportLug { material, .. }
+                | ActiveDialog::Platform { material, .. }
+                | ActiveDialog::Ladder { material, .. } => material,
+                _ => String::new(),
+            };
+            assert_eq!(mat, "Q355B");
+        }
+    }
+}

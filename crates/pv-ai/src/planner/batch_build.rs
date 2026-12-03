@@ -397,12 +397,21 @@ pub fn parse_equipment_list_csv(raw: &str, source_prefix: &str) -> Vec<BatchSpec
 }
 
 /// 从单个 `.xlsx` 文件解析批量设备规格：
+/// 解析 `.xlsx` / `.xls` 工作簿为批量设备规格：
 /// 1) 优先识别任意工作表中的「设备一览表（多行多台设备）」；
 /// 2) 否则按「每张工作表 = 1 台设备」逐表调用 `TemplatePlanner`。
 pub fn parse_xlsx_batch_specs(path: &Path) -> Result<Vec<BatchSpecEntry>, String> {
     let sheets = pv_storage::extract_xlsx_sheets(path).map_err(|e| e.to_string())?;
+    parse_sheets_batch_specs(&sheets, "Excel")
+}
+
+/// 从已解析工作表集合提取批量设备规格（供 `.xlsx` 与 `.xls` 共用）
+pub fn parse_sheets_batch_specs(
+    sheets: &[pv_storage::XlsxSheetRows],
+    source_tag: &str,
+) -> Result<Vec<BatchSpecEntry>, String> {
     let mut entries = Vec::new();
-    for sheet in &sheets {
+    for sheet in sheets {
         let list = parse_equipment_list_rows(&sheet.rows, &sheet.name);
         if !list.is_empty() {
             entries.extend(list);
@@ -412,7 +421,7 @@ pub fn parse_xlsx_batch_specs(path: &Path) -> Result<Vec<BatchSpecEntry>, String
         return Ok(entries);
     }
     // 回退：多工作表各代表一台设备
-    for sheet in &sheets {
+    for sheet in sheets {
         if sheet.rows.is_empty() {
             continue;
         }
@@ -429,7 +438,7 @@ pub fn parse_xlsx_batch_specs(path: &Path) -> Result<Vec<BatchSpecEntry>, String
         };
         if let Ok(spec) = TemplatePlanner.plan(&input) {
             entries.push(BatchSpecEntry {
-                source_label: format!("Excel/{}", sheet.name),
+                source_label: format!("{source_tag}/{}", sheet.name),
                 spec,
             });
         }
@@ -437,7 +446,7 @@ pub fn parse_xlsx_batch_specs(path: &Path) -> Result<Vec<BatchSpecEntry>, String
     Ok(entries)
 }
 
-/// 递归收集目录下的工程条件文件（`.xlsx`/`.docx`/`.csv`/`.tsv`/`.json`/`.txt`/`.md`，上限 100 份）
+/// 递归收集目录下的工程条件文件（`.xlsx`/`.xls`/`.docx`/`.doc`/`.pdf`/图片/`.csv`/`.tsv`/`.json`/`.txt`/`.md`，上限 100 份）
 #[must_use]
 pub fn collect_batch_spec_files(root: &Path, max_depth: usize) -> Vec<PathBuf> {
     fn walk(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<PathBuf>) {
@@ -482,20 +491,20 @@ pub fn collect_batch_spec_files(root: &Path, max_depth: usize) -> Vec<PathBuf> {
 pub fn is_batch_condition_file(path: &Path) -> bool {
     let ext = path
         .extension()
-        .and_then(|s| s.to_str())
+        .and_then(|n| n.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     matches!(
         ext.as_str(),
-        "xlsx" | "docx" | "csv" | "tsv" | "json" | "txt" | "md"
-    )
+        "xlsx" | "xls" | "docx" | "doc" | "pdf" | "csv" | "tsv" | "json" | "txt" | "md"
+    ) || pv_storage::is_supported_image_ext(&ext)
 }
 
 /// 从单个文件（任意支持格式）提取 1 台或多台设备规格
 pub fn load_batch_specs_from_path(path: &Path) -> Result<Vec<BatchSpecEntry>, String> {
     let ext = path
         .extension()
-        .and_then(|s| s.to_str())
+        .and_then(|n| n.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     let label = path
@@ -506,19 +515,22 @@ pub fn load_batch_specs_from_path(path: &Path) -> Result<Vec<BatchSpecEntry>, St
 
     match ext.as_str() {
         "xlsx" => parse_xlsx_batch_specs(path),
-        "docx" => {
-            let text = pv_storage::extract_docx_plain_text(path).map_err(|e| e.to_string())?;
-            let spec = TemplatePlanner
-                .plan(&PlannerInput {
-                    nl: Some(text),
-                    csv: None,
-                    templates: Vec::new(),
-                })
-                .map_err(|e| format!("{e:?}"))?;
-            Ok(vec![BatchSpecEntry {
-                source_label: label,
-                spec,
-            }])
+        "xls" => {
+            let sheets = pv_storage::extract_xls_sheets(path).map_err(|e| e.to_string())?;
+            parse_sheets_batch_specs(&sheets, "Excel(.xls)")
+        }
+        "docx" | "doc" | "pdf" => {
+            let text = match ext.as_str() {
+                "docx" => pv_storage::extract_docx_plain_text(path),
+                "doc" => pv_storage::extract_doc_plain_text(path),
+                _ => pv_storage::extract_pdf_plain_text(path),
+            }
+            .map_err(|e| e.to_string())?;
+            plan_text_as_batch_entry(&label, text)
+        }
+        other if pv_storage::is_supported_image_ext(other) => {
+            let text = pv_storage::extract_image_plain_text(path).map_err(|e| e.to_string())?;
+            plan_text_as_batch_entry(&label, text)
         }
         "json" => {
             let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -558,19 +570,28 @@ pub fn load_batch_specs_from_path(path: &Path) -> Result<Vec<BatchSpecEntry>, St
         }
         _ => {
             let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            let spec = TemplatePlanner
-                .plan(&PlannerInput {
-                    nl: Some(raw),
-                    csv: None,
-                    templates: Vec::new(),
-                })
-                .map_err(|e| format!("{e:?}"))?;
-            Ok(vec![BatchSpecEntry {
-                source_label: label,
-                spec,
-            }])
+            plan_text_as_batch_entry(&label, raw)
         }
     }
+}
+
+/// 将任意纯文本（TXT/MD/Word/PDF/OCR）规划为单台批量建机条目（允许回退从多行表格抽取列表）
+fn plan_text_as_batch_entry(label: &str, text: String) -> Result<Vec<BatchSpecEntry>, String> {
+    let list = parse_equipment_list_csv(&text, label);
+    if !list.is_empty() {
+        return Ok(list);
+    }
+    let spec = TemplatePlanner
+        .plan(&PlannerInput {
+            nl: Some(text),
+            csv: None,
+            templates: Vec::new(),
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(vec![BatchSpecEntry {
+        source_label: label.to_string(),
+        spec,
+    }])
 }
 
 /// 批量构建全部规格条目并输出汇总报告（每台成功设备新建一个独立文档标签页）

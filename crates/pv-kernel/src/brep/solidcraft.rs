@@ -392,7 +392,9 @@ fn validate_sc_archive<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(), St
         let entry = zip
             .by_index(i)
             .map_err(|e| format!("读取 .sc ZIP 条目 #{i} 失败: {e}"))?;
-        let name = entry.name();
+        let name = entry
+            .name()
+            .map_err(|e| format!(".sc ZIP 条目 #{i} 名称编码无效: {e}"))?;
         if name.is_empty()
             || name.contains('\0')
             || name.starts_with('/')

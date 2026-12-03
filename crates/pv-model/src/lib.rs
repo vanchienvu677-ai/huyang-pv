@@ -24,6 +24,7 @@ pub use document::{
     AssemblyFrame, AssemblyPoint, Attachment, ComponentComputedSnapshot, MainComponent,
     NamedCheckpoint, PvDocument, ReviewNote, is_skirt_nested_bottom_head,
 };
+pub use pv_standards::{DimDeviation, StandardConformance, StandardDimOverride};
 pub use specs::{
     AttachmentExtraSpec, CladSpec, ComponentDesignCondition, EnterpriseProfile, LadderDetailSpec,
     MainPartExtraMeta, MainPlacementOverride, NozzleFlangeSpec, PlatformDetailSpec,
@@ -407,7 +408,7 @@ impl Default for LiningSpec {
     }
 }
 
-/// 设备主材预设（借鉴 VCAD `mainmt`：先设定主壳体/接管/锻件/紧固件/垫片/支座默认材质，后续所有新建弹窗自动继承）
+/// 设备主材预设（借鉴参考底模`mainmt`：先设定主壳体/接管/锻件/紧固件/垫片/支座默认材质，后续所有新建弹窗自动继承）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct MaterialPreset {
@@ -425,6 +426,9 @@ pub struct MaterialPreset {
     pub support_steel: String,
     /// 塔内件、防冲板、视镜、液位计、安全阀等附件默认材质
     pub internal_part: String,
+    /// 复合板覆层 / 堆焊耐蚀层默认材质（如 `S31603` / `S30408`；纯材设备为空）
+    #[serde(default)]
+    pub clad_layer: String,
 }
 
 impl Default for MaterialPreset {
@@ -445,6 +449,7 @@ impl MaterialPreset {
             gasket: "金属缠绕垫".to_string(),
             support_steel: "Q235B".to_string(),
             internal_part: "S30408".to_string(),
+            clad_layer: String::new(),
         }
     }
 
@@ -459,6 +464,7 @@ impl MaterialPreset {
             gasket: "PTFE包覆垫".to_string(),
             support_steel: "Q235B".to_string(),
             internal_part: "S30408".to_string(),
+            clad_layer: String::new(),
         }
     }
 
@@ -473,6 +479,7 @@ impl MaterialPreset {
             gasket: "PTFE包覆垫".to_string(),
             support_steel: "Q235B".to_string(),
             internal_part: "S31603".to_string(),
+            clad_layer: String::new(),
         }
     }
 
@@ -487,6 +494,7 @@ impl MaterialPreset {
             gasket: "柔性石墨复合垫".to_string(),
             support_steel: "Q345D".to_string(),
             internal_part: "S30408".to_string(),
+            clad_layer: String::new(),
         }
     }
 
@@ -501,6 +509,7 @@ impl MaterialPreset {
             gasket: "PTFE包覆垫".to_string(),
             support_steel: "Q235B".to_string(),
             internal_part: "S31603".to_string(),
+            clad_layer: "S31603".to_string(),
         }
     }
 }
@@ -575,6 +584,30 @@ pub struct ProjectMeta {
     /// 填料信息（材质 / 型号 / 装填高度）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filler_info: Option<String>,
+    /// 设备默认管法兰标准代号（如 `HG/T 20592-2009` / `HG/T 20615-2009`）
+    #[serde(default = "default_flange_standard_owned")]
+    pub default_flange_standard: String,
+    /// 设备默认公称压力（MPa，常用 `1.6`）
+    #[serde(default = "default_pn_mpa_val")]
+    pub default_pn_mpa: f64,
+    /// 设备默认接管无缝钢管标准（如 `GB/T 8163-2018` / `GB/T 14976-2012`）
+    #[serde(default = "default_pipe_standard_owned")]
+    pub default_pipe_standard: String,
+    /// 标高零点基准（裙座底面 / 下封头切线 `T.L.` / 卧式中心线）
+    #[serde(default = "default_elevation_datum_owned")]
+    pub elevation_datum: String,
+    /// 场地基本风压 w₀（kPa，如 `0.55`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_wind_pressure_kpa: Option<f64>,
+    /// 抗震设防烈度（6..=9 度）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seismic_intensity: Option<u8>,
+    /// 建筑场地类别（如 `"I"` / `"II"` / `"III"` / `"IV"`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_soil_class: Option<String>,
+    /// 最低设计金属温度 MDMT（℃）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mdmt_c: Option<f64>,
     /// 自定义扩展属性键值对（兼容旧中文键与 GHPV 英文键，统一走 typed accessor）
     pub extra_params: BTreeMap<String, String>,
 }
@@ -609,13 +642,21 @@ impl Default for ProjectMeta {
             design_life_note: None,
             supervision_note: None,
             filler_info: None,
+            default_flange_standard: default_flange_standard_owned(),
+            default_pn_mpa: default_pn_mpa_val(),
+            default_pipe_standard: default_pipe_standard_owned(),
+            elevation_datum: default_elevation_datum_owned(),
+            site_wind_pressure_kpa: None,
+            seismic_intensity: None,
+            site_soil_class: None,
+            mdmt_c: None,
             extra_params: Self::default_engineering_extra_params(),
         }
     }
 }
 
 impl ProjectMeta {
-    /// 返回吸收自高惠 V2.1 行业实践的标准制造检验与环境载荷默认参数（标准中文键）
+    /// 返回吸收自参考底模 V2.1 行业实践的标准制造检验与环境载荷默认参数（标准中文键）
     #[must_use]
     pub fn default_engineering_extra_params() -> BTreeMap<String, String> {
         let mut map = BTreeMap::new();
@@ -642,7 +683,7 @@ impl ProjectMeta {
         map
     }
 
-    /// 一键套用高惠 V2.1 工业项目高频推荐工程规范（C=3mm / φ=1.0 / 100% RT II级合格）
+    /// 一键套用参考底模 V2.1 工业项目高频推荐工程规范（C=3mm / φ=1.0 / 100% RT II级合格）
     pub fn apply_ghpv_industry_defaults(&mut self) {
         self.design_code = "GB/T 150.1~150.4-2024 《压力容器》".to_string();
         self.design_life_years = 20;
@@ -807,7 +848,7 @@ pub enum MainComponentKind {
         /// 地脚螺栓孔中心圆直径 BCD（mm）
         #[serde(default)]
         anchor_bolt_circle_mm: f64,
-        /// 螺栓座结构细部（NB/T 47041 / VCAD qzlsz.dat，持久化至 .pvdoc）
+        /// 螺栓座结构细部（NB/T 47041 / 参考底模 qzlsz.dat，持久化至 .pvdoc）
         #[serde(default)]
         chair_spec: SkirtChairSpec,
     },
@@ -1378,10 +1419,102 @@ const fn default_flange_standard_str() -> &'static str {
     "HG/T 20592-2009"
 }
 
+fn default_flange_standard_owned() -> String {
+    default_flange_standard_str().to_string()
+}
+
+const fn default_pn_mpa_val() -> f64 {
+    1.6
+}
+
+fn default_pipe_standard_owned() -> String {
+    "GB/T 8163-2018".to_string()
+}
+
+fn default_elevation_datum_owned() -> String {
+    "下封头切线 T.L.".to_string()
+}
+
+impl PvDocument {
+    /// 构件非标关键尺寸覆写侧表键前缀（存放在 `meta.extra_params` 下 `__std_ov.{id}`）
+    pub const STANDARD_OVERRIDE_PREFIX: &'static str = "__std_ov.";
+
+    /// 读取指定构件（主构件或附属件）的非标关键尺寸覆写与自定义图号
+    #[must_use]
+    pub fn get_standard_override(&self, id: NodeId) -> Option<StandardDimOverride> {
+        self.meta
+            .extra_params
+            .get(&format!("{}{id}", Self::STANDARD_OVERRIDE_PREFIX))
+            .and_then(|json| serde_json::from_str::<StandardDimOverride>(json).ok())
+            .filter(|ov| !ov.is_empty())
+    }
+
+    /// 写入或清除指定构件的非标关键尺寸覆写（传入 `None` 或全空覆写将移除侧表键）
+    pub fn set_standard_override(&mut self, id: NodeId, ov: Option<&StandardDimOverride>) {
+        let key = format!("{}{id}", Self::STANDARD_OVERRIDE_PREFIX);
+        match ov.filter(|o| !o.is_empty()) {
+            Some(spec) => {
+                if let Ok(json) = serde_json::to_string(spec) {
+                    self.meta.extra_params.insert(key, json);
+                }
+            }
+            None => {
+                self.meta.extra_params.remove(&key);
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// 读取同一构件节点下特定子部件作用域（如 `"gasket"` / `"blind"` / `"elbow"`）的非标尺寸覆写，
+    /// 避免管口下多个并存标准件误用主法兰覆写值
+    #[must_use]
+    pub fn get_sub_standard_override(
+        &self,
+        id: NodeId,
+        scope: &str,
+    ) -> Option<StandardDimOverride> {
+        let sc = scope.trim();
+        if sc.is_empty() {
+            return self.get_standard_override(id);
+        }
+        self.meta
+            .extra_params
+            .get(&format!("{}{id}.{sc}", Self::STANDARD_OVERRIDE_PREFIX))
+            .and_then(|json| serde_json::from_str::<StandardDimOverride>(json).ok())
+            .filter(|ov| !ov.is_empty())
+    }
+
+    /// 写入或清除同一构件节点下特定子部件作用域（如 `"gasket"` / `"blind"` / `"elbow"`）的非标尺寸覆写
+    pub fn set_sub_standard_override(
+        &mut self,
+        id: NodeId,
+        scope: &str,
+        ov: Option<&StandardDimOverride>,
+    ) {
+        let sc = scope.trim();
+        if sc.is_empty() {
+            self.set_standard_override(id, ov);
+            return;
+        }
+        let key = format!("{}{id}.{sc}", Self::STANDARD_OVERRIDE_PREFIX);
+        match ov.filter(|o| !o.is_empty()) {
+            Some(spec) => {
+                if let Ok(json) = serde_json::to_string(spec) {
+                    self.meta.extra_params.insert(key, json);
+                }
+            }
+            None => {
+                self.meta.extra_params.remove(&key);
+            }
+        }
+        self.dirty = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// 高惠「角度表达式」：`*`/逗号分隔、空串表示均布、越界/重复/非数值报错、可回写
+    /// 参考底模「角度表达式」：`*`/逗号分隔、空串表示均布、越界/重复/非数值报错、可回写
     #[test]
     fn azimuth_expression_parses_validates_and_round_trips() {
         assert_eq!(
@@ -1400,7 +1533,7 @@ mod tests {
         assert_eq!(format_azimuth_expression(&[160.0, 200.5]), "160*200.5");
     }
 
-    /// 高惠「起始编号 + 编号增加值」：正向递增、反向递减与下限钳位
+    /// 参考底模「起始编号 + 编号增加值」：正向递增、反向递减与下限钳位
     #[test]
     fn tray_number_supports_ascending_descending_and_clamps_at_zero() {
         assert_eq!(tray_number(1, 1, 0), 1);
@@ -1634,7 +1767,7 @@ mod tests {
             meta.extra_params.get("基本风压Po(Pa)").map(String::as_str),
             Some("850")
         );
-        // 第二阶段高惠新增默认工程配置键完整到位
+        // 第二阶段参考底模新增默认工程配置键完整到位
         assert_eq!(
             meta.extra_params.get("场地类别").map(String::as_str),
             Some("Ⅱ类")
@@ -1717,5 +1850,78 @@ mod tests {
             assert!((pin_shaft_dia_mm - 0.0).abs() < 1e-9);
             assert_eq!(head_kind_idx, 0);
         }
+    }
+
+    /// 旧版 .pvdoc / ProjectMeta 缺省前置标准、标高基准与风震/MDMT字段时 100% 兼容反序列化
+    #[test]
+    fn test_legacy_pvdoc_deserializes_with_new_project_meta_defaults() -> Result<(), String> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        let mut val = serde_json::to_value(&doc).map_err(|e| format!("序列化失败: {e}"))?;
+        if let Some(meta_obj) = val.get_mut("meta").and_then(|m| m.as_object_mut()) {
+            for key in [
+                "default_flange_standard",
+                "default_pn_mpa",
+                "default_pipe_standard",
+                "elevation_datum",
+                "site_wind_pressure_kpa",
+                "seismic_intensity",
+                "site_soil_class",
+                "mdmt_c",
+            ] {
+                meta_obj.remove(key);
+            }
+            if let Some(mp_obj) = meta_obj
+                .get_mut("material_preset")
+                .and_then(|p| p.as_object_mut())
+            {
+                mp_obj.remove("clad_layer");
+            }
+        }
+        let json = serde_json::to_string(&val).map_err(|e| format!("转 JSON 失败: {e}"))?;
+        let parsed: PvDocument =
+            serde_json::from_str(&json).map_err(|e| format!("旧版 .pvdoc 反序列化失败: {e}"))?;
+        assert_eq!(parsed.meta.default_flange_standard, "HG/T 20592-2009");
+        assert!((parsed.meta.default_pn_mpa - 1.6).abs() < 1e-9);
+        assert_eq!(parsed.meta.default_pipe_standard, "GB/T 8163-2018");
+        assert_eq!(parsed.meta.elevation_datum, "下封头切线 T.L.");
+        assert!(parsed.meta.site_wind_pressure_kpa.is_none());
+        assert!(parsed.meta.seismic_intensity.is_none());
+        assert!(parsed.meta.site_soil_class.is_none());
+        assert!(parsed.meta.mdmt_c.is_none());
+        assert!(parsed.meta.material_preset.clad_layer.is_empty());
+
+        let node_id = doc.assemblies[0].main_chain[0].id;
+        let ov = StandardDimOverride {
+            outer_diameter_mm: Some(230.0),
+            custom_drawing_no: Some("HY-FL-001".to_string()),
+            ..Default::default()
+        };
+        doc.set_standard_override(node_id, Some(&ov));
+        let got = doc
+            .get_standard_override(node_id)
+            .ok_or_else(|| "应可读回 StandardDimOverride".to_string())?;
+        assert_eq!(got.outer_diameter_mm, Some(230.0));
+        assert_eq!(got.custom_drawing_no.as_deref(), Some("HY-FL-001"));
+
+        let gasket_ov = StandardDimOverride {
+            outer_diameter_mm: Some(165.0),
+            ..Default::default()
+        };
+        doc.set_sub_standard_override(node_id, "gasket", Some(&gasket_ov));
+        assert_eq!(
+            doc.get_sub_standard_override(node_id, "gasket")
+                .and_then(|v| v.outer_diameter_mm),
+            Some(165.0)
+        );
+        assert!(doc.get_sub_standard_override(node_id, "blind").is_none());
+        assert_eq!(
+            doc.get_standard_override(node_id)
+                .and_then(|v| v.outer_diameter_mm),
+            Some(230.0)
+        );
+        doc.set_sub_standard_override(node_id, "gasket", None);
+        doc.set_standard_override(node_id, None);
+        assert!(doc.get_standard_override(node_id).is_none());
+        Ok(())
     }
 }

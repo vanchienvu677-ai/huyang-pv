@@ -202,343 +202,293 @@ pub(super) fn try_show_calc_tool_dialog(
                         theme::TEXT_PRIMARY
                     };
 
-                    egui::ScrollArea::vertical()
-                        .max_height(355.0)
-                        .show(ui, |ui| match *tab {
-                            0 => {
-                                gh_group_box(ui, "设计主体与地震工况参数", |ui| {
-                                    Grid::new("silo_tab0")
-                                        .num_columns(4)
-                                        .spacing([10.0, 6.0])
-                                        .show(ui, |ui| {
-                                            ui.label(
-                                                RichText::new("筒仓内径 D (mm):").color(hi_col),
-                                            );
-                                            ui.add(
-                                                egui::DragValue::new(&mut input.base.diameter_mm)
-                                                    .range(500.0..=20000.0)
-                                                    .speed(50.0),
-                                            );
-                                            ui.label(
-                                                RichText::new("直筒仓壁高 H (mm):").color(hi_col),
-                                            );
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.base.cylinder_height_mm,
-                                                )
-                                                .range(500.0..=40000.0)
-                                                .speed(100.0),
-                                            );
-                                            ui.end_row();
-                                            ui.label("散料堆积密度 (kg/m³):");
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.base.bulk_density_kg_m3,
-                                                )
-                                                .range(150.0..=3000.0)
-                                                .speed(10.0),
-                                            );
-                                            ui.label("结构材密度 (kg/m³):");
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.steel_density_kg_m3,
-                                                )
+                    match *tab {
+                        0 => {
+                            gh_group_box(ui, "设计主体与地震工况参数", |ui| {
+                                Grid::new("silo_tab0")
+                                    .num_columns(4)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("筒仓内径 D (mm):").color(hi_col));
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.base.diameter_mm)
+                                                .range(500.0..=20000.0)
+                                                .speed(50.0),
+                                        );
+                                        ui.label(RichText::new("直筒仓壁高 H (mm):").color(hi_col));
+                                        ui.add(
+                                            egui::DragValue::new(
+                                                &mut input.base.cylinder_height_mm,
+                                            )
+                                            .range(500.0..=40000.0)
+                                            .speed(100.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("散料堆积密度 (kg/m³):");
+                                        ui.add(
+                                            egui::DragValue::new(
+                                                &mut input.base.bulk_density_kg_m3,
+                                            )
+                                            .range(150.0..=3000.0)
+                                            .speed(10.0),
+                                        );
+                                        ui.label("结构材密度 (kg/m³):");
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.steel_density_kg_m3)
                                                 .range(2500.0..=8500.0)
                                                 .speed(50.0),
-                                            );
-                                            ui.end_row();
-                                            ui.label("壁摩擦系数 μ:");
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.base.wall_friction_mu,
-                                                )
+                                        );
+                                        ui.end_row();
+                                        ui.label("壁摩擦系数 μ:");
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.base.wall_friction_mu)
                                                 .range(0.10..=0.85)
                                                 .speed(0.01),
-                                            );
-                                            ui.label("侧压力系数 k:");
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.base.lateral_pressure_ratio_k,
-                                                )
-                                                .range(0.20..=0.85)
+                                        );
+                                        ui.label("侧压力系数 k:");
+                                        ui.add(
+                                            egui::DragValue::new(
+                                                &mut input.base.lateral_pressure_ratio_k,
+                                            )
+                                            .range(0.20..=0.85)
+                                            .speed(0.01),
+                                        );
+                                        ui.end_row();
+                                        ui.label("阻尼比 ζ:");
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.damping_ratio)
+                                                .range(0.01..=0.15)
+                                                .speed(0.005),
+                                        );
+                                        ui.label("地震影响系数 αmax:");
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.seismic_alpha_max)
+                                                .range(0.04..=0.90)
                                                 .speed(0.01),
-                                            );
-                                            ui.end_row();
-                                            ui.label("阻尼比 ζ:");
-                                            ui.add(
-                                                egui::DragValue::new(&mut input.damping_ratio)
-                                                    .range(0.01..=0.15)
-                                                    .speed(0.005),
-                                            );
-                                            ui.label("地震影响系数 αmax:");
-                                            ui.add(
-                                                egui::DragValue::new(&mut input.seismic_alpha_max)
-                                                    .range(0.04..=0.90)
-                                                    .speed(0.01),
-                                            );
-                                            ui.end_row();
-                                            ui.label("扶梯平台总重 (kg):");
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.ladder_platform_mass_kg,
-                                                )
-                                                .range(0.0..=50000.0)
-                                                .speed(20.0),
-                                            );
-                                            ui.label("许用应力 [σ] (MPa):");
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.base.allowable_stress_mpa,
-                                                )
-                                                .range(40.0..=350.0)
-                                                .speed(2.0),
-                                            );
-                                            ui.end_row();
-                                        });
-                                });
-                            }
-                            1 => {
-                                ui.columns(2, |cols| {
-                                    gh_group_box(&mut cols[0], "仓顶参数", |ui| {
-                                        Grid::new("silo_tab1_roof")
-                                            .num_columns(2)
-                                            .spacing([8.0, 5.0])
-                                            .show(ui, |ui| {
-                                                ui.label(
-                                                    RichText::new("仓顶板与水平夹角 (°):")
-                                                        .color(hi_col),
-                                                );
-                                                ui.add(
-                                                    egui::DragValue::new(&mut input.roof_angle_deg)
-                                                        .range(5.0..=45.0)
-                                                        .speed(0.5),
-                                                );
-                                                ui.end_row();
-                                                ui.label(
-                                                    RichText::new("仓顶板厚度 (mm):").color(hi_col),
-                                                );
-                                                ui.add(
-                                                    egui::DragValue::new(
-                                                        &mut input.roof_thickness_mm,
-                                                    )
-                                                    .range(3.0..=40.0)
-                                                    .speed(0.5),
-                                                );
-                                                ui.end_row();
-                                                ui.label("仓顶径向加强筋数量:");
-                                                ui.add(
-                                                    egui::DragValue::new(&mut input.roof_rib_count)
-                                                        .range(0..=64),
-                                                );
-                                                ui.end_row();
-                                                ui.label("仓顶其他附件质量 (kg):");
-                                                ui.add(
-                                                    egui::DragValue::new(
-                                                        &mut input.roof_extra_mass_kg,
-                                                    )
-                                                    .range(0.0..=20000.0)
-                                                    .speed(10.0),
-                                                );
-                                                ui.end_row();
-                                            });
+                                        );
+                                        ui.end_row();
+                                        ui.label("扶梯平台总重 (kg):");
+                                        ui.add(
+                                            egui::DragValue::new(
+                                                &mut input.ladder_platform_mass_kg,
+                                            )
+                                            .range(0.0..=50000.0)
+                                            .speed(20.0),
+                                        );
+                                        ui.label("许用应力 [σ] (MPa):");
+                                        ui.add(
+                                            egui::DragValue::new(
+                                                &mut input.base.allowable_stress_mpa,
+                                            )
+                                            .range(40.0..=350.0)
+                                            .speed(2.0),
+                                        );
+                                        ui.end_row();
                                     });
-                                    gh_group_box(
-                                        &mut cols[1],
-                                        "裙座关键参数联动预览",
-                                        |ui| {
-                                            Grid::new("silo_tab1_skirt")
-                                                .num_columns(2)
-                                                .spacing([8.0, 5.0])
-                                                .show(ui, |ui| {
-                                                    ui.label(
-                                                        RichText::new("基础环厚度 (mm):")
-                                                            .color(hi_col),
-                                                    );
-                                                    ui.add(
-                                                        egui::DragValue::new(
-                                                            &mut input.skirt_base_thk_mm,
-                                                        )
-                                                        .range(10.0..=120.0)
-                                                        .speed(1.0),
-                                                    );
-                                                    ui.end_row();
-                                                    ui.label(
-                                                        RichText::new("基础环内径 (mm):")
-                                                            .color(hi_col),
-                                                    );
-                                                    ui.add(
-                                                        egui::DragValue::new(
-                                                            &mut input.skirt_base_id_mm,
-                                                        )
-                                                        .range(300.0..=20000.0)
-                                                        .speed(10.0),
-                                                    );
-                                                    ui.end_row();
-                                                    ui.label(
-                                                        RichText::new("基础环外径 (mm):")
-                                                            .color(hi_col),
-                                                    );
-                                                    ui.add(
-                                                        egui::DragValue::new(
-                                                            &mut input.skirt_base_od_mm,
-                                                        )
-                                                        .range(400.0..=22000.0)
-                                                        .speed(10.0),
-                                                    );
-                                                    ui.end_row();
-                                                    ui.label(
-                                                        RichText::new("螺栓座个数:").color(hi_col),
-                                                    );
-                                                    ui.add(
-                                                        egui::DragValue::new(
-                                                            &mut input.skirt_bolt_count,
-                                                        )
-                                                        .range(4..=96),
-                                                    );
-                                                    ui.end_row();
-                                                });
-                                        },
-                                    );
-                                });
-                            }
-                            2 => {
-                                gh_group_box(ui, "仓壁筒体数据", |ui| {
-                                    Grid::new("silo_tab2")
+                            });
+                        }
+                        1 => {
+                            ui.columns(2, |cols| {
+                                gh_group_box(&mut cols[0], "仓顶参数", |ui| {
+                                    Grid::new("silo_tab1_roof")
                                         .num_columns(2)
-                                        .spacing([10.0, 6.0])
+                                        .spacing([8.0, 5.0])
                                         .show(ui, |ui| {
                                             ui.label(
-                                                RichText::new("仓壁名义厚度 δn (mm):")
+                                                RichText::new("仓顶板与水平夹角 (°):")
                                                     .color(hi_col),
                                             );
                                             ui.add(
-                                                egui::DragValue::new(&mut input.shell_thickness_mm)
-                                                    .range(4.0..=80.0)
+                                                egui::DragValue::new(&mut input.roof_angle_deg)
+                                                    .range(5.0..=45.0)
                                                     .speed(0.5),
                                             );
                                             ui.end_row();
-                                            ui.label("腐蚀/磨损裕量 C2 (mm):");
+                                            ui.label(
+                                                RichText::new("仓顶板厚度 (mm):").color(hi_col),
+                                            );
                                             ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.base.wear_allowance_mm,
-                                                )
-                                                .range(0.0..=10.0)
-                                                .speed(0.5),
+                                                egui::DragValue::new(&mut input.roof_thickness_mm)
+                                                    .range(3.0..=40.0)
+                                                    .speed(0.5),
                                             );
                                             ui.end_row();
-                                            ui.label("材料负偏差 C1 (mm):");
+                                            ui.label("仓顶径向加强筋数量:");
                                             ui.add(
-                                                egui::DragValue::new(&mut input.shell_mill_tol_mm)
-                                                    .range(0.0..=3.0)
-                                                    .speed(0.1),
+                                                egui::DragValue::new(&mut input.roof_rib_count)
+                                                    .range(0..=64),
+                                            );
+                                            ui.end_row();
+                                            ui.label("仓顶其他附件质量 (kg):");
+                                            ui.add(
+                                                egui::DragValue::new(&mut input.roof_extra_mass_kg)
+                                                    .range(0.0..=20000.0)
+                                                    .speed(10.0),
                                             );
                                             ui.end_row();
                                         });
                                 });
-                            }
-                            3 => {
-                                gh_group_box(ui, "卸料料斗分层计算数据", |ui| {
-                                    Grid::new("silo_tab3")
+                                gh_group_box(&mut cols[1], "裙座关键参数联动预览", |ui| {
+                                    Grid::new("silo_tab1_skirt")
                                         .num_columns(2)
-                                        .spacing([10.0, 6.0])
+                                        .spacing([8.0, 5.0])
                                         .show(ui, |ui| {
                                             ui.label(
-                                                RichText::new("料斗垂直高度 (mm):").color(hi_col),
+                                                RichText::new("基础环厚度 (mm):").color(hi_col),
                                             );
                                             ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.base.hopper_height_mm,
-                                                )
-                                                .range(300.0..=15000.0)
-                                                .speed(50.0),
+                                                egui::DragValue::new(&mut input.skirt_base_thk_mm)
+                                                    .range(10.0..=120.0)
+                                                    .speed(1.0),
                                             );
                                             ui.end_row();
                                             ui.label(
-                                                RichText::new("卸料口内径 (mm):").color(hi_col),
+                                                RichText::new("基础环内径 (mm):").color(hi_col),
                                             );
                                             ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.base.outlet_diameter_mm,
-                                                )
-                                                .range(100.0..=5000.0)
-                                                .speed(20.0),
+                                                egui::DragValue::new(&mut input.skirt_base_id_mm)
+                                                    .range(300.0..=20000.0)
+                                                    .speed(10.0),
                                             );
                                             ui.end_row();
                                             ui.label(
-                                                RichText::new("料斗名义壁厚 (mm):").color(hi_col),
+                                                RichText::new("基础环外径 (mm):").color(hi_col),
                                             );
                                             ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.hopper_thickness_mm,
-                                                )
+                                                egui::DragValue::new(&mut input.skirt_base_od_mm)
+                                                    .range(400.0..=22000.0)
+                                                    .speed(10.0),
+                                            );
+                                            ui.end_row();
+                                            ui.label(RichText::new("螺栓座个数:").color(hi_col));
+                                            ui.add(
+                                                egui::DragValue::new(&mut input.skirt_bolt_count)
+                                                    .range(4..=96),
+                                            );
+                                            ui.end_row();
+                                        });
+                                });
+                            });
+                        }
+                        2 => {
+                            gh_group_box(ui, "仓壁筒体数据", |ui| {
+                                Grid::new("silo_tab2")
+                                    .num_columns(2)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new("仓壁名义厚度 δn (mm):").color(hi_col),
+                                        );
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.shell_thickness_mm)
                                                 .range(4.0..=80.0)
                                                 .speed(0.5),
-                                            );
-                                            ui.end_row();
-                                            ui.label("质量计算分层数:");
-                                            ui.add(
-                                                egui::DragValue::new(&mut input.hopper_layers)
-                                                    .range(2..=12),
-                                            );
-                                            ui.end_row();
-                                        });
-                                });
-                            }
-                            _ => {
-                                gh_group_box(ui, "裙座与地脚螺栓校核参数", |ui| {
-                                    Grid::new("silo_tab4")
-                                        .num_columns(4)
-                                        .spacing([10.0, 6.0])
-                                        .show(ui, |ui| {
-                                            ui.label(RichText::new("裙座高度 (mm):").color(hi_col));
-                                            ui.add(
-                                                egui::DragValue::new(&mut input.skirt_height_mm)
-                                                    .range(500.0..=20000.0)
-                                                    .speed(50.0),
-                                            );
-                                            ui.label(
-                                                RichText::new("裙座筒体厚 (mm):").color(hi_col),
-                                            );
-                                            ui.add(
-                                                egui::DragValue::new(&mut input.skirt_thickness_mm)
-                                                    .range(6.0..=80.0)
-                                                    .speed(0.5),
-                                            );
-                                            ui.end_row();
-                                            ui.label("地脚螺栓型号 M:");
-                                            ui.add(
-                                                egui::DragValue::new(&mut input.skirt_bolt_size_m)
-                                                    .range(16.0..=72.0)
-                                                    .speed(2.0),
-                                            );
-                                            ui.label("螺纹小径 (mm):");
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.skirt_bolt_root_dia_mm,
-                                                )
+                                        );
+                                        ui.end_row();
+                                        ui.label("腐蚀/磨损裕量 C2 (mm):");
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.base.wear_allowance_mm)
+                                                .range(0.0..=10.0)
+                                                .speed(0.5),
+                                        );
+                                        ui.end_row();
+                                        ui.label("材料负偏差 C1 (mm):");
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.shell_mill_tol_mm)
+                                                .range(0.0..=3.0)
+                                                .speed(0.1),
+                                        );
+                                        ui.end_row();
+                                    });
+                            });
+                        }
+                        3 => {
+                            gh_group_box(ui, "卸料料斗分层计算数据", |ui| {
+                                Grid::new("silo_tab3")
+                                    .num_columns(2)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("料斗垂直高度 (mm):").color(hi_col));
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.base.hopper_height_mm)
+                                                .range(300.0..=15000.0)
+                                                .speed(50.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label(RichText::new("卸料口内径 (mm):").color(hi_col));
+                                        ui.add(
+                                            egui::DragValue::new(
+                                                &mut input.base.outlet_diameter_mm,
+                                            )
+                                            .range(100.0..=5000.0)
+                                            .speed(20.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label(RichText::new("料斗名义壁厚 (mm):").color(hi_col));
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.hopper_thickness_mm)
+                                                .range(4.0..=80.0)
+                                                .speed(0.5),
+                                        );
+                                        ui.end_row();
+                                        ui.label("质量计算分层数:");
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.hopper_layers)
+                                                .range(2..=12),
+                                        );
+                                        ui.end_row();
+                                    });
+                            });
+                        }
+                        _ => {
+                            gh_group_box(ui, "裙座与地脚螺栓校核参数", |ui| {
+                                Grid::new("silo_tab4")
+                                    .num_columns(4)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("裙座高度 (mm):").color(hi_col));
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.skirt_height_mm)
+                                                .range(500.0..=20000.0)
+                                                .speed(50.0),
+                                        );
+                                        ui.label(RichText::new("裙座筒体厚 (mm):").color(hi_col));
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.skirt_thickness_mm)
+                                                .range(6.0..=80.0)
+                                                .speed(0.5),
+                                        );
+                                        ui.end_row();
+                                        ui.label("地脚螺栓型号 M:");
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.skirt_bolt_size_m)
+                                                .range(16.0..=72.0)
+                                                .speed(2.0),
+                                        );
+                                        ui.label("螺纹小径 (mm):");
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.skirt_bolt_root_dia_mm)
                                                 .range(12.0..=64.0)
                                                 .speed(0.5),
-                                            );
-                                            ui.end_row();
-                                            ui.label("地脚螺栓腐蚀裕量 (mm):");
-                                            ui.add(
-                                                egui::DragValue::new(&mut input.skirt_bolt_corr_mm)
-                                                    .range(0.0..=6.0)
-                                                    .speed(0.5),
-                                            );
-                                            ui.label("地脚螺栓许用应力 (MPa):");
-                                            ui.add(
-                                                egui::DragValue::new(
-                                                    &mut input.skirt_bolt_allow_mpa,
-                                                )
+                                        );
+                                        ui.end_row();
+                                        ui.label("地脚螺栓腐蚀裕量 (mm):");
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.skirt_bolt_corr_mm)
+                                                .range(0.0..=6.0)
+                                                .speed(0.5),
+                                        );
+                                        ui.label("地脚螺栓许用应力 (MPa):");
+                                        ui.add(
+                                            egui::DragValue::new(&mut input.skirt_bolt_allow_mpa)
                                                 .range(80.0..=350.0)
                                                 .speed(5.0),
-                                            );
-                                            ui.end_row();
-                                        });
-                                });
-                            }
-                        });
+                                        );
+                                        ui.end_row();
+                                    });
+                            });
+                        }
+                    }
 
                     ui.add_space(4.0);
                     gh_bottom_summary_bar(
@@ -626,77 +576,93 @@ pub(super) fn try_show_calc_tool_dialog(
                 }
             }
             if let Some(report) = open_formula_report {
-                *dlg = ActiveDialog::FormulaCalcView {
-                    report,
-                    math_mode: true,
-                    decimals: 3,
-                    export_hint: String::new(),
-                };
+                *dlg = ActiveDialog::new_formula_calculator(report, 3);
                 keep_open = true;
                 close_clicked = false;
             }
         }
-        ActiveDialog::FormulaCalcView {
+        ActiveDialog::EngineeringCalculator {
+            active_tab,
             report,
             math_mode,
             decimals,
             export_hint,
+            custom_title,
+            custom_expr,
+            custom_unit,
+            custom_vars,
         } => {
+            let (shell_st, shell_s20) = app
+                .engine
+                .current()
+                .map(|t| t.primary_shell_stresses())
+                .unwrap_or((0.0, 0.0));
+            let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
+            let s_20 = if shell_s20 > 0.0 { shell_s20 } else { 189.0 };
+            let win_title = match report {
+                Some(rep) if *active_tab == 0 => format!("工程计算器 — {}", rep.title),
+                _ => "工程计算器 · 标准公式计算书 & 自定义表达式".to_string(),
+            };
             let close_now = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_calc_tools_2",
-                &format!("公式计算书 — {}", report.title),
+                &win_title,
                 [820.0, 610.0],
                 &mut keep_open,
                 |ui| {
-                    // 顶部工具条（方程公式模式 / 保留小数 / 导出 Word）
-                    ui.horizontal(|ui| {
-                        ui.label("方程公式:");
-                        ui.radio_value(math_mode, true, "数学公式");
-                        ui.radio_value(math_mode, false, "单行");
-                        ui.separator();
-                        ui.label("保留小数:");
-                        ui.add(egui::DragValue::new(decimals).range(1..=5));
-                        ui.separator();
-                        let raw_tag = app
-                            .engine
-                            .current()
-                            .map(|t| t.doc.meta.equipment_tag.as_str())
-                            .unwrap_or("PV");
-                        let stem = report.suggested_file_stem(raw_tag);
-                        if ui
-                            .button("📘 导出 Word (.doc)")
-                            .on_hover_text(
-                                "导出 Word / WPS 兼容的 .doc 工程计算书（A4 页面与公式排版）",
-                            )
-                            .clicked()
-                        {
-                            let doc_html = report.to_word_doc(*decimals);
-                            let out_path = app.export_file_path(&format!("{stem}.doc"));
-                            app.request_export_text_file(
-                                "工程计算书 (Word .doc)",
-                                out_path,
-                                doc_html,
-                            );
-                            *export_hint = "请在确认弹窗中确认导出路径".to_string();
-                        }
-                        if !export_hint.is_empty() {
-                            ui.label(
-                                RichText::new(export_hint.as_str())
-                                    .size(10.5)
-                                    .color(theme::WORKSHOP_GREEN),
-                            );
-                        }
-                    });
-                    ui.separator();
+                    gh_tab_bar(
+                        ui,
+                        active_tab,
+                        &["标准公式计算书", "自定义表达式与计算书"],
+                    );
+                    ui.add_space(4.0);
+                    if *active_tab == 0 {
+                        if let Some(report) = report {
+                            // 顶部工具条（方程公式模式 / 保留小数 / 导出 Word）
+                            ui.horizontal(|ui| {
+                                ui.label("方程公式:");
+                                ui.radio_value(math_mode, true, "数学公式");
+                                ui.radio_value(math_mode, false, "单行");
+                                ui.separator();
+                                ui.label("保留小数:");
+                                ui.add(egui::DragValue::new(decimals).range(1..=5));
+                                ui.separator();
+                                let raw_tag = app
+                                    .engine
+                                    .current()
+                                    .map(|t| t.doc.meta.equipment_tag.as_str())
+                                    .unwrap_or("PV");
+                                let stem = report.suggested_file_stem(raw_tag);
+                                if ui
+                                    .button("📘 导出 Word (.doc)")
+                                    .on_hover_text(
+                                        "导出 Word / WPS 兼容的 .doc 工程计算书（A4 页面与公式排版）",
+                                    )
+                                    .clicked()
+                                {
+                                    let doc_html = report.to_word_doc(*decimals);
+                                    let out_path = app.export_file_path(&format!("{stem}.doc"));
+                                    app.request_export_text_file(
+                                        "工程计算书 (Word .doc)",
+                                        out_path,
+                                        doc_html,
+                                    );
+                                    *export_hint = "请在确认弹窗中确认导出路径".to_string();
+                                }
+                                if !export_hint.is_empty() {
+                                    ui.label(
+                                        RichText::new(export_hint.as_str())
+                                            .size(10.5)
+                                            .color(theme::WORKSHOP_GREEN),
+                                    );
+                                }
+                            });
+                            ui.separator();
 
-                    Frame::new()
-                        .fill(Color32::WHITE)
-                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                        .inner_margin(Margin::same(12))
-                        .show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .max_height(460.0)
+                            Frame::new()
+                                .fill(Color32::WHITE)
+                                .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+                                .inner_margin(Margin::same(12))
                                 .show(ui, |ui| {
                                     ui.label(
                                         RichText::new(&report.title)
@@ -757,9 +723,8 @@ pub(super) fn try_show_calc_tool_dialog(
                                                     );
                                                     if !st.unit.is_empty() {
                                                         ui.label(
-                                                            RichText::new(&st.unit).color(
-                                                                Color32::from_rgb(21, 128, 61),
-                                                            ),
+                                                            RichText::new(&st.unit)
+                                                                .color(Color32::from_rgb(21, 128, 61)),
                                                         );
                                                     }
                                                     if let Some(ok) = st.status_ok {
@@ -798,7 +763,168 @@ pub(super) fn try_show_calc_tool_dialog(
                                         }
                                     }
                                 });
+                        } else {
+                            ui.label(
+                                RichText::new("当前尚未生成标准公式计算书；可在右侧「自定义表达式与计算书」求值后一键生成，或从强度校核 / 吊耳 / 接管弹窗打开。")
+                                    .size(11.5)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                        }
+                    } else {
+                        gh_group_box(ui, "常用容器计算模板（1-click 载入）", |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.small_button("筒体内压壁厚").clicked() {
+                                    *custom_title = "圆筒内压计算厚度".to_string();
+                                    *custom_expr = "P * D / (2 * S * phi - P) + C".to_string();
+                                    *custom_unit = "mm".to_string();
+                                    *custom_vars = vec![
+                                        ("P".to_string(), design_p.max(0.6)),
+                                        ("D".to_string(), app.suggested_diameter_mm()),
+                                        ("S".to_string(), s_t),
+                                        ("phi".to_string(), weld_phi),
+                                        ("C".to_string(), corr_a + 0.8),
+                                    ];
+                                }
+                                if ui.small_button("球壳内压壁厚").clicked() {
+                                    *custom_title = "球壳内压计算厚度".to_string();
+                                    *custom_expr = "P * D / (4 * S * phi - P) + C".to_string();
+                                    *custom_unit = "mm".to_string();
+                                    *custom_vars = vec![
+                                        ("P".to_string(), design_p.max(1.6)),
+                                        ("D".to_string(), app.suggested_diameter_mm().max(6000.0)),
+                                        ("S".to_string(), s_t),
+                                        ("phi".to_string(), 1.0),
+                                        ("C".to_string(), corr_a + 0.8),
+                                    ];
+                                }
+                                if ui.small_button("水压试验压力").clicked() {
+                                    *custom_title = "液压试验压力 PT".to_string();
+                                    *custom_expr = "1.25 * P * (S20 / St)".to_string();
+                                    *custom_unit = "MPa".to_string();
+                                    *custom_vars = vec![
+                                        ("P".to_string(), design_p.max(1.0)),
+                                        ("S20".to_string(), s_20),
+                                        ("St".to_string(), s_t),
+                                    ];
+                                }
+                                if ui.small_button("热膨胀伸长量").clicked() {
+                                    *custom_title = "筒体轴向热膨胀量".to_string();
+                                    *custom_expr = "alpha * L * (T - 20) / 1000000".to_string();
+                                    *custom_unit = "mm".to_string();
+                                    *custom_vars = vec![
+                                        ("alpha".to_string(), 12.2),
+                                        ("L".to_string(), 6000.0),
+                                        ("T".to_string(), design_t.max(150.0)),
+                                    ];
+                                }
+                            });
                         });
+
+                        ui.add_space(5.0);
+                        gh_group_box(
+                            ui,
+                            "公式与变量表（支持 + - * / ^ 及括号）",
+                            |ui| {
+                                Grid::new("custom_calc_hdr")
+                                    .num_columns(2)
+                                    .spacing([8.0, 4.0])
+                                    .show(ui, |ui| {
+                                        ui.label("计算项名称:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(custom_title)
+                                                    .desired_width(240.0),
+                                            );
+                                            ui.label("单位:");
+                                            ui.add(
+                                                egui::TextEdit::singleline(custom_unit)
+                                                    .desired_width(64.0),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        ui.label("计算表达式:");
+                                        ui.add(
+                                            egui::TextEdit::singleline(custom_expr)
+                                                .desired_width(370.0),
+                                        );
+                                        ui.end_row();
+                                    });
+                                ui.add_space(4.0);
+                                let mut remove_idx: Option<usize> = None;
+                                Grid::new("custom_calc_vars")
+                                    .num_columns(3)
+                                    .spacing([8.0, 4.0])
+                                    .show(ui, |ui| {
+                                        for (idx, (k, v)) in custom_vars.iter_mut().enumerate() {
+                                            ui.add(
+                                                egui::TextEdit::singleline(k).desired_width(90.0),
+                                            );
+                                            ui.add(egui::DragValue::new(v).speed(0.5));
+                                            if ui.small_button("删除").clicked() {
+                                                remove_idx = Some(idx);
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
+                                if let Some(rm) = remove_idx
+                                    && rm < custom_vars.len()
+                                {
+                                    custom_vars.remove(rm);
+                                }
+                                if ui.small_button("+ 添加变量").clicked() {
+                                    custom_vars.push((format!("x{}", custom_vars.len() + 1), 1.0));
+                                }
+                            },
+                        );
+
+                        ui.add_space(5.0);
+                        match eval_custom_expr(custom_expr, custom_vars) {
+                            Ok(val) => {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("计算结果：{val:.4} {custom_unit}"))
+                                            .size(13.0)
+                                            .strong()
+                                            .color(theme::WORKSHOP_GREEN),
+                                    );
+                                    if ui
+                                        .small_button("📐 生成并切至标准公式计算书")
+                                        .clicked()
+                                    {
+                                        let sub =
+                                            substitute_identifier_tokens(custom_expr, custom_vars);
+                                        *report = Some(pv_engine::FormulaReport {
+                                            title: format!("自定义工程计算书 — {custom_title}"),
+                                            standard_ref: "用户自定义工程公式计算".to_string(),
+                                            summary_line: format!(
+                                                "{custom_title} = {val:.4} {custom_unit}"
+                                            ),
+                                            sections: vec![pv_engine::FormulaSection {
+                                                heading: "一、自定义参数代入与计算结果".to_string(),
+                                                steps: vec![pv_engine::FormulaStep {
+                                                    title: custom_title.clone(),
+                                                    symbol_lhs: "Result".to_string(),
+                                                    symbol_rhs: custom_expr.clone(),
+                                                    substituted_rhs: sub,
+                                                    result_value: val,
+                                                    unit: custom_unit.clone(),
+                                                    status_ok: None,
+                                                }],
+                                            }],
+                                        });
+                                        *active_tab = 0;
+                                    }
+                                });
+                            }
+                            Err(err) => {
+                                ui.label(
+                                    RichText::new(format!("表达式语法错误：{err}"))
+                                        .size(11.0)
+                                        .color(Color32::from_rgb(198, 46, 46)),
+                                );
+                            }
+                        }
+                    }
                 },
                 |ui| {
                     let mut clicked = false;
@@ -1107,222 +1233,6 @@ pub(super) fn try_show_calc_tool_dialog(
             .unwrap_or(false);
             if close_now {
                 close_clicked = true;
-            }
-        }
-        ActiveDialog::CustomCalc {
-            title,
-            formula_expr,
-            unit,
-            vars,
-        } => {
-            let mut open_formula_report: Option<pv_engine::FormulaReport> = None;
-            let (shell_st, shell_s20) = app
-                .engine
-                .current()
-                .map(|t| t.primary_shell_stresses())
-                .unwrap_or((0.0, 0.0));
-            let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
-            let s_20 = if shell_s20 > 0.0 { shell_s20 } else { 189.0 };
-            let close_now = crate::dialog_helpers::cad_modal_dialog(
-                ctx,
-                "pv_dlg_calc_tools_5",
-                "自定义工程计算器 · 自定义公式求值与 Word/PDF 计算书生成",
-                [590.0, 480.0],
-                &mut keep_open,
-                |ui| {
-                    gh_group_box(ui, "常用容器计算模板（1-click 载入）", |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.small_button("筒体内压壁厚").clicked() {
-                                *title = "圆筒内压计算厚度".to_string();
-                                *formula_expr = "P * D / (2 * S * phi - P) + C".to_string();
-                                *unit = "mm".to_string();
-                                *vars = vec![
-                                    ("P".to_string(), design_p.max(0.6)),
-                                    ("D".to_string(), app.suggested_diameter_mm()),
-                                    ("S".to_string(), s_t),
-                                    ("phi".to_string(), weld_phi),
-                                    ("C".to_string(), corr_a + 0.8),
-                                ];
-                            }
-                            if ui.small_button("球壳内压壁厚").clicked() {
-                                *title = "球壳内压计算厚度".to_string();
-                                *formula_expr = "P * D / (4 * S * phi - P) + C".to_string();
-                                *unit = "mm".to_string();
-                                *vars = vec![
-                                    ("P".to_string(), design_p.max(1.6)),
-                                    ("D".to_string(), app.suggested_diameter_mm().max(6000.0)),
-                                    ("S".to_string(), s_t),
-                                    ("phi".to_string(), 1.0),
-                                    ("C".to_string(), corr_a + 0.8),
-                                ];
-                            }
-                            if ui.small_button("水压试验压力").clicked() {
-                                *title = "液压试验压力 PT".to_string();
-                                *formula_expr = "1.25 * P * (S20 / St)".to_string();
-                                *unit = "MPa".to_string();
-                                *vars = vec![
-                                    ("P".to_string(), design_p.max(1.0)),
-                                    ("S20".to_string(), s_20),
-                                    ("St".to_string(), s_t),
-                                ];
-                            }
-                            if ui.small_button("热膨胀伸长量").clicked() {
-                                *title = "筒体轴向热膨胀量".to_string();
-                                *formula_expr = "alpha * L * (T - 20) / 1000000".to_string();
-                                *unit = "mm".to_string();
-                                *vars = vec![
-                                    ("alpha".to_string(), 12.2),
-                                    ("L".to_string(), 6000.0),
-                                    ("T".to_string(), design_t.max(150.0)),
-                                ];
-                            }
-                        });
-                    });
-
-                    ui.add_space(5.0);
-                    gh_group_box(
-                        ui,
-                        "公式与变量表（支持 + - * / ^ 及括号）",
-                        |ui| {
-                            Grid::new("custom_calc_hdr")
-                                .num_columns(2)
-                                .spacing([8.0, 4.0])
-                                .show(ui, |ui| {
-                                    ui.label("计算项名称:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(
-                                            egui::TextEdit::singleline(title).desired_width(240.0),
-                                        );
-                                        ui.label("单位:");
-                                        ui.add(
-                                            egui::TextEdit::singleline(unit).desired_width(64.0),
-                                        );
-                                    });
-                                    ui.end_row();
-                                    ui.label("计算表达式:");
-                                    ui.add(
-                                        egui::TextEdit::singleline(formula_expr)
-                                            .desired_width(370.0),
-                                    );
-                                    ui.end_row();
-                                });
-                            ui.add_space(4.0);
-                            let mut remove_idx: Option<usize> = None;
-                            egui::ScrollArea::vertical()
-                                .max_height(135.0)
-                                .show(ui, |ui| {
-                                    Grid::new("custom_calc_vars")
-                                        .num_columns(3)
-                                        .spacing([8.0, 4.0])
-                                        .show(ui, |ui| {
-                                            for (idx, (k, v)) in vars.iter_mut().enumerate() {
-                                                ui.add(
-                                                    egui::TextEdit::singleline(k)
-                                                        .desired_width(90.0),
-                                                );
-                                                ui.add(egui::DragValue::new(v).speed(0.5));
-                                                if ui.small_button("删除").clicked() {
-                                                    remove_idx = Some(idx);
-                                                }
-                                                ui.end_row();
-                                            }
-                                        });
-                                });
-                            if let Some(rm) = remove_idx
-                                && rm < vars.len()
-                            {
-                                vars.remove(rm);
-                            }
-                            if ui.small_button("+ 添加变量").clicked() {
-                                vars.push((format!("x{}", vars.len() + 1), 1.0));
-                            }
-                        },
-                    );
-
-                    ui.add_space(5.0);
-                    match eval_custom_expr(formula_expr, vars) {
-                        Ok(val) => {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("计算结果：{val:.4} {unit}"))
-                                        .size(13.0)
-                                        .strong()
-                                        .color(theme::WORKSHOP_GREEN),
-                                );
-                                if ui
-                                    .small_button("📐 打开公式计算书 (导出 Word/PDF)")
-                                    .clicked()
-                                {
-                                    let sub = substitute_identifier_tokens(formula_expr, vars);
-                                    open_formula_report = Some(pv_engine::FormulaReport {
-                                        title: format!("自定义工程计算书 — {title}"),
-                                        standard_ref: "用户自定义工程公式计算".to_string(),
-                                        summary_line: format!("{title} = {val:.4} {unit}"),
-                                        sections: vec![pv_engine::FormulaSection {
-                                            heading: "一、自定义参数代入与计算结果".to_string(),
-                                            steps: vec![pv_engine::FormulaStep {
-                                                title: title.clone(),
-                                                symbol_lhs: "Result".to_string(),
-                                                symbol_rhs: formula_expr.clone(),
-                                                substituted_rhs: sub,
-                                                result_value: val,
-                                                unit: unit.clone(),
-                                                status_ok: None,
-                                            }],
-                                        }],
-                                    });
-                                }
-                            });
-                        }
-                        Err(err) => {
-                            ui.label(
-                                RichText::new(format!("表达式语法错误：{err}"))
-                                    .size(11.0)
-                                    .color(Color32::from_rgb(198, 46, 46)),
-                            );
-                        }
-                    }
-                },
-                |ui| {
-                    let mut clicked = false;
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("可导出并生成 Word (.doc) 计算书")
-                                .size(11.0)
-                                .color(theme::TEXT_MUTED),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("关闭").size(11.5).color(theme::TEXT_PRIMARY),
-                                    )
-                                    .fill(theme::SURFACE_WHITE)
-                                    .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
-                                    .min_size(egui::vec2(66.0, 24.0)),
-                                )
-                                .clicked()
-                            {
-                                clicked = true;
-                            }
-                        });
-                    });
-                    clicked
-                },
-            )
-            .unwrap_or(false);
-            if close_now {
-                close_clicked = true;
-            }
-            if let Some(report) = open_formula_report {
-                *dlg = ActiveDialog::FormulaCalcView {
-                    report,
-                    math_mode: true,
-                    decimals: 3,
-                    export_hint: String::new(),
-                };
-                keep_open = true;
-                close_clicked = false;
             }
         }
         ActiveDialog::QuickSphereCalc {

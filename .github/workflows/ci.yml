@@ -16,7 +16,8 @@ concurrency:
 jobs:
   # ---------------------------------------------------------------------
   # Job 1：静态门禁 —— 不产生最终链接产物，无需系统图形库。
-  # 这三项与本地 scripts/hooks/pre-commit 完全一致，确保远程与本地同口径。
+  # 与本地 scripts/hooks/pre-commit 完全同口径（fmt / check / layers /
+  # audit-gates / clippy，全部含测试目标），确保远程与本地一致。
   # ---------------------------------------------------------------------
   static-gate:
     name: 编译 / 分层 / clippy
@@ -27,26 +28,35 @@ jobs:
       - name: 安装 Rust 工具链
         uses: dtolnay/rust-toolchain@stable
 
+      # rust-toolchain.toml 锁定的 1.100.0 由 rustup 自动安装时默认 minimal
+      # profile，不含 rustfmt / clippy 组件，须对激活工具链显式补装。
+      - name: 补装 rustfmt / clippy 组件
+        run: rustup component add rustfmt clippy
+
       - name: cargo 缓存
         uses: Swatinem/rust-cache@v2
 
       - name: cargo fmt --all -- --check
         run: cargo fmt --all -- --check
 
-      - name: cargo check --workspace --all-targets
-        run: cargo check --workspace --all-targets
+      - name: cargo check --locked --workspace --all-targets
+        run: cargo check --locked --workspace --all-targets
 
       - name: cargo xtask layers（L0→L5 分层门禁）
-        run: cargo run -p xtask -- layers
+        run: cargo run --locked -p xtask -- layers
 
-      - name: cargo clippy --workspace --all-targets -D warnings
+      - name: cargo xtask audit-gates（四道硬核棘轮门禁）
+        run: cargo run --locked -p xtask -- audit-gates
+
+      - name: cargo clippy --locked --workspace --all-targets -D warnings
         # 必须带 --all-targets：默认不含测试目标，而本仓 expect_used / panic /
         # too_many_arguments 均为 deny，漏测目标会让这些 lint 静默通过。
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   # ---------------------------------------------------------------------
   # Job 2：单元测试 —— 需链接测试二进制，pv-desktop 依赖 egui/wgpu，
   # Linux 下必须装图形系统库（取自 egui 官方 CI 的依赖清单）。
+  # 系统依赖走 apt 缓存，避免每次全量 apt-get install。
   # ---------------------------------------------------------------------
   test:
     name: 单元测试
@@ -60,22 +70,23 @@ jobs:
       - name: cargo 缓存
         uses: Swatinem/rust-cache@v2
 
-      - name: 安装 egui/wgpu 链接所需系统库
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libxkbcommon-dev \
-            libx11-dev \
-            libxcursor-dev \
-            libxrandr-dev \
-            libxi-dev \
-            libasound2-dev \
-            libudev-dev \
-            libvulkan-dev \
+      - name: 安装 egui/wgpu 链接所需系统库（带 apt 缓存）
+        uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: |
+            libxkbcommon-dev
+            libx11-dev
+            libxcursor-dev
+            libxrandr-dev
+            libxi-dev
+            libasound2-dev
+            libudev-dev
+            libvulkan-dev
             pkg-config
+          version: 1.0
 
-      - name: cargo test --workspace
-        run: cargo test --workspace
+      - name: cargo test --locked --workspace
+        run: cargo test --locked --workspace
 
   # ---------------------------------------------------------------------
   # Job 3：Windows 基础流水线（架构解耦 Phase 0 DoD）——
@@ -94,8 +105,57 @@ jobs:
       - name: cargo 缓存
         uses: Swatinem/rust-cache@v2
 
-      - name: cargo check --workspace --all-targets
-        run: cargo check --workspace --all-targets
+      - name: cargo check --locked --workspace --all-targets
+        run: cargo check --locked --workspace --all-targets
 
-      - name: cargo test --workspace
-        run: cargo test --workspace
+      - name: cargo test --locked --workspace
+        run: cargo test --locked --workspace
+
+  # ---------------------------------------------------------------------
+  # Job 4：macOS 流水线（票4 T4-D 三平台收口）——
+  # 桌面主平台之一，覆盖编译与测试；打包产物另见 release.yml。
+  # ---------------------------------------------------------------------
+  macos:
+    name: macOS 编译 / 测试
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo 缓存
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo check --locked --workspace --all-targets
+        run: cargo check --locked --workspace --all-targets
+
+      - name: cargo test --locked --workspace
+        run: cargo test --locked --workspace
+
+  # ---------------------------------------------------------------------
+  # Job 5：供应链审计（票4 T4-D）—— cargo audit 漏洞库比对 +
+  # cargo deny（advisories / sources，license 检查因私有 license-file
+  # 不适用默认规则而未启用）。失败即红，提示依赖升级。
+  # ---------------------------------------------------------------------
+  audit:
+    name: 供应链审计
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 安装 cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: cargo audit（RustSec 漏洞库比对）
+        run: cargo audit
+
+      - name: cargo deny（advisories + sources）
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories sources

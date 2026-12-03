@@ -1709,3 +1709,245 @@ fn batch_transaction_undo_cap_surfaces_status_hint() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn test_issue_gate_enforced_in_delivery_bundle() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let tab = engine.current_mut().ok_or("missing default tab")?;
+    // 注入未闭环 TBD 到设计代号，模拟带 TBD 图纸导出交付包
+    tab.doc.meta.design_code = "GB/T 150-2024 TBD".to_string();
+
+    let dir = std::env::temp_dir().join(format!("pv_bundle_gate_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let out_dir_str = dir.to_string_lossy().into_owned();
+
+    // 1. 默认草稿路径：必须强制加盖草稿/缺签水印（不放行无水印图）
+    let summary = tab.export_delivery_bundle(
+        &out_dir_str,
+        &DxfExportOptions::default(),
+        &StepExportOptions::default(),
+        MediumHazardGroup::Group2General,
+        false,
+    )?;
+    let dxf_file = summary
+        .exported_files
+        .iter()
+        .find(|f| f.ends_with("_施工图.dxf"))
+        .ok_or("missing main dxf in bundle")?;
+    let dxf_content = std::fs::read_to_string(dir.join(dxf_file)).map_err(|e| e.to_string())?;
+    assert!(
+        dxf_content.contains("PV_DRAFT") || dxf_content.contains("PV_WATERMARK"),
+        "交付包 DXF 含 TBD 或缺四级签署时必须加盖草稿/防伪水印"
+    );
+
+    // 2. 正式签发路径且缺四级签署 / 含 TBD 无豁免 -> 必须拦截
+    let formal_dir =
+        std::env::temp_dir().join(format!("pv_bundle_formal_blk_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&formal_dir);
+    let formal_ctx = pv_export::issue_gate::ExportComplianceContext::formal(
+        pv_export::sei_gate::SeiComplianceGate::unsigned(),
+        None,
+    );
+    let blocked = tab.export_delivery_bundle_with_compliance(
+        &formal_dir.to_string_lossy(),
+        &DxfExportOptions::default(),
+        &StepExportOptions::default(),
+        MediumHazardGroup::Group2General,
+        false,
+        &formal_ctx,
+    );
+    assert!(
+        blocked.is_err(),
+        "缺四级签署或含 TBD 的正式签发交付包必须被拦截"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&formal_dir);
+    Ok(())
+}
+
+#[test]
+fn test_imported_brep_edit_and_add_node_rebuilds_parametric() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let tab = engine.current_mut().ok_or("missing default tab")?;
+    let first_mc = tab
+        .doc
+        .assemblies
+        .first()
+        .and_then(|a| a.main_chain.first())
+        .ok_or("missing main component")?;
+    let mc_id = first_mc.id;
+    let orig_name = first_mc.name.clone();
+    let orig_mat = first_mc.material.clone();
+
+    // 注入一条导入 B-Rep 缓存记录（模拟 .sc 导入工程）
+    let dummy_mesh = pv_geom::CadMesh {
+        vertices: vec![
+            pv_geom::MeshVertex {
+                position: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+            },
+            pv_geom::MeshVertex {
+                position: [10.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+            },
+            pv_geom::MeshVertex {
+                position: [0.0, 10.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+            },
+        ],
+        indices: vec![0, 1, 2],
+        edge_positions: Vec::new(),
+    };
+    tab.imported_brep_parts.insert(
+        mc_id,
+        document_tab::ImportedBrepPart {
+            mesh: dummy_mesh,
+            props: pv_geom::PhysicalProps {
+                weight_kg: 123.45,
+                ..Default::default()
+            },
+            type_label: "导入壳体".to_string(),
+            spec: "IMPORTED".to_string(),
+            is_shell: true,
+            explode_dir: [0.0, 0.0, 1.0],
+        },
+    );
+    tab.rebuild_scene();
+    assert!(
+        tab.scene
+            .parts
+            .iter()
+            .any(|p| p.node_id == mc_id && p.mesh.indices.len() == 3),
+        "未编辑前该节点应使用导入 B-Rep 网格"
+    );
+
+    // 1. 新增参数化主构件（不在 imported_brep_parts 中）：必须直走参数化求值并在场景中可见
+    let add_res = engine.try_dispatch(EngineCommand::AppendMainComponent {
+        assembly_index: 0,
+        name: "新增参数化筒节".to_string(),
+        material: "Q345R".to_string(),
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 800.0,
+            thickness_mm: 10.0,
+            length_mm: 1200.0,
+        },
+        visual: PartVisual::default(),
+    });
+    assert!(add_res.is_ok(), "导入 B-Rep 后新增参数化节点应成功");
+    let tab = engine.current().ok_or("missing tab after append")?;
+    let new_mc_id = tab
+        .doc
+        .assemblies
+        .first()
+        .and_then(|a| a.main_chain.last())
+        .map(|m| m.id)
+        .ok_or("missing appended mc")?;
+    assert!(
+        tab.scene
+            .parts
+            .iter()
+            .any(|p| p.node_id == new_mc_id && p.mesh.indices.len() > 3),
+        "新增参数化节点必须在混合求值场景中生成参数化网格"
+    );
+    assert!(
+        tab.scene
+            .parts
+            .iter()
+            .any(|p| p.node_id == mc_id && p.mesh.indices.len() == 3),
+        "未编辑的导入 B-Rep 节点仍应保持其 B-Rep 网格"
+    );
+
+    // 2. 编辑原导入节点：精确清除其 imported_brep_parts 条目并回落参数化求值
+    let edit_res = engine.try_dispatch(EngineCommand::UpdateMainComponent {
+        node_id: mc_id,
+        name: orig_name,
+        material: orig_mat,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 1200.0,
+            thickness_mm: 14.0,
+            length_mm: 2400.0,
+        },
+    });
+    assert!(edit_res.is_ok(), "编辑原导入节点应成功");
+    let tab = engine.current().ok_or("missing tab after edit")?;
+    assert!(
+        !tab.imported_brep_parts.contains_key(&mc_id),
+        "编辑后应清除该节点的 imported_brep_parts 条目"
+    );
+    assert!(
+        tab.scene
+            .parts
+            .iter()
+            .any(|p| p.node_id == mc_id && p.mesh.indices.len() > 3),
+        "编辑后该节点应回落参数化求值并产出完整参数化网格"
+    );
+    Ok(())
+}
+
+#[test]
+fn test_close_tab_before_active_adjusts_index() {
+    let mut engine = PvEngine::new();
+    assert!(engine.tabs.len() >= 3);
+    let target_title = engine.tabs[2].doc.title.clone();
+    engine.active_tab = 2;
+
+    // 关闭激活页之前的 tab 0 -> active_tab 应减 1 变为 1，且当前激活文档仍是原文档
+    engine.close_tab(0);
+    assert_eq!(engine.active_tab, 1);
+    assert_eq!(
+        engine.current().map(|t| t.doc.title.as_str()),
+        Some(target_title.as_str())
+    );
+}
+
+#[test]
+fn test_validation_before_push_undo_and_is_document_mutating() {
+    let mut engine = PvEngine::new();
+    let depth_before = engine.current().map(|t| t.undo_depth()).unwrap_or(0);
+
+    // 目标不存在的 DeleteNode / SetMfgStage / ToggleOrientation / UpdateAssemblyPoint 不得污染撤销栈
+    assert!(
+        engine
+            .try_dispatch(EngineCommand::DeleteNode { node_id: 999_999 })
+            .is_err()
+    );
+    assert!(
+        engine
+            .try_dispatch(EngineCommand::SetMfgStage {
+                node_id: 999_999,
+                stage: pv_model::MfgStage::Welded,
+            })
+            .is_err()
+    );
+    assert!(
+        engine
+            .try_dispatch(EngineCommand::ToggleOrientation {
+                assembly_index: 999,
+            })
+            .is_err()
+    );
+    assert!(
+        engine
+            .try_dispatch(EngineCommand::UpdateAssemblyPoint {
+                assembly_index: 999,
+                name: "x".to_string(),
+                origin_mm: [0.0; 3],
+                orientation: Orientation::Horizontal,
+            })
+            .is_err()
+    );
+    let depth_after = engine.current().map(|t| t.undo_depth()).unwrap_or(0);
+    assert_eq!(depth_before, depth_after, "校验失败不得向 undo_stack 压栈");
+
+    // 校验 is_document_mutating 分类
+    assert!(!EngineCommand::ShowAllParts.is_document_mutating());
+    assert!(
+        !EngineCommand::ComputeQuote {
+            profile_override: None,
+        }
+        .is_document_mutating()
+    );
+    assert!(EngineCommand::DeleteNode { node_id: 1 }.is_document_mutating());
+    assert!(EngineCommand::Undo.is_document_mutating());
+}

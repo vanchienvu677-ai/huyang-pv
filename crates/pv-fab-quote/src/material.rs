@@ -8,13 +8,21 @@ use pv_standards::{AUSTENITIC_STAINLESS_DENSITY_KG_M3, CARBON_STEEL_DENSITY_KG_M
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// 湖阳压力容器三大焊接与报价材质分组
+/// 湖阳压力容器焊接与报价材质分组
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub enum MaterialGroup {
     /// 碳钢 / 低合金钢（如 Q245R / Q345R / 16MnII / 16MnIII / 16MnDR / 20# / Q235B）
     CarbonSteel,
-    /// 奥氏体 / 双相不锈钢（如 S30408 / S31603 / S32168 / S22053）
+    /// 奥氏体不锈钢（如 S30408 / S31603 / S32168）
     StainlessSteel,
+    /// 铬钼耐热钢（如 15CrMoR / 14Cr1MoR / 12Cr2Mo1R）
+    CrMoSteel,
+    /// 双相不锈钢（如 S22053 / S25073）
+    DuplexStainless,
+    /// 镍基耐蚀合金（如 N10276 / N08825 / N08904）
+    NickelAlloy,
+    /// 钛及钛合金（如 TA1 / TA2 / TA9 / TA10）
+    TitaniumAlloy,
     /// 复合板（基层碳钢 + 复层耐蚀合金，如 Q345R+S31603）
     CladPlate {
         /// 基层牌号
@@ -26,6 +34,8 @@ pub enum MaterialGroup {
     },
     /// 非金属或不可焊密封件（如金属缠绕垫、PTFE 垫片）
     NonWeldable,
+    /// 未收录/未知材料牌号（禁止静默回退碳钢，强制触发 TBD）
+    UnknownMaterial(String),
 }
 
 impl MaterialGroup {
@@ -35,15 +45,20 @@ impl MaterialGroup {
         match self {
             Self::CarbonSteel => "碳钢/低合金钢",
             Self::StainlessSteel => "不锈钢",
+            Self::CrMoSteel => "铬钼耐热钢",
+            Self::DuplexStainless => "双相不锈钢",
+            Self::NickelAlloy => "镍基合金",
+            Self::TitaniumAlloy => "钛及钛合金",
             Self::CladPlate { .. } => "复合板",
             Self::NonWeldable => "非焊接密封件",
+            Self::UnknownMaterial(_) => "未知材料(TBD)",
         }
     }
 
     /// 是否需要不锈钢酸洗钝化（而非普通碳钢喷砂油漆）
     #[must_use]
     pub const fn requires_pickling_passivation(&self) -> bool {
-        matches!(self, Self::StainlessSteel)
+        matches!(self, Self::StainlessSteel | Self::DuplexStainless)
     }
 
     /// 是否需要复层 100% PT 与三层分面积焊材核算
@@ -155,11 +170,63 @@ fn parse_single_metal(upper: &str) -> Result<MaterialClassification, FabQuoteErr
         });
     }
 
-    if upper.starts_with("S2205") || upper.starts_with("2205") || upper.starts_with("N088") {
+    // 钛及钛合金牌号（按 4510 kg/m³，严禁回退碳钢）
+    if upper.starts_with("TA1")
+        || upper.starts_with("TA2")
+        || upper.starts_with("TA9")
+        || upper.starts_with("TA10")
+    {
         return Ok(MaterialClassification {
             normalized_grade: upper.to_string(),
-            group: MaterialGroup::StainlessSteel,
-            // 双相钢/镍基耐蚀合金参考密度（TODO: 按 GB/T 150.2 细分牌号表精确查表）
+            group: MaterialGroup::TitaniumAlloy,
+            weld_metal_density_kg_m3: 4510.0,
+        });
+    }
+
+    // 镍基耐蚀合金牌号
+    if upper.starts_with("N10276")
+        || upper.starts_with("N08825")
+        || upper.starts_with("N08904")
+        || upper.starts_with("N088")
+    {
+        let density = if upper.starts_with("N10276") {
+            8890.0
+        } else if upper.starts_with("N08825") {
+            8140.0
+        } else {
+            8000.0
+        };
+        return Ok(MaterialClassification {
+            normalized_grade: upper.to_string(),
+            group: MaterialGroup::NickelAlloy,
+            weld_metal_density_kg_m3: density,
+        });
+    }
+
+    // 双相不锈钢牌号
+    if upper.starts_with("S2205")
+        || upper.starts_with("2205")
+        || upper.starts_with("S2507")
+        || upper.starts_with("2507")
+    {
+        let gb150 = pv_calc::lookup_gb150_material(upper, 20.0, 20.0);
+        let density = if gb150.exact_match {
+            gb150.density_kg_m3
+        } else {
+            7800.0
+        };
+        return Ok(MaterialClassification {
+            normalized_grade: upper.to_string(),
+            group: MaterialGroup::DuplexStainless,
+            weld_metal_density_kg_m3: density,
+        });
+    }
+
+    // 铬钼耐热钢牌号
+    if upper.starts_with("15CRMO") || upper.starts_with("14CR1MO") || upper.starts_with("12CR2MO") {
+        return Ok(MaterialClassification {
+            normalized_grade: upper.to_string(),
+            group: MaterialGroup::CrMoSteel,
             weld_metal_density_kg_m3: CARBON_STEEL_DENSITY_KG_M3,
         });
     }
@@ -174,8 +241,6 @@ fn parse_single_metal(upper: &str) -> Result<MaterialClassification, FabQuoteErr
         || upper == "20"
         || upper.starts_with("20R")
         || upper.starts_with("20G")
-        || upper.starts_with("15CRMO")
-        || upper.starts_with("14CR1MO")
         || upper.starts_with("09MNNI")
     {
         return Ok(MaterialClassification {

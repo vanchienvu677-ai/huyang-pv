@@ -1,4 +1,4 @@
-//! 桌面顶栏：菜单栏(居中标题) + 独立QAT快速访问栏 + 模式切换胶囊 + 9 大 Ribbon 页签 + 纯图标视口快捷工具条
+//! 桌面顶栏：菜单栏(居中标题) + 独立QAT快速访问栏 + 模式切换胶囊 + 7 大 Ribbon 页签 + 纯图标视口快捷工具条
 
 pub(crate) mod menu_bar;
 mod tabs;
@@ -13,8 +13,7 @@ use pv_ui_kit::icons::CadIcon;
 use pv_ui_kit::{theme, toolbar_icon_btn, toolbar_icon_btn_enabled};
 use tabs::{
     render_tab_attachments, render_tab_export, render_tab_heat_exchanger, render_tab_ladder,
-    render_tab_main_parts, render_tab_silo, render_tab_spherical_tank, render_tab_start,
-    render_tab_storage_tank,
+    render_tab_main_parts, render_tab_proprietary, render_tab_start,
 };
 
 /// 全局共享内置示例设备预设清单（供菜单与开始功能区复用）
@@ -29,7 +28,7 @@ pub const DEMO_EQUIPMENT_PRESETS: [(&str, &str); 8] = [
     ("tank", "500m³ 立式常压储罐"),
 ];
 
-/// 9 大工程建模 Ribbon 主页签（仅属于 L5 桌面 UI 宿主，不泄漏至 L4 `pv-engine`）
+/// 7 大工程建模 Ribbon 主页签（仅属于 L5 桌面 UI 宿主，不泄漏至 L4 `pv-engine`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RibbonTab {
     /// 开始
@@ -43,27 +42,21 @@ pub enum RibbonTab {
     HeatExchanger,
     /// 梯子平台
     LadderPlatform,
-    /// 料仓
-    Silo,
-    /// 储罐
-    StorageTank,
-    /// 球罐
-    SphericalTank,
+    /// 专有设备（储罐 / 球罐 / 料仓合并页签）
+    ProprietaryEquipment,
     /// 输出
     Export,
 }
 
 impl RibbonTab {
-    /// 全部 9 大页签（严格 1:1 复刻 GHPV V2.1 截图顺序）
-    pub const ALL: [Self; 9] = [
+    /// 全部 7 大页签（票4 T4-A：储罐/球罐/料仓 3 个超稀疏页签合并为「专有设备」）
+    pub const ALL: [Self; 7] = [
         Self::Start,
         Self::MainParts,
         Self::Attachments,
         Self::HeatExchanger,
         Self::LadderPlatform,
-        Self::Silo,
-        Self::StorageTank,
-        Self::SphericalTank,
+        Self::ProprietaryEquipment,
         Self::Export,
     ];
 
@@ -76,9 +69,7 @@ impl RibbonTab {
             Self::Attachments => "附属件",
             Self::HeatExchanger => "换热器",
             Self::LadderPlatform => "梯子平台",
-            Self::Silo => "料仓",
-            Self::StorageTank => "储罐",
-            Self::SphericalTank => "球罐",
+            Self::ProprietaryEquipment => "专有设备",
             Self::Export => "输出",
         }
     }
@@ -117,43 +108,71 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 pv_ui_kit::icons::paint_icon(ui.painter(), badge_rect, CadIcon::AppLogo, false);
 
                 // 高频 QAT 快捷图标内联至首行（新建/打开/保存/撤销/重做/命令面板），省去整行独立 QAT
-                if toolbar_icon_btn(ui, CadIcon::NewDoc, "新建空白文档 (Ctrl+N)", false).clicked() {
-                    app.engine.dispatch(EngineCommand::NewEmptyDocument);
+                if toolbar_icon_btn(
+                    ui,
+                    CadIcon::NewDoc,
+                    &format!("新建空白文档 ({})", pv_engine::SHORTCUT_NEW),
+                    false,
+                )
+                .clicked()
+                {
+                    app.dispatch_core_command(EngineCommand::NewEmptyDocument);
                 }
-                if toolbar_icon_btn(ui, CadIcon::OpenDoc, "打开本地项目 (.pvdoc / .ghpv, Ctrl+O)", false)
-                    .clicked()
+                if toolbar_icon_btn(
+                    ui,
+                    CadIcon::OpenDoc,
+                    &format!("打开本地项目 (.pvdoc / .ghpv, {})", pv_engine::SHORTCUT_OPEN),
+                    false,
+                )
+                .clicked()
                 {
                     app.trigger_native_open_project(ui.ctx());
                 }
-                if toolbar_icon_btn(ui, CadIcon::SaveDoc, "保存本地项目 (.pvdoc, Ctrl+S)", false)
-                    .clicked()
+                if toolbar_icon_btn(
+                    ui,
+                    CadIcon::SaveDoc,
+                    &format!("保存本地项目 (.pvdoc, {})", pv_engine::SHORTCUT_SAVE),
+                    false,
+                )
+                .clicked()
                 {
                     let _ = app.quick_save_current_document(ui.ctx());
                 }
-                let (undo_depth, redo_depth) = app
+                let (undo_depth, redo_depth, undo_name, redo_name) = app
                     .engine
                     .current()
-                    .map(|t| (t.undo_depth(), t.redo_depth()))
-                    .unwrap_or((0, 0));
-                let undo_tip = if undo_depth > 0 {
-                    format!("撤销 (Ctrl+Z，可撤销 {undo_depth} 步)")
+                    .map(|t| {
+                        (
+                            t.undo_depth(),
+                            t.redo_depth(),
+                            t.last_undo_label().map(str::to_string),
+                            t.last_redo_label().map(str::to_string),
+                        )
+                    })
+                    .unwrap_or((0, 0, None, None));
+                let undo_tip = if let Some(name) = undo_name {
+                    format!("撤销：{name} ({}，共 {undo_depth} 步)", pv_engine::SHORTCUT_UNDO)
+                } else if undo_depth > 0 {
+                    format!("撤销 ({}，可撤销 {undo_depth} 步)", pv_engine::SHORTCUT_UNDO)
                 } else {
-                    "撤销 (Ctrl+Z，暂无可撤销步骤)".to_string()
+                    format!("撤销 ({}，暂无可撤销步骤)", pv_engine::SHORTCUT_UNDO)
                 };
                 if toolbar_icon_btn_enabled(ui, CadIcon::Undo, &undo_tip, false, undo_depth > 0)
                     .clicked()
                 {
-                    app.engine.dispatch(EngineCommand::Undo);
+                    app.dispatch_core_command(EngineCommand::Undo);
                 }
-                let redo_tip = if redo_depth > 0 {
-                    format!("重做 (Ctrl+Y，可重做 {redo_depth} 步)")
+                let redo_tip = if let Some(name) = redo_name {
+                    format!("重做：{name} ({}，共 {redo_depth} 步)", pv_engine::SHORTCUT_REDO)
+                } else if redo_depth > 0 {
+                    format!("重做 ({}，可重做 {redo_depth} 步)", pv_engine::SHORTCUT_REDO)
                 } else {
-                    "重做 (Ctrl+Y，暂无可重做步骤)".to_string()
+                    format!("重做 ({}，暂无可重做步骤)", pv_engine::SHORTCUT_REDO)
                 };
                 if toolbar_icon_btn_enabled(ui, CadIcon::Redo, &redo_tip, false, redo_depth > 0)
                     .clicked()
                 {
-                    app.engine.dispatch(EngineCommand::Redo);
+                    app.dispatch_core_command(EngineCommand::Redo);
                 }
                 if toolbar_icon_btn(
                     ui,
@@ -282,6 +301,10 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
     // 审图模式下已修改报价单价的常驻提示条（票4 X5：可改但需确认并在横幅注明）
     app.show_review_quote_price_banner(ui);
 
+    // 票4 T4-A：无论是否折叠/处于审图模式，均在提前返回前同帧刷新 3D 面包屑与异步原生文件选择结果
+    sync_viewport_breadcrumbs(app, ui.ctx());
+    tabs::poll_sw6_json_picker(app, ui.ctx());
+
     // 审图批注模式与车间制造看板模式下自动折叠重型建模 Ribbon（释放 3D 视口高度）
     if matches!(
         app.ui_work_mode(),
@@ -388,6 +411,8 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
         );
     }
 
+    sync_viewport_breadcrumbs(app, ui.ctx());
+
     if app.ui.ribbon_collapsed {
         return;
     }
@@ -411,9 +436,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             RibbonTab::Attachments => render_tab_attachments(app, ui),
                             RibbonTab::HeatExchanger => render_tab_heat_exchanger(app, ui),
                             RibbonTab::LadderPlatform => render_tab_ladder(app, ui),
-                            RibbonTab::Silo => render_tab_silo(app, ui),
-                            RibbonTab::StorageTank => render_tab_storage_tank(app, ui),
-                            RibbonTab::SphericalTank => render_tab_spherical_tank(app, ui),
+                            RibbonTab::ProprietaryEquipment => render_tab_proprietary(app, ui),
                             RibbonTab::Export => render_tab_export(app, ui),
                         }
                     });
@@ -422,27 +445,136 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
     draw_row_bottom_line(ui, row4.response.rect, theme::BORDER_LIGHT);
 }
 
-fn find_target_main_id(app: &mut PvStudioApp) -> Option<u64> {
-    let tab = app.engine.current()?;
-    if let Some(sel) = tab.selected_node
-        && tab.doc.find_main(sel).is_some()
-    {
-        return Some(sel);
+/// 票4 T4-A：同帧把当前「设备 > 装配点 > 主构件 > 附属件(> 子零件)」路径写入 egui 临时状态，供 3D 视口左上角渲染可点击面包屑
+fn sync_viewport_breadcrumbs(app: &PvStudioApp, ctx: &egui::Context) {
+    let segments = build_viewport_breadcrumb_segments(app);
+    pv_viewport_egui::set_viewport_breadcrumbs(ctx, segments);
+}
+
+/// 构造 3D 视口左上角面包屑路径（非车间模式下有效；车间模式返回空切片以隐藏）
+fn build_viewport_breadcrumb_segments(
+    app: &PvStudioApp,
+) -> Vec<pv_viewport_egui::ViewportBreadcrumbSegment> {
+    let Some(tab) = app.engine.current() else {
+        return Vec::new();
+    };
+    if tab.doc.work_mode == pv_model::WorkMode::Workshop {
+        return Vec::new();
     }
-    let fallback = tab
+    let equip_label = if !tab.doc.meta.equipment_name.trim().is_empty() {
+        tab.doc.meta.equipment_name.clone()
+    } else if !tab.doc.meta.equipment_tag.trim().is_empty() {
+        tab.doc.meta.equipment_tag.clone()
+    } else {
+        "压力容器设备".to_string()
+    };
+    let mut segs = vec![pv_viewport_egui::ViewportBreadcrumbSegment {
+        label: equip_label,
+        node_id: None,
+    }];
+
+    if let Some(sel_id) = tab.selected_node {
+        for ap in &tab.doc.assemblies {
+            let ap_first_id = ap.main_chain.first().map(|m| m.id);
+            for mc in &ap.main_chain {
+                if mc.id == sel_id {
+                    segs.push(pv_viewport_egui::ViewportBreadcrumbSegment {
+                        label: ap.name.clone(),
+                        node_id: ap_first_id,
+                    });
+                    segs.push(pv_viewport_egui::ViewportBreadcrumbSegment {
+                        label: mc.name.clone(),
+                        node_id: Some(mc.id),
+                    });
+                    if let Some((sub_id, _, sub_label)) = &app.ui.selected_sub_part
+                        && *sub_id == mc.id
+                    {
+                        segs.push(pv_viewport_egui::ViewportBreadcrumbSegment {
+                            label: sub_label.clone(),
+                            node_id: Some(mc.id),
+                        });
+                    }
+                    return segs;
+                }
+                if let Some(att) = mc.attachments.iter().find(|a| a.id == sel_id) {
+                    segs.push(pv_viewport_egui::ViewportBreadcrumbSegment {
+                        label: ap.name.clone(),
+                        node_id: ap_first_id,
+                    });
+                    segs.push(pv_viewport_egui::ViewportBreadcrumbSegment {
+                        label: mc.name.clone(),
+                        node_id: Some(mc.id),
+                    });
+                    segs.push(pv_viewport_egui::ViewportBreadcrumbSegment {
+                        label: att.name.clone(),
+                        node_id: Some(att.id),
+                    });
+                    if let Some((sub_id, _, sub_label)) = &app.ui.selected_sub_part
+                        && *sub_id == att.id
+                    {
+                        segs.push(pv_viewport_egui::ViewportBreadcrumbSegment {
+                            label: sub_label.clone(),
+                            node_id: Some(att.id),
+                        });
+                    }
+                    return segs;
+                }
+            }
+        }
+    } else if let Some(ap_idx) = app.ui.selected_assembly_idx
+        && let Some(ap) = tab.doc.assemblies.get(ap_idx)
+    {
+        segs.push(pv_viewport_egui::ViewportBreadcrumbSegment {
+            label: ap.name.clone(),
+            node_id: ap.main_chain.first().map(|m| m.id),
+        });
+    } else if let Some(ap) = tab.doc.assemblies.first()
+        && !ap.main_chain.is_empty()
+    {
+        segs.push(pv_viewport_egui::ViewportBreadcrumbSegment {
+            label: ap.name.clone(),
+            node_id: ap.main_chain.first().map(|m| m.id),
+        });
+    }
+    segs
+}
+
+fn find_target_main_id(app: &mut PvStudioApp) -> Option<u64> {
+    let active_ap = crate::dialogs::resolve_active_assembly_index(app);
+    let tab = app.engine.current()?;
+    if let Some(sel) = tab.selected_node {
+        if tab.doc.find_main(sel).is_some() {
+            return Some(sel);
+        }
+        // 选中附属件时回溯真实父主构件，防止跨装配点串位
+        if let Some(parent) = tab
+            .doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .find(|mc| mc.attachments.iter().any(|a| a.id == sel))
+        {
+            return Some(parent.id);
+        }
+    }
+    let preferred_ap = tab
         .doc
         .assemblies
-        .first()
+        .get(active_ap)
+        .or_else(|| tab.doc.assemblies.first());
+    let fallback = preferred_ap
         .and_then(|a| {
             a.main_chain
                 .iter()
                 .find(|m| matches!(m.kind, pv_model::MainComponentKind::Cylinder { .. }))
+                .or_else(|| a.main_chain.first())
         })
         .or_else(|| {
             tab.doc
                 .assemblies
-                .first()
-                .and_then(|a| a.main_chain.first())
+                .iter()
+                .flat_map(|a| a.main_chain.iter())
+                .next()
         })
         .map(|m| m.id);
     if fallback.is_none() {

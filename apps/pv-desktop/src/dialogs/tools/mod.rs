@@ -2,6 +2,8 @@
 
 mod calc_tools;
 mod expr_eval;
+pub(crate) mod nozzle_workbench;
+mod viewport_config;
 
 use super::*;
 
@@ -47,6 +49,174 @@ fn annotated_drag(ui: &mut egui::Ui, flagged: bool, dv: egui::DragValue<'_>) -> 
     } else {
         ui.add(dv)
     }
+}
+
+/// 设备建模向导界面暂存状态（存储于 egui 临时区，不污染文档模型）
+#[derive(Clone)]
+struct WizardDialogUiState {
+    tab: usize,
+    template_name: String,
+    templates_cache: Vec<String>,
+    templates_loaded: bool,
+    sample_seed_checked: bool,
+    is_sample_seed: bool,
+    preview_hash: u64,
+    preview_cache: (String, f64, f64, f64),
+    tpl_notice: Option<String>,
+}
+
+impl Default for WizardDialogUiState {
+    fn default() -> Self {
+        Self {
+            tab: 0,
+            template_name: "常用设备模板".to_string(),
+            templates_cache: Vec::new(),
+            templates_loaded: false,
+            sample_seed_checked: false,
+            is_sample_seed: false,
+            preview_hash: 0,
+            preview_cache: ("待评估".to_string(), 14.0, 8.0, 2500.0),
+            tpl_notice: None,
+        }
+    }
+}
+
+fn hash_wizard_preview_key(spec: &EquipmentWizardSpec) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    spec.equipment_type.label().hash(&mut h);
+    spec.material.hash(&mut h);
+    spec.inner_diameter_mm.to_bits().hash(&mut h);
+    spec.shell_length_mm.to_bits().hash(&mut h);
+    spec.shell_thickness_mm.to_bits().hash(&mut h);
+    spec.design_pressure_mpa.to_bits().hash(&mut h);
+    spec.design_temp_c.to_bits().hash(&mut h);
+    spec.corr_allow_mm.to_bits().hash(&mut h);
+    spec.weld_joint_efficiency.to_bits().hash(&mut h);
+    spec.medium.hash(&mut h);
+    spec.tech_spec
+        .working_pressure_mpa
+        .map(f64::to_bits)
+        .hash(&mut h);
+    spec.tech_spec.medium_phase.map(|v| v.label()).hash(&mut h);
+    spec.tech_spec
+        .tsg21_medium_group
+        .map(|v| v.label())
+        .hash(&mut h);
+    h.finish()
+}
+
+fn draw_wizard_vessel_sketch(ui: &mut egui::Ui, spec: &EquipmentWizardSpec, tsg21_label: &str) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(232.0, 142.0), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 4.0, theme::SURFACE_WHITE);
+    p.rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0, theme::BORDER_LIGHT),
+        egui::StrokeKind::Inside,
+    );
+    let c = rect.center();
+    let is_vert = spec.resolved_orientation() == Orientation::Vertical;
+    let is_hx = matches!(
+        spec.equipment_type,
+        WizardEquipmentType::FixedHeatExchanger | WizardEquipmentType::UTubeHeatExchanger
+    );
+    let shell_stroke = Stroke::new(1.6, theme::ACCENT_DARK);
+    let sup_stroke = Stroke::new(1.4, theme::WORKSHOP_GREEN);
+
+    if is_vert {
+        let w = 54.0;
+        let h = 76.0;
+        let body = egui::Rect::from_center_size(egui::pos2(c.x, c.y - 4.0), egui::vec2(w, h));
+        p.rect_stroke(body, 14.0, shell_stroke, egui::StrokeKind::Inside);
+        if spec.include_supports {
+            if spec.equipment_type == WizardEquipmentType::Tower {
+                p.line_segment(
+                    [
+                        egui::pos2(body.left() + 4.0, body.bottom()),
+                        egui::pos2(body.left() - 4.0, rect.bottom() - 12.0),
+                    ],
+                    sup_stroke,
+                );
+                p.line_segment(
+                    [
+                        egui::pos2(body.right() - 4.0, body.bottom()),
+                        egui::pos2(body.right() + 4.0, rect.bottom() - 12.0),
+                    ],
+                    sup_stroke,
+                );
+                p.line_segment(
+                    [
+                        egui::pos2(body.left() - 8.0, rect.bottom() - 12.0),
+                        egui::pos2(body.right() + 8.0, rect.bottom() - 12.0),
+                    ],
+                    sup_stroke,
+                );
+            } else {
+                p.line_segment(
+                    [
+                        egui::pos2(body.left() - 10.0, c.y + 8.0),
+                        egui::pos2(body.left(), c.y + 8.0),
+                    ],
+                    sup_stroke,
+                );
+                p.line_segment(
+                    [
+                        egui::pos2(body.right(), c.y + 8.0),
+                        egui::pos2(body.right() + 10.0, c.y + 8.0),
+                    ],
+                    sup_stroke,
+                );
+            }
+        }
+    } else {
+        let w = 132.0;
+        let h = 52.0;
+        let body = egui::Rect::from_center_size(egui::pos2(c.x, c.y - 6.0), egui::vec2(w, h));
+        p.rect_stroke(body, 14.0, shell_stroke, egui::StrokeKind::Inside);
+        if is_hx {
+            for dy in [-12.0, 0.0, 12.0] {
+                p.line_segment(
+                    [
+                        egui::pos2(body.left() + 24.0, body.center().y + dy),
+                        egui::pos2(body.right() - 24.0, body.center().y + dy),
+                    ],
+                    Stroke::new(1.0, theme::TEXT_MUTED),
+                );
+            }
+        }
+        if spec.include_supports {
+            for sx in [body.left() + 30.0, body.right() - 30.0] {
+                p.rect_stroke(
+                    egui::Rect::from_center_size(
+                        egui::pos2(sx, body.bottom() + 10.0),
+                        egui::vec2(14.0, 18.0),
+                    ),
+                    1.0,
+                    sup_stroke,
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+    }
+    p.text(
+        egui::pos2(rect.left() + 8.0, rect.top() + 8.0),
+        egui::Align2::LEFT_TOP,
+        format!("{} | {}", spec.equipment_tag, spec.elevation_datum),
+        egui::FontId::proportional(10.0),
+        theme::TEXT_SECONDARY,
+    );
+    p.text(
+        egui::pos2(rect.left() + 8.0, rect.bottom() - 8.0),
+        egui::Align2::LEFT_BOTTOM,
+        format!(
+            "Di{:.0}×L{:.0}×δ{:.1} | {}",
+            spec.inner_diameter_mm, spec.shell_length_mm, spec.shell_thickness_mm, tsg21_label
+        ),
+        egui::FontId::proportional(9.8),
+        theme::ACCENT_DARK,
+    );
 }
 
 #[allow(unused_mut, unused_variables)]
@@ -206,205 +376,793 @@ pub(super) fn try_show_tool_dialog(
             }
         }
         ActiveDialog::EquipmentWizard(spec) => {
-            // 票1 P4：Di/L/δn 上下限单一真源（引擎 wizard::WIZARD_FIELD_LIMITS 同源引用）
+            #[derive(Clone, Copy, PartialEq, Eq)]
+            enum WizardFooterAct {
+                None,
+                Cancel,
+                EmptyDefaults,
+                BuildSkeleton,
+            }
+
             let limits = pv_engine::WIZARD_FIELD_LIMITS;
             let is_hx = matches!(
                 spec.equipment_type,
                 WizardEquipmentType::FixedHeatExchanger | WizardEquipmentType::UTubeHeatExchanger
             );
+            let show_wind_seismic = matches!(
+                spec.equipment_type,
+                WizardEquipmentType::Tower | WizardEquipmentType::VerticalVessel
+            );
+            let wiz_ui_id = egui::Id::NULL.with("pv_wizard_ui_state");
+            let mut wiz_ui = ctx
+                .data_mut(|d| d.get_temp::<WizardDialogUiState>(wiz_ui_id))
+                .unwrap_or_default();
+            if !wiz_ui.templates_loaded {
+                wiz_ui.templates_cache = EquipmentWizardSpec::list_templates();
+                wiz_ui.templates_loaded = true;
+            }
+            if !wiz_ui.sample_seed_checked {
+                let db_path = pv_storage::app_paths::AppPaths::resolve()
+                    .config_dir
+                    .join("enterprise_db.pvedb");
+                let out = pv_storage::enterprise_store::load_or_default(&db_path, None);
+                wiz_ui.is_sample_seed = out.db.is_sample_seed;
+                wiz_ui.sample_seed_checked = true;
+            }
+            let cur_hash = hash_wizard_preview_key(spec);
+            if wiz_ui.preview_hash != cur_hash {
+                wiz_ui.preview_cache = spec.recommend_thickness_and_preview();
+                wiz_ui.preview_hash = cur_hash;
+            }
+            let (tsg_cat, rec_thk_mm, est_vol_m3, est_wt_kg) = wiz_ui.preview_cache.clone();
+            let cached_names = wiz_ui.templates_cache.clone();
+            let show_seed_warn = wiz_ui.is_sample_seed;
+            let tpl_notice_snapshot = wiz_ui.tpl_notice.clone();
+            let mut tpl_name_draft = wiz_ui.template_name.clone();
+            let mut load_tpl_req: Option<String> = None;
+            let mut save_tpl_req: Option<String> = None;
+
             let act = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_tools_mod_2",
-                "设备建模向导（立/卧容器 · 塔器 · 换热器）",
-                [540.0, 620.0],
+                "新建压力容器 / 工艺设备初始化向导",
+                [790.0, 560.0],
                 &mut keep_open,
                 |ui| {
-                    Grid::new("wiz_form")
-                        .num_columns(2)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label("设备型式:");
-                            egui::ComboBox::from_id_salt("wizard_eq_type")
-                                .width(210.0)
-                                .selected_text(spec.equipment_type.label())
-                                .show_ui(ui, |ui| {
-                                    for t in WizardEquipmentType::ALL {
-                                        ui.selectable_value(&mut spec.equipment_type, t, t.label());
+                    if show_seed_warn {
+                        gh_validation_banner(
+                            ui,
+                            &[],
+                            &["当前企业标准/材质库仍为示例种子库，如需应用本厂实际定额请在「项目 → 企业数据库」核验替换".to_string()],
+                        );
+                        ui.add_space(3.0);
+                    }
+                    if let Some(ref msg) = tpl_notice_snapshot {
+                        ui.label(RichText::new(msg).size(10.5).color(theme::WORKSHOP_GREEN));
+                    }
+
+                    ui.horizontal(|ui| {
+                        // 左栏：双页签参数配置
+                        ui.vertical(|ui| {
+                            ui.set_width(500.0);
+                            gh_tab_bar(
+                                ui,
+                                &mut wiz_ui.tab,
+                                &["1. 基本与工况参数", "2. 标准套系与主材预设"],
+                            );
+                            ui.add_space(4.0);
+                            match wiz_ui.tab {
+                                0 => {
+                                    gh_group_box(ui, "设备身份、姿态与几何边界", |ui| {
+                                        Grid::new("wiz_tab1_base")
+                                            .num_columns(2)
+                                            .spacing([8.0, 5.0])
+                                            .show(ui, |ui| {
+                                                ui.label("设备型式:");
+                                                egui::ComboBox::from_id_salt("wizard_eq_type")
+                                                    .width(210.0)
+                                                    .selected_text(spec.equipment_type.label())
+                                                    .show_ui(ui, |ui| {
+                                                        for t in WizardEquipmentType::ALL {
+                                                            if ui
+                                                                .selectable_value(
+                                                                    &mut spec.equipment_type,
+                                                                    t,
+                                                                    t.label(),
+                                                                )
+                                                                .changed()
+                                                            {
+                                                                spec.orientation_override = None;
+                                                            }
+                                                        }
+                                                    });
+                                                ui.end_row();
+                                                ui.label("位号 / 名称:");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut spec.equipment_tag,
+                                                        )
+                                                        .desired_width(90.0),
+                                                    );
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut spec.equipment_name,
+                                                        )
+                                                        .desired_width(185.0),
+                                                    );
+                                                });
+                                                ui.end_row();
+                                                ui.label("姿态 / 标高基准:");
+                                                ui.horizontal(|ui| {
+                                                    let cur_ori = spec.resolved_orientation();
+                                                    if ui
+                                                        .radio(
+                                                            cur_ori == Orientation::Vertical,
+                                                            "立式",
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        spec.set_orientation(Orientation::Vertical);
+                                                    }
+                                                    if ui
+                                                        .radio(
+                                                            cur_ori == Orientation::Horizontal,
+                                                            "卧式",
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        spec.set_orientation(
+                                                            Orientation::Horizontal,
+                                                        );
+                                                    }
+                                                    egui::ComboBox::from_id_salt("wiz_datum_cb")
+                                                        .selected_text(&spec.elevation_datum)
+                                                        .width(128.0)
+                                                        .show_ui(ui, |ui| {
+                                                            for d in [
+                                                                "下封头切线 T.L.",
+                                                                "裙座底面",
+                                                                "卧式中心线",
+                                                                "装配基准面",
+                                                            ] {
+                                                                ui.selectable_value(
+                                                                    &mut spec.elevation_datum,
+                                                                    d.to_string(),
+                                                                    d,
+                                                                );
+                                                            }
+                                                        });
+                                                });
+                                                ui.end_row();
+                                                ui.label("主体受压材料:");
+                                                ui.horizontal(|ui| {
+                                                    material_picker_ui(
+                                                        ui,
+                                                        "wiz_shell_mat",
+                                                        &mut spec.material,
+                                                        None,
+                                                        160.0,
+                                                    );
+                                                    spec.material_preset.shell_plate =
+                                                        spec.material.clone();
+                                                });
+                                                ui.end_row();
+                                                ui.label("Di × L × δn (mm):");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(
+                                                        egui::DragValue::new(
+                                                            &mut spec.inner_diameter_mm,
+                                                        )
+                                                        .range(
+                                                            limits.inner_diameter_mm[0]
+                                                                ..=limits.inner_diameter_mm[1],
+                                                        )
+                                                        .speed(20.0)
+                                                        .prefix("Di "),
+                                                    );
+                                                    ui.add(
+                                                        egui::DragValue::new(
+                                                            &mut spec.shell_length_mm,
+                                                        )
+                                                        .range(
+                                                            limits.shell_length_mm[0]
+                                                                ..=limits.shell_length_mm[1],
+                                                        )
+                                                        .speed(50.0)
+                                                        .prefix("L "),
+                                                    );
+                                                    ui.add(
+                                                        egui::DragValue::new(
+                                                            &mut spec.shell_thickness_mm,
+                                                        )
+                                                        .range(
+                                                            limits.shell_thickness_mm[0]
+                                                                ..=limits.shell_thickness_mm[1],
+                                                        )
+                                                        .speed(0.5)
+                                                        .prefix("δ "),
+                                                    );
+                                                });
+                                                ui.end_row();
+                                            });
+                                    });
+                                    ui.add_space(4.0);
+                                    gh_group_box(ui, "设计 / 工作工况与 TSG 21 介质参数", |ui| {
+                                        Grid::new("wiz_tab1_cond")
+                                            .num_columns(2)
+                                            .spacing([8.0, 5.0])
+                                            .show(ui, |ui| {
+                                                ui.label("设计压力 / 温度:");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(
+                                                        egui::DragValue::new(
+                                                            &mut spec.design_pressure_mpa,
+                                                        )
+                                                        .range(-0.1..=35.0)
+                                                        .speed(0.05)
+                                                        .max_decimals(3),
+                                                    );
+                                                    ui.label("MPa");
+                                                    if ui
+                                                        .small_button("FV(-0.1)")
+                                                        .on_hover_text("一键设为全真空 -0.1 MPa 外压")
+                                                        .clicked()
+                                                    {
+                                                        spec.design_pressure_mpa = -0.1;
+                                                        spec.tech_spec.working_pressure_mpa =
+                                                            Some(-0.08);
+                                                    }
+                                                    ui.add(
+                                                        egui::DragValue::new(
+                                                            &mut spec.design_temp_c,
+                                                        )
+                                                        .range(-196.0..=600.0)
+                                                        .speed(5.0)
+                                                        .suffix(" ℃"),
+                                                    );
+                                                });
+                                                ui.end_row();
+                                                if is_hx {
+                                                    ui.label("管程 B腔 压/温:");
+                                                    ui.horizontal(|ui| {
+                                                        ui.add(
+                                                            egui::DragValue::new(
+                                                                &mut spec.design_pressure_b_mpa,
+                                                            )
+                                                            .range(-0.1..=35.0)
+                                                            .speed(0.05)
+                                                            .max_decimals(3),
+                                                        );
+                                                        ui.label("MPa /");
+                                                        ui.add(
+                                                            egui::DragValue::new(
+                                                                &mut spec.design_temp_b_c,
+                                                            )
+                                                            .range(-196.0..=600.0)
+                                                            .speed(5.0)
+                                                            .suffix(" ℃"),
+                                                        );
+                                                    });
+                                                    ui.end_row();
+                                                }
+                                                ui.label("最高工作压力/温:");
+                                                ui.horizontal(|ui| {
+                                                    let mut wp = spec
+                                                        .tech_spec
+                                                        .working_pressure_mpa
+                                                        .unwrap_or_else(|| {
+                                                            if spec.design_pressure_mpa < 0.0 {
+                                                                spec.design_pressure_mpa
+                                                            } else {
+                                                                (spec.design_pressure_mpa * 0.85)
+                                                                    .max(0.0)
+                                                            }
+                                                        });
+                                                    if ui
+                                                        .add(
+                                                            egui::DragValue::new(&mut wp)
+                                                                .range(-0.1..=35.0)
+                                                                .speed(0.05)
+                                                                .max_decimals(3)
+                                                                .suffix(" MPa"),
+                                                        )
+                                                        .changed()
+                                                    {
+                                                        spec.tech_spec.working_pressure_mpa =
+                                                            Some(wp);
+                                                    }
+                                                    let mut wt = spec
+                                                        .tech_spec
+                                                        .working_temp_c
+                                                        .unwrap_or(spec.design_temp_c);
+                                                    if ui
+                                                        .add(
+                                                            egui::DragValue::new(&mut wt)
+                                                                .range(-196.0..=600.0)
+                                                                .speed(5.0)
+                                                                .suffix(" ℃"),
+                                                        )
+                                                        .changed()
+                                                    {
+                                                        spec.tech_spec.working_temp_c = Some(wt);
+                                                    }
+                                                });
+                                                ui.end_row();
+                                                ui.label("介质与典型物性:");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut spec.medium,
+                                                        )
+                                                        .desired_width(110.0),
+                                                    );
+                                                    egui::ComboBox::from_id_salt("wiz_med_pick")
+                                                        .selected_text("常用介质库...")
+                                                        .width(110.0)
+                                                        .show_ui(ui, |ui| {
+                                                            for rec in pv_standards::MEDIUM_HAZARD_TABLE {
+                                                                if ui
+                                                                    .selectable_label(
+                                                                        spec.medium == rec.medium_name,
+                                                                        format!(
+                                                                            "{} ({})",
+                                                                            rec.medium_name,
+                                                                            rec.tsg21_group
+                                                                        ),
+                                                                    )
+                                                                    .clicked()
+                                                                {
+                                                                    spec.medium = rec.medium_name.to_string();
+                                                                    spec.fluid_density_kg_m3 = rec.typical_density_kg_m3;
+                                                                    spec.tech_spec.tsg21_medium_group = Some(
+                                                                        if rec.tsg21_group.contains("第一") {
+                                                                            pv_model::TechSpecMediumGroup::Group1ToxicOrExplosive
+                                                                        } else {
+                                                                            pv_model::TechSpecMediumGroup::Group2General
+                                                                        },
+                                                                    );
+                                                                    spec.tech_spec.medium_phase = Some(
+                                                                        if rec.typical_density_kg_m3 < 50.0
+                                                                            || rec.medium_name.contains("气")
+                                                                            || rec.medium_name.contains("氨")
+                                                                            || rec.medium_name.contains("氯")
+                                                                        {
+                                                                            pv_model::TechSpecMediumPhase::GasOrLiquefiedGas
+                                                                        } else {
+                                                                            pv_model::TechSpecMediumPhase::LiquidBelowBoilingPoint
+                                                                        },
+                                                                    );
+                                                                }
+                                                            }
+                                                        });
+                                                    ui.add(
+                                                        egui::DragValue::new(
+                                                            &mut spec.fluid_density_kg_m3,
+                                                        )
+                                                        .range(0.05..=20_000.0)
+                                                        .speed(10.0)
+                                                        .suffix("kg/m³"),
+                                                    );
+                                                });
+                                                ui.end_row();
+                                                ui.label("TSG21 相态/分组:");
+                                                ui.horizontal(|ui| {
+                                                    let cur_phase = spec
+                                                        .tech_spec
+                                                        .medium_phase
+                                                        .unwrap_or(pv_model::TechSpecMediumPhase::LiquidBelowBoilingPoint);
+                                                    egui::ComboBox::from_id_salt("wiz_phase_cb")
+                                                        .selected_text(cur_phase.label())
+                                                        .width(142.0)
+                                                        .show_ui(ui, |ui| {
+                                                            for ph in [
+                                                                pv_model::TechSpecMediumPhase::LiquidBelowBoilingPoint,
+                                                                pv_model::TechSpecMediumPhase::GasOrLiquefiedGas,
+                                                                pv_model::TechSpecMediumPhase::LiquidAtOrAboveBoilingPoint,
+                                                            ] {
+                                                                if ui
+                                                                    .selectable_label(cur_phase == ph, ph.label())
+                                                                    .clicked()
+                                                                {
+                                                                    spec.tech_spec.medium_phase = Some(ph);
+                                                                }
+                                                            }
+                                                        });
+                                                    let cur_grp = spec
+                                                        .tech_spec
+                                                        .tsg21_medium_group
+                                                        .unwrap_or(pv_model::TechSpecMediumGroup::Group2General);
+                                                    egui::ComboBox::from_id_salt("wiz_grp_cb")
+                                                        .selected_text(cur_grp.label())
+                                                        .width(120.0)
+                                                        .show_ui(ui, |ui| {
+                                                            for grp in [
+                                                                pv_model::TechSpecMediumGroup::Group1ToxicOrExplosive,
+                                                                pv_model::TechSpecMediumGroup::Group2General,
+                                                            ] {
+                                                                if ui
+                                                                    .selectable_label(cur_grp == grp, grp.label())
+                                                                    .clicked()
+                                                                {
+                                                                    spec.tech_spec.tsg21_medium_group = Some(grp);
+                                                                }
+                                                            }
+                                                        });
+                                                });
+                                                ui.end_row();
+                                                ui.label("C2 / φ / 保温(mm):");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(
+                                                        egui::DragValue::new(&mut spec.corr_allow_mm)
+                                                            .range(0.0..=12.0)
+                                                            .speed(0.5)
+                                                            .prefix("C2 "),
+                                                    );
+                                                    ui.add(
+                                                        egui::DragValue::new(&mut spec.weld_joint_efficiency)
+                                                            .range(0.6..=1.0)
+                                                            .speed(0.01)
+                                                            .max_decimals(2)
+                                                            .prefix("φ "),
+                                                    );
+                                                    ui.add(
+                                                        egui::DragValue::new(&mut spec.insulation_thickness_mm)
+                                                            .range(0.0..=500.0)
+                                                            .speed(5.0)
+                                                            .prefix("保温 "),
+                                                    );
+                                                });
+                                                ui.end_row();
+                                                ui.label("防腐内衬 / 支座:");
+                                                ui.horizontal(|ui| {
+                                                    egui::ComboBox::from_id_salt("wizard_lining_kind")
+                                                        .width(120.0)
+                                                        .selected_text(spec.lining_kind.label())
+                                                        .show_ui(ui, |ui| {
+                                                            const LINING_KINDS: [pv_model::LiningKind; 9] = [
+                                                                pv_model::LiningKind::None,
+                                                                pv_model::LiningKind::Ptfe,
+                                                                pv_model::LiningKind::Pfa,
+                                                                pv_model::LiningKind::Fep,
+                                                                pv_model::LiningKind::Po,
+                                                                pv_model::LiningKind::PpPe,
+                                                                pv_model::LiningKind::Rubber,
+                                                                pv_model::LiningKind::ButylRubber,
+                                                                pv_model::LiningKind::GlassFlake,
+                                                            ];
+                                                            for k in LINING_KINDS {
+                                                                ui.selectable_value(&mut spec.lining_kind, k, k.label());
+                                                            }
+                                                        });
+                                                    if spec.lining_kind != pv_model::LiningKind::None {
+                                                        ui.add(
+                                                            egui::DragValue::new(&mut spec.lining_thickness_mm)
+                                                                .range(0.5..=50.0)
+                                                                .speed(0.5)
+                                                                .suffix(" mm"),
+                                                        );
+                                                    }
+                                                    ui.checkbox(&mut spec.include_supports, "附带支座");
+                                                });
+                                                ui.end_row();
+                                                ui.label("寿命(年) / B腔C2:");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(
+                                                        egui::DragValue::new(&mut spec.design_life_years)
+                                                            .range(1..=50)
+                                                            .speed(1.0)
+                                                            .suffix(" 年"),
+                                                    );
+                                                    if is_hx {
+                                                        ui.add(
+                                                            egui::DragValue::new(&mut spec.corr_allow_b_mm)
+                                                                .range(0.0..=12.0)
+                                                                .speed(0.5)
+                                                                .prefix("B腔C2 ")
+                                                                .suffix(" mm"),
+                                                        );
+                                                    }
+                                                });
+                                                ui.end_row();
+                                            });
+                                    });
+                                }
+                                _ => {
+                                    gh_group_box(ui, "设计标准套系与下游默认继承", |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label("一键套系:");
+                                            for suite in ["HG/T 20592 欧标", "HG/T 20615 美标", "SH/T 3406 石化"] {
+                                                if ui.button(suite).clicked() {
+                                                    spec.apply_standard_suite(suite);
+                                                }
+                                            }
+                                        });
+                                        Grid::new("wiz_tab2_std")
+                                            .num_columns(2)
+                                            .spacing([8.0, 5.0])
+                                            .show(ui, |ui| {
+                                                ui.label("默认管法兰标准:");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut spec.default_flange_standard,
+                                                        )
+                                                        .desired_width(150.0),
+                                                    );
+                                                    ui.label("PN:");
+                                                    ui.add(
+                                                        egui::DragValue::new(&mut spec.default_pn_mpa)
+                                                            .range(0.25..=25.0)
+                                                            .speed(0.1)
+                                                            .suffix(" MPa"),
+                                                    );
+                                                });
+                                                ui.end_row();
+                                                ui.label("默认接管钢管:");
+                                                ui.add(
+                                                    egui::TextEdit::singleline(
+                                                        &mut spec.default_pipe_standard,
+                                                    )
+                                                    .desired_width(190.0),
+                                                );
+                                                ui.end_row();
+                                            });
+                                    });
+                                    ui.add_space(4.0);
+                                    gh_group_box(ui, "7 部位默认主材预设（下发全部元件弹窗）", |ui| {
+                                        Grid::new("wiz_tab2_mat")
+                                            .num_columns(2)
+                                            .spacing([8.0, 4.0])
+                                            .show(ui, |ui| {
+                                                ui.label("壳体/接管材料:");
+                                                ui.horizontal(|ui| {
+                                                    material_picker_ui(ui, "wiz_p_shell", &mut spec.material_preset.shell_plate, None, 115.0);
+                                                    spec.material = spec.material_preset.shell_plate.clone();
+                                                    material_picker_ui(ui, "wiz_p_pipe", &mut spec.material_preset.nozzle_pipe, None, 115.0);
+                                                });
+                                                ui.end_row();
+                                                ui.label("锻件/紧固件:");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(egui::TextEdit::singleline(&mut spec.material_preset.flange_forging).desired_width(115.0));
+                                                    ui.add(egui::TextEdit::singleline(&mut spec.material_preset.fastener_bolt).desired_width(115.0));
+                                                });
+                                                ui.end_row();
+                                                ui.label("垫片/支座钢:");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(egui::TextEdit::singleline(&mut spec.material_preset.gasket).desired_width(115.0));
+                                                    ui.add(egui::TextEdit::singleline(&mut spec.material_preset.support_steel).desired_width(115.0));
+                                                });
+                                                ui.end_row();
+                                                ui.label("内件/复合覆层:");
+                                                ui.horizontal(|ui| {
+                                                    ui.add(egui::TextEdit::singleline(&mut spec.material_preset.internal_part).desired_width(115.0));
+                                                    ui.add(egui::TextEdit::singleline(&mut spec.material_preset.clad_layer).hint_text("覆层(纯材空)").desired_width(115.0));
+                                                });
+                                                ui.end_row();
+                                            });
+                                    });
+                                    ui.add_space(4.0);
+                                    gh_group_box(ui, "无损检测、PWHT 与泄漏试验", |ui| {
+                                        Grid::new("wiz_tab2_ndt")
+                                            .num_columns(2)
+                                            .spacing([8.0, 4.0])
+                                            .show(ui, |ui| {
+                                                ui.label("无损检测 / PWHT:");
+                                                ui.horizontal(|ui| {
+                                                    let ndt = spec.ndt_requirement.get_or_insert_with(|| "RT 20% | NB/T 47013.2-2015 III级".to_string());
+                                                    ui.add(egui::TextEdit::singleline(ndt).desired_width(165.0));
+                                                    let pwht = spec.pwht.get_or_insert_with(|| "不需要".to_string());
+                                                    ui.add(egui::TextEdit::singleline(pwht).desired_width(95.0));
+                                                });
+                                                ui.end_row();
+                                                ui.label("泄漏 / 气密试验:");
+                                                ui.horizontal(|ui| {
+                                                    let leak_default = if spec.design_pressure_mpa < 0.0 {
+                                                        "按设计图执行真空氦质谱检漏或0.1MPa气密性试验"
+                                                    } else {
+                                                        "按GB/T 150.1水压试验；按需气密试验"
+                                                    };
+                                                    let leak = spec.tech_spec.leak_test.get_or_insert_with(|| leak_default.to_string());
+                                                    ui.add(egui::TextEdit::singleline(leak).desired_width(268.0));
+                                                });
+                                                ui.end_row();
+                                            });
+                                    });
+                                    ui.add_space(4.0);
+                                    let render_wind_seismic = |ui: &mut egui::Ui, spec: &mut EquipmentWizardSpec| {
+                                        Grid::new("wiz_tab2_wind")
+                                            .num_columns(2)
+                                            .spacing([8.0, 4.0])
+                                            .show(ui, |ui| {
+                                                ui.label("风压 / 烈度 / 场地:");
+                                                ui.horizontal(|ui| {
+                                                    let mut wind = spec.site_wind_pressure_kpa.unwrap_or(0.55);
+                                                    if ui.add(egui::DragValue::new(&mut wind).range(0.1..=2.0).speed(0.05).suffix(" kPa")).changed() {
+                                                        spec.site_wind_pressure_kpa = Some(wind);
+                                                    }
+                                                    let mut seis = spec.seismic_intensity.unwrap_or(7);
+                                                    if ui.add(egui::DragValue::new(&mut seis).range(6..=9).suffix(" 度")).changed() {
+                                                        spec.seismic_intensity = Some(seis);
+                                                    }
+                                                    let cur_sc = spec.site_soil_class.get_or_insert_with(|| "II".to_string());
+                                                    egui::ComboBox::from_id_salt("wiz_soil_cb")
+                                                        .selected_text(format!("{cur_sc}类"))
+                                                        .width(64.0)
+                                                        .show_ui(ui, |ui| {
+                                                            for sc in ["I", "II", "III", "IV"] {
+                                                                ui.selectable_value(cur_sc, sc.to_string(), format!("{sc}类"));
+                                                            }
+                                                        });
+                                                    let mut mdmt = spec.mdmt_c.unwrap_or(-20.0);
+                                                    if ui.add(egui::DragValue::new(&mut mdmt).range(-196.0..=50.0).prefix("MDMT ").suffix("℃")).changed() {
+                                                        spec.mdmt_c = Some(mdmt);
+                                                    }
+                                                });
+                                                ui.end_row();
+                                            });
+                                    };
+                                    if show_wind_seismic {
+                                        gh_group_box(ui, "场地风震与 MDMT（塔/立式容器自动展开）", |ui| {
+                                            render_wind_seismic(ui, spec);
+                                        });
+                                    } else {
+                                        egui::CollapsingHeader::new("场地风震与 MDMT（按需展开）")
+                                            .default_open(false)
+                                            .show(ui, |ui| {
+                                                render_wind_seismic(ui, spec);
+                                            });
+                                    }
+                                }
+                            }
+                        });
+
+                        ui.separator();
+
+                        // 右栏：实时工程轮廓图、TSG21预划类、GB150推荐壁厚（可采纳）与容积重量估计
+                        ui.vertical(|ui| {
+                            ui.set_width(240.0);
+                            ui.label(RichText::new("实时工程评估与轮廓预览").strong().size(12.0));
+                            draw_wizard_vessel_sketch(ui, spec, &tsg_cat);
+                            ui.add_space(4.0);
+                            gh_group_box(ui, "合规与壁厚试算", |ui| {
+                                ui.label(
+                                    RichText::new(format!("TSG 21 预划类：{tsg_cat}"))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(theme::ACCENT_DARK),
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("推荐壁厚 ≈ {rec_thk_mm:.1} mm"))
+                                            .size(11.0)
+                                            .color(if (spec.shell_thickness_mm - rec_thk_mm).abs() > 0.5 {
+                                                theme::WARN
+                                            } else {
+                                                theme::WORKSHOP_GREEN
+                                            }),
+                                    );
+                                    if ui.small_button("采用推荐壁厚").clicked() {
+                                        spec.shell_thickness_mm = rec_thk_mm;
                                     }
                                 });
-                            ui.end_row();
-                            ui.label("设备位号:");
-                            ui.text_edit_singleline(&mut spec.equipment_tag);
-                            ui.end_row();
-                            ui.label("设备名称:");
-                            ui.text_edit_singleline(&mut spec.equipment_name);
-                            ui.end_row();
-                            ui.label("主体材料:");
-                            ui.text_edit_singleline(&mut spec.material);
-                            ui.end_row();
-                            ui.label("主壳体内径 Di (mm):");
-                            ui.add(
-                                egui::DragValue::new(&mut spec.inner_diameter_mm)
-                                    .range(
-                                        limits.inner_diameter_mm[0]..=limits.inner_diameter_mm[1],
-                                    )
-                                    .speed(20.0),
-                            );
-                            ui.end_row();
-                            ui.label("直筒段长度 L (mm):");
-                            ui.add(
-                                egui::DragValue::new(&mut spec.shell_length_mm)
-                                    .range(limits.shell_length_mm[0]..=limits.shell_length_mm[1])
-                                    .speed(50.0),
-                            );
-                            ui.end_row();
-                            ui.label("壳体名义壁厚 δn (mm):");
-                            ui.add(
-                                egui::DragValue::new(&mut spec.shell_thickness_mm)
-                                    .range(
-                                        limits.shell_thickness_mm[0]..=limits.shell_thickness_mm[1],
-                                    )
-                                    .speed(0.5),
-                            );
-                            ui.end_row();
-                            ui.label("设计压力 / 温度:");
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::DragValue::new(&mut spec.design_pressure_mpa)
-                                        .range(0.0..=35.0)
-                                        .speed(0.1),
+                                ui.label(
+                                    RichText::new(format!(
+                                        "估算容积 ≈ {est_vol_m3:.2} m³ | 干重 ≈ {est_wt_kg:.0} kg"
+                                    ))
+                                    .size(10.5)
+                                    .color(theme::TEXT_SECONDARY),
                                 );
-                                ui.label("MPa  /");
-                                ui.add(
-                                    egui::DragValue::new(&mut spec.design_temp_c)
-                                        .range(-196.0..=600.0)
-                                        .speed(5.0),
-                                );
-                                ui.label("℃");
                             });
-                            ui.end_row();
-                            if is_hx {
-                                // 票1 P4：B 腔（管程）独立设计压力/温度，仅换热器型式显示
-                                ui.label("管程设计压力 / 温度:");
-                                ui.horizontal(|ui| {
-                                    ui.add(
-                                        egui::DragValue::new(&mut spec.design_pressure_b_mpa)
-                                            .range(0.0..=35.0)
-                                            .speed(0.1),
-                                    );
-                                    ui.label("MPa  /");
-                                    ui.add(
-                                        egui::DragValue::new(&mut spec.design_temp_b_c)
-                                            .range(-196.0..=600.0)
-                                            .speed(5.0),
-                                    );
-                                    ui.label("℃");
-                                });
-                                ui.end_row();
+                            let warnings = pv_engine::wizard_clamp_warnings(spec);
+                            if !warnings.is_empty() {
+                                ui.add_space(3.0);
+                                ui.label(
+                                    RichText::new(format!("⚠ 超限收敛：{}", warnings.join("；")))
+                                        .size(10.3)
+                                        .color(theme::WARN),
+                                );
                             }
-                            ui.label("腐蚀裕量 C2 (mm):");
-                            ui.add(
-                                egui::DragValue::new(&mut spec.corr_allow_mm)
-                                    .range(0.0..=12.0)
-                                    .speed(0.5),
-                            );
-                            ui.end_row();
-                            ui.label("焊接接头系数 φ:");
-                            ui.add(
-                                egui::DragValue::new(&mut spec.weld_joint_efficiency)
-                                    .range(0.6..=1.0)
-                                    .speed(0.01)
-                                    .max_decimals(2),
-                            );
-                            ui.end_row();
-                            ui.label("介质名称:");
-                            ui.text_edit_singleline(&mut spec.medium);
-                            ui.end_row();
-                            ui.label("介质密度 (kg/m³):");
-                            ui.add(
-                                egui::DragValue::new(&mut spec.fluid_density_kg_m3)
-                                    .range(0.0..=20_000.0)
-                                    .speed(10.0),
-                            );
-                            ui.end_row();
-                            ui.label("设计寿命 (年):");
-                            ui.add(
-                                egui::DragValue::new(&mut spec.design_life_years)
-                                    .range(1..=50)
-                                    .speed(1.0),
-                            );
-                            ui.end_row();
-                            ui.label("保温层厚度 (mm):");
-                            ui.add(
-                                egui::DragValue::new(&mut spec.insulation_thickness_mm)
-                                    .range(0.0..=500.0)
-                                    .speed(5.0),
-                            );
-                            ui.end_row();
-                            ui.label("特种防腐内衬:");
-                            ui.horizontal(|ui| {
-                                egui::ComboBox::from_id_salt("wizard_lining_kind")
-                                    .width(150.0)
-                                    .selected_text(spec.lining_kind.label())
-                                    .show_ui(ui, |ui| {
-                                        const LINING_KINDS: [pv_model::LiningKind; 9] = [
-                                            pv_model::LiningKind::None,
-                                            pv_model::LiningKind::Ptfe,
-                                            pv_model::LiningKind::Pfa,
-                                            pv_model::LiningKind::Fep,
-                                            pv_model::LiningKind::Po,
-                                            pv_model::LiningKind::PpPe,
-                                            pv_model::LiningKind::Rubber,
-                                            pv_model::LiningKind::ButylRubber,
-                                            pv_model::LiningKind::GlassFlake,
-                                        ];
-                                        for k in LINING_KINDS {
-                                            ui.selectable_value(
-                                                &mut spec.lining_kind,
-                                                k,
-                                                k.label(),
-                                            );
+                        });
+                    });
+                },
+                |ui| {
+                    let mut out = WizardFooterAct::None;
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("wiz_tpl_load_cb")
+                            .selected_text("载入模板...")
+                            .width(96.0)
+                            .show_ui(ui, |ui| {
+                                if cached_names.is_empty() {
+                                    ui.label("（暂无模板）");
+                                } else {
+                                    for tname in &cached_names {
+                                        if ui.selectable_label(false, tname).clicked() {
+                                            load_tpl_req = Some(tname.clone());
                                         }
-                                    });
-                                if spec.lining_kind != pv_model::LiningKind::None {
-                                    ui.add(
-                                        egui::DragValue::new(&mut spec.lining_thickness_mm)
-                                            .range(0.5..=50.0)
-                                            .speed(0.5)
-                                            .suffix(" mm"),
-                                    );
+                                    }
                                 }
                             });
-                            ui.end_row();
-                            ui.label("自动配置支座:");
-                            ui.checkbox(&mut spec.include_supports, "自动生成鞍座 / 耳座 / 裙座");
-                            ui.end_row();
-                        });
-                    // 票1 P4：超限显式提示（不再静默 clamp）
-                    let warnings = pv_engine::wizard_clamp_warnings(spec);
-                    if !warnings.is_empty() {
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(format!(
-                                "⚠ 超限参数将按限值收敛：{}",
-                                warnings.join("；")
-                            ))
-                            .size(11.0)
-                            .color(theme::WARN),
+                        ui.add(
+                            egui::TextEdit::singleline(&mut tpl_name_draft)
+                                .desired_width(92.0)
+                                .hint_text("模板名..."),
                         );
-                    }
+                        if ui.button("存为模板").clicked() {
+                            save_tpl_req = Some(tpl_name_draft.trim().to_string());
+                        }
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("生成设备骨架").color(Color32::WHITE).strong(),
+                                    )
+                                    .fill(theme::ACCENT_BLUE),
+                                )
+                                .clicked()
+                            {
+                                out = WizardFooterAct::BuildSkeleton;
+                            }
+                            if ui.button("仅建空白项目（应用预设）").clicked() {
+                                out = WizardFooterAct::EmptyDefaults;
+                            }
+                            if ui.button("取消").clicked() {
+                                out = WizardFooterAct::Cancel;
+                            }
+                        });
+                    });
+                    out
                 },
-                |ui| dialog_footer_buttons_ui(ui, false, false, "一键生成设备模型"),
             )
-            .unwrap_or(DialogAction::None);
-            if act == DialogAction::Cancel {
-                close_clicked = true;
-            } else if matches!(
-                act,
-                DialogAction::ConfirmClose | DialogAction::ApplyKeepOpen
-            ) {
-                submit_cmd = Some(EngineCommand::GenerateFromWizard { spec: spec.clone() });
-                close_clicked = true;
+            .unwrap_or(WizardFooterAct::None);
+
+            wiz_ui.template_name = tpl_name_draft;
+            if let Some(tname) = load_tpl_req {
+                match EquipmentWizardSpec::load_template(&tname) {
+                    Ok(loaded) => {
+                        *spec = loaded;
+                        wiz_ui.template_name = tname.clone();
+                        wiz_ui.preview_hash = 0;
+                        wiz_ui.tpl_notice = Some(format!("已载入模板：{tname}"));
+                    }
+                    Err(e) => {
+                        wiz_ui.tpl_notice = Some(format!("载入失败：{e}"));
+                    }
+                }
+            }
+            if let Some(tname) = save_tpl_req {
+                match spec.save_template(&tname) {
+                    Ok(_) => {
+                        wiz_ui.templates_cache = EquipmentWizardSpec::list_templates();
+                        wiz_ui.tpl_notice = Some(format!("已存为模板：{tname}"));
+                    }
+                    Err(e) => {
+                        wiz_ui.tpl_notice = Some(format!("保存模板失败：{e}"));
+                    }
+                }
+            }
+
+            match act {
+                WizardFooterAct::Cancel => {
+                    close_clicked = true;
+                }
+                WizardFooterAct::EmptyDefaults => {
+                    spec.set_empty_with_defaults();
+                    submit_cmd = Some(EngineCommand::GenerateFromWizard { spec: spec.clone() });
+                    close_clicked = true;
+                }
+                WizardFooterAct::BuildSkeleton => {
+                    spec.set_build_skeleton();
+                    submit_cmd = Some(EngineCommand::GenerateFromWizard { spec: spec.clone() });
+                    close_clicked = true;
+                }
+                WizardFooterAct::None => {}
+            }
+            if !keep_open || close_clicked {
+                ctx.data_mut(|d| d.remove_temp::<WizardDialogUiState>(wiz_ui_id));
+            } else {
+                ctx.data_mut(|d| d.insert_temp(wiz_ui_id, wiz_ui));
             }
         }
         ActiveDialog::ReferenceMeshPose {
@@ -525,471 +1283,448 @@ pub(super) fn try_show_tool_dialog(
                 }
             }
         }
-        ActiveDialog::BatchNozzles {
-            rows,
+        ActiveDialog::NozzleWorkbench {
+            schedule_rows,
+            new_rows,
             csv_paste,
             csv_file_path,
+            precheck,
+            tab,
+            last_outcome,
         } => {
             let preset = active_material_preset(app);
             let default_proj = (app.suggested_diameter_mm() * 0.5 + 320.0).max(650.0);
-            // 票4 X2 导入预检汇总：默认/推断单元格数与自动判人孔行数
-            let mut flagged_cells = 0_usize;
-            let mut inferred_manholes = 0_usize;
-            for r in rows.iter() {
-                let a = &r.annotations;
-                flagged_cells += usize::from(a.projection_mm_is_default)
-                    + usize::from(a.wall_thickness_mm_is_inferred)
-                    + usize::from(a.axial_offset_mm_is_default)
-                    + usize::from(a.angle_deg_is_default)
-                    + usize::from(a.pn_mpa_is_default)
-                    + usize::from(a.material_is_default);
-                if a.manhole_is_inferred {
-                    inferred_manholes += 1;
-                }
-            }
             crate::dialog_helpers::cad_modal_window_canvas(
                 ctx,
                 "pv_dlg_tools_mod_3",
-                "批量管口导入与表编辑（支持 CSV / Excel）",
-                [1020.0, 520.0],
+                "管口表管理工作台 · 既有管口总表 · 批量新增 · CSV 导入预检 · 一键同步 3D",
+                [1080.0, 560.0],
                 &mut keep_open,
                 |ui| {
-                    ui.label(
-                        RichText::new("表格行编辑（支持直接修改材料与管法兰标准/型式/密封面，点击确定一次性挂载至当前主构件）：")
-                            .size(11.5)
-                            .strong(),
-                    );
-                    let mut remove_idx = None;
-                    egui::ScrollArea::both().max_height(200.0).show(ui, |ui| {
-                        Grid::new("batch_noz_grid")
-                            .striped(true)
-                            .spacing([6.0, 4.0])
-                            .show(ui, |ui| {
-                                ui.label("位号");
-                                ui.label("DN");
-                                ui.label("外伸H");
-                                ui.label("壁厚");
-                                ui.label("轴向距");
-                                ui.label("方位°");
-                                ui.label("补强");
-                                ui.label("人孔");
-                                ui.label("PN");
-                                ui.label("材料");
-                                ui.label("法兰标准");
-                                ui.label("型式");
-                                ui.label("密封面");
-                                ui.label("删");
-                                ui.end_row();
-                                for (i, r) in rows.iter_mut().enumerate() {
-                                    let spec = &mut r.spec;
-                                    let ann = &mut r.annotations;
-                                    // 位号：自动判人孔时橙色提示（悬停显示判定依据）
-                                    let name_edit =
-                                        egui::TextEdit::singleline(&mut spec.name)
-                                            .desired_width(64.0);
-                                    if ann.manhole_is_inferred && !ann.manhole_reason.is_empty() {
-                                        ui.add(
-                                            name_edit.text_color(Color32::from_rgb(196, 92, 0)),
-                                        )
-                                        .on_hover_text(format!(
-                                            "自动判为人孔：{}（可在「人孔」列逐行取消）",
-                                            ann.manhole_reason
-                                        ));
-                                    } else {
-                                        ui.add(name_edit);
-                                    }
-                                    ui.add(
-                                        egui::DragValue::new(&mut spec.dn_mm)
-                                            .range(15.0..=1600.0)
-                                            .speed(5.0),
-                                    );
-                                    annotated_drag(
-                                        ui,
-                                        ann.projection_mm_is_default,
-                                        egui::DragValue::new(&mut spec.projection_mm)
-                                            .range(200.0..=5000.0)
-                                            .speed(10.0),
-                                    );
-                                    annotated_drag(
-                                        ui,
-                                        ann.wall_thickness_mm_is_inferred,
-                                        egui::DragValue::new(&mut spec.wall_thickness_mm)
-                                            .range(3.0..=50.0)
-                                            .speed(0.5),
-                                    );
-                                    annotated_drag(
-                                        ui,
-                                        ann.axial_offset_mm_is_default,
-                                        egui::DragValue::new(&mut spec.axial_offset_mm)
-                                            .range(0.0..=25000.0)
-                                            .speed(20.0),
-                                    );
-                                    annotated_drag(
-                                        ui,
-                                        ann.angle_deg_is_default,
-                                        egui::DragValue::new(&mut spec.angle_deg)
-                                            .range(0.0..=360.0)
-                                            .speed(5.0),
-                                    );
-                                    ui.checkbox(&mut spec.has_repad, "");
-                                    // 人孔：自动判定可逐行取消；取消后推断附带的强制补强一并回退
-                                    let manhole_before = spec.is_manhole;
-                                    let mh_cb = ui.checkbox(&mut spec.is_manhole, "");
-                                    let mh_cb = if ann.manhole_is_inferred {
-                                        mh_cb.on_hover_text(format!(
-                                            "自动判为人孔：{}。取消勾选即关闭该行自动判定（自动补强一并回退）",
-                                            ann.manhole_reason
-                                        ))
-                                    } else {
-                                        mh_cb
-                                    };
-                                    if mh_cb.changed() && manhole_before {
-                                        if ann.repad_forced_by_manhole {
-                                            spec.has_repad = false;
-                                        }
-                                        ann.manhole_is_inferred = false;
-                                        ann.manhole_reason = "";
-                                    }
-                                    annotated_drag(
-                                        ui,
-                                        ann.pn_mpa_is_default,
-                                        egui::DragValue::new(&mut spec.pn_mpa)
-                                            .range(0.0..=25.0)
-                                            .speed(0.2),
-                                    );
-                                    // 材料：回退默认材料时橙色提示
-                                    let mat_edit = egui::TextEdit::singleline(&mut spec.material)
-                                        .desired_width(58.0);
-                                    if ann.material_is_default {
-                                        ui.add(mat_edit.text_color(Color32::from_rgb(196, 92, 0)))
-                                            .on_hover_text("材料列缺失，已回退默认材料（橙色），请核对");
-                                    } else {
-                                        ui.add(mat_edit);
-                                    }
-                                    egui::ComboBox::from_id_salt(format!("bn_std_{i}"))
-                                        .width(120.0)
-                                        .selected_text(&spec.flange_spec.standard)
-                                        .show_ui(ui, |ui| {
-                                            for std in [
-                                                "HG/T 20592-2009",
-                                                "HG/T 20615-2009",
-                                                "HG/T 20623A-2009",
-                                                "HG/T 20623B-2009",
-                                                "GB/T 9124.1-2019",
-                                            ] {
-                                                ui.selectable_value(
-                                                    &mut spec.flange_spec.standard,
-                                                    std.to_string(),
-                                                    std,
-                                                );
-                                            }
-                                        });
-                                    egui::ComboBox::from_id_salt(format!("bn_ft_{i}"))
-                                        .width(52.0)
-                                        .selected_text(&spec.flange_spec.flange_type)
-                                        .show_ui(ui, |ui| {
-                                            for ft in ["WN", "SO", "PL", "BL", "IF", "LWN"] {
-                                                ui.selectable_value(
-                                                    &mut spec.flange_spec.flange_type,
-                                                    ft.to_string(),
-                                                    ft,
-                                                );
-                                            }
-                                        });
-                                    egui::ComboBox::from_id_salt(format!("bn_fc_{i}"))
-                                        .width(52.0)
-                                        .selected_text(&spec.flange_spec.facing)
-                                        .show_ui(ui, |ui| {
-                                            for fc in ["RF", "FM", "M", "MFM", "TG", "FF", "RJ"] {
-                                                ui.selectable_value(
-                                                    &mut spec.flange_spec.facing,
-                                                    fc.to_string(),
-                                                    fc,
-                                                );
-                                            }
-                                        });
-                                    if ui.small_button("×").clicked() {
-                                        remove_idx = Some(i);
-                                    }
-                                    ui.end_row();
-                                }
-                            });
-                    });
-                    if let Some(idx) = remove_idx {
-                        rows.remove(idx);
-                    }
-                    ui.label(
-                        RichText::new("橙色 = CSV 缺列自动补的默认/推断值（悬停查看说明）；「人孔」列可逐行取消自动判定，取消后自动补强一并回退。")
-                            .size(10.5)
-                            .color(theme::TEXT_MUTED),
-                    );
-                    // 票4 X2 提交前汇总告警
-                    if flagged_cells > 0 || inferred_manholes > 0 {
-                        ui.label(
-                            RichText::new(format!(
-                                "⚠ 导入预检：本批 {} 行中 {flagged_cells} 个单元格为默认/推断值，{inferred_manholes} 行自动判为人孔；请核对后确认导入。",
-                                rows.len()
-                            ))
-                            .size(11.0)
-                            .color(Color32::from_rgb(196, 92, 0)),
-                        );
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.small_button("＋ 新增一行").clicked() {
-                            let next_n = rows.len() + 1;
-                            rows.push(pv_engine::BatchNozzleRowParsed {
-                                spec: BatchNozzleSpec {
-                                    name: format!("N{next_n}"),
-                                    dn_mm: 100.0,
-                                    projection_mm: default_proj,
-                                    wall_thickness_mm: 8.0,
-                                    axial_offset_mm: 400.0 * next_n as f64,
-                                    angle_deg: 0.0,
-                                    has_repad: false,
-                                    pn_mpa: 1.6,
-                                    is_manhole: false,
-                                    material: preset.nozzle_pipe.clone(),
-                                    flange_spec: NozzleFlangeSpec::default(),
-                                },
-                                annotations: pv_engine::BatchNozzleRowAnnotations::default(),
-                            });
-                        }
-                        if ui.small_button("清空表格").clicked() {
-                            rows.clear();
-                        }
-                        if ui.small_button("导出管口表模板 CSV").clicked() {
-                            let tpl = format!(
-                                "位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料,法兰标准,型式,密封面\nN1,150,{default_proj:.0},8,500,0,1,1.6,{},HG/T 20592-2009,WN,RF\nN2,150,{default_proj:.0},8,1400,180,1,1.6,{},HG/T 20592-2009,WN,RF\nM1,450,{default_proj:.0},12,950,90,1,1.6,{},HG/T 20592-2009,WN,RF\n",
-                                preset.nozzle_pipe, preset.nozzle_pipe, preset.shell_plate
-                            );
-                            app.request_export_text_file(
-                                "批量管口导入模板 (CSV)",
-                                csv_file_path.clone(),
-                                tpl.to_string(),
-                            );
-                        }
-                    });
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.label("本地 CSV/TSV 文件:");
-                        ui.add(egui::TextEdit::singleline(csv_file_path).desired_width(300.0));
-                        if ui.button("读取文件并追加").clicked() {
-                            match std::fs::read_to_string(csv_file_path.trim()) {
-                                Ok(content) => {
-                                    let outcome = pv_engine::parse_nozzle_csv_text_outcome(
-                                        &content,
-                                        &preset.nozzle_pipe,
-                                        default_proj,
-                                    );
-                                    let cnt = outcome.rows.len();
-                                    let skip_cnt = outcome.skipped.len();
-                                    rows.extend(outcome.rows);
-                                    app.engine.status_message = if skip_cnt == 0 {
-                                        format!("已从 {csv_file_path} 解析并追加 {cnt} 个管口")
-                                    } else {
-                                        let reasons: Vec<String> = outcome
-                                            .skipped
-                                            .iter()
-                                            .map(|s| {
-                                                format!("第{}行 {}", s.line_no, s.reason)
-                                            })
-                                            .collect();
-                                        format!(
-                                            "已从 {csv_file_path} 解析并追加 {cnt} 个管口；跳过 {skip_cnt} 行：{}",
-                                            reasons.join("；")
-                                        )
-                                    };
-                                }
-                                Err(e) => {
-                                    app.engine.status_message =
-                                        format!("读取 {csv_file_path} 失败：{e}");
-                                }
-                            }
-                        }
-                    });
-                    ui.label(
-                        RichText::new("直接从 Excel/CSV 粘贴导入（自动跳过表头，支持 6~13 列：位号,DN,外伸H,壁厚,轴向距,方位角,补强1/0,PN,材料[,法兰标准,型式,密封面,Class]）：")
-                            .size(11.0)
-                            .color(theme::TEXT_SECONDARY),
-                    );
-                    ui.add(
-                        egui::TextEdit::multiline(csv_paste)
-                            .desired_rows(3)
-                            .desired_width(ui.available_width()),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui.button("解析粘贴内容并追加至上表").clicked() {
-                            let outcome = pv_engine::parse_nozzle_csv_text_outcome(
-                                csv_paste,
-                                &preset.nozzle_pipe,
-                                default_proj,
-                            );
-                            let cnt = outcome.rows.len();
-                            let skip_cnt = outcome.skipped.len();
-                            rows.extend(outcome.rows);
-                            app.engine.status_message = if skip_cnt == 0 {
-                                format!("已从粘贴文本解析并追加 {cnt} 个管口")
-                            } else {
-                                let reasons: Vec<String> = outcome
-                                    .skipped
-                                    .iter()
-                                    .map(|s| format!("第{}行 {}", s.line_no, s.reason))
-                                    .collect();
-                                format!(
-                                    "已从粘贴文本解析并追加 {cnt} 个管口；跳过 {skip_cnt} 行：{}",
-                                    reasons.join("；")
-                                )
-                            };
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("取消").clicked() {
-                                close_clicked = true;
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(format!("确认导入 ({} 个)", rows.len()))
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(theme::ACCENT_BLUE),
-                                )
-                                .clicked()
-                            {
-                                let parent_id = resolve_target_main_id(app);
-                                if let Some(pid) = parent_id {
-                                    let nozzles: Vec<BatchNozzleSpec> =
-                                        rows.iter().map(|p| p.spec.clone()).collect();
-                                    submit_cmd = Some(EngineCommand::BatchAttachNozzles {
-                                        parent_main_id: pid,
-                                        nozzles,
-                                    });
-                                    close_clicked = true;
-                                } else {
-                                    app.engine.status_message =
-                                        "当前文档无主构件，请先添加筒体后再批量挂载".to_string();
-                                }
-                            }
-                        });
-                    });
-                },
-            );
-        }
-        ActiveDialog::NozzleScheduleEditor { rows, last_outcome } => {
-            // SEC-21：管口表 ↔ 模型双向驱动。
-            // 行数据直接来自 extract_nozzle_schedule，编辑后经
-            // EngineCommand::ApplyNozzleSchedule 按位号回写（单事务撤销）。
-            crate::dialog_helpers::cad_modal_window_canvas(
-                ctx,
-                "pv_dlg_tools_mod_4",
-                "管口表双向联动（模型 ↔ 图表实时编辑）",
-                [1080.0, 545.0],
-                &mut keep_open,
-                |ui| {
-                    ui.label(
-                        RichText::new(
-                            "下表由当前工程模型实时提取。修改任一单元格后点击「回写并驱动图纸」，"
-                            .to_owned()
-                            + "系统将按位号匹配既有管口并一次性更新模型、3D 场景与工程图（可撤销）。",
-                        )
-                        .size(11.0)
-                        .color(theme::TEXT_SECONDARY),
+                    gh_tab_bar(
+                        ui,
+                        tab,
+                        &[
+                            &format!(
+                                "管口总表 (既有 {} + 新增 {})",
+                                schedule_rows.len(),
+                                new_rows.len()
+                            ),
+                            "CSV 粘贴 / 文件导入预检",
+                        ],
                     );
                     ui.add_space(4.0);
 
-                    if rows.is_empty() {
-                        ui.label(
-                            RichText::new("当前文档没有任何管口/人孔。请先在「批量管口」中挂载。")
+                    if *tab == 0 {
+                        // 1. 既有管口双向回写表
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "一、既有模型管口总表（{} 个，修改后随一键同步 3D 按位号回写）",
+                                    schedule_rows.len()
+                                ))
+                                .size(11.5)
+                                .strong()
                                 .color(theme::ACCENT_DARK),
-                        );
-                    } else {
-                        egui::ScrollArea::both().max_height(350.0).show(ui, |ui| {
-                            Grid::new("nozzle_schedule_editor_grid")
-                                .num_columns(14)
-                                .spacing([6.0, 4.0])
-                                .striped(true)
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new("位号").strong());
-                                    ui.label(RichText::new("用途").strong());
-                                    ui.label(RichText::new("DN").strong());
-                                    ui.label(RichText::new("PN").strong());
-                                    ui.label(RichText::new("外伸H").strong());
-                                    ui.label(RichText::new("壁厚").strong());
-                                    ui.label(RichText::new("轴向距").strong());
-                                    ui.label(RichText::new("方位角").strong());
-                                    ui.label(RichText::new("补强").strong());
-                                    ui.label(RichText::new("人孔").strong());
-                                    ui.label(RichText::new("材料").strong());
-                                    ui.label(RichText::new("法兰标准").strong());
-                                    ui.label(RichText::new("型式").strong());
-                                    ui.label(RichText::new("密封面").strong());
-                                    ui.end_row();
-
-                                    for (i, r) in rows.iter_mut().enumerate() {
-                                        let tag = r.tag.clone().unwrap_or_default();
-                                        ui.label(RichText::new(&tag).strong());
-                                        let purpose =
-                                            r.service_purpose.get_or_insert_with(String::new);
-                                        ui.add(
-                                            egui::TextEdit::singleline(purpose).desired_width(78.0),
-                                        );
-                                        drag_opt(ui, &mut r.dn_mm, 10.0, 15.0..=6000.0);
-                                        drag_opt(ui, &mut r.pn_mpa, 0.1, 0.0..=42.0);
-                                        drag_opt(ui, &mut r.projection_mm, 10.0, 50.0..=12000.0);
-                                        drag_opt(ui, &mut r.wall_thickness_mm, 0.5, 1.0..=300.0);
-                                        drag_opt(ui, &mut r.axial_offset_mm, 20.0, 0.0..=60000.0);
-                                        drag_opt(ui, &mut r.angle_deg, 5.0, 0.0..=360.0);
-                                        let mut rp = r.has_repad.unwrap_or(false);
-                                        if ui.checkbox(&mut rp, "").changed() {
-                                            r.has_repad = Some(rp);
-                                        }
-                                        let mut mh = r.is_manhole.unwrap_or(false);
-                                        if ui.checkbox(&mut mh, "").changed() {
-                                            r.is_manhole = Some(mh);
-                                        }
-                                        let mat = r.material.get_or_insert_with(String::new);
-                                        ui.add(egui::TextEdit::singleline(mat).desired_width(64.0));
-                                        let fstd = r
-                                            .flange_standard
-                                            .get_or_insert_with(|| "HG/T 20592-2009".to_string());
-                                        egui::ComboBox::from_id_salt(format!("ns_std_{i}"))
-                                            .width(120.0)
-                                            .selected_text(fstd.as_str())
-                                            .show_ui(ui, |ui| {
-                                                for s in [
-                                                    "HG/T 20592-2009",
-                                                    "HG/T 20615-2009",
-                                                    "HG/T 20623A-2009",
-                                                    "HG/T 20623B-2009",
-                                                    "GB/T 9124.1-2019",
-                                                ] {
-                                                    ui.selectable_value(fstd, s.to_string(), s);
-                                                }
-                                            });
-                                        let ftype =
-                                            r.flange_type.get_or_insert_with(|| "WN".to_string());
-                                        egui::ComboBox::from_id_salt(format!("ns_ft_{i}"))
-                                            .width(52.0)
-                                            .selected_text(ftype.as_str())
-                                            .show_ui(ui, |ui| {
-                                                for ft in ["WN", "SO", "PL", "BL", "IF", "LWN"] {
-                                                    ui.selectable_value(ftype, ft.to_string(), ft);
-                                                }
-                                            });
-                                        let fface =
-                                            r.flange_facing.get_or_insert_with(|| "RF".to_string());
-                                        egui::ComboBox::from_id_salt(format!("ns_fc_{i}"))
-                                            .width(52.0)
-                                            .selected_text(fface.as_str())
-                                            .show_ui(ui, |ui| {
-                                                for fc in ["RF", "FM", "M", "MFM", "TG", "FF", "RJ"]
-                                                {
-                                                    ui.selectable_value(fface, fc.to_string(), fc);
-                                                }
-                                            });
-                                        ui.end_row();
-                                    }
-                                });
+                            );
+                            if ui.small_button("从模型重新提取").clicked()
+                                && let Some(doc_tab) = app.engine.current()
+                            {
+                                *schedule_rows = extract_nozzle_schedule(&doc_tab.doc);
+                                *last_outcome =
+                                    format!("已从模型重新提取 {} 个既有管口", schedule_rows.len());
+                            }
                         });
+                        if schedule_rows.is_empty() {
+                            ui.label(
+                                RichText::new("当前模型暂无已有管口/人孔，可在下方新增或切换到「CSV 导入预检」批量解析。")
+                                    .size(11.0)
+                                    .color(theme::TEXT_MUTED),
+                            );
+                        } else {
+                            egui::ScrollArea::both()
+                                .id_salt("nw_sched_scroll")
+                                .max_height(175.0)
+                                .show(ui, |ui| {
+                                    Grid::new("nozzle_schedule_editor_grid")
+                                        .num_columns(14)
+                                        .spacing([6.0, 4.0])
+                                        .striped(true)
+                                        .show(ui, |ui| {
+                                            for hdr in [
+                                                "位号",
+                                                "用途",
+                                                "DN",
+                                                "PN",
+                                                "外伸H",
+                                                "壁厚",
+                                                "轴向距",
+                                                "方位角",
+                                                "补强",
+                                                "人孔",
+                                                "材料",
+                                                "法兰标准",
+                                                "型式",
+                                                "密封面",
+                                            ] {
+                                                ui.label(RichText::new(hdr).strong());
+                                            }
+                                            ui.end_row();
+                                            for (i, r) in schedule_rows.iter_mut().enumerate() {
+                                                let tag = r.tag.clone().unwrap_or_default();
+                                                ui.label(RichText::new(&tag).strong());
+                                                let purpose = r
+                                                    .service_purpose
+                                                    .get_or_insert_with(String::new);
+                                                ui.add(
+                                                    egui::TextEdit::singleline(purpose)
+                                                        .desired_width(72.0),
+                                                );
+                                                drag_opt(ui, &mut r.dn_mm, 10.0, 15.0..=6000.0);
+                                                drag_opt(ui, &mut r.pn_mpa, 0.1, 0.0..=42.0);
+                                                drag_opt(
+                                                    ui,
+                                                    &mut r.projection_mm,
+                                                    10.0,
+                                                    50.0..=12000.0,
+                                                );
+                                                drag_opt(
+                                                    ui,
+                                                    &mut r.wall_thickness_mm,
+                                                    0.5,
+                                                    1.0..=300.0,
+                                                );
+                                                drag_opt(
+                                                    ui,
+                                                    &mut r.axial_offset_mm,
+                                                    20.0,
+                                                    0.0..=60000.0,
+                                                );
+                                                drag_opt(ui, &mut r.angle_deg, 5.0, 0.0..=360.0);
+                                                let mut rp = r.has_repad.unwrap_or(false);
+                                                if ui.checkbox(&mut rp, "").changed() {
+                                                    r.has_repad = Some(rp);
+                                                }
+                                                let mut mh = r.is_manhole.unwrap_or(false);
+                                                if ui.checkbox(&mut mh, "").changed() {
+                                                    r.is_manhole = Some(mh);
+                                                }
+                                                let mat =
+                                                    r.material.get_or_insert_with(String::new);
+                                                ui.add(
+                                                    egui::TextEdit::singleline(mat)
+                                                        .desired_width(58.0),
+                                                );
+                                                let fstd =
+                                                    r.flange_standard.get_or_insert_with(|| {
+                                                        "HG/T 20592-2009".to_string()
+                                                    });
+                                                let ftype = r
+                                                    .flange_type
+                                                    .get_or_insert_with(|| "WN".to_string());
+                                                let fface = r
+                                                    .flange_facing
+                                                    .get_or_insert_with(|| "RF".to_string());
+                                                render_flange_spec_selectors(
+                                                    ui,
+                                                    ("ns", i),
+                                                    fstd,
+                                                    ftype,
+                                                    fface,
+                                                );
+                                                ui.end_row();
+                                            }
+                                        });
+                                });
+                        }
+
+                        ui.add_space(6.0);
+                        ui.separator();
+
+                        // 2. 本批新增管口表
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "二、本批待挂载新增管口（{} 个，橙色为缺列默认/推断，「人孔」勾选取消即生效，绝不强转）",
+                                    new_rows.len()
+                                ))
+                                .size(11.5)
+                                .strong()
+                                .color(theme::ACCENT_DARK),
+                            );
+                            if ui.small_button("＋ 新增一行").clicked() {
+                                let next_n = new_rows.len() + 1;
+                                new_rows.push(pv_engine::BatchNozzleRowParsed {
+                                    spec: BatchNozzleSpec {
+                                        name: format!("N{next_n}"),
+                                        dn_mm: 100.0,
+                                        projection_mm: default_proj,
+                                        wall_thickness_mm: 8.0,
+                                        axial_offset_mm: 400.0 * next_n as f64,
+                                        angle_deg: 0.0,
+                                        has_repad: false,
+                                        pn_mpa: 1.6,
+                                        is_manhole: false,
+                                        material: preset.nozzle_pipe.clone(),
+                                        flange_spec: NozzleFlangeSpec::default(),
+                                    },
+                                    annotations: pv_engine::BatchNozzleRowAnnotations::default(),
+                                });
+                            }
+                            if ui.small_button("清空新增").clicked() {
+                                new_rows.clear();
+                            }
+                            if ui.small_button("导出管口表模板 CSV").clicked() {
+                                let tpl = nozzle_workbench::export_template_csv(
+                                    &preset.nozzle_pipe,
+                                    default_proj,
+                                );
+                                app.request_export_text_file(
+                                    "管口表管理工作台导入模板 (CSV)",
+                                    csv_file_path.clone(),
+                                    tpl,
+                                );
+                            }
+                        });
+                        let mut remove_idx = None;
+                        egui::ScrollArea::both()
+                            .id_salt("nw_new_scroll")
+                            .max_height(175.0)
+                            .show(ui, |ui| {
+                                Grid::new("batch_noz_grid")
+                                    .num_columns(14)
+                                    .striped(true)
+                                    .spacing([6.0, 4.0])
+                                    .show(ui, |ui| {
+                                        for hdr in [
+                                            "位号", "DN", "外伸H", "壁厚", "轴向距", "方位°",
+                                            "补强", "人孔", "PN", "材料", "法兰标准", "型式",
+                                            "密封面", "删",
+                                        ] {
+                                            ui.label(RichText::new(hdr).strong());
+                                        }
+                                        ui.end_row();
+                                        for (i, r) in new_rows.iter_mut().enumerate() {
+                                            let spec = &mut r.spec;
+                                            let ann = &mut r.annotations;
+                                            let name_edit =
+                                                egui::TextEdit::singleline(&mut spec.name)
+                                                    .desired_width(64.0);
+                                            if ann.manhole_is_inferred
+                                                && !ann.manhole_reason.is_empty()
+                                            {
+                                                ui.add(
+                                                    name_edit
+                                                        .text_color(Color32::from_rgb(196, 92, 0)),
+                                                )
+                                                .on_hover_text(format!(
+                                                    "位号自动判为人孔：{}（可在「人孔」列取消）",
+                                                    ann.manhole_reason
+                                                ));
+                                            } else {
+                                                ui.add(name_edit);
+                                            }
+                                            ui.add(
+                                                egui::DragValue::new(&mut spec.dn_mm)
+                                                    .range(15.0..=1600.0)
+                                                    .speed(5.0),
+                                            );
+                                            annotated_drag(
+                                                ui,
+                                                ann.projection_mm_is_default,
+                                                egui::DragValue::new(&mut spec.projection_mm)
+                                                    .range(200.0..=5000.0)
+                                                    .speed(10.0),
+                                            );
+                                            annotated_drag(
+                                                ui,
+                                                ann.wall_thickness_mm_is_inferred,
+                                                egui::DragValue::new(&mut spec.wall_thickness_mm)
+                                                    .range(3.0..=50.0)
+                                                    .speed(0.5),
+                                            );
+                                            annotated_drag(
+                                                ui,
+                                                ann.axial_offset_mm_is_default,
+                                                egui::DragValue::new(&mut spec.axial_offset_mm)
+                                                    .range(0.0..=25000.0)
+                                                    .speed(20.0),
+                                            );
+                                            annotated_drag(
+                                                ui,
+                                                ann.angle_deg_is_default,
+                                                egui::DragValue::new(&mut spec.angle_deg)
+                                                    .range(0.0..=360.0)
+                                                    .speed(5.0),
+                                            );
+                                            ui.checkbox(&mut spec.has_repad, "");
+                                            let manhole_before = spec.is_manhole;
+                                            let mh_cb = ui.checkbox(&mut spec.is_manhole, "");
+                                            let mh_cb = if ann.manhole_is_inferred {
+                                                mh_cb.on_hover_text(format!(
+                                                    "自动判为人孔：{}。取消勾选即关闭自动判定与强制补强",
+                                                    ann.manhole_reason
+                                                ))
+                                            } else {
+                                                mh_cb
+                                            };
+                                            if mh_cb.changed() && manhole_before {
+                                                if ann.repad_forced_by_manhole {
+                                                    spec.has_repad = false;
+                                                }
+                                                ann.manhole_is_inferred = false;
+                                                ann.manhole_reason = "";
+                                                ann.repad_forced_by_manhole = false;
+                                            }
+                                            annotated_drag(
+                                                ui,
+                                                ann.pn_mpa_is_default,
+                                                egui::DragValue::new(&mut spec.pn_mpa)
+                                                    .range(0.0..=25.0)
+                                                    .speed(0.2),
+                                            );
+                                            let mat_edit =
+                                                egui::TextEdit::singleline(&mut spec.material)
+                                                    .desired_width(58.0);
+                                            if ann.material_is_default {
+                                                ui.add(
+                                                    mat_edit
+                                                        .text_color(Color32::from_rgb(196, 92, 0)),
+                                                )
+                                                .on_hover_text("材料列缺失，已回退默认材料");
+                                            } else {
+                                                ui.add(mat_edit);
+                                            }
+                                            render_flange_spec_selectors(
+                                                ui,
+                                                ("bn", i),
+                                                &mut spec.flange_spec.standard,
+                                                &mut spec.flange_spec.flange_type,
+                                                &mut spec.flange_spec.facing,
+                                            );
+                                            if ui.small_button("×").clicked() {
+                                                remove_idx = Some(i);
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
+                        if let Some(idx) = remove_idx {
+                            new_rows.remove(idx);
+                        }
+                    } else {
+                        // 页签 1：CSV 粘贴 / 文件导入 + 结构化预检报告
+                        ui.horizontal(|ui| {
+                            ui.label("本地 CSV/TSV 文件:");
+                            ui.add(egui::TextEdit::singleline(csv_file_path).desired_width(340.0));
+                            if ui.button("读取文件并追加").clicked() {
+                                match std::fs::read_to_string(csv_file_path.trim()) {
+                                    Ok(content) => {
+                                        let (parsed, report) =
+                                            nozzle_workbench::parse_csv_with_precheck(
+                                                &content,
+                                                &preset.nozzle_pipe,
+                                                default_proj,
+                                                schedule_rows.len(),
+                                            );
+                                        new_rows.extend(parsed);
+                                        *precheck = report;
+                                        *last_outcome = format!(
+                                            "文件导入完成：追加 {} 行，跳过 {} 行",
+                                            precheck.appended,
+                                            precheck.skipped.len()
+                                        );
+                                    }
+                                    Err(e) => {
+                                        *last_outcome = format!("读取 {csv_file_path} 失败：{e}");
+                                    }
+                                }
+                            }
+                            if ui.small_button("导出导入模板 CSV").clicked() {
+                                let tpl = nozzle_workbench::export_template_csv(
+                                    &preset.nozzle_pipe,
+                                    default_proj,
+                                );
+                                app.request_export_text_file(
+                                    "管口表管理工作台导入模板 (CSV)",
+                                    csv_file_path.clone(),
+                                    tpl,
+                                );
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("直接从 Excel/CSV 粘贴（支持 90*2 等角度表达式，自动识别并并列报告跳过行）：")
+                                .size(11.0)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.add(
+                            egui::TextEdit::multiline(csv_paste)
+                                .desired_rows(5)
+                                .desired_width(ui.available_width()),
+                        );
+                        if ui.button("解析粘贴内容并追加至总表").clicked() {
+                            let (parsed, report) = nozzle_workbench::parse_csv_with_precheck(
+                                csv_paste,
+                                &preset.nozzle_pipe,
+                                default_proj,
+                                schedule_rows.len(),
+                            );
+                            new_rows.extend(parsed);
+                            *precheck = report;
+                            *last_outcome = format!(
+                                "粘贴解析完成：追加 {} 行，跳过 {} 行",
+                                precheck.appended,
+                                precheck.skipped.len()
+                            );
+                        }
+                        ui.add_space(6.0);
+                        gh_group_box(
+                            ui,
+                            "结构化导入预检报告（成功行 + 跳过行明细并列，绝不静默丢行）",
+                            |ui| {
+                                let is_clean = precheck.is_clean();
+                                ui.label(
+                                RichText::new(format!(
+                                    "成功解析并追加：{} 行 | 自动补齐/推断单元格：{} 格 | 自动判为人孔：{} 行 | 被跳过行：{} 行{}",
+                                    precheck.appended,
+                                    precheck.flagged_cells,
+                                    precheck.inferred_manholes,
+                                    precheck.skipped.len(),
+                                    if is_clean && precheck.appended > 0 {
+                                        "（全部规范无默认补齐）"
+                                    } else {
+                                        ""
+                                    }
+                                ))
+                                .size(11.5)
+                                .color(if is_clean {
+                                    theme::WORKSHOP_GREEN
+                                } else if precheck.skipped.is_empty() {
+                                    theme::ACCENT_DARK
+                                } else {
+                                    Color32::from_rgb(196, 92, 0)
+                                }),
+                            );
+                                if !precheck.skipped.is_empty() {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("nw_skip_scroll")
+                                        .max_height(110.0)
+                                        .show(ui, |ui| {
+                                            for s in &precheck.skipped {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "• 第 {} 行跳过：{}",
+                                                        s.line_no, s.reason
+                                                    ))
+                                                    .size(11.0)
+                                                    .color(Color32::from_rgb(198, 46, 46)),
+                                                );
+                                            }
+                                        });
+                                }
+                            },
+                        );
                     }
 
                     if !last_outcome.is_empty() {
@@ -997,36 +1732,62 @@ pub(super) fn try_show_tool_dialog(
                         ui.label(
                             RichText::new(last_outcome.as_str())
                                 .size(11.0)
-                                .color(theme::TEXT_SECONDARY),
+                                .color(theme::ACCENT_DARK),
                         );
                     }
-
-                    ui.add_space(6.0);
+                    ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button("重新提取").clicked() {
-                            if let Some(tab) = app.engine.current() {
-                                *rows = extract_nozzle_schedule(&tab.doc);
-                                *last_outcome = format!("已从模型重新提取 {} 个管口", rows.len());
-                            }
-                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("取消").clicked() {
                                 close_clicked = true;
                             }
-                            let btn = egui::Button::new(
-                                RichText::new(format!("回写并驱动图纸 ({}个)", rows.len()))
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(theme::ACCENT_BLUE);
-                            if ui.add(btn).clicked() {
-                                app.engine.dispatch(EngineCommand::ApplyNozzleSchedule {
-                                    rows: rows.clone(),
-                                });
-                                // 回写完成后再从模型重新提取，确保弹窗同步显示最新状态与回写结果
-                                if let Some(tab) = app.engine.current() {
-                                    *rows = extract_nozzle_schedule(&tab.doc);
+                            let sync_lbl = format!(
+                                "一键同步 3D（新增 {} + 回写 {}）",
+                                new_rows.len(),
+                                schedule_rows.len()
+                            );
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(sync_lbl).color(Color32::WHITE),
+                                    )
+                                    .fill(theme::ACCENT_BLUE),
+                                )
+                                .clicked()
+                            {
+                                let bad_tags =
+                                    nozzle_workbench::cancelled_inferred_manhole_rows_not_reforced(
+                                        new_rows,
+                                    );
+                                if !bad_tags.is_empty() {
+                                    *last_outcome = format!(
+                                        "存在已取消人孔推断但仍残留强制补强的行：{}",
+                                        bad_tags.join("、")
+                                    );
+                                } else if !new_rows.is_empty()
+                                    && resolve_target_main_id(app).is_none()
+                                {
+                                    *last_outcome =
+                                        "当前文档无主构件，请先添加筒体后再同步挂载新管口"
+                                            .to_string();
+                                } else {
+                                    let pid = resolve_target_main_id(app).unwrap_or(0);
+                                    if let Some(cmd) = nozzle_workbench::build_sync_command(
+                                        pid,
+                                        new_rows,
+                                        schedule_rows,
+                                    ) {
+                                        app.dispatch_core_command(cmd);
+                                        if let Some(doc_tab) = app.engine.current() {
+                                            *schedule_rows = extract_nozzle_schedule(&doc_tab.doc);
+                                        }
+                                        new_rows.clear();
+                                        *last_outcome = app.engine.status_message.clone();
+                                    } else {
+                                        *last_outcome =
+                                            "当前无可同步的新增行或既有表变更".to_string();
+                                    }
                                 }
-                                *last_outcome = app.engine.status_message.clone();
                             }
                         });
                     });
@@ -1036,524 +1797,21 @@ pub(super) fn try_show_tool_dialog(
         ActiveDialog::ViewportConfig {
             scheme,
             scheme_path,
+            tab: active_tab,
         } => {
-            // `Dlg_Config`：视口背景 + 管口字高 + 显示精度 + 工程图底色 + 配色方案持久化
-            #[derive(Clone, Copy, PartialEq, Eq)]
-            enum CfgFooterAct {
-                None,
-                ResetDefault,
-                Cancel,
-                Apply,
-            }
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let outcome = viewport_config::render_viewport_config_dialog(
+                app,
                 ctx,
-                "pv_dlg_tools_mod_5",
-                "视口与显示设置 · 背景、字高与配色方案",
-                [465.0, 455.0],
+                scheme,
+                scheme_path,
+                active_tab,
                 &mut keep_open,
-                |ui| {
-                    ui.label(RichText::new("1. 视口背景模式（线框模式下建议切换纯色）").strong());
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut scheme.background.gradient, false, "纯色");
-                        ui.radio_value(&mut scheme.background.gradient, true, "渐变（经典青蓝）");
-                        ui.separator();
-                        ui.label("顶:");
-                        ui.color_edit_button_srgb(&mut scheme.background.top_rgb);
-                        ui.label("底:");
-                        ui.color_edit_button_srgb(&mut scheme.background.bottom_rgb);
-                    });
-                    ui.horizontal(|ui| {
-                        if ui.small_button("经典青蓝").clicked() {
-                            scheme.background = BackgroundConfig::default();
-                        }
-                        if ui.small_button("纯白出图").clicked() {
-                            scheme.background = BackgroundConfig {
-                                gradient: false,
-                                top_rgb: [255, 255, 255],
-                                bottom_rgb: [255, 255, 255],
-                            };
-                        }
-                        if ui.small_button("浅灰护眼").clicked() {
-                            scheme.background = BackgroundConfig {
-                                gradient: false,
-                                top_rgb: [236, 240, 246],
-                                bottom_rgb: [236, 240, 246],
-                            };
-                        }
-                        if ui.small_button("深空暗色").clicked() {
-                            scheme.background = BackgroundConfig {
-                                gradient: true,
-                                top_rgb: [36, 44, 56],
-                                bottom_rgb: [18, 24, 32],
-                            };
-                        }
-                    });
-
-                    ui.separator();
-                    ui.label(RichText::new("2. 3D 管口符号、模型显示精度与工程预览底色").strong());
-                    Grid::new("dlg_cfg_display_grid")
-                        .num_columns(2)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label("3D 管口符号字高 (px):");
-                            ui.add(
-                                egui::Slider::new(&mut scheme.nozzle_label_font_size, 8.0..=24.0)
-                                    .step_by(0.5),
-                            );
-                            ui.end_row();
-                            ui.label("管口符号样式:");
-                            ui.horizontal(|ui| {
-                                ui.radio_value(&mut scheme.nozzle_label_pill, false, "无框黑字");
-                                ui.radio_value(&mut scheme.nozzle_label_pill, true, "淡黄胶囊标牌");
-                            });
-                            ui.end_row();
-                            ui.label("模型显示精度 (默认 3):");
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut scheme.display_precision, 1..=5)
-                                        .suffix(" 档"),
-                                )
-                                .changed()
-                                && pv_engine::set_mesh_precision(scheme.display_precision)
-                                && let Some(tab) = app.engine.current_mut()
-                            {
-                                tab.rebuild_scene();
-                            }
-                            ui.end_row();
-                            ui.label("预览工程图配色:");
-                            let mut dark_cad = diagrams::is_dark_cad_diagram_mode();
-                            if ui
-                                .checkbox(&mut dark_cad, "经典 CAD 黑底 (不选为默认蓝图白底)")
-                                .changed()
-                            {
-                                diagrams::set_dark_cad_diagram_mode(dark_cad);
-                            }
-                            ui.end_row();
-                            ui.label("曲面轮廓勾边:");
-                            if let Some(tab) = app.engine.current_mut() {
-                                ui.checkbox(
-                                    &mut tab.viewport.show_silhouettes,
-                                    "视角切线自动勾勒 1.5px 轮廓线 (Silhouette)",
-                                );
-                            }
-                            ui.end_row();
-                        });
-                    ui.label(
-                        RichText::new(
-                            "注：显示精度仅影响三维曲面显示光滑度，不影响实体重量与工程计算精度。",
-                        )
-                        .size(10.8)
-                        .color(theme::TEXT_MUTED),
-                    );
-
-                    ui.separator();
-                    ui.label(RichText::new("3. 元件配色板（7 色）与方案文件保存/加载").strong());
-                    ui.horizontal(|ui| {
-                        for col in &mut scheme.part_palette {
-                            ui.color_edit_button_srgb(col);
-                        }
-                        if ui.small_button("套用到全机").clicked() {
-                            let pal = scheme.part_palette;
-                            if let Some(tab) = app.engine.current() {
-                                let mut idx = 0usize;
-                                for ap in &tab.doc.assemblies {
-                                    for mc in &ap.main_chain {
-                                        let c = pal[idx % pal.len()];
-                                        let mut v = mc.visual;
-                                        v.r = c[0];
-                                        v.g = c[1];
-                                        v.b = c[2];
-                                        extra_cmds.push(EngineCommand::SetPartVisual {
-                                            node_id: mc.id,
-                                            visual: v,
-                                        });
-                                        idx += 1;
-                                        for att in &mc.attachments {
-                                            let ac = pal[idx % pal.len()];
-                                            let mut av = att.visual;
-                                            av.r = ac[0];
-                                            av.g = ac[1];
-                                            av.b = ac[2];
-                                            extra_cmds.push(EngineCommand::SetPartVisual {
-                                                node_id: att.id,
-                                                visual: av,
-                                            });
-                                            idx += 1;
-                                        }
-                                    }
-                                }
-                                app.engine.status_message =
-                                    "已按当前 7 色配色板更新整机构件颜色".to_string();
-                            }
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("方案文件:");
-                        ui.add(egui::TextEdit::singleline(scheme_path).desired_width(215.0));
-                        if ui.small_button("保存").clicked() {
-                            match serde_json::to_string_pretty(scheme) {
-                                Ok(json) => {
-                                    app.request_export_text_file(
-                                        "视口配色与显示方案 (JSON)",
-                                        scheme_path.trim().to_string(),
-                                        json,
-                                    );
-                                }
-                                Err(e) => {
-                                    app.engine.status_message = format!("序列化配色方案失败：{e}")
-                                }
-                            }
-                        }
-                        if ui.small_button("加载").clicked() {
-                            match std::fs::read_to_string(scheme_path.trim()) {
-                                Ok(raw) => {
-                                    match serde_json::from_str::<ViewportColorScheme>(&raw) {
-                                        Ok(loaded) => {
-                                            *scheme = loaded;
-                                            if pv_engine::set_mesh_precision(
-                                                scheme.display_precision,
-                                            ) && let Some(tab) = app.engine.current_mut()
-                                            {
-                                                tab.rebuild_scene();
-                                            }
-                                            app.engine.status_message =
-                                                format!("已加载配色与显示方案：{scheme_path}");
-                                        }
-                                        Err(e) => {
-                                            app.engine.status_message =
-                                                format!("解析配色方案失败：{e}")
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    app.engine.status_message = format!("读取配色方案失败：{e}")
-                                }
-                            }
-                        }
-                    });
-                },
-                |ui| {
-                    let mut res = CfgFooterAct::None;
-                    ui.horizontal(|ui| {
-                        if ui.button("恢复默认").clicked() {
-                            res = CfgFooterAct::ResetDefault;
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("取消").clicked() {
-                                res = CfgFooterAct::Cancel;
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("确定并应用").color(Color32::WHITE),
-                                    )
-                                    .fill(theme::ACCENT_BLUE),
-                                )
-                                .clicked()
-                            {
-                                res = CfgFooterAct::Apply;
-                            }
-                        });
-                    });
-                    if res == CfgFooterAct::None
-                        && ui.input_mut(|i| {
-                            i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
-                        })
-                    {
-                        res = CfgFooterAct::Apply;
-                    }
-                    res
-                },
-            )
-            .unwrap_or(CfgFooterAct::None);
-            match act {
-                CfgFooterAct::None => {}
-                CfgFooterAct::ResetDefault => {
-                    *scheme = ViewportColorScheme::default();
-                    diagrams::set_dark_cad_diagram_mode(false);
-                    if pv_engine::set_mesh_precision(scheme.display_precision)
-                        && let Some(tab) = app.engine.current_mut()
-                    {
-                        tab.rebuild_scene();
-                    }
-                }
-                CfgFooterAct::Cancel => {
-                    close_clicked = true;
-                }
-                CfgFooterAct::Apply => {
-                    apply_scheme = Some(scheme.clone());
-                    close_clicked = true;
-                }
+            );
+            extra_cmds.extend(outcome.extra_cmds);
+            if let Some(s) = outcome.apply_scheme {
+                apply_scheme = Some(s);
             }
-        }
-        ActiveDialog::TriClip => {
-            let close_now = crate::dialog_helpers::cad_modal_dialog(
-                ctx,
-                "pv_dlg_tools_mod_6",
-                "剖视图 · 多轴与任意斜剖 + Stencil 实心封口",
-                [500.0, 495.0],
-                &mut keep_open,
-                |ui| {
-                    if let Some(tab) = app.engine.current_mut() {
-                        let aabb = tab.scene.total_aabb;
-                        let center = if aabb.is_valid() {
-                            [
-                                (aabb.min[0] + aabb.max[0]) * 0.5,
-                                (aabb.min[1] + aabb.max[1]) * 0.5,
-                                (aabb.min[2] + aabb.max[2]) * 0.5,
-                            ]
-                        } else {
-                            [0.0, 0.0, 0.0]
-                        };
-                        let tri = &mut tab.viewport.tri_clip;
-                        Grid::new("tri_clip_grid")
-                            .num_columns(4)
-                            .spacing([8.0, 6.0])
-                            .show(ui, |ui| {
-                                let rows: [(&str, usize, &mut pv_viewport::AxisClipPlane); 3] = [
-                                    ("X 平面", 0, &mut tri.x),
-                                    ("Y 平面", 1, &mut tri.y),
-                                    ("Z 平面", 2, &mut tri.z),
-                                ];
-                                for (label, axis, plane) in rows {
-                                    ui.checkbox(&mut plane.enabled, label);
-                                    let lo = if aabb.is_valid() { aabb.min[axis] } else { 0.0 };
-                                    let hi = if aabb.is_valid() {
-                                        aabb.max[axis]
-                                    } else {
-                                        1000.0
-                                    };
-                                    let world_mm = lo + (hi - lo) * plane.ratio.clamp(0.0, 1.0);
-                                    ui.add_enabled(
-                                        plane.enabled,
-                                        egui::Slider::new(&mut plane.ratio, 0.02..=0.98)
-                                            .show_value(false),
-                                    );
-                                    let mut edit_mm = world_mm;
-                                    if ui
-                                        .add_enabled(
-                                            plane.enabled,
-                                            egui::DragValue::new(&mut edit_mm)
-                                                .range(lo..=hi)
-                                                .speed(10.0)
-                                                .suffix(" mm"),
-                                        )
-                                        .changed()
-                                    {
-                                        let span = (hi - lo).max(1.0);
-                                        plane.ratio = ((edit_mm - lo) / span).clamp(0.01, 0.99);
-                                    }
-                                    ui.add_enabled(
-                                        plane.enabled,
-                                        egui::Checkbox::new(&mut plane.invert, "反向"),
-                                    );
-                                    ui.end_row();
-                                }
-                            });
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.checkbox(
-                                &mut tab.viewport.show_section_cap,
-                                "实体实心封口 (Stencil)",
-                            );
-                            ui.checkbox(
-                                &mut tab.viewport.show_section_hatch,
-                                "按零件错角剖面线 (Hatch)",
-                            );
-                            ui.checkbox(&mut tab.viewport.show_silhouettes, "轮廓勾边");
-                        });
-                        ui.checkbox(
-                            &mut tab.viewport.show_clip_planes,
-                            "显示半透明剖切参考平面与位置读数（截图时可取消勾选）",
-                        );
-
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("任意斜剖面（最多叠加 6 个平面）")
-                                    .strong()
-                                    .size(11.5),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.small_button("30° 管口斜切").clicked() {
-                                        tab.viewport.custom_clip_planes =
-                                            vec![pv_viewport::ArbitraryClipPlane {
-                                                enabled: true,
-                                                name: "30°管口斜切".to_string(),
-                                                origin: center,
-                                                normal: [0.5, 0.0, 0.866_025_4],
-                                            }];
-                                    }
-                                    if ui.small_button("45° 斜剖 (X+Y)").clicked() {
-                                        tab.viewport.custom_clip_planes =
-                                            vec![pv_viewport::ArbitraryClipPlane {
-                                                enabled: true,
-                                                name: "45°斜剖面".to_string(),
-                                                origin: center,
-                                                normal: [0.707_106_77, 0.707_106_77, 0.0],
-                                            }];
-                                    }
-                                },
-                            );
-                        });
-                        if tab.viewport.custom_clip_planes.is_empty() {
-                            tab.viewport
-                                .custom_clip_planes
-                                .push(pv_viewport::ArbitraryClipPlane {
-                                    enabled: false,
-                                    name: "自定义斜剖".to_string(),
-                                    origin: center,
-                                    normal: [0.707_106_77, 0.707_106_77, 0.0],
-                                });
-                        }
-                        if let Some(cp) = tab.viewport.custom_clip_planes.first_mut() {
-                            ui.horizontal(|ui| {
-                                ui.checkbox(&mut cp.enabled, "启用斜剖面");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut cp.name).desired_width(96.0),
-                                );
-                                if ui.small_button("过模型中心").clicked() {
-                                    cp.origin = center;
-                                }
-                                if ui.small_button("反转法向").clicked() {
-                                    cp.normal = [-cp.normal[0], -cp.normal[1], -cp.normal[2]];
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("过点(mm):")
-                                        .size(11.0)
-                                        .color(theme::TEXT_SECONDARY),
-                                );
-                                for (lbl, idx) in [("X", 0usize), ("Y", 1), ("Z", 2)] {
-                                    ui.label(lbl);
-                                    ui.add_enabled(
-                                        cp.enabled,
-                                        egui::DragValue::new(&mut cp.origin[idx])
-                                            .speed(10.0)
-                                            .fixed_decimals(0),
-                                    );
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("外法向:")
-                                        .size(11.0)
-                                        .color(theme::TEXT_SECONDARY),
-                                );
-                                for (lbl, idx) in [("nx", 0usize), ("ny", 1), ("nz", 2)] {
-                                    ui.label(lbl);
-                                    ui.add_enabled(
-                                        cp.enabled,
-                                        egui::DragValue::new(&mut cp.normal[idx])
-                                            .range(-1.0..=1.0)
-                                            .speed(0.05)
-                                            .fixed_decimals(2),
-                                    );
-                                }
-                            });
-                        }
-
-                        ui.separator();
-                        let preset_id = ui.make_persistent_id("pv_tri_clip_preset_name");
-                        let mut preset_name = ui.ctx().data_mut(|d| {
-                            d.get_temp::<String>(preset_id)
-                                .unwrap_or_else(|| "内件检查剖面".to_string())
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("剖切方案:").size(11.0));
-                            ui.add(
-                                egui::TextEdit::singleline(&mut preset_name).desired_width(130.0),
-                            );
-                            if ui.small_button("保存当前方案").clicked() {
-                                tab.viewport.save_section_preset(preset_name.clone());
-                            }
-                        });
-                        ui.ctx().data_mut(|d| d.insert_temp(preset_id, preset_name));
-                        if !tab.viewport.saved_sections.is_empty() {
-                            let mut apply_name: Option<String> = None;
-                            let mut remove_idx: Option<usize> = None;
-                            ui.horizontal_wrapped(|ui| {
-                                for (idx, sec) in tab.viewport.saved_sections.iter().enumerate() {
-                                    if ui.small_button(&sec.name).clicked() {
-                                        apply_name = Some(sec.name.clone());
-                                    }
-                                    if ui.small_button("×").on_hover_text("删除方案").clicked()
-                                    {
-                                        remove_idx = Some(idx);
-                                    }
-                                }
-                            });
-                            if let Some(name) = apply_name {
-                                tab.viewport.apply_section_preset(&name);
-                            }
-                            if let Some(idx) = remove_idx
-                                && idx < tab.viewport.saved_sections.len()
-                            {
-                                tab.viewport.saved_sections.remove(idx);
-                            }
-                        }
-
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            if ui.small_button("1/4 经典剖切 (X+Y)").clicked() {
-                                tab.viewport.tri_clip.x = pv_viewport::AxisClipPlane {
-                                    enabled: true,
-                                    ratio: 0.5,
-                                    invert: false,
-                                };
-                                tab.viewport.tri_clip.y = pv_viewport::AxisClipPlane {
-                                    enabled: true,
-                                    ratio: 0.5,
-                                    invert: false,
-                                };
-                                tab.viewport.tri_clip.z.enabled = false;
-                            }
-                            if ui.small_button("纵剖半剖 (Y=50%)").clicked() {
-                                tab.viewport.tri_clip.reset();
-                                tab.viewport.tri_clip.y = pv_viewport::AxisClipPlane {
-                                    enabled: true,
-                                    ratio: 0.5,
-                                    invert: false,
-                                };
-                            }
-                            if ui.small_button("全部复位").clicked() {
-                                tab.viewport.reset_all_clips();
-                            }
-                        });
-                    }
-                },
-                |ui| {
-                    let mut clicked = false;
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("参数已实时作用于三维视口")
-                                .size(11.0)
-                                .color(theme::TEXT_MUTED),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("关闭").size(11.5).color(theme::TEXT_PRIMARY),
-                                    )
-                                    .fill(theme::SURFACE_WHITE)
-                                    .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
-                                    .min_size(egui::vec2(66.0, 24.0)),
-                                )
-                                .clicked()
-                            {
-                                clicked = true;
-                            }
-                        });
-                    });
-                    clicked
-                },
-            )
-            .unwrap_or(false);
-            if close_now {
+            if outcome.close_clicked {
                 close_clicked = true;
             }
         }
@@ -2112,4 +2370,44 @@ fn build_clash_autofix_commands(
     }
 
     (cmds, notes)
+}
+
+/// 管口表管理工作台共享的管法兰「标准 / 型式 / 密封面」三联下拉（消除既有表与新增表重复代码）
+fn render_flange_spec_selectors(
+    ui: &mut egui::Ui,
+    id_prefix: (&str, usize),
+    standard: &mut String,
+    flange_type: &mut String,
+    facing: &mut String,
+) {
+    egui::ComboBox::from_id_salt((id_prefix.0, "std", id_prefix.1))
+        .width(120.0)
+        .selected_text(standard.as_str())
+        .show_ui(ui, |ui| {
+            for s in [
+                "HG/T 20592-2009",
+                "HG/T 20615-2009",
+                "HG/T 20623A-2009",
+                "HG/T 20623B-2009",
+                "GB/T 9124.1-2019",
+            ] {
+                ui.selectable_value(standard, s.to_string(), s);
+            }
+        });
+    egui::ComboBox::from_id_salt((id_prefix.0, "ft", id_prefix.1))
+        .width(52.0)
+        .selected_text(flange_type.as_str())
+        .show_ui(ui, |ui| {
+            for ft in ["WN", "SO", "PL", "BL", "IF", "LWN"] {
+                ui.selectable_value(flange_type, ft.to_string(), ft);
+            }
+        });
+    egui::ComboBox::from_id_salt((id_prefix.0, "fc", id_prefix.1))
+        .width(52.0)
+        .selected_text(facing.as_str())
+        .show_ui(ui, |ui| {
+            for fc in ["RF", "FM", "M", "MFM", "TG", "FF", "RJ"] {
+                ui.selectable_value(facing, fc.to_string(), fc);
+            }
+        });
 }

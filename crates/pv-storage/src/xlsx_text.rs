@@ -83,8 +83,10 @@ fn extract_xlsx_sheets_from_reader<R: Read + Seek>(
     // 2. 收集全部 xl/worksheets/sheet*.xml 并按编号自然排序（限制最大工作表数）
     let mut sheet_paths: Vec<String> = Vec::new();
     for idx in 0..zip.len() {
-        if let Ok(entry) = zip.by_index(idx) {
-            let name = entry.name().to_string();
+        if let Ok(entry) = zip.by_index(idx)
+            && let Ok(name_cow) = entry.name()
+        {
+            let name = name_cow.into_owned();
             if name.starts_with("xl/worksheets/sheet") && name.ends_with(".xml") {
                 sheet_paths.push(name);
             }

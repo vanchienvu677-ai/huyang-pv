@@ -13,7 +13,9 @@ impl PvStudioApp {
     pub fn trigger_registered_command(&mut self, ctx: &egui::Context, id: &str) {
         let di = self.suggested_diameter_mm();
         match id {
-            "file.new" => self.engine.dispatch(EngineCommand::NewEmptyDocument),
+            "file.new" => {
+                self.dispatch_core_command(EngineCommand::NewEmptyDocument);
+            }
             "model.add_cylinder" => {
                 self.open_new_dialog(ActiveDialog::new_cylinder(di));
             }
@@ -33,7 +35,9 @@ impl PvStudioApp {
             "attach.add_saddle" => {
                 self.open_new_dialog(ActiveDialog::new_saddle(di));
             }
-            "hx.stress_20k_tubes" => self.engine.dispatch(EngineCommand::ToggleStressTubeBundle),
+            "hx.stress_20k_tubes" => {
+                self.dispatch_core_command(EngineCommand::ToggleStressTubeBundle);
+            }
             "lining.configure" => {
                 self.ui.show_inspector_panel = true;
                 self.ui.inspector_tab = InspectorTab::LiningQuote;
@@ -47,11 +51,26 @@ impl PvStudioApp {
             "view.xray" => self.engine.toggle_xray(),
             "view.config_bg" => {
                 if let Some(tab) = self.engine.current() {
-                    self.dialogs.active_dialog = Some(ActiveDialog::ViewportConfig {
-                        scheme: tab.viewport.export_color_scheme("当前视口方案"),
+                    let scheme = tab.viewport.export_color_scheme("当前视口方案");
+                    self.open_active_dialog(ActiveDialog::ViewportConfig {
+                        scheme,
                         scheme_path: crate::default_config_file_path("viewport_scheme.json"),
+                        tab: 0,
                     });
                 }
+            }
+            "view.config_input" => {
+                if let Some(tab) = self.engine.current() {
+                    let scheme = tab.viewport.export_color_scheme("当前视口方案");
+                    self.open_active_dialog(ActiveDialog::ViewportConfig {
+                        scheme,
+                        scheme_path: crate::default_config_file_path("viewport_scheme.json"),
+                        tab: 2,
+                    });
+                }
+            }
+            "ai.settings" => {
+                self.agent.ai_modeling.show_settings = true;
             }
             "mode.toggle_workshop" => {
                 let next = self
@@ -71,19 +90,23 @@ impl PvStudioApp {
                     .current()
                     .map(|t| t.doc.checkpoints.len() + 1)
                     .unwrap_or(1);
-                self.engine.dispatch(EngineCommand::SaveCheckpoint {
+                self.dispatch_core_command(EngineCommand::SaveCheckpoint {
                     label: format!("方案快照 #{count}"),
                 });
             }
-            "edit.undo" => self.engine.dispatch(EngineCommand::Undo),
-            "edit.redo" => self.engine.dispatch(EngineCommand::Redo),
+            "edit.undo" => {
+                self.dispatch_core_command(EngineCommand::Undo);
+            }
+            "edit.redo" => {
+                self.dispatch_core_command(EngineCommand::Redo);
+            }
             "edit.edit_selected" => self.open_edit_dialog_for_selected(),
             // 干涉检查与 Ribbon「干涉净距」按钮共用同一入口，行为保持一致
             "inspect.clash" => self.open_clash_check_dialog(),
             "quote.compute" => {
                 self.ui.show_inspector_panel = true;
                 self.ui.inspector_tab = InspectorTab::LiningQuote;
-                self.engine.dispatch(EngineCommand::ComputeQuote {
+                self.dispatch_core_command(EngineCommand::ComputeQuote {
                     profile_override: None,
                 });
             }
@@ -94,7 +117,7 @@ impl PvStudioApp {
                     "请在报价配置中注入厂内单价与焊材定额后执行「快速报价」".to_string();
             }
             "quote.inspect_welds" => {
-                self.engine.dispatch(EngineCommand::InspectWeldSummary);
+                self.dispatch_core_command(EngineCommand::InspectWeldSummary);
             }
             "export.step" => {
                 let tag = self
@@ -270,15 +293,20 @@ impl PvStudioApp {
                 });
             }
             "model.wizard" => {
-                self.dialogs.active_dialog = Some(ActiveDialog::EquipmentWizard(
+                self.open_active_dialog(ActiveDialog::EquipmentWizard(
                     pv_engine::EquipmentWizardSpec::default(),
                 ));
             }
             "attach.batch_nozzles" => {
-                self.open_new_dialog(ActiveDialog::new_batch_nozzles(di));
+                let doc = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.clone())
+                    .unwrap_or_else(|| pv_model::presets::empty_document(0));
+                self.open_new_dialog(ActiveDialog::new_nozzle_workbench(&doc, di, 1));
             }
             "assembly.duplicate" => {
-                self.engine.dispatch(EngineCommand::DuplicateAssemblyPoint {
+                self.dispatch_core_command(EngineCommand::DuplicateAssemblyPoint {
                     assembly_index: 0,
                     offset_mm: [0.0, 0.0, 2600.0],
                 });
@@ -311,9 +339,11 @@ impl PvStudioApp {
                 self.trigger_native_save_pvdoc(ctx);
             }
             "file.open" => self.trigger_native_open_project(ctx),
-            "hx.floating_head" => self.engine.dispatch(EngineCommand::OpenPreset {
-                key: "aes".to_string(),
-            }),
+            "hx.floating_head" => {
+                self.dispatch_core_command(EngineCommand::OpenPreset {
+                    key: "aes".to_string(),
+                });
+            }
             "hx.tube_layout" => {
                 self.open_new_dialog(ActiveDialog::new_tube_layout(di));
             }
@@ -322,8 +352,8 @@ impl PvStudioApp {
             }
             "attach.nozzle_schedule" => {
                 if let Some(tab) = self.engine.current() {
-                    let dlg = ActiveDialog::new_nozzle_schedule_editor(&tab.doc);
-                    self.dialogs.active_dialog = Some(dlg);
+                    let dlg = ActiveDialog::new_nozzle_workbench(&tab.doc, di, 0);
+                    self.open_active_dialog(dlg);
                 }
             }
             "ai.modeling_panel" => {
@@ -333,7 +363,7 @@ impl PvStudioApp {
             "edit.batch_material" => {
                 let default_mat = dialog_helpers::primary_shell_material(self)
                     .unwrap_or_else(|| "Q345R".to_string());
-                self.dialogs.active_dialog = Some(ActiveDialog::BatchMaterialEdit {
+                self.open_active_dialog(ActiveDialog::BatchMaterialEdit {
                     scope: 1,
                     target_material: default_mat,
                     last_result: String::new(),
@@ -345,7 +375,7 @@ impl PvStudioApp {
                     .current()
                     .map(|t| t.viewport.liquid_level)
                     .unwrap_or(0.0);
-                self.dialogs.active_dialog = Some(ActiveDialog::BatchLiquidInsulation {
+                self.open_active_dialog(ActiveDialog::BatchLiquidInsulation {
                     liquid_ratio: cur_liq,
                     insulation_thk_mm: 80.0,
                     insulation_density_kg_m3: 120.0,
@@ -367,18 +397,18 @@ impl PvStudioApp {
                     .unwrap_or((1.6, 2.8, 0.85, 0.0));
                 let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
                 let di = self.suggested_diameter_mm();
-                self.dialogs.active_dialog = Some(ActiveDialog::CustomCalc {
-                    title: "圆筒内压计算厚度".to_string(),
-                    formula_expr: "P * D / (2 * S * phi - P) + C".to_string(),
-                    unit: "mm".to_string(),
-                    vars: vec![
+                self.open_active_dialog(ActiveDialog::new_custom_calculator(
+                    "圆筒内压计算厚度".to_string(),
+                    "P * D / (2 * S * phi - P) + C".to_string(),
+                    "mm".to_string(),
+                    vec![
                         ("P".to_string(), p),
                         ("D".to_string(), di),
                         ("S".to_string(), s_t),
                         ("phi".to_string(), phi),
                         ("C".to_string(), c),
                     ],
-                });
+                ));
             }
             _ => {}
         }
@@ -546,14 +576,14 @@ impl PvStudioApp {
                 Some((id, v))
             }) {
                 vis.visible = false;
-                self.engine.dispatch(EngineCommand::SetPartVisual {
+                self.dispatch_core_command(EngineCommand::SetPartVisual {
                     node_id: sel_id,
                     visual: vis,
                 });
             }
         }
         if press_shift_h {
-            self.engine.dispatch(EngineCommand::ShowAllParts);
+            self.dispatch_core_command(EngineCommand::ShowAllParts);
         }
         if press_w {
             let next = self
@@ -568,13 +598,13 @@ impl PvStudioApp {
                 .dispatch(EngineCommand::SetWorkMode { mode: next });
         }
         if press_undo {
-            self.engine.dispatch(EngineCommand::Undo);
+            self.dispatch_core_command(EngineCommand::Undo);
         }
         if press_redo {
-            self.engine.dispatch(EngineCommand::Redo);
+            self.dispatch_core_command(EngineCommand::Redo);
         }
         if press_new {
-            self.engine.dispatch(EngineCommand::NewEmptyDocument);
+            self.dispatch_core_command(EngineCommand::NewEmptyDocument);
         }
         if press_save {
             let _ = self.quick_save_current_document(ctx);

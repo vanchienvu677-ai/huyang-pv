@@ -109,7 +109,6 @@ impl NdtPwhtEngine {
 
         let mut ab_length_mm = 0.0;
         let mut pt_mt_length_mm = 0.0;
-        let mut max_carbon_thickness_mm = 0.0_f64;
         let mut has_carbon_or_clad = false;
 
         for seam in seams {
@@ -136,7 +135,6 @@ impl NdtPwhtEngine {
                 MaterialGroup::CarbonSteel | MaterialGroup::CladPlate { .. }
             ) {
                 has_carbon_or_clad = true;
-                max_carbon_thickness_mm = max_carbon_thickness_mm.max(seam.thickness_mm);
             }
         }
 
@@ -236,37 +234,32 @@ impl NdtPwhtEngine {
             }
         }
 
-        // 审核 P0-2：未收录牌号不得默认按碳钢 32mm 处理或默认免除，必须显式提示人工核定
+        let mut pwht_requirement_tbd = false;
+        // 审核 P0-2：未收录表 4 牌号不得默认按碳钢 32mm 处理或默认免除，置为 TBD 待人工核定
         if !unapproved_materials.is_empty() {
+            pwht_requirement_tbd = true;
             warnings.push(format!(
                 "构件 {} 的材料未收录 GB/T 150.4-2024 表 4，PWHT 判定须人工核定（本报告未自动计入 PWHT 费用）",
                 unapproved_materials.join("、")
             ));
         }
 
-        // 若主承压构件未超限，再核验焊接接头实测厚度与介质工况
-        if !pwht_triggered && has_carbon_or_clad {
-            if max_carbon_thickness_mm > 32.0 {
-                pwht_triggered = true;
-                pwht_reason = Some(format!(
-                    "碳钢/低合金钢焊接接头最大名义厚度 {max_carbon_thickness_mm:.1}mm > 32mm，依据 GB/T 150.4-2024 触发焊后热处理 (PWHT)"
-                ));
-            } else if scc_medium {
-                pwht_triggered = true;
-                pwht_reason = Some(format!(
-                    "介质「{}」存在应力腐蚀开裂（SCC）风险，依据 GB/T 150.4-2024 第 8 章碳钢/低合金钢设备必须进行焊后热处理 (PWHT)",
-                    doc.meta.medium
-                ));
-            }
+        // 若主承压构件未超限，再核验介质 SCC 工况（已删除硬编码 >32mm 绕过兜底）
+        if !pwht_triggered && has_carbon_or_clad && scc_medium {
+            pwht_triggered = true;
+            pwht_reason = Some(format!(
+                "介质「{}」存在应力腐蚀开裂（SCC）风险，依据 GB/T 150.4-2024 第 8 章碳钢/低合金钢设备必须进行焊后热处理 (PWHT)",
+                doc.meta.medium
+            ));
         }
 
         let pwht_text = explicit_requirement(doc, TechSpecKey::Pwht);
         let mut pwht_rule_source = "按规则推导".to_string();
-        let mut pwht_requirement_tbd = false;
         if let Some(text) = pwht_text {
             pwht_rule_source = format!("技术特性表：{text}");
             match parse_pwht_requirement(text) {
                 Some(required) => {
+                    pwht_requirement_tbd = false;
                     pwht_triggered = required;
                     pwht_reason = Some(if required {
                         format!("技术特性表明确要求焊后热处理：{text}")
@@ -346,37 +339,74 @@ fn parse_ndt_ratio_pct(text: &str) -> Option<f64> {
         return Some(100.0);
     }
     let mut number = String::new();
-    let mut chars = normalized.chars().peekable();
-    while let Some(ch) = chars.next() {
+    let mut saw_space_after_num = false;
+    for ch in normalized.chars() {
         if ch.is_ascii_digit() || ch == '.' {
-            number.push(ch);
-        } else {
-            if !number.is_empty() {
-                if chars.peek() == Some(&'%') {
-                    return number
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|v| (0.0..=100.0).contains(v));
-                }
+            if saw_space_after_num {
                 number.clear();
+                saw_space_after_num = false;
             }
+            number.push(ch);
+        } else if ch == '%' {
+            if !number.is_empty() {
+                return number
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| (0.0..=100.0).contains(v));
+            }
+            number.clear();
+            saw_space_after_num = false;
+        } else if ch.is_whitespace() {
+            if !number.is_empty() {
+                saw_space_after_num = true;
+            }
+        } else {
+            number.clear();
+            saw_space_after_num = false;
         }
     }
     None
 }
 
 fn parse_pwht_requirement(text: &str) -> Option<bool> {
-    if ["免除", "不需", "无需", "不必", "不做", "不进行", "否"]
+    if ["免除", "不需", "无需", "不必", "不做", "不进行", "无", "否"]
         .iter()
         .any(|word| text.contains(word))
     {
         return Some(false);
     }
-    if ["必须", "需要", "进行", "要求", "是"]
-        .iter()
-        .any(|word| text.contains(word))
+    if [
+        "必须",
+        "需要",
+        "进行",
+        "要求",
+        "去应力退火",
+        "整体热处理",
+        "局部热处理",
+        "是",
+    ]
+    .iter()
+    .any(|word| text.contains(word))
     {
         return Some(true);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ndt_ratio_20_and_50_pct_non_tbd() {
+        assert_eq!(parse_ndt_ratio_pct("20% RT"), Some(20.0));
+        assert_eq!(parse_ndt_ratio_pct("50% UT"), Some(50.0));
+        assert_eq!(parse_ndt_ratio_pct("A/B 类焊缝 RT 50% II级"), Some(50.0));
+        assert_eq!(parse_ndt_ratio_pct("20 % RT"), Some(20.0));
+        assert!(parse_ndt_ratio_pct("20% RT + 50% UT").is_none());
+        assert_eq!(parse_pwht_requirement("无"), Some(false));
+        assert_eq!(parse_pwht_requirement("去应力退火"), Some(true));
+        assert_eq!(parse_pwht_requirement("整体热处理"), Some(true));
+        assert_eq!(parse_pwht_requirement("局部热处理"), Some(true));
+    }
 }

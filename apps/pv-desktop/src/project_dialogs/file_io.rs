@@ -3,7 +3,7 @@
 use super::{ProjectDialog, ProjectDialogFrameState};
 use crate::PvStudioApp;
 use crate::dialog_helpers::{cad_modal_dialog, gh_group_box};
-use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
+use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Stroke};
 use pv_engine::{
     AppCommand, DxfExportOptions, DxfTextEncoding, EngineCommand, ExportCommand, PaperSize,
     StepExportMode, StepExportOptions, StepUpAxis,
@@ -1144,8 +1144,11 @@ pub(super) fn try_show_export_and_file_io(
                                 .add_enabled(
                                     !picker_busy,
                                     egui::Button::new(
-                                        RichText::new("打开项目文件 (Ctrl+O)…")
-                                            .color(Color32::WHITE),
+                                        RichText::new(format!(
+                                            "打开项目文件 ({})…",
+                                            pv_engine::SHORTCUT_OPEN
+                                        ))
+                                        .color(Color32::WHITE),
                                     )
                                     .fill(theme::ACCENT_BLUE),
                                 )
@@ -1186,8 +1189,7 @@ pub(super) fn try_show_export_and_file_io(
                                     .color(theme::ACCENT_DARK),
                                 );
                                 if ui.small_button("清空").clicked() {
-                                    app.io.recent_files.clear();
-                                    let _ = std::fs::remove_file(recent_files_path());
+                                    clear_recent_files(&mut app.io.recent_files);
                                 }
                             });
                             let recents = app.io.recent_files.clone();
@@ -1222,29 +1224,24 @@ pub(super) fn try_show_export_and_file_io(
                                 .size(11.0)
                                 .color(theme::TEXT_SECONDARY),
                             );
-                            ScrollArea::vertical()
-                            .id_salt("pvdoc_files_scroll")
-                            .max_height(105.0)
-                            .show(ui, |ui| {
-                                if scanned_files.is_empty() {
-                                    ui.label(
-                                        RichText::new("工作区暂无已保存模型，可直接拖入文件或使用上方系统打开框选取。")
-                                            .size(11.0)
-                                            .color(theme::TEXT_MUTED),
-                                    );
-                                } else {
-                                    for fpath in scanned_files.iter() {
-                                        ui.horizontal(|ui| {
-                                            ui.label(RichText::new(fpath).size(11.2));
-                                            if ui.small_button("打开").clicked()
-                                                && open_or_route_local_file(app, fpath)
-                                            {
-                                                *close_clicked = true;
-                                            }
-                                        });
-                                    }
+                            if scanned_files.is_empty() {
+                                ui.label(
+                                    RichText::new("工作区暂无已保存模型，可直接拖入文件或使用上方系统打开框选取。")
+                                        .size(11.0)
+                                        .color(theme::TEXT_MUTED),
+                                );
+                            } else {
+                                for fpath in scanned_files.iter() {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(fpath).size(11.2));
+                                        if ui.small_button("打开").clicked()
+                                            && open_or_route_local_file(app, fpath)
+                                        {
+                                            *close_clicked = true;
+                                        }
+                                    });
                                 }
-                            });
+                            }
                         },
                     );
 
@@ -1275,23 +1272,18 @@ pub(super) fn try_show_export_and_file_io(
                                         .start(NativePickTarget::Folder, ctx.clone());
                                 }
                                 if ui.button("递归扫描").clicked() {
-                                    let p = std::path::Path::new(folder_path.trim());
+                                    let trimmed = folder_path.trim();
+                                    let p = std::path::Path::new(trimmed);
                                     if p.is_dir() {
-                                        *folder_scanned_files = scan_model_files_in_dir(p, 6);
-                                        *folder_ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
+                                        app.spawn_async_dir_scan(trimmed.to_string(), false);
                                         *rescan_local_files = true;
-                                        *toast_msg = Some(format!(
-                                            "目录扫描完成：{} 个模型，{} 个 .stl/.obj 底模",
-                                            folder_scanned_files.len(),
-                                            folder_ref_meshes.len()
-                                        ));
+                                        *toast_msg =
+                                            Some(format!("已在后台启动目录扫描：{trimmed}"));
                                     } else {
                                         folder_scanned_files.clear();
                                         folder_ref_meshes.clear();
-                                        *toast_msg = Some(format!(
-                                            "目录不存在或不是文件夹：{}",
-                                            folder_path.trim()
-                                        ));
+                                        *toast_msg =
+                                            Some(format!("目录不存在或不是文件夹：{}", trimmed));
                                     }
                                 }
                                 if !folder_scanned_files.is_empty()
@@ -1305,40 +1297,30 @@ pub(super) fn try_show_export_and_file_io(
                                         )
                                         .clicked()
                                 {
-                                    for fpath in folder_scanned_files.iter().take(12) {
-                                        cmds.push(
-                                            ExportCommand::LoadDocument {
-                                                path: fpath.clone(),
-                                            }
-                                            .into(),
-                                        );
-                                    }
+                                    let batch: Vec<String> =
+                                        folder_scanned_files.iter().take(12).cloned().collect();
+                                    app.spawn_async_load_files(batch);
                                     *close_clicked = true;
                                 }
                             });
-                            ScrollArea::vertical()
-                            .id_salt("folder_models_scroll")
-                            .max_height(96.0)
-                            .show(ui, |ui| {
-                                if folder_scanned_files.is_empty() {
-                                    ui.label(
-                                        RichText::new("点击「浏览文件夹…」选择本地目录即可发现该目录及子目录下的全部模型。")
-                                            .size(11.0)
-                                            .color(theme::TEXT_MUTED),
-                                    );
-                                } else {
-                                    for fpath in folder_scanned_files.iter() {
-                                        ui.horizontal(|ui| {
-                                            ui.label(RichText::new(fpath).size(11.2));
-                                            if ui.small_button("打开").clicked()
-                                                && open_or_route_local_file(app, fpath)
-                                            {
-                                                *close_clicked = true;
-                                            }
-                                        });
-                                    }
+                            if folder_scanned_files.is_empty() {
+                                ui.label(
+                                    RichText::new("点击「浏览文件夹…」选择本地目录即可发现该目录及子目录下的全部模型。")
+                                        .size(11.0)
+                                        .color(theme::TEXT_MUTED),
+                                );
+                            } else {
+                                for fpath in folder_scanned_files.iter() {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(fpath).size(11.2));
+                                        if ui.small_button("打开").clicked()
+                                            && open_or_route_local_file(app, fpath)
+                                        {
+                                            *close_clicked = true;
+                                        }
+                                    });
                                 }
-                            });
+                            }
                             ui.separator();
                             ui.horizontal(|ui| {
                                 ui.label(
@@ -1366,29 +1348,24 @@ pub(super) fn try_show_export_and_file_io(
                                 }
                             });
                             if !folder_ref_meshes.is_empty() {
-                                ScrollArea::vertical()
-                                    .id_salt("folder_ref_meshes_scroll")
-                                    .max_height(84.0)
-                                    .show(ui, |ui| {
-                                        for mpath in folder_ref_meshes.iter() {
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    RichText::new(mpath)
-                                                        .size(11.0)
-                                                        .color(theme::TEXT_SECONDARY),
-                                                );
-                                                if ui.small_button("叠加底模").clicked() {
-                                                    cmds.push(AppCommand::Core(
-                                                        EngineCommand::LoadReferenceMesh {
-                                                            path: mpath.clone(),
-                                                            scale: *ref_mesh_scale,
-                                                        },
-                                                    ));
-                                                    *close_clicked = true;
-                                                }
-                                            });
+                                for mpath in folder_ref_meshes.iter() {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(mpath)
+                                                .size(11.0)
+                                                .color(theme::TEXT_SECONDARY),
+                                        );
+                                        if ui.small_button("叠加底模").clicked() {
+                                            cmds.push(AppCommand::Core(
+                                                EngineCommand::LoadReferenceMesh {
+                                                    path: mpath.clone(),
+                                                    scale: *ref_mesh_scale,
+                                                },
+                                            ));
+                                            *close_clicked = true;
                                         }
                                     });
+                                }
                             }
                         },
                     );
@@ -1425,6 +1402,7 @@ pub enum NativePickTarget {
     ModelFile,
     Folder,
     AiConditionFile,
+    AiWorkspaceDir,
     ReferenceMesh,
     SavePvdoc,
     SaveGhpv,
@@ -1473,7 +1451,7 @@ impl AsyncNativePicker {
         self.start_with_runner(target, move || {
             let res = match target {
                 NativePickTarget::ModelFile => pick_model_file_native(),
-                NativePickTarget::Folder => pick_folder_native(),
+                NativePickTarget::Folder | NativePickTarget::AiWorkspaceDir => pick_folder_native(),
                 NativePickTarget::AiConditionFile => pick_ai_condition_file_native(),
                 NativePickTarget::ReferenceMesh => pick_reference_mesh_native(),
                 NativePickTarget::SavePvdoc => {
@@ -1552,13 +1530,40 @@ pub fn ensure_ghpv_extension(raw: &str) -> String {
     derive_ghpv_path(raw)
 }
 
+/// Windows 下统一通过 `-Sta` + 无窗口标志 + 强制 UTF-8 编码执行 WinForms 对话框脚本，
+/// 防止中文 Windows（CP936/GBK）输出中文目录与文件名时出现乱码或黑框闪烁。
+#[cfg(target_os = "windows")]
+fn run_windows_winforms_dialog(body_script: &str) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let full_script = format!(
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+         $OutputEncoding = [System.Text.Encoding]::UTF8; \
+         Add-Type -AssemblyName System.Windows.Forms; \
+         {body_script}"
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-Sta", "-Command", &full_script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let path = String::from_utf8_lossy(&out.stdout)
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .to_string();
+    (!path.is_empty()).then_some(path)
+}
+
 /// 调用系统原生文件选择对话框选择 AI 工艺条件或参考模型文件
 pub fn pick_ai_condition_file_native() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         let out = std::process::Command::new("osascript")
             .arg("-e")
-            .arg("POSIX path of (choose file with prompt \"选择工程条件或参考模型 (.xlsx/.docx/.csv/.dxf/.json/.txt/.pvdoc/.ghpv)\")")
+            .arg("POSIX path of (choose file with prompt \"选择工程条件/图纸或参考模型 (.pdf/.png/.jpg/.xlsx/.xls/.docx/.doc/.csv/.dxf/.json/.txt/.pvdoc)\")")
             .output()
             .ok()?;
         if !out.status.success() {
@@ -1569,24 +1574,19 @@ pub fn pick_ai_condition_file_native() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '工程条件/模型 (*.xlsx;*.docx;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv)|*.xlsx;*.docx;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", script])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!path.is_empty()).then_some(path)
+        run_windows_winforms_dialog(
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; \
+             $d.Filter = '工程条件/图纸/模型 (*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff;*.xlsx;*.xls;*.docx;*.doc;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv)|*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff;*.xlsx;*.xls;*.docx;*.doc;*.csv;*.tsv;*.dxf;*.json;*.txt;*.md;*.pvdoc;*.ghpv|所有文件 (*.*)|*.*'; \
+             if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }",
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let out = std::process::Command::new("zenity")
             .args([
                 "--file-selection",
-                "--title=选择工程条件或参考模型",
-                "--file-filter=工程文件 | *.xlsx *.docx *.csv *.tsv *.dxf *.json *.txt *.md *.pvdoc *.ghpv",
+                "--title=选择工程条件、图片或参考模型",
+                "--file-filter=工程文件 | *.pdf *.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff *.xlsx *.xls *.docx *.doc *.csv *.tsv *.dxf *.json *.txt *.md *.pvdoc *.ghpv",
             ])
             .output()
             .ok()?;
@@ -1615,16 +1615,11 @@ pub fn pick_model_file_native() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '压力容器模型 (*.pvdoc;*.ghpv;*.sc)|*.pvdoc;*.ghpv;*.sc|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", script])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!path.is_empty()).then_some(path)
+        run_windows_winforms_dialog(
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; \
+             $d.Filter = '压力容器模型 (*.pvdoc;*.ghpv;*.sc)|*.pvdoc;*.ghpv;*.sc|所有文件 (*.*)|*.*'; \
+             if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }",
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -1650,7 +1645,7 @@ pub fn pick_reference_mesh_native() -> Option<String> {
     {
         let out = std::process::Command::new("osascript")
             .arg("-e")
-            .arg("POSIX path of (choose file with prompt \"选择只读三维参考底模 (.stl / .obj)\")")
+            .arg("POSIX path of (choose file with prompt \"选择只读三维参考底模 (.stl/.obj/.3mf/.glb/.gltf)\")")
             .output()
             .ok()?;
         if !out.status.success() {
@@ -1661,16 +1656,11 @@ pub fn pick_reference_mesh_native() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = '三维参考底模 (*.stl;*.obj)|*.stl;*.obj|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", script])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!path.is_empty()).then_some(path)
+        run_windows_winforms_dialog(
+            "$d = New-Object System.Windows.Forms.OpenFileDialog; \
+             $d.Filter = '三维参考底模 (*.stl;*.obj)|*.stl;*.obj|所有文件 (*.*)|*.*'; \
+             if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }",
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -1706,16 +1696,10 @@ pub fn pick_folder_native() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.SelectedPath }";
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", script])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!path.is_empty()).then_some(path)
+        run_windows_winforms_dialog(
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+             if($d.ShowDialog() -eq 'OK'){ Write-Output $d.SelectedPath }",
+        )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -1816,20 +1800,12 @@ fn save_file_native_impl(
             .map(|d| format!("$d.InitialDirectory = '{}'; ", d.replace('\'', "''")))
             .unwrap_or_default();
         let script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = '{}'; $d.Filter = '{}'; $d.FileName = '{}'; {dir_clause}if($d.ShowDialog() -eq 'OK'){{ Write-Output $d.FileName }}",
+            "$d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = '{}'; $d.Filter = '{}'; $d.FileName = '{}'; {dir_clause}if($d.ShowDialog() -eq 'OK'){{ Write-Output $d.FileName }}",
             prompt_title.replace('\'', "''"),
             win_filter.replace('\'', "''"),
             default_name.replace('\'', "''")
         );
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &script])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!path.is_empty()).then_some(path)
+        run_windows_winforms_dialog(&script)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -1864,24 +1840,14 @@ fn save_file_native_impl(
 
 /// 判断路径是否为本系统可导入的模型文件（`.pvdoc`、`.ghpv` 或 SolidCraft `.sc`）
 pub fn is_supported_model_file(path: &std::path::Path) -> bool {
-    path.is_file()
-        && path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("pvdoc")
-                    || ext.eq_ignore_ascii_case("ghpv")
-                    || ext.eq_ignore_ascii_case("sc")
-            })
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    path.is_file() && matches!(ext.to_ascii_lowercase().as_str(), "pvdoc" | "ghpv" | "sc")
 }
 
-/// 判断路径是否为支持的外部只读参考底模文件（`.stl` 或 `.obj`）
+/// 判断路径是否为支持的外部只读参考底模文件（`.stl`/`.obj`/`.3mf`/`.glb`/`.gltf`）
 pub fn is_reference_mesh_file(path: &std::path::Path) -> bool {
-    path.is_file()
-        && path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("stl") || ext.eq_ignore_ascii_case("obj"))
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    path.is_file() && pv_engine::ref_mesh_loader::is_supported_reference_mesh_ext(ext)
 }
 
 /// 递归扫描指定目录下的 `.stl` 与 `.obj` 只读参考底模（上限 200 条）
@@ -2078,23 +2044,6 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         return false;
     }
     if p.is_dir() {
-        let models = scan_model_files_in_dir(p, 6);
-        let ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
-        if !models.is_empty() || !ref_meshes.is_empty() {
-            let model_cnt = models.len();
-            let mesh_cnt = ref_meshes.len();
-            app.dialogs.project_dialog = Some(ProjectDialog::ProjectFileIo {
-                scanned_files: scan_local_pvdoc_files(),
-                folder_path: trimmed.to_string(),
-                folder_scanned_files: models,
-                folder_ref_meshes: ref_meshes,
-                ref_mesh_scale: 1.0,
-            });
-            app.engine.status_message = format!(
-                "已扫描目录「{trimmed}」：发现 {model_cnt} 个参数化模型、{mesh_cnt} 个参考底模，请在列表中选择打开"
-            );
-            return true;
-        }
         let conds = pv_ai::planner::batch_build::collect_batch_spec_files(p, 4);
         if !conds.is_empty() {
             let paths: Vec<String> = conds
@@ -2106,11 +2055,11 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
             crate::ai_file_ingest::ingest_batch_files_into_ai_chat(app, &paths);
             return true;
         }
-        app.engine.status_message = format!("所选目录中未发现支持的条件文件或模型：{trimmed}");
-        return false;
+        app.spawn_async_dir_scan(trimmed.to_string(), false);
+        return true;
     }
     if is_reference_mesh_file(p) {
-        let outcome = match app.engine.try_dispatch(EngineCommand::LoadReferenceMesh {
+        let outcome = match app.try_dispatch_core_command(EngineCommand::LoadReferenceMesh {
             path: trimmed.to_string(),
             scale: 1.0,
         }) {
@@ -2127,6 +2076,11 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         }
         return outcome.ok;
     }
+    if pv_engine::step_adopt::is_step_file(p) {
+        crate::step_import_dialog::open_step_import_dialog(app, trimmed);
+        record_recent_file(&mut app.io.recent_files, trimmed);
+        return true;
+    }
     if crate::ai_file_ingest::is_ai_condition_file(p) {
         app.ui.show_inspector_panel = true;
         app.ui.inspector_tab = crate::inspector_panel::InspectorTab::AiModeling;
@@ -2134,28 +2088,20 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         record_recent_file(&mut app.io.recent_files, trimmed);
         return true;
     }
-    let outcome = match app.engine.try_dispatch_export(ExportCommand::LoadDocument {
-        path: trimmed.to_string(),
-    }) {
-        Ok(outcome) => outcome,
-        Err(err) => pv_engine::CommandOutcome {
-            ok: false,
-            message: err.to_string(),
-            active_tab: app.engine.active_tab,
-            scene_revision: 0,
-        },
-    };
-    if outcome.ok {
-        record_recent_file(&mut app.io.recent_files, trimmed);
-    }
-    outcome.ok
+    app.spawn_async_load_files(vec![trimmed.to_string()]);
+    true
 }
 
-/// 扫描本地 `projects/`、`output/` 与 `backups/` 目录下的 `.pvdoc` 与 `.ghpv` 项目文件
+/// 扫描 `AppPaths::resolve()` 标准目录下的 `.pvdoc` 与 `.ghpv` 项目文件
 pub fn scan_local_pvdoc_files() -> Vec<String> {
+    let paths = pv_storage::app_paths::AppPaths::resolve();
     let mut found = Vec::new();
-    for dir in ["projects", "output", "backups"] {
-        found.extend(scan_model_files_in_dir(std::path::Path::new(dir), 3));
+    for dir in [
+        paths.data_dir.join("projects"),
+        paths.export_dir,
+        paths.backup_dir,
+    ] {
+        found.extend(scan_model_files_in_dir(&dir, 3));
     }
     found.sort();
     found.dedup();

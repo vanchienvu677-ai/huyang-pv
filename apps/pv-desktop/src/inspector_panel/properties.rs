@@ -243,11 +243,6 @@ pub(super) fn glossary_prop_row(
     let meaning = lookup_field_meaning(key);
     let is_active = active_key == Some(key);
     let display_val = if value.is_empty() { "—" } else { value };
-    let tip = if value.is_empty() {
-        meaning.as_ref().to_string()
-    } else {
-        format!("{key}: {display_val}\n\n{meaning}")
-    };
 
     let w = ui.available_width().max(160.0);
     let (row_rect, row_resp) =
@@ -294,7 +289,18 @@ pub(super) fn glossary_prop_row(
         .truncate(),
     );
 
-    let row_resp = row_resp.on_hover_text(tip);
+    // 票4 T4-C：仅在真实悬停时惰性排版 Tooltip，非悬停帧零 String 分配
+    let row_resp = row_resp.on_hover_ui(|ui| {
+        if !value.is_empty() {
+            ui.label(
+                RichText::new(format!("{key}: {display_val}"))
+                    .size(11.5)
+                    .family(theme::semibold_family()),
+            );
+            ui.add_space(4.0);
+        }
+        ui.label(RichText::new(meaning.as_ref()).size(11.0));
+    });
     if hovered || row_resp.clicked() {
         *hovered_hint = Some((key.to_string(), meaning.into_owned()));
     }
@@ -352,7 +358,9 @@ pub(super) fn glossary_custom_row(
     val_ui.spacing_mut().interact_size.y = (row_h - 4.0).max(18.0);
     add_value(&mut val_ui, hovered_hint);
 
-    let row_resp = row_resp.on_hover_text(meaning.as_ref());
+    let row_resp = row_resp.on_hover_ui(|ui| {
+        ui.label(RichText::new(meaning.as_ref()).size(11.0));
+    });
     if hovered || row_resp.clicked() {
         *hovered_hint = Some((key.to_string(), meaning.into_owned()));
     }
@@ -2892,7 +2900,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     }
     if let Some(cmd) = ap_update_cmd {
         if app.can_mutate_geometry("修改装配点属性") {
-            app.engine.dispatch(cmd);
+            app.dispatch_core_command(cmd);
         }
         app.ui.inspector_assembly_draft = None;
     } else if ap_draft_touched {
@@ -2903,7 +2911,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     if let Some((node_id, name, material, kind)) = quick_att_update
         && app.can_mutate_geometry("修改换热管壁厚")
     {
-        app.engine.dispatch(EngineCommand::UpdateAttachment {
+        app.dispatch_core_command(EngineCommand::UpdateAttachment {
             node_id,
             name,
             material,
@@ -3212,8 +3220,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     }
     if let Some(meta) = meta_to_dispatch {
         if app.can_mutate_geometry("修改整机工程参数") {
-            app.engine
-                .dispatch(EngineCommand::UpdateProjectMeta { meta });
+            app.dispatch_core_command(EngineCommand::UpdateProjectMeta { meta });
         }
         app.ui.inspector_meta_draft = None;
     } else if meta_draft_touched {
@@ -3332,7 +3339,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         app.engine.fit_selected_node();
     }
     if let Some(cmd) = fix_drc_cmd {
-        app.engine.dispatch(cmd);
+        app.dispatch_core_command(cmd);
     }
 
     if open_edit {

@@ -11,7 +11,56 @@ use pv_kernel::EvaluatedScene;
 use pv_lining::compute_extended_bolt_length;
 use pv_model::{MainComponentKind, PvDocument, SphericalHeadKind};
 use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
-use pv_standards::{StandardsCatalog, VesselFlangeType};
+use pv_standards::{
+    ExpansionJointActual, HeadActual, StandardConformance, StandardsCatalog, VesselFlangeActual,
+    VesselFlangeType, VesselGasketActual, check_expansion_joint_conformance,
+    check_head_conformance, check_vessel_flange_conformance, check_vessel_gasket_conformance,
+};
+
+/// 将标准符合性结论同步至 `WeightSource` 与备注列：
+/// - `ModifiedFromStandard`：标准号列强制输出 `非标(改自 <标准号>)`，备注列自动拼接偏差详情；
+/// - `CustomNonStandard`：`mark_custom_column=true` 时标准号列输出 `非标(按图)` 并附理由/图号。
+pub(super) fn apply_conformance_mark(
+    status: &StandardConformance,
+    weight_source: &mut WeightSource,
+    remarks: &mut String,
+    mark_custom_column: bool,
+) {
+    match status {
+        StandardConformance::StandardExact { .. } => {}
+        StandardConformance::ModifiedFromStandard { .. } => {
+            *weight_source = WeightSource::Estimated {
+                basis: status.format_standard_column(),
+            };
+            if let Some(summary) = status.format_deviation_summary() {
+                append_remark_once(remarks, &summary);
+            }
+        }
+        StandardConformance::CustomNonStandard { .. } => {
+            if mark_custom_column {
+                *weight_source = WeightSource::Estimated {
+                    basis: status.format_standard_column(),
+                };
+            }
+            if let Some(summary) = status.format_deviation_summary() {
+                append_remark_once(remarks, &summary);
+            }
+        }
+    }
+}
+
+fn append_remark_once(remarks: &mut String, extra: &str) {
+    let trimmed = extra.trim();
+    if trimmed.is_empty() || remarks.contains(trimmed) {
+        return;
+    }
+    if remarks.trim().is_empty() {
+        *remarks = trimmed.to_string();
+    } else {
+        remarks.push(' ');
+        remarks.push_str(trimmed);
+    }
+}
 
 impl BomBuilder {
     /// 聚合 `PvDocument` + `EvaluatedScene` + `StandardsCatalog` 构建带溯源标记的 BOM
@@ -37,16 +86,33 @@ impl BomBuilder {
                 let mat_cls = match parse_material(&mc.material, None) {
                     Ok(c) => c,
                     Err(e) => {
-                        warnings.push(format!("构件「{}」{e}，暂按碳钢归类提示人工复核", mc.name));
+                        warnings.push(format!(
+                            "构件「{}」{e}，标记为未知材料 (TBD) 禁止回退碳钢",
+                            mc.name
+                        ));
                         crate::material::MaterialClassification {
                             normalized_grade: mc.material.clone(),
-                            group: MaterialGroup::CarbonSteel,
-                            weld_metal_density_kg_m3: mc.density_kg_m3.max(7850.0),
+                            group: MaterialGroup::UnknownMaterial(mc.material.clone()),
+                            weld_metal_density_kg_m3: if mc.density_kg_m3 > 100.0 {
+                                mc.density_kg_m3
+                            } else {
+                                0.0
+                            },
                         }
                     }
                 };
 
-                let (category, is_std, unit_wt, wt_src, bolts, ext_bolt_len) = match &mc.kind {
+                let mc_std_ov = doc.get_standard_override(mc.id);
+                let (
+                    category,
+                    is_std,
+                    unit_wt,
+                    mut wt_src,
+                    bolts,
+                    ext_bolt_len,
+                    std_conformance,
+                    mark_custom_col,
+                ) = match &mc.kind {
                     MainComponentKind::Cylinder { .. }
                     | MainComponentKind::Cone { .. }
                     | MainComponentKind::SphereShell { .. }
@@ -60,10 +126,23 @@ impl BomBuilder {
                         WeightSource::GeometricFallback,
                         None,
                         None,
+                        StandardConformance::CustomNonStandard {
+                            reason: mc_std_ov
+                                .as_ref()
+                                .and_then(|o| o.custom_reason.clone())
+                                .unwrap_or_default(),
+                            custom_drawing_no: mc_std_ov
+                                .as_ref()
+                                .and_then(|o| o.custom_drawing_no.clone()),
+                        },
+                        false,
                     ),
                     MainComponentKind::SphericalDishedHead {
                         head_kind,
                         inner_diameter_mm,
+                        crown_radius_mm,
+                        knuckle_radius_mm,
+                        straight_flange_mm,
                         ..
                     } => {
                         let dn = inner_diameter_mm.round().max(0.0) as u32;
@@ -72,6 +151,19 @@ impl BomBuilder {
                             SphericalHeadKind::Torispherical => StandardsCatalog::find_head_tha(dn),
                             SphericalHeadKind::SphericalCap => StandardsCatalog::find_head_sdh(dn),
                         };
+                        let conf = check_head_conformance(
+                            std_rec,
+                            HeadActual {
+                                inner_diameter_mm: Some(*inner_diameter_mm),
+                                straight_flange_mm: Some(*straight_flange_mm),
+                                crown_radius_mm: (*crown_radius_mm > 0.0)
+                                    .then_some(*crown_radius_mm),
+                                knuckle_radius_mm: (*knuckle_radius_mm > 0.0)
+                                    .then_some(*knuckle_radius_mm),
+                                inner_depth_hi_mm: None,
+                            },
+                            mc_std_ov.as_ref(),
+                        );
                         let src = if let Some(rec) = std_rec {
                             WeightSource::StandardTable {
                                 standard: format!(
@@ -90,15 +182,30 @@ impl BomBuilder {
                             src,
                             None,
                             None,
+                            conf,
+                            true,
                         )
                     }
                     MainComponentKind::ExpansionJoint {
                         inner_diameter_mm,
                         wave_count,
+                        wave_height_mm,
+                        wave_pitch_mm,
+                        ply_count,
                         ..
                     } => {
                         let dn = inner_diameter_mm.round().max(0.0) as u32;
-                        let src = if let Some(rec) = StandardsCatalog::find_expansion_joint(dn) {
+                        let ej_rec = StandardsCatalog::find_expansion_joint(dn);
+                        let conf = check_expansion_joint_conformance(
+                            ej_rec,
+                            ExpansionJointActual {
+                                wave_height_mm: (*wave_height_mm > 0.0).then_some(*wave_height_mm),
+                                wave_pitch_mm: (*wave_pitch_mm > 0.0).then_some(*wave_pitch_mm),
+                                ply_count: (*ply_count > 0).then_some(*ply_count),
+                            },
+                            mc_std_ov.as_ref(),
+                        );
+                        let src = if let Some(rec) = ej_rec {
                             WeightSource::StandardTable {
                                 standard: format!(
                                     "{} DN{} ({}波)",
@@ -117,12 +224,15 @@ impl BomBuilder {
                             src,
                             None,
                             None,
+                            conf,
+                            true,
                         )
                     }
                     MainComponentKind::EllipticalHead {
                         inner_diameter_mm,
                         blank_thickness_mm,
                         thickness_mm,
+                        straight_flange_mm,
                         ..
                     } => {
                         let dn = inner_diameter_mm.round().max(0.0) as u32;
@@ -133,7 +243,17 @@ impl BomBuilder {
                             1.0
                         };
                         let wt = geom_props.weight_kg * wt_ratio;
-                        let src = if let Some(rec) = StandardsCatalog::find_head_eha(dn) {
+                        let std_rec = StandardsCatalog::find_head_eha(dn);
+                        let conf = check_head_conformance(
+                            std_rec,
+                            HeadActual {
+                                inner_diameter_mm: Some(*inner_diameter_mm),
+                                straight_flange_mm: Some(*straight_flange_mm),
+                                ..Default::default()
+                            },
+                            mc_std_ov.as_ref(),
+                        );
+                        let src = if let Some(rec) = std_rec {
                             WeightSource::StandardTable {
                                 standard: format!(
                                     "{} EHA{dn} (曲面内高 {:.0}mm)",
@@ -144,10 +264,11 @@ impl BomBuilder {
                         } else {
                             WeightSource::GeometricFallback
                         };
-                        (BomCategory::Head, false, wt, src, None, None)
+                        (BomCategory::Head, false, wt, src, None, None, conf, true)
                     }
                     MainComponentKind::EquipmentFlange {
                         inner_diameter_mm,
+                        outer_diameter_mm,
                         pn_mpa,
                         bolt_count,
                         height_mm,
@@ -195,6 +316,24 @@ impl BomBuilder {
                                     dn,
                                 )
                             });
+                        let conf = check_vessel_flange_conformance(
+                            vf_hit,
+                            VesselFlangeActual {
+                                outer_diameter_mm: (*outer_diameter_mm > 0.0)
+                                    .then_some(*outer_diameter_mm),
+                                bolt_circle_mm: (fl_meta.flange_bcd_mm > 0.0)
+                                    .then_some(fl_meta.flange_bcd_mm),
+                                bolt_hole_dia_mm: None,
+                                bolt_count: (*bolt_count > 0).then_some(*bolt_count),
+                                thickness_c_mm: fl_meta
+                                    .flange_ring_thickness_mm
+                                    .filter(|v| *v > 0.0),
+                                total_height_h_mm: (*height_mm > 0.0).then_some(*height_mm),
+                                rf_dia_d_mm: fl_meta.flange_facing_d_mm.filter(|v| *v > 0.0),
+                                rf_height_f1_mm: fl_meta.flange_facing_f1_mm.filter(|v| *v > 0.0),
+                            },
+                            mc_std_ov.as_ref(),
+                        );
                         let (src, n_bolts, std_bolt_len) = if let Some(vf) = vf_hit {
                             (
                                 WeightSource::StandardTable {
@@ -226,10 +365,40 @@ impl BomBuilder {
                             src,
                             Some(n_bolts),
                             ext,
+                            conf,
+                            true,
                         )
                     }
-                    MainComponentKind::Gasket { .. } => {
+                    MainComponentKind::Gasket {
+                        inner_diameter_mm,
+                        outer_diameter_mm,
+                        thickness_mm,
+                        ..
+                    } => {
                         internal_node_ids.insert(mc.id);
+                        let gasket_kind = if mc.material.contains("金属包") {
+                            pv_standards::VesselGasketKind::MetalJacketed
+                        } else if mc.material.contains("缠绕") {
+                            pv_standards::VesselGasketKind::SpiralWound
+                        } else {
+                            pv_standards::VesselGasketKind::NonMetallicSoft
+                        };
+                        let dn_guess = inner_diameter_mm.round().max(0.0) as u32;
+                        let rec = pv_standards::find_vessel_gasket(gasket_kind, dn_guess)
+                            .filter(|r| (f64::from(r.dn_mm) - *inner_diameter_mm).abs() <= 45.0);
+                        let (eff_in, eff_out) = mc
+                            .kind
+                            .gasket_effective_diameters_mm()
+                            .unwrap_or((*inner_diameter_mm, *outer_diameter_mm));
+                        let conf = check_vessel_gasket_conformance(
+                            rec,
+                            VesselGasketActual {
+                                inner_dia_mm: Some(eff_in),
+                                outer_dia_mm: Some(eff_out),
+                                thickness_mm: Some(*thickness_mm),
+                            },
+                            mc_std_ov.as_ref(),
+                        );
                         (
                             BomCategory::Gasket,
                             true,
@@ -237,6 +406,8 @@ impl BomBuilder {
                             WeightSource::GeometricFallback,
                             None,
                             None,
+                            conf,
+                            true,
                         )
                     }
                     MainComponentKind::Tubesheet { hole_count, .. } => {
@@ -248,6 +419,16 @@ impl BomBuilder {
                             WeightSource::GeometricFallback,
                             None,
                             None,
+                            StandardConformance::CustomNonStandard {
+                                reason: mc_std_ov
+                                    .as_ref()
+                                    .and_then(|o| o.custom_reason.clone())
+                                    .unwrap_or_default(),
+                                custom_drawing_no: mc_std_ov
+                                    .as_ref()
+                                    .and_then(|o| o.custom_drawing_no.clone()),
+                            },
+                            false,
                         )
                     }
                 };
@@ -306,13 +487,19 @@ impl BomBuilder {
                     process_route.push('→');
                     process_route.push_str(step);
                 }
-                let remarks = if extra_note.is_empty() {
+                let mut remarks = if extra_note.is_empty() {
                     mc_remarks
                 } else if mc_remarks.is_empty() {
                     extra_note
                 } else {
                     format!("{mc_remarks} {extra_note}")
                 };
+                apply_conformance_mark(
+                    &std_conformance,
+                    &mut wt_src,
+                    &mut remarks,
+                    mark_custom_col,
+                );
                 items.push(BomItem {
                     node_id: mc.id,
                     name: mc.name.clone(),
@@ -338,6 +525,7 @@ impl BomBuilder {
                     bolt_count: bolts,
                     extended_bolt_length_mm: ext_bolt_len,
                     remarks,
+                    standard_status: std_conformance,
                 });
 
                 // 塔器裙座配地脚螺栓时，独立列出地脚螺栓标准件与螺栓座结构件 BOM 行
@@ -400,7 +588,10 @@ impl BomBuilder {
                         is_standard_purchased: true,
                         bolt_count: Some(*anchor_bolt_count),
                         extended_bolt_length_mm: None,
-                                remarks: String::new(),
+                        remarks: String::new(),
+                        standard_status: StandardConformance::StandardExact {
+                            standard: "NB/T 47041-2014 地脚螺栓".to_string(),
+                        },
                     });
 
                     // 螺栓座（圈座 / 加筋座）独立 BOM 明细行。
@@ -486,7 +677,8 @@ impl BomBuilder {
                             is_standard_purchased: false,
                             bolt_count: None,
                             extended_bolt_length_mm: None,
-                                remarks,
+                            remarks,
+                            standard_status: StandardConformance::default(),
                         });
                     }
                 }
@@ -510,7 +702,7 @@ impl BomBuilder {
             }
         }
 
-        // 为全部主构件与附属件 BOM 行贯通「执行标准」：优先体现用户自定义标准，未命中标准原表时补齐构件默认执行标准
+        // 为全部主构件与附属件 BOM 行贯通「执行标准」：优先保留非标改制/按图标记；否则体现用户自定义标准或构件默认执行标准
         for item in &mut items {
             let custom_std = doc
                 .meta
@@ -518,6 +710,17 @@ impl BomBuilder {
                 .get(&format!("__std.{}", item.node_id))
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty());
+            let already_marked_nonstandard_col = item.standard_status.is_modified()
+                || matches!(
+                    &item.weight_source,
+                    WeightSource::Estimated { basis } if basis == "非标(按图)"
+                );
+            if already_marked_nonstandard_col {
+                if let Some(custom) = custom_std {
+                    append_remark_once(&mut item.remarks, &format!("参考标准/图号:{custom}"));
+                }
+                continue;
+            }
             if let Some(custom) = custom_std {
                 match &mut item.weight_source {
                     WeightSource::StandardTable { standard } => {
@@ -595,13 +798,17 @@ impl BomBuilder {
                         MaterialGroup::CarbonSteel => {
                             carbon_steel_weight_kg += item.total_weight_kg
                         }
-                        MaterialGroup::StainlessSteel => {
+                        MaterialGroup::StainlessSteel | MaterialGroup::DuplexStainless => {
                             stainless_steel_weight_kg += item.total_weight_kg;
                         }
                         MaterialGroup::CladPlate { .. } => {
                             clad_plate_weight_kg += item.total_weight_kg;
                         }
-                        MaterialGroup::NonWeldable => {}
+                        MaterialGroup::CrMoSteel
+                        | MaterialGroup::NickelAlloy
+                        | MaterialGroup::TitaniumAlloy
+                        | MaterialGroup::NonWeldable
+                        | MaterialGroup::UnknownMaterial(_) => {}
                     }
                 }
             }
@@ -610,13 +817,18 @@ impl BomBuilder {
                 && !internal_node_ids.contains(&item.node_id)
             {
                 match item.material_group {
-                    MaterialGroup::CarbonSteel | MaterialGroup::CladPlate { .. } => {
+                    MaterialGroup::CarbonSteel
+                    | MaterialGroup::CrMoSteel
+                    | MaterialGroup::CladPlate { .. } => {
                         carbon_outer_area_m2 += item.outer_area_m2;
                     }
-                    MaterialGroup::StainlessSteel => {
+                    MaterialGroup::StainlessSteel | MaterialGroup::DuplexStainless => {
                         stainless_surface_area_m2 += item.outer_area_m2 + item.inner_area_m2;
                     }
-                    MaterialGroup::NonWeldable => {}
+                    MaterialGroup::NickelAlloy
+                    | MaterialGroup::TitaniumAlloy
+                    | MaterialGroup::NonWeldable
+                    | MaterialGroup::UnknownMaterial(_) => {}
                 }
             }
         }

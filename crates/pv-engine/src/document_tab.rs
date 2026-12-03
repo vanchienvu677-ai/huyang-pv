@@ -90,12 +90,22 @@ pub struct DocumentTab {
     pub reference_meshes: Vec<ReferenceMeshLayer>,
     /// 外部高保真 B-Rep 工程包（如 `.sc`）解码缓存，非空时优先直出精确网格并保留完整树/视口交互
     pub imported_brep_parts: HashMap<NodeId, ImportedBrepPart>,
+    /// SEC-27：最近一次 SW6-2011 计算书核对单（随文档标签隔离，供图样附件与特检院提资复用）
+    pub last_sw6_sheet: Option<pv_calc::sw6_bridge::CrossCheckSheet>,
     /// 构件节点级增量几何缓存（局部编辑时跳过未变更壳体与万管管束重建）
     geom_cache: GeometryCache,
     /// 撤销栈（Arc 共享快照 + VecDeque O(1) 淘汰，Undo/Redo 零深拷贝交换）
     pub(crate) undo_stack: VecDeque<Arc<PvDocument>>,
     /// 重做栈
     pub(crate) redo_stack: VecDeque<Arc<PvDocument>>,
+    /// 建模操作步骤流水（与 `undo_stack` 严格等长同步）
+    pub(crate) undo_labels: VecDeque<crate::history::OperationHistoryEntry>,
+    /// 已撤销步骤标签（与 `redo_stack` 严格等长同步）
+    pub(crate) redo_labels: VecDeque<crate::history::OperationHistoryEntry>,
+    /// 单文档递增步骤序号生成器
+    history_seq_next: u64,
+    /// 实际执行了 `push_undo` 入栈的次数（区分滑动合并或只读命令）
+    pub(crate) undo_push_epoch: u64,
     /// CoW 批量事务 staged 期间的场景重建挂起计数（>0 时 `rebuild_scene` 直接返回）
     rebuild_suspend: u32,
     /// 滑块微调撤销合并（Coalescing）状态：`(key, 窗口起点, 窗口毫秒)`；
@@ -104,6 +114,8 @@ pub struct DocumentTab {
     /// 撤销栈触顶淘汰标记：push_undo 因 64 步上限丢弃最早撤销步时置位，
     /// 由 `PvEngine::try_dispatch` 统一转成用户可见状态栏提示后复位
     pub(crate) undo_cap_dropped: bool,
+    /// 参考底模图层状态指纹（避免 `GeometryCache` 命中稳态 revision 时遗漏底模位姿/显隐变化）
+    last_ref_mesh_sig: u64,
 }
 
 pub(crate) fn normalize_doc_path_key(path: &str) -> String {
@@ -111,6 +123,28 @@ pub(crate) fn normalize_doc_path_key(path: &str) -> String {
     std::fs::canonicalize(trimmed)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| trimmed.to_string())
+}
+
+fn compute_reference_mesh_signature(layers: &[ReferenceMeshLayer]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    if layers.is_empty() {
+        return 0;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    layers.len().hash(&mut hasher);
+    for layer in layers {
+        layer.name.hash(&mut hasher);
+        layer.source_path.hash(&mut hasher);
+        layer.scale.to_bits().hash(&mut hasher);
+        for v in layer.offset_mm {
+            v.to_bits().hash(&mut hasher);
+        }
+        layer.visible.hash(&mut hasher);
+        layer.alpha.hash(&mut hasher);
+        layer.raw_mesh.vertices.len().hash(&mut hasher);
+        layer.raw_mesh.indices.len().hash(&mut hasher);
+    }
+    hasher.finish() | 1
 }
 
 /// 将已求值 3D 场景中的全部主构件与附属件物理属性回写至 `PvDocument` 计算快照（供 `pv-calc` 等下游单一真源消费）
@@ -173,12 +207,18 @@ impl DocumentTab {
             quote_cache: None,
             reference_meshes: Vec::new(),
             imported_brep_parts: HashMap::new(),
+            last_sw6_sheet: None,
             geom_cache,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
+            undo_labels: VecDeque::new(),
+            redo_labels: VecDeque::new(),
+            history_seq_next: 1,
+            undo_push_epoch: 0,
             rebuild_suspend: 0,
             undo_coalesce: None,
             undo_cap_dropped: false,
+            last_ref_mesh_sig: 0,
         }
     }
 
@@ -494,75 +534,122 @@ impl DocumentTab {
             quote_cache: None,
             reference_meshes: Vec::new(),
             imported_brep_parts,
+            last_sw6_sheet: None,
             geom_cache: GeometryCache::default(),
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
+            undo_labels: VecDeque::new(),
+            redo_labels: VecDeque::new(),
+            history_seq_next: 1,
+            undo_push_epoch: 0,
             rebuild_suspend: 0,
             undo_coalesce: None,
             undo_cap_dropped: false,
+            last_ref_mesh_sig: 0,
         };
         tab.rebuild_scene();
         tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
         tab
     }
 
-    fn evaluate_imported_brep_scene(&self) -> EvaluatedScene {
-        let mut scene = EvaluatedScene {
-            revision: pv_kernel::next_scene_revision(),
-            ..Default::default()
-        };
+    /// 按节点粒度混合求值：未编辑的导入 B-Rep 节点直出精确 B-Rep 网格，已编辑或新增节点走参数化求值
+    fn evaluate_hybrid_brep_scene(&mut self) -> EvaluatedScene {
+        let mut scene = evaluate_document_cached(&self.doc, &mut self.geom_cache);
+        let brep_ids: std::collections::HashSet<NodeId> =
+            self.imported_brep_parts.keys().copied().collect();
+
+        scene.parts.retain(|p| !brep_ids.contains(&p.node_id));
+        scene
+            .instanced_batches
+            .retain(|b| !brep_ids.contains(&b.node_id));
+
+        for ap in &self.doc.assemblies {
+            for mc in &ap.main_chain {
+                if let Some(data) = self.imported_brep_parts.get(&mc.id) {
+                    let explode_offset = [
+                        data.explode_dir[0] * 350.0,
+                        data.explode_dir[1] * 350.0,
+                        data.explode_dir[2] * 350.0,
+                    ];
+                    let rp = pv_kernel::build_imported_brep_render_part(
+                        mc.id,
+                        mc.name.clone(),
+                        data.type_label.clone(),
+                        data.spec.clone(),
+                        data.is_shell,
+                        mc.visual,
+                        mc.mfg.stage,
+                        explode_offset,
+                        data.mesh.clone(),
+                        data.props,
+                    );
+                    scene.props_by_id.insert(mc.id, data.props);
+                    scene.parts.push(rp);
+                }
+                for att in &mc.attachments {
+                    if let Some(data) = self.imported_brep_parts.get(&att.id) {
+                        let explode_offset = [
+                            data.explode_dir[0] * 350.0,
+                            data.explode_dir[1] * 350.0,
+                            data.explode_dir[2] * 350.0,
+                        ];
+                        let rp = pv_kernel::build_imported_brep_render_part(
+                            att.id,
+                            att.name.clone(),
+                            data.type_label.clone(),
+                            data.spec.clone(),
+                            data.is_shell,
+                            att.visual,
+                            att.mfg.stage,
+                            explode_offset,
+                            data.mesh.clone(),
+                            data.props,
+                        );
+                        scene.props_by_id.insert(att.id, data.props);
+                        scene.parts.push(rp);
+                    }
+                }
+            }
+        }
+
+        // 重新按合并后的节点汇总整机物理指标与 AABB
+        let mut total_aabb = pv_geom::Aabb::empty();
+        let mut tri_count = 0_usize;
+        for rp in &scene.parts {
+            total_aabb.union(&rp.aabb);
+            tri_count += rp.mesh.indices.len() / 3;
+        }
         let mut dry_weight = 0.0_f64;
         let mut total_outer = 0.0_f64;
         let mut total_inner = 0.0_f64;
         let mut total_vol = 0.0_f64;
         let mut weighted_cg = [0.0_f64; 3];
-
-        let mut push_node = |id: NodeId,
-                             name: &str,
-                             visual: pv_model::PartVisual,
-                             mfg_stage: pv_model::MfgStage| {
-            let Some(data) = self.imported_brep_parts.get(&id) else {
-                return;
-            };
-            let explode_offset = [
-                data.explode_dir[0] * 350.0,
-                data.explode_dir[1] * 350.0,
-                data.explode_dir[2] * 350.0,
-            ];
-            let rp = pv_kernel::build_imported_brep_render_part(
-                id,
-                name.to_string(),
-                data.type_label.clone(),
-                data.spec.clone(),
-                data.is_shell,
-                visual,
-                mfg_stage,
-                explode_offset,
-                data.mesh.clone(),
-                data.props,
-            );
-            scene.total_aabb.union(&rp.aabb);
-            scene.summary.triangle_count += rp.mesh.indices.len() / 3;
-            dry_weight += data.props.weight_kg;
-            total_outer += data.props.outer_area_m2;
-            total_inner += data.props.inner_area_m2;
-            total_vol += data.props.internal_volume_m3;
-            for i in 0..3 {
-                weighted_cg[i] += data.props.cg_world_mm[i] * data.props.weight_kg;
-            }
-            scene.props_by_id.insert(id, data.props);
-            scene.parts.push(rp);
-        };
-
         for ap in &self.doc.assemblies {
             for mc in &ap.main_chain {
-                push_node(mc.id, &mc.name, mc.visual, mc.mfg.stage);
+                if let Some(p) = scene.props_by_id.get(&mc.id) {
+                    dry_weight += p.weight_kg;
+                    total_outer += p.outer_area_m2;
+                    total_inner += p.inner_area_m2;
+                    total_vol += p.internal_volume_m3;
+                    for i in 0..3 {
+                        weighted_cg[i] += p.cg_world_mm[i] * p.weight_kg;
+                    }
+                }
                 for att in &mc.attachments {
-                    push_node(att.id, &att.name, att.visual, att.mfg.stage);
+                    if let Some(p) = scene.props_by_id.get(&att.id) {
+                        dry_weight += p.weight_kg;
+                        total_outer += p.outer_area_m2;
+                        total_inner += p.inner_area_m2;
+                        total_vol += p.internal_volume_m3;
+                        for i in 0..3 {
+                            weighted_cg[i] += p.cg_world_mm[i] * p.weight_kg;
+                        }
+                    }
                 }
             }
         }
-
+        scene.total_aabb = total_aabb;
+        scene.summary.triangle_count = tri_count;
         scene.summary.dry_weight_kg = dry_weight;
         scene.summary.operating_weight_kg = dry_weight;
         scene.summary.hydro_test_weight_kg = dry_weight;
@@ -576,7 +663,6 @@ impl DocumentTab {
                 weighted_cg[2] / dry_weight,
             ];
         }
-        scene.summary.tsg21_category = "SolidCraft B-Rep 导入工程".to_string();
         scene
     }
 
@@ -596,7 +682,7 @@ impl DocumentTab {
             return;
         }
         let mut evaluated = if !self.imported_brep_parts.is_empty() {
-            self.evaluate_imported_brep_scene()
+            self.evaluate_hybrid_brep_scene()
         } else {
             evaluate_document_cached(&self.doc, &mut self.geom_cache)
         };
@@ -616,6 +702,13 @@ impl DocumentTab {
                 evaluated.total_aabb.union(&part.aabb);
             }
             evaluated.parts.push(part);
+        }
+        let ref_sig = compute_reference_mesh_signature(&self.reference_meshes);
+        if ref_sig != self.last_ref_mesh_sig {
+            if evaluated.revision <= self.scene.revision {
+                evaluated.revision = pv_kernel::next_scene_revision();
+            }
+            self.last_ref_mesh_sig = ref_sig;
         }
         self.scene = Arc::new(evaluated);
         self.quote_cache = None;
@@ -716,7 +809,9 @@ impl DocumentTab {
             self.undo_cap_dropped = true;
         }
         self.undo_stack.push_back(Arc::new(self.doc.clone()));
+        self.undo_push_epoch = self.undo_push_epoch.wrapping_add(1);
         self.redo_stack.clear();
+        self.redo_labels.clear();
     }
 
     /// 武装滑块微调撤销合并窗口（同一 key 在 window_ms 内的连续 push_undo 合并为一次撤销）
@@ -760,6 +855,67 @@ impl DocumentTab {
     #[must_use]
     pub fn redo_depth(&self) -> usize {
         self.redo_stack.len()
+    }
+
+    /// 分配下一条步骤流水序号
+    pub(crate) fn next_history_seq(&mut self) -> u64 {
+        let s = self.history_seq_next.max(1);
+        self.history_seq_next = s.wrapping_add(1);
+        s
+    }
+
+    /// 记录一条同步步骤流水
+    pub(crate) fn push_history_entry(
+        &mut self,
+        label: &str,
+        summary: String,
+        source: &str,
+        touched_node: Option<NodeId>,
+    ) {
+        if self.undo_labels.len() >= 64 {
+            let _ = self.undo_labels.pop_front();
+        }
+        let seq = self.next_history_seq();
+        self.undo_labels
+            .push_back(crate::history::OperationHistoryEntry {
+                seq,
+                label: label.to_string(),
+                summary,
+                source: source.to_string(),
+                touched_node,
+            });
+    }
+
+    /// 按从早到晚顺序迭代可撤销操作步骤流水
+    pub fn operation_history(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &crate::history::OperationHistoryEntry> {
+        self.undo_labels.iter()
+    }
+
+    /// 按时间顺序列出可重做操作步骤流水
+    pub fn redo_history(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &crate::history::OperationHistoryEntry> {
+        self.redo_labels.iter()
+    }
+
+    /// 可撤销步骤条数
+    #[must_use]
+    pub fn history_count(&self) -> usize {
+        self.undo_labels.len()
+    }
+
+    /// 最近一步可撤销操作名称（供撤销按钮悬停展示）
+    #[must_use]
+    pub fn last_undo_label(&self) -> Option<&str> {
+        self.undo_labels.back().map(|e| e.label.as_str())
+    }
+
+    /// 最近一步可重做操作名称（供重做按钮悬停展示）
+    #[must_use]
+    pub fn last_redo_label(&self) -> Option<&str> {
+        self.redo_labels.back().map(|e| e.label.as_str())
     }
 
     /// 执行当前文档的工程、内衬制造与 3D 建模几何完整性门禁校验

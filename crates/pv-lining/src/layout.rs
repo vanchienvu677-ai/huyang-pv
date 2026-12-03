@@ -236,6 +236,93 @@ pub struct NozzleLiningFlaringBlank {
     pub is_thinning_acceptable: bool,
 }
 
+/// 球面 / 碟形 / 球冠封头内衬核算输入（支持直传精确几何内表面积或由球冠弧参数核算）
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DishedHeadLiningInput {
+    /// 封头公称内径 Di（mm）
+    pub inner_diameter_mm: f64,
+    /// 球冠内表面曲率半径 Ri / SR（mm）
+    pub crown_radius_mm: f64,
+    /// 折边内圆弧半径 r（mm，半球形或球冠形可为 0）
+    pub knuckle_radius_mm: f64,
+    /// 直边段高度 h_sf（mm）
+    pub straight_flange_mm: f64,
+    /// 上游按精确解析曲面算得的理论内表面积（m²，> 0 时优先使用）
+    #[serde(default)]
+    pub surface_area_m2: f64,
+}
+
+impl DishedHeadLiningInput {
+    /// 按精确分段旋转曲面积分计算半球 / 球冠 / 带折边碟形封头理论内表面积（m²）
+    ///
+    /// - `is_hemispherical == true`：半球 $2\pi r_i^2 + \pi D_i h_{\mathrm{sf}}$
+    /// - `knuckle_radius_mm <= 1e-6`（球冠）：严格几何恒等式 $\pi(r_i^2 + h^2) + \pi D_i h_{\mathrm{sf}}$
+    /// - `knuckle_radius_mm > 1e-6`（碟形）：球冠带 $2\pi R_i^2(1-\cos\varphi)$ + 折边环带 $2\pi r[(r_i-r)(\pi/2-\varphi)+r\cos\varphi]$ + 直边 $\pi D_i h_{\mathrm{sf}}$
+    #[must_use]
+    pub fn exact_inner_area_m2(
+        inner_diameter_mm: f64,
+        crown_radius_mm: f64,
+        knuckle_radius_mm: f64,
+        straight_flange_mm: f64,
+        is_hemispherical: bool,
+    ) -> f64 {
+        let di = inner_diameter_mm.max(0.0);
+        if !di.is_finite() || di <= 0.0 {
+            return 0.0;
+        }
+        let r_i = di * 0.5;
+        let sf = straight_flange_mm.max(0.0);
+        let sf_area_mm2 = PI * di * sf;
+        if is_hemispherical {
+            return (2.0 * PI * r_i * r_i + sf_area_mm2) * 1e-6;
+        }
+
+        let kr = knuckle_radius_mm.max(0.0);
+        if kr <= 1e-6 {
+            // 球冠封头：与 pv-model 一致当未传有效 Ri 时按 cr >= r_i + 1.0 保底，避免 2π·Di·(Di/2) 翻倍为整球
+            let cr = if crown_radius_mm > r_i {
+                crown_radius_mm
+            } else {
+                r_i + 1.0
+            };
+            let h = (cr - (cr * cr - r_i * r_i).max(0.0).sqrt()).max(0.0);
+            return (PI * (r_i * r_i + h * h) + sf_area_mm2) * 1e-6;
+        }
+
+        // 带折边碟形封头（缺省 Ri 回退常用 Di，同时约束 cr > r_i 且 kr < r_i）
+        let r_k = kr.min(r_i * 0.49);
+        let cr = if crown_radius_mm > r_i {
+            crown_radius_mm
+        } else {
+            di
+        };
+        let sin_phi = ((r_i - r_k) / (cr - r_k).max(1.0)).clamp(0.0, 1.0);
+        let phi = sin_phi.asin();
+        let cos_phi = (1.0 - sin_phi * sin_phi).max(0.0).sqrt();
+        let crown_area_mm2 = 2.0 * PI * cr * cr * (1.0 - cos_phi);
+        let knuckle_area_mm2 =
+            2.0 * PI * r_k * ((r_i - r_k) * (std::f64::consts::FRAC_PI_2 - phi) + r_k * cos_phi);
+        ((crown_area_mm2 + knuckle_area_mm2 + sf_area_mm2) * 1e-6).max(PI * r_i * r_i * 1e-6)
+    }
+
+    /// 计算单个球面/碟形/球冠封头理论内表面积（m²）
+    #[must_use]
+    pub fn area_m2(&self) -> f64 {
+        if self.surface_area_m2.is_finite() && self.surface_area_m2 > 0.0 {
+            return self.surface_area_m2;
+        }
+        let r_i = self.inner_diameter_mm * 0.5;
+        let is_hemi = self.knuckle_radius_mm <= 1e-3 && (self.crown_radius_mm - r_i).abs() <= 1e-3;
+        Self::exact_inner_area_m2(
+            self.inner_diameter_mm,
+            self.crown_radius_mm,
+            self.knuckle_radius_mm,
+            self.straight_flange_mm,
+            is_hemi,
+        )
+    }
+}
+
 /// 整机衬胶/衬氟内表面积核算输入
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct VesselLiningAreaInput {
@@ -243,6 +330,12 @@ pub struct VesselLiningAreaInput {
     pub cylinders: Vec<(f64, f64)>,
     /// 2:1 标准椭圆封头 `(内径 mm, 直边高度 mm)`
     pub elliptical_heads: Vec<(f64, f64)>,
+    /// 球面/碟形/球冠/半球封头列表
+    #[serde(default)]
+    pub dished_heads: Vec<DishedHeadLiningInput>,
+    /// 球壳 `(内径 mm)` 列表（按 `π * Di²` 计算整球内表面积）
+    #[serde(default)]
+    pub sphere_shells_di_mm: Vec<f64>,
     /// 锥壳段 `(大端内径 mm, 小端内径 mm, 壁厚 mm, 轴向长度 mm)`
     pub cones: Vec<(f64, f64, f64, f64)>,
     /// 平盖 `(内径或翻边外径 mm)`
@@ -256,8 +349,11 @@ pub struct VesselLiningAreaInput {
 pub struct VesselLiningAreaSummary {
     /// 筒体理论内表面积（m²）
     pub cylinder_area_m2: f64,
-    /// 封头理论内表面积（m²，按 GB/T 25198 `1.084*Di² + π*Di*h`）
+    /// 封头理论内表面积（m²，含 2:1 椭圆封头及半球/碟形/球冠封头）
     pub head_area_m2: f64,
+    /// 球壳理论内表面积（m²，π·Di²）
+    #[serde(default)]
+    pub sphere_shell_area_m2: f64,
     /// 锥壳理论内表面积（m²）
     pub cone_area_m2: f64,
     /// 平盖内衬面积（m²）
@@ -633,10 +729,25 @@ impl LiningLayoutEngine {
             .map(|&(di, len)| PI * (di.max(0.0) / 1000.0) * (len.max(0.0) / 1000.0))
             .sum();
 
-        let head_area_m2: f64 = input
+        let ellip_head_area_m2: f64 = input
             .elliptical_heads
             .iter()
             .map(|&(di, h)| elliptical_head_2to1_surface_area_m2(di.max(0.0), h.max(0.0)))
+            .sum();
+        let dished_head_area_m2: f64 = input
+            .dished_heads
+            .iter()
+            .map(DishedHeadLiningInput::area_m2)
+            .sum();
+        let head_area_m2 = ellip_head_area_m2 + dished_head_area_m2;
+
+        let sphere_shell_area_m2: f64 = input
+            .sphere_shells_di_mm
+            .iter()
+            .map(|&di| {
+                let d_m = di.max(0.0) / 1000.0;
+                PI * d_m * d_m
+            })
             .sum();
 
         let cone_area_m2: f64 = input
@@ -668,8 +779,12 @@ impl LiningLayoutEngine {
             }
         }
 
-        let total_net_area_m2 =
-            cylinder_area_m2 + head_area_m2 + cone_area_m2 + flat_cover_area_m2 + nozzle_area_m2;
+        let total_net_area_m2 = cylinder_area_m2
+            + head_area_m2
+            + sphere_shell_area_m2
+            + cone_area_m2
+            + flat_cover_area_m2
+            + nozzle_area_m2;
 
         // 工艺备料损耗系数（湖阳厂内排板经验值；后续可接入车间定额表微调）
         let wastage_factor = match lining {
@@ -699,6 +814,7 @@ impl LiningLayoutEngine {
         VesselLiningAreaSummary {
             cylinder_area_m2,
             head_area_m2,
+            sphere_shell_area_m2,
             cone_area_m2,
             flat_cover_area_m2,
             nozzle_area_m2,
@@ -802,9 +918,8 @@ mod tests {
         let input = VesselLiningAreaInput {
             cylinders: vec![(1000.0, 2000.0)],
             elliptical_heads: vec![(1000.0, 0.0), (1000.0, 0.0)],
-            cones: vec![],
-            flat_covers_dia_mm: vec![],
             nozzles: vec![sample_nozzle("N1", 0.0)],
+            ..Default::default()
         };
         let ptfe = LiningSystem::PtfeSheetBonded {
             thickness_mm: 4.0,

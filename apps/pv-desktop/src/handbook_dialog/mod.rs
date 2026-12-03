@@ -13,14 +13,14 @@ mod tables;
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
-    EngineCommand, FlangeMatGroup, PIPE_SCHEDULE_TABLE, estimate_document_insulation_paint,
-    list_gb150_materials, lookup_flange_mawp_20592, lookup_gb150_material, lookup_pipe_schedule,
+    EngineCommand, FlangeMatGroup, PIPE_SCHEDULE_TABLE, list_gb150_materials,
+    lookup_flange_mawp_20592, lookup_gb150_material, lookup_pipe_schedule,
     recommend_nozzle_projection_mm,
 };
 use pv_model::MaterialPreset;
 use pv_ui_kit::theme;
 
-/// 工程规范速查工具箱 10 大页签（对齐 VCAD-2024 & GHPV-2025 工程工具箱）
+/// 工程规范速查工具箱页签（票 4 T4-B：已移除重复 Tab 4「保温与液位」，原位提供一键跳转）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HandbookTab {
     /// GB/T 150.2 材料许用应力 / 弹模 / 线膨胀系数（按厚度分组）
@@ -30,8 +30,6 @@ pub enum HandbookTab {
     PipeSchAndProj,
     /// HG/T 20592 管法兰最大允许工作压力 MAWP
     FlangeMawp,
-    /// 当前设备油漆/保温工程量与液位容积速算
-    InsulationAndLiquid,
     /// 人手孔 / 支承式支座 / 补强圈 / 垫片标准原表
     StandardTables,
     /// GB/T 151-2014 管壳式热交换器制造公差 (VCAD httol)
@@ -63,9 +61,6 @@ pub struct CodeHandbookState {
     pub flange_group: FlangeMatGroup,
     pub flange_pn_bar: u32,
     pub flange_temp_c: f64,
-    pub insul_thickness_mm: f64,
-    pub insul_density_kg_m3: f64,
-    pub liquid_level_mm: f64,
     /// 标准原表子页签索引（0=人手孔, 1=支承式支座, 2=补强圈, 3=垫片）
     pub std_table_idx: usize,
     /// 纳尔逊曲线查询温度 (℃)
@@ -87,7 +82,7 @@ pub struct CodeHandbookState {
 impl CodeHandbookState {
     #[must_use]
     pub fn from_app(app: &PvStudioApp) -> Self {
-        let (mat, temp, pn, init_lvl, flange_group) = app
+        let (mat, temp, pn, flange_group) = app
             .engine
             .current()
             .map(|t| {
@@ -104,17 +99,10 @@ impl CodeHandbookState {
                 } else {
                     FlangeMatGroup::CarbonSteel3E0
                 };
-                let max_lvl = t.max_liquid_level_mm();
-                let lvl = if max_lvl > 0.0 {
-                    ((max_lvl * 0.5) / 50.0).round() * 50.0
-                } else {
-                    1000.0
-                };
                 (
                     m,
                     t.doc.meta.design_temp_a_c.clamp(20.0, 400.0),
                     t.doc.meta.design_pressure_a_mpa.max(0.6),
-                    lvl,
                     f_grp,
                 )
             })
@@ -123,7 +111,6 @@ impl CodeHandbookState {
                     "Q345R".to_string(),
                     100.0,
                     1.6,
-                    1000.0,
                     FlangeMatGroup::CarbonSteel3E0,
                 )
             });
@@ -138,9 +125,6 @@ impl CodeHandbookState {
             flange_group,
             flange_pn_bar: 16,
             flange_temp_c: temp,
-            insul_thickness_mm: 80.0,
-            insul_density_kg_m3: 120.0,
-            liquid_level_mm: init_lvl,
             std_table_idx: 0,
             nelson_temp_c: temp.max(200.0),
             nelson_h2_mpa: pn.max(2.0),
@@ -334,13 +318,14 @@ pub fn show_material_preset_window(
     close_clicked || !*keep_open
 }
 
-/// 渲染「工程规范速查工具箱」弹窗
+/// 渲染「工程规范速查工具箱」弹窗；返回 `true` 表示用户触发了跳转「液位与保温涂装」工具
 pub fn show_code_handbook_window(
-    app: &PvStudioApp,
+    _app: &PvStudioApp,
     ctx: &Context,
     keep_open: &mut bool,
     state: &mut CodeHandbookState,
-) {
+) -> bool {
+    let mut jump_to_liquid_insul = false;
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         *keep_open = false;
     }
@@ -367,11 +352,13 @@ pub fn show_code_handbook_window(
                     HandbookTab::FlangeMawp,
                     "3. 法兰 MAWP",
                 );
-                ui.selectable_value(
-                    &mut state.active_tab,
-                    HandbookTab::InsulationAndLiquid,
-                    "4. 保温油漆与液位",
-                );
+                if ui
+                    .small_button("4. 液位与保温涂装 ↗")
+                    .on_hover_text("已与独立 3D「液位与保温涂装」估算工具合流，点击一键跳转")
+                    .clicked()
+                {
+                    jump_to_liquid_insul = true;
+                }
                 ui.selectable_value(
                     &mut state.active_tab,
                     HandbookTab::StandardTables,
@@ -419,7 +406,6 @@ pub fn show_code_handbook_window(
                 HandbookTab::MaterialStress => render_material_stress_tab(ui, state),
                 HandbookTab::PipeSchAndProj => render_pipe_sch_tab(ui, state),
                 HandbookTab::FlangeMawp => render_flange_mawp_tab(ui, state),
-                HandbookTab::InsulationAndLiquid => render_insulation_liquid_tab(app, ui, state),
                 HandbookTab::StandardTables => tables::render_standard_tables_tab(ui, state),
                 HandbookTab::HxTolerances => tables::render_hx_tolerances_tab(ui),
                 HandbookTab::GasketMy => tables::render_gasket_my_tab(ui),
@@ -433,6 +419,7 @@ pub fn show_code_handbook_window(
             }
         },
     );
+    jump_to_liquid_insul
 }
 
 fn render_material_stress_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
@@ -734,142 +721,4 @@ fn render_flange_mawp_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
                 }
             });
     });
-}
-
-fn render_insulation_liquid_tab(
-    app: &PvStudioApp,
-    ui: &mut egui::Ui,
-    state: &mut CodeHandbookState,
-) {
-    let Some(tab) = app.engine.current() else {
-        ui.label("当前无打开的设备文档。");
-        return;
-    };
-    ui.label(
-        RichText::new("一、当前设备油漆与保温工程量估算（直接基于 3D 主壳体几何）")
-            .size(12.0)
-            .strong()
-            .color(theme::ACCENT_DARK),
-    );
-    ui.horizontal_wrapped(|ui| {
-        ui.label("保温层厚 δ(mm):");
-        ui.add(
-            egui::DragValue::new(&mut state.insul_thickness_mm)
-                .range(0.0..=250.0)
-                .speed(5.0),
-        );
-        ui.label("保温材料密度(kg/m³):");
-        ui.add(
-            egui::DragValue::new(&mut state.insul_density_kg_m3)
-                .range(40.0..=400.0)
-                .speed(10.0),
-        );
-        for (lbl, rho) in [
-            ("岩棉 120", 120.0),
-            ("硅酸铝 160", 160.0),
-            ("聚氨酯 60", 60.0),
-        ] {
-            if ui.small_button(lbl).clicked() {
-                state.insul_density_kg_m3 = rho;
-            }
-        }
-    });
-    let est = estimate_document_insulation_paint(
-        &tab.doc,
-        state.insul_thickness_mm,
-        state.insul_density_kg_m3,
-    );
-    Frame::new()
-        .fill(theme::SURFACE_TOP)
-        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-        .corner_radius(CornerRadius::same(2))
-        .inner_margin(Margin::same(8))
-        .show(ui, |ui| {
-            Grid::new("hb_insul_grid")
-                .num_columns(4)
-                .spacing([16.0, 4.0])
-                .show(ui, |ui| {
-                    ui.label("裸壳油漆外表面积:");
-                    ui.label(RichText::new(format!("{:.2} m²", est.paint_outer_area_m2)).strong());
-                    ui.label("估算油漆用量(两底两面):");
-                    ui.label(RichText::new(format!("{:.1} kg", est.estimated_paint_kg)).strong());
-                    ui.end_row();
-                    ui.label("保温层外护皮面积:");
-                    ui.label(
-                        RichText::new(format!("{:.2} m²", est.insulation_outer_area_m2))
-                            .strong()
-                            .color(theme::ACCENT_DARK),
-                    );
-                    ui.label("保温体积 / 估算总重:");
-                    ui.label(
-                        RichText::new(format!(
-                            "{:.3} m³ / {:.1} kg",
-                            est.insulation_volume_m3, est.insulation_weight_kg
-                        ))
-                        .strong()
-                        .color(Color32::from_rgb(16, 132, 58)),
-                    );
-                    ui.end_row();
-                });
-        });
-
-    ui.add_space(10.0);
-    ui.label(
-        RichText::new("二、当前设备任意液位充液体积与充装系数速算")
-            .size(12.0)
-            .strong()
-            .color(theme::ACCENT_DARK),
-    );
-    let max_h = tab.max_liquid_level_mm();
-    let slider_max = if max_h > 0.0 { max_h } else { 35000.0 };
-    if max_h > 0.0 {
-        state.liquid_level_mm = state.liquid_level_mm.clamp(0.0, max_h);
-    }
-    ui.horizontal_wrapped(|ui| {
-        ui.label("设定液位高度 H(mm):");
-        ui.add(
-            egui::DragValue::new(&mut state.liquid_level_mm)
-                .range(0.0..=slider_max)
-                .speed(50.0),
-        );
-        if max_h > 0.0 {
-            ui.label(
-                RichText::new(format!("/ {max_h:.0} mm"))
-                    .size(11.0)
-                    .color(theme::TEXT_SECONDARY),
-            );
-            for (lbl, ratio) in [("空", 0.0), ("50%", 0.5), ("80%", 0.8), ("满", 1.0)] {
-                if ui.small_button(lbl).clicked() {
-                    state.liquid_level_mm = (max_h * ratio).round();
-                }
-            }
-        }
-        ui.label(format!(
-            "介质密度: {:.0} kg/m³",
-            tab.doc.meta.fluid_density_kg_m3
-        ));
-    });
-    let liq = tab.compute_liquid_level(state.liquid_level_mm);
-    let hydro_mpa = (tab.doc.meta.fluid_density_kg_m3 * 9.80665 * (liq.level_mm / 1000.0)) / 1.0e6;
-    Frame::new()
-        .fill(theme::SURFACE_TOP)
-        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
-        .corner_radius(CornerRadius::same(2))
-        .inner_margin(Margin::same(8))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "充液体积: {:.3} m³ | 介质质量: {:.1} kg | 充装系数: {:.1}% | 底部静液柱压: {:.4} MPa",
-                        liq.volume_m3,
-                        liq.mass_kg,
-                        liq.fill_ratio * 100.0,
-                        hydro_mpa,
-                    ))
-                    .size(11.5)
-                    .strong()
-                    .color(theme::ACCENT_DARK),
-                );
-            });
-        });
 }

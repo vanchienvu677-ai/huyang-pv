@@ -23,6 +23,7 @@ fn release_name() -> String {
 fn main() {
 	println!("cargo:rerun-if-env-changed=OCCT_ROOT");
 	println!("cargo:rerun-if-env-changed=CADRUM_PREBUILT_URL");
+	println!("cargo:rerun-if-env-changed=CADRUM_PREBUILT_SHA256");
 	println!("cargo:rerun-if-env-changed=CADRUM_BUNDLE_RUNTIME");
 
 	if env::var("DOCS_RS").is_ok() {
@@ -198,26 +199,77 @@ fn link_occt_libraries(occt_include: &Path, occt_lib_dir: &Path) {
 	println!("cargo:rerun-if-changed=src/ffi.cpp");
 }
 
+/// Built-in SHA-256 checksums for official prebuilt OCCT tarballs (`<release_name>` -> hex).
+/// Targets absent from this table require `CADRUM_PREBUILT_SHA256` or `--features source`.
+#[cfg(not(feature = "source"))]
+fn known_prebuilt_sha256(release: &str) -> Option<&'static str> {
+	// 与上游 `lzpel/cadrum` tag `occt-8_0_1_rev4` Release 资产 digest 对齐。
+	match release {
+		"occt-8_0_1_rev4-aarch64_apple_darwin" => Some("a7027442e5c85a4fd7812dfe9123f86fa49861d97552adb405a6184a5b9fe0de"),
+		"occt-8_0_1_rev4-aarch64_unknown_linux_gnu" => Some("40f41ae6d75b4f9113928d45a18f5ab632fdbaae23cd137e5bc04423944268a8"),
+		"occt-8_0_1_rev4-wasm32_unknown_unknown" => Some("cacdc83becc9016da3938b7efb6f2aca96abf6687e4b2f05e482a8afd31b284f"),
+		"occt-8_0_1_rev4-x86_64_apple_darwin" => Some("d70884e37f405c848f18e271fd570804dd13722c3efa63661f0213c09e1e3c53"),
+		"occt-8_0_1_rev4-x86_64_pc_windows_gnu" => Some("7aec05ee25740cbaac461021ae12f425319c143886c182a1341f9625e69f55dd"),
+		"occt-8_0_1_rev4-x86_64_pc_windows_msvc_MD" => Some("3239e3d740be45cffe22652474312bb97e893a6d2755745ecd4e7b8e3bfd622e"),
+		"occt-8_0_1_rev4-x86_64_pc_windows_msvc_MT" => Some("07ba2e52032858527ca183c1f568b57f7a06d27b69e209289e7aade7dfd2b64d"),
+		"occt-8_0_1_rev4-x86_64_unknown_linux_gnu" => Some("93ab160564adf0c2716a78d6c86053725c31df8a9b0117a69a673bdda953e406"),
+		_ => None,
+	}
+}
+
+#[cfg(not(feature = "source"))]
+fn resolve_expected_prebuilt_sha256(release: &str, has_custom_url: bool) -> Result<String, String> {
+	if let Ok(raw) = env::var("CADRUM_PREBUILT_SHA256") {
+		let trimmed = raw.trim().to_ascii_lowercase();
+		if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+			return Ok(trimmed);
+		}
+		return Err(format!("invalid CADRUM_PREBUILT_SHA256 `{raw}`: expected 64 hex chars"));
+	}
+	if has_custom_url {
+		return Err("CADRUM_PREBUILT_URL requires CADRUM_PREBUILT_SHA256 to verify integrity".to_string());
+	}
+	known_prebuilt_sha256(release)
+		.map(str::to_string)
+		.ok_or_else(|| format!("no built-in SHA-256 checksum for prebuilt `{release}`; set CADRUM_PREBUILT_SHA256 or build with `--features source`"))
+}
+
 /// Provide OCCT into `effective_root` by downloading the prebuilt tarball for `TARGET`.
 /// Paired with `occt_from_source` (selected by the `source` feature) in `resolve_occt`.
 #[cfg(not(feature = "source"))]
 fn occt_from_prebuilt(effective_root: &Path) -> Option<Vec<PathBuf>> {
+	let release = release_name();
+	let custom_url = env::var("CADRUM_PREBUILT_URL").ok();
+	let expected_sha256 = match resolve_expected_prebuilt_sha256(&release, custom_url.is_some()) {
+		Ok(hash) => hash,
+		Err(e) => {
+			eprintln!("cargo:warning=prebuilt download blocked: {e}");
+			return None;
+		}
+	};
+
 	// release tag = release_name() before its second `-` (target has no `-`)
-	let url = env::var("CADRUM_PREBUILT_URL").unwrap_or_else(|_| format!("https://github.com/lzpel/cadrum/releases/download/{}/{}.tar.xz", &release_name()[..release_name().match_indices('-').nth(1).unwrap().0], release_name()));
+	let url = match custom_url {
+		Some(u) => u,
+		None => {
+			let tag_end = release.match_indices('-').nth(1).map(|(i, _)| i)?;
+			format!("https://github.com/lzpel/cadrum/releases/download/{}/{}.tar.xz", &release[..tag_end], release)
+		}
+	};
 
 	eprintln!("cargo:warning=Downloading prebuilt OCCT from {}", url);
 
 	let parent = effective_root.parent()?;
 	std::fs::create_dir_all(parent).ok()?;
 
-	if let Err(e) = download_and_extract_tar_gz(&url, parent) {
+	if let Err(e) = download_and_extract_tar_gz(&url, parent, Some(&expected_sha256)) {
 		eprintln!("cargo:warning=prebuilt fetch failed: {}", e);
 		return None;
 	}
 
-	let extracted = parent.join(release_name());
+	let extracted = parent.join(&release);
 	if !extracted.is_dir() {
-		eprintln!("cargo:warning=prebuilt tarball missing expected top-level dir `{}`", release_name());
+		eprintln!("cargo:warning=prebuilt tarball missing expected top-level dir `{}`", release);
 		return None;
 	}
 
@@ -233,15 +285,134 @@ fn occt_from_prebuilt(effective_root: &Path) -> Option<Vec<PathBuf>> {
 }
 
 /// Extract a `.tar.xz` (prebuilt) or `.tar.gz` (upstream OCCT source, `source` feature only) chosen by the URL suffix.
-fn download_and_extract_tar_gz(url: &str, dest: &Path) -> Result<(), String> {
-	let fetched = fetch(url)?;
+/// Verifies SHA-256 when `expected_sha256` is provided, and blocks path traversal / symlink entries during unpacking.
+fn download_and_extract_tar_gz(url: &str, dest: &Path, expected_sha256: Option<&str>) -> Result<(), String> {
+	let mut fetched = fetch(url)?;
+	let mut raw_bytes = Vec::new();
+	std::io::Read::read_to_end(&mut fetched, &mut raw_bytes).map_err(|e| format!("read archive failed: {e}"))?;
+
+	if let Some(expected) = expected_sha256 {
+		let actual = sha256_hex(&raw_bytes);
+		if actual != expected {
+			return Err(format!("SHA-256 mismatch for {url}: expected {expected}, got {actual}"));
+		}
+	}
+
+	let cursor = std::io::Cursor::new(raw_bytes);
 	let decoded: Box<dyn std::io::Read> = match url.rsplit('.').next() {
-		Some("xz") => Box::new(lzma_rust2::XzReader::new(std::io::BufReader::new(fetched), true)),
+		Some("xz") => Box::new(lzma_rust2::XzReader::new(std::io::BufReader::new(cursor), true)),
 		#[cfg(feature = "source")]
-		Some("gz") => Box::new(flate2::read::GzDecoder::new(fetched)),
+		Some("gz") => Box::new(flate2::read::GzDecoder::new(cursor)),
 		_ => return Err(format!("unsupported archive suffix: {url}")),
 	};
-	tar::Archive::new(decoded).unpack(dest).map_err(|e| format!("tar unpack failed: {e}"))
+	safe_unpack_tar(tar::Archive::new(decoded), dest)
+}
+
+fn safe_unpack_tar<R: std::io::Read>(mut archive: tar::Archive<R>, dest: &Path) -> Result<(), String> {
+	std::fs::create_dir_all(dest).map_err(|e| format!("create unpack dir failed: {e}"))?;
+	let entries = archive.entries().map_err(|e| format!("read tar entries failed: {e}"))?;
+	for entry_res in entries {
+		let mut entry = entry_res.map_err(|e| format!("read tar entry failed: {e}"))?;
+		let entry_type = entry.header().entry_type();
+		if entry_type.is_symlink() || entry_type.is_hard_link() {
+			let p = entry.path().map(|p| p.display().to_string()).unwrap_or_default();
+			return Err(format!("blocked symlink/hardlink entry in archive: {p}"));
+		}
+
+		let rel_path = entry.path().map_err(|e| format!("invalid entry path: {e}"))?.into_owned();
+		let mut clean_rel = PathBuf::new();
+		for comp in rel_path.components() {
+			match comp {
+				std::path::Component::Normal(seg) => clean_rel.push(seg),
+				std::path::Component::CurDir => {}
+				std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_) => {
+					return Err(format!("blocked path traversal entry in archive: {}", rel_path.display()));
+				}
+			}
+		}
+		if clean_rel.as_os_str().is_empty() {
+			continue;
+		}
+		let out_path = dest.join(&clean_rel);
+		if !out_path.starts_with(dest) {
+			return Err(format!("blocked archive path escape: {}", out_path.display()));
+		}
+
+		if entry_type.is_dir() {
+			std::fs::create_dir_all(&out_path).map_err(|e| format!("create dir {} failed: {e}", out_path.display()))?;
+		} else if entry_type.is_file() {
+			if let Some(parent) = out_path.parent() {
+				std::fs::create_dir_all(parent).map_err(|e| format!("create parent {} failed: {e}", parent.display()))?;
+			}
+			let mut out_file = std::fs::File::create(&out_path).map_err(|e| format!("create file {} failed: {e}", out_path.display()))?;
+			std::io::copy(&mut entry, &mut out_file).map_err(|e| format!("write file {} failed: {e}", out_path.display()))?;
+		}
+	}
+	Ok(())
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+	const K: [u32; 64] = [
+		0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+		0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+		0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+		0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+		0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+		0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+		0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+		0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+	];
+	let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+	let bit_len = (data.len() as u64).wrapping_mul(8);
+	let mut msg = Vec::with_capacity(data.len() + 72);
+	msg.extend_from_slice(data);
+	msg.push(0x80);
+	while msg.len() % 64 != 56 {
+		msg.push(0);
+	}
+	msg.extend_from_slice(&bit_len.to_be_bytes());
+	for chunk in msg.chunks_exact(64) {
+		let mut w = [0_u32; 64];
+		for (i, word) in chunk.chunks_exact(4).enumerate() {
+			w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+		}
+		for i in 16..64 {
+			let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+			let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+			w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+		}
+		let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+		for i in 0..64 {
+			let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+			let ch = (e & f) ^ ((!e) & g);
+			let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+			let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+			let maj = (a & b) ^ (a & c) ^ (b & c);
+			let temp2 = s0.wrapping_add(maj);
+			hh = g;
+			g = f;
+			f = e;
+			e = d.wrapping_add(temp1);
+			d = c;
+			c = b;
+			b = a;
+			a = temp1.wrapping_add(temp2);
+		}
+		h[0] = h[0].wrapping_add(a);
+		h[1] = h[1].wrapping_add(b);
+		h[2] = h[2].wrapping_add(c);
+		h[3] = h[3].wrapping_add(d);
+		h[4] = h[4].wrapping_add(e);
+		h[5] = h[5].wrapping_add(f);
+		h[6] = h[6].wrapping_add(g);
+		h[7] = h[7].wrapping_add(hh);
+	}
+	let mut hex = String::with_capacity(64);
+	for word in h {
+		use std::fmt::Write;
+		let _ = write!(hex, "{word:08x}");
+	}
+	hex
 }
 
 fn fetch(url: &str) -> Result<Box<dyn std::io::Read>, String> {
@@ -316,7 +487,7 @@ mod source {
 
 		if !walkdir::WalkDir::new(effective_root).max_depth(2).into_iter().any(|e| e.ok().is_some_and(|e| e.file_name() == "OCCT_LGPL_EXCEPTION.txt")) {
 			eprintln!("Downloading OCCT {} from {} ...", occt_version, occt_url);
-			download_and_extract_tar_gz(&occt_url, effective_root).expect("Failed to download/extract OCCT source tarball");
+			download_and_extract_tar_gz(&occt_url, effective_root, None).expect("Failed to download/extract OCCT source tarball");
 			eprintln!("OCCT source extracted successfully.");
 		}
 

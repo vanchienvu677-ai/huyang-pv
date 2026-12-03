@@ -6,7 +6,7 @@ use crate::inspector_panel::InspectorTab;
 use egui::{RichText, Ui};
 use pv_engine::EngineCommand;
 use pv_ui_kit::theme;
-use pv_viewport::{DisplayMode, NavigationPreset, StandardView};
+use pv_viewport::{DisplayMode, StandardView};
 
 /// 平台化快捷键提示：macOS 使用 ⌘/⇧ 符号，其余平台使用 Ctrl/Shift。
 fn shortcut_label(keys: &str) -> String {
@@ -38,8 +38,13 @@ pub(crate) fn render_shared_attachment_submenu(
             chosen = Some(ActiveDialog::new_nozzle_smart(app, true));
             ui.close();
         }
-        if ui.button("批量管口导入...").clicked() {
-            chosen = Some(ActiveDialog::new_batch_nozzles(di));
+        if ui.button("管口表管理工作台 (批量导入/CSV)...").clicked() {
+            let doc = app
+                .engine
+                .current()
+                .map(|t| t.doc.clone())
+                .unwrap_or_else(|| pv_model::presets::empty_document(0));
+            chosen = Some(ActiveDialog::new_nozzle_workbench(&doc, di, 1));
             ui.close();
         }
         if ui.button("快开手孔...").clicked() {
@@ -180,7 +185,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
     // 1. 文件
     ui.menu_button("文件", |ui| {
         if ui.button("设备建模向导...").clicked() {
-            app.dialogs.active_dialog = Some(ActiveDialog::EquipmentWizard(
+            app.open_active_dialog(ActiveDialog::EquipmentWizard(
                 pv_engine::EquipmentWizardSpec::default(),
             ));
             ui.close();
@@ -189,7 +194,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .button(format!("新建空白文档 ({})", shortcut_label("N")))
             .clicked()
         {
-            app.engine.dispatch(EngineCommand::NewEmptyDocument);
+            app.dispatch_core_command(EngineCommand::NewEmptyDocument);
             ui.close();
         }
         if ui
@@ -228,7 +233,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         ui.menu_button("打开内置示例", |ui| {
             for (key, lbl) in super::DEMO_EQUIPMENT_PRESETS {
                 if ui.button(lbl).clicked() {
-                    app.engine.dispatch(EngineCommand::OpenPreset {
+                    app.dispatch_core_command(EngineCommand::OpenPreset {
                         key: key.to_string(),
                     });
                     ui.close();
@@ -271,14 +276,14 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui
-            .button("批量建模（设备一览表 .xlsx/.csv 或条件文件）...")
+            .button("批量建模（设备一览表 .xlsx/.xls/.pdf/.csv 或图片条件）...")
             .clicked()
         {
             app.ui.show_inspector_panel = true;
             app.ui.inspector_tab = InspectorTab::AiModeling;
             app.agent.ai_modeling.show_attach_bar = true;
             app.engine.status_message =
-                "请在右侧 AI 建模栏点击「浏览」选取设备一览表 (.xlsx/.csv) 或直接拖入条件文件夹"
+                "请在右侧 AI 建模栏点击「浏览」选取条件文件（支持 .pdf / 图片 OCR / .xls / .xlsx / .doc / .docx / .csv）"
                     .to_string();
             ui.close();
         }
@@ -309,27 +314,27 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .map(|t| (t.undo_depth(), t.redo_depth()))
             .unwrap_or((0, 0));
         let undo_lbl = if undo_depth > 0 {
-            format!("撤销 ({} · 剩余 {undo_depth} 步)", shortcut_label("Z"))
+            format!("撤销 ({} · 剩余 {undo_depth} 步)", pv_engine::SHORTCUT_UNDO)
         } else {
-            format!("撤销 ({})", shortcut_label("Z"))
+            format!("撤销 ({})", pv_engine::SHORTCUT_UNDO)
         };
         if ui
             .add_enabled(undo_depth > 0, egui::Button::new(undo_lbl))
             .clicked()
         {
-            app.engine.dispatch(EngineCommand::Undo);
+            app.dispatch_core_command(EngineCommand::Undo);
             ui.close();
         }
         let redo_lbl = if redo_depth > 0 {
-            format!("重做 ({} · 剩余 {redo_depth} 步)", shortcut_label("Y"))
+            format!("重做 ({} · 剩余 {redo_depth} 步)", pv_engine::SHORTCUT_REDO)
         } else {
-            format!("重做 ({})", shortcut_label("Y"))
+            format!("重做 ({})", pv_engine::SHORTCUT_REDO)
         };
         if ui
             .add_enabled(redo_depth > 0, egui::Button::new(redo_lbl))
             .clicked()
         {
-            app.engine.dispatch(EngineCommand::Redo);
+            app.dispatch_core_command(EngineCommand::Redo);
             ui.close();
         }
         ui.separator();
@@ -348,8 +353,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .clicked()
         {
             if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
-                app.engine
-                    .dispatch(EngineCommand::DuplicateNode { node_id: id });
+                app.dispatch_core_command(EngineCommand::DuplicateNode { node_id: id });
             }
             ui.close();
         }
@@ -365,7 +369,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         ui.separator();
         if ui.button("立式 / 卧式姿态转换").clicked() {
             let ap_idx = crate::dialogs::resolve_active_assembly_index(app);
-            app.engine.dispatch(EngineCommand::ToggleOrientation {
+            app.dispatch_core_command(EngineCommand::ToggleOrientation {
                 assembly_index: ap_idx,
             });
             ui.close();
@@ -378,9 +382,10 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             app.trigger_registered_command(ui.ctx(), "edit.batch_liquid_insulation");
             ui.close();
         }
-        if ui.button("管口表双向联动...").clicked() {
+        if ui.button("管口表管理工作台 (总表联动)...").clicked() {
+            let di = app.suggested_diameter_mm();
             if let Some(tab) = app.engine.current() {
-                let dlg = ActiveDialog::new_nozzle_schedule_editor(&tab.doc);
+                let dlg = ActiveDialog::new_nozzle_workbench(&tab.doc, di, 0);
                 app.open_new_dialog(dlg);
             }
             ui.close();
@@ -441,8 +446,12 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             }
         }
         ui.separator();
-        if ui.button("三向剖视图 (X/Y/Z)...").clicked() {
-            app.dialogs.active_dialog = Some(ActiveDialog::TriClip);
+        if ui
+            .button("剖视图 / 操作视图（右下停靠抽屉）...")
+            .on_hover_text("展开右下角单层停靠抽屉：三向剖切、毫米定位、斜剖与剖切方案")
+            .clicked()
+        {
+            InspectorTab::open_clip_drawer(app, ui.ctx());
             ui.close();
         }
         if ui.button("缩放适配全机 (F)").clicked() {
@@ -471,7 +480,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui.button("恢复全部显示 (Shift+H)").clicked() {
-            app.engine.dispatch(EngineCommand::ShowAllParts);
+            app.dispatch_core_command(EngineCommand::ShowAllParts);
             ui.close();
         }
         ui.separator();
@@ -518,17 +527,18 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 .on_hover_text("调整参考底模 XYZ 偏移与单位缩放（1×=毫米 / 1000×=米→毫米）")
                 .clicked()
             {
-                if let Some(layer) = app
+                if let Some(pose_dlg) = app
                     .engine
                     .current()
                     .and_then(|t| t.reference_meshes.first())
-                {
-                    app.dialogs.active_dialog = Some(ActiveDialog::ReferenceMeshPose {
+                    .map(|layer| ActiveDialog::ReferenceMeshPose {
                         index: 0,
                         name: layer.name.clone(),
                         offset_mm: layer.offset_mm,
                         scale: layer.scale,
-                    });
+                    })
+                {
+                    app.open_active_dialog(pose_dlg);
                 }
                 ui.close();
             }
@@ -536,7 +546,23 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 .add_enabled(ref_cnt > 0, egui::Button::new("清空全部参考底模"))
                 .clicked()
             {
-                app.engine.dispatch(EngineCommand::ClearReferenceMeshes);
+                app.dispatch_core_command(EngineCommand::ClearReferenceMeshes);
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("3D 参考底图与比例校准...").clicked() {
+                app.dialogs.ref_canvas.open = true;
+                ui.close();
+            }
+            if ui
+                .button("导入 STEP 装配体识别...")
+                .on_hover_text("选取 .step / .stp 识别多实体零件并一键收编进设备树")
+                .clicked()
+            {
+                app.io.native_picker.start(
+                    crate::project_dialogs::NativePickTarget::ModelFile,
+                    ui.ctx().clone(),
+                );
                 ui.close();
             }
         });
@@ -648,11 +674,8 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         });
 
         ui.separator();
-        if ui.button("新增装配点").clicked() {
-            app.engine.dispatch(EngineCommand::AddAssemblyPoint {
-                orientation: pv_model::Orientation::Vertical,
-                origin_mm: [0.0, 0.0, 0.0],
-            });
+        if ui.button("新增装配点...").clicked() {
+            crate::app_overlays::open_new_assembly_point_modal(app, ui.ctx());
             ui.close();
         }
     });
@@ -746,8 +769,13 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         });
     });
 
-    // 6. 设置（纯粹软件与项目配置偏好）
+    // 6. 设置（按「工程与图档 / 视口与交互 / AI 协同」清晰分组）
     ui.menu_button("设置", |ui| {
+        ui.label(
+            RichText::new("工程与图档规范")
+                .size(theme::FONT_LABEL)
+                .color(theme::TEXT_MUTED),
+        );
         if ui.button("设备主材预设...").clicked() {
             app.open_material_preset_dialog();
             ui.close();
@@ -761,50 +789,39 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         ui.separator();
-        if ui.button("视口与显示设置...").clicked() {
+        ui.label(
+            RichText::new("视口与交互")
+                .size(theme::FONT_LABEL)
+                .color(theme::TEXT_MUTED),
+        );
+        if ui.button("显示与交互设置...").clicked() {
             app.trigger_registered_command(ui.ctx(), "view.config_bg");
             ui.close();
         }
+        if ui.button("鼠标导航与触控板偏好...").clicked() {
+            app.trigger_registered_command(ui.ctx(), "view.config_input");
+            ui.close();
+        }
         if ui.button("一键随机区分配色").clicked() {
-            app.engine.dispatch(EngineCommand::AutoAssignColors);
+            app.dispatch_core_command(EngineCommand::AutoAssignColors);
             ui.close();
         }
         ui.separator();
-        ui.menu_button("导航与交互偏好", |ui| {
-            if let Some(tab) = app.engine.current_mut() {
-                ui.label(
-                    RichText::new("鼠标导航按键方案")
-                        .size(theme::FONT_LABEL)
-                        .color(theme::TEXT_MUTED),
-                );
-                for preset in NavigationPreset::ALL {
-                    let resp = ui
-                        .selectable_label(tab.viewport.nav_preset == preset, preset.label())
-                        .on_hover_text(preset.hint());
-                    if resp.clicked() {
-                        tab.viewport.nav_preset = preset;
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                ui.checkbox(
-                    &mut tab.viewport.trackpad_two_finger_orbit,
-                    "触摸板双指默认旋转（关则滚轮缩放）",
-                );
-            }
-        });
+        ui.label(
+            RichText::new("AI 协同助手")
+                .size(theme::FONT_LABEL)
+                .color(theme::TEXT_MUTED),
+        );
+        if ui.button("AI 建模与 Agent 设置...").clicked() {
+            app.trigger_registered_command(ui.ctx(), "ai.settings");
+            ui.close();
+        }
     });
 
     // 7. 帮助
     ui.menu_button("帮助", |ui| {
-        if ui.button("快捷键与手势速查").clicked() {
-            app.engine.status_message =
-                format!(
-                    "快捷键：F 适配全机 | Home 复位等轴测 | X 半透明 | H 隐藏 | Shift+H 全显 | {} 复制 | {} 标准视角 | Esc 退测距/取消选中 | S 命令面板",
-                    shortcut_label("D"),
-                    shortcut_label("1~7")
-                )
-                    .to_string();
+        if ui.button("快捷键与手势速查...").clicked() {
+            crate::app_overlays::open_shortcuts_cheatsheet_modal(ui.ctx());
             ui.close();
         }
         if ui.button("导出脱敏诊断包 (.zip)...").clicked() {

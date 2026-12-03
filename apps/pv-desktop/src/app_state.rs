@@ -245,6 +245,8 @@ impl WorkspaceUiState {
 pub struct DialogManager {
     pub active_dialog: Option<ActiveDialog>,
     pub project_dialog: Option<ProjectDialog>,
+    pub step_import: crate::step_import_dialog::StepImportDialogState,
+    pub ref_canvas: crate::ref_canvas_dialog::RefCanvasDialogState,
     pub show_palette: bool,
     pub palette_query: String,
     pub show_about_dialog: bool,
@@ -257,8 +259,10 @@ pub struct DialogManager {
     pub active_dialog_dirty: bool,
     /// 上一帧是否有参数弹窗（用于忽略打开弹窗的那次点击）
     pub active_dialog_was_open: bool,
-    /// 是否正在显示「放弃未保存修改」确认框（参数弹窗与技术特性表弹窗共用）
-    pub confirm_discard_dialog: bool,
+    /// 参数弹窗是否正在显示「放弃未保存修改」确认框
+    pub confirm_discard_active_dialog: bool,
+    /// 项目级弹窗是否正在显示「放弃未保存修改」确认框
+    pub confirm_discard_project_dialog: bool,
     /// 技术特性表弹窗是否发生过文本编辑（用于关闭前丢弃确认）
     pub project_dialog_dirty: bool,
     /// 上一帧是否有项目级弹窗（忽略打开弹窗的首次点击）
@@ -273,14 +277,36 @@ pub struct DialogManager {
     pub active_dialog_initial_tab: Option<usize>,
     /// 是否正在显示「审图模式下修改报价单价」确认框（票4 X5：审图模式下报价单价可改但需确认）
     pub confirm_review_quote_apply: bool,
+    /// 轻悬浮实时预览弹窗的未结算撤销事务（票4 T4-B：编辑/新建态调参期间模型实时刷新，
+    /// 关窗时确定提交合并为 1 步撤销、取消整段回滚零撤销污染）
+    pub dialog_undo_token: Option<pv_engine::UndoTransactionToken>,
+    /// 当前活跃实时预览事务所属的弹窗种类键（防跨弹窗混淆事务）
+    pub live_preview_kind: Option<&'static str>,
+    /// 新建态 80ms 预览已预先追加/挂载到文档中的临时节点 ID（提交时改写为 Update 避免重复创建）
+    pub live_preview_node: Option<pv_model::NodeId>,
+    /// 开启实时预览事务前对应文档标签页的选区状态（外层 `Some` 表示已登记）
+    pub live_preview_saved_sel: Option<Option<pv_model::NodeId>>,
+    /// 开启实时预览事务时对应的文档标签索引（跨 Tab 切换后仍能精准复原原标签选区）
+    pub live_preview_tab_idx: Option<usize>,
+    /// 实时预览防抖代次（每次打开/取消/确定后递增，防止同参数二次开窗被旧防抖缓存拦截）
+    pub live_preview_epoch: u64,
 }
 
 impl DialogManager {
-    /// 切换标签页时清空挂起的普通编辑/项目弹窗
+    /// 切换标签页时清空挂起的普通编辑/项目弹窗（调用方须先行回滚 `dialog_undo_token`）
     pub fn clear_document_dialogs(&mut self) {
         self.active_dialog = None;
         self.project_dialog = None;
         self.confirm_review_quote_apply = false;
+        self.active_dialog_dirty = false;
+        self.active_dialog_was_open = false;
+        self.confirm_discard_active_dialog = false;
+        self.dialog_undo_token = None;
+        self.live_preview_kind = None;
+        self.live_preview_node = None;
+        self.live_preview_saved_sel = None;
+        self.live_preview_tab_idx = None;
+        self.live_preview_epoch = self.live_preview_epoch.wrapping_add(1);
     }
 }
 
@@ -295,6 +321,10 @@ pub struct IoCoordinator {
     pub native_picker: AsyncNativePicker,
     pub export_prefs: ExportPreferences,
     pub bg_pipeline: BackgroundTaskPipeline,
+    /// 当前后台强度校核签名（防止同一文档+参数在计算完成前每帧重复触发）
+    pub pending_strength_key: Option<(u64, u64, pv_engine::MediumHazardGroup, bool)>,
+    /// 状态栏主动取消/失败的强度校核签名（仅同签名抑制自动重生，参数或版本变更即解除）
+    pub cancelled_strength_key: Option<(u64, u64, pv_engine::MediumHazardGroup, bool)>,
 }
 
 impl IoCoordinator {
@@ -316,6 +346,8 @@ impl IoCoordinator {
             native_picker: AsyncNativePicker::default(),
             export_prefs,
             bg_pipeline: BackgroundTaskPipeline::default(),
+            pending_strength_key: None,
+            cancelled_strength_key: None,
         }
     }
 }
@@ -326,6 +358,8 @@ pub struct AgentBridgeState {
     pub control_bridge: Option<ControlBridge>,
     pub agent_activity: AgentActivityState,
     pub workspace_root: PathBuf,
+    /// 是否允许 AI 工具执行磁盘读写（如读取图纸文件、保存检查点/截图导出）
+    pub allow_ai_disk_write: bool,
 }
 
 /// 子状态 5：审图只读批注与 AI 试改预览态
@@ -360,7 +394,7 @@ pub enum UiAction {
     ClearSelection,
     SelectNode(pv_model::NodeId),
     SetContextMenu(Option<(Option<pv_model::NodeId>, egui::Pos2)>),
-    OpenTriClipDialog,
+    OpenClipDrawer,
     FitView,
     ApplyStandardView(pv_viewport::StandardView),
     ShowAllParts,
@@ -376,6 +410,7 @@ pub enum UiAction {
     ShowInspectorPanel(bool),
     ResizeTreePanel(f32),
     ResizeInspectorPanel(f32),
+    CancelBackgroundJob(crate::background_tasks::TaskKind),
 }
 
 #[cfg(test)]

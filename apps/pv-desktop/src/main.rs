@@ -5,8 +5,10 @@
 mod acp_client;
 mod ai_agent;
 mod ai_file_ingest;
+mod ai_micro_form;
 mod ai_modeling_panel;
 mod ai_prefs;
+mod ai_settings_dialog;
 mod app_commands;
 mod app_overlays;
 mod app_state;
@@ -22,8 +24,10 @@ mod inspector_panel;
 mod plugins;
 mod project_dialogs;
 mod quick_calc_prefill;
+mod ref_canvas_dialog;
 mod review_mode;
 mod ribbon;
+mod step_import_dialog;
 mod tree_panel;
 mod tube_layout_dialog;
 mod workspace_chrome;
@@ -32,7 +36,10 @@ use app_state::{
     AgentBridgeState, DialogManager, IoCoordinator, ReviewOverlayState, UiAction, WorkspaceUiState,
 };
 pub use app_state::{PendingCloseAction, PendingDeleteAction, PendingExportAction};
-use background_tasks::BackgroundJobResult;
+use background_tasks::{
+    AsyncDirScanPayload, AsyncMultiLoadedPayload, AsyncPreview2DPayload, AsyncQuotePayload,
+    AsyncStrengthPayload, AsyncTabLoadedPayload, BackgroundJobResult, TaskKind,
+};
 use diagnostics::{DiagnosticDocSummary, DiagnosticsRuntime};
 use dialogs::{ActiveDialog, show_active_dialog, show_command_palette};
 use eframe::egui;
@@ -133,6 +140,7 @@ impl PvStudioApp {
                 control_bridge,
                 agent_activity,
                 workspace_root,
+                allow_ai_disk_write: true,
             },
             review: ReviewOverlayState::default(),
             diag: DiagnosticsRuntime::new(),
@@ -194,7 +202,7 @@ impl PvStudioApp {
                 .dispatch_export(ExportCommand::LoadDocument { path: p });
         }
         for mp in cli_refs.into_iter().take(6) {
-            self.engine.dispatch(EngineCommand::LoadReferenceMesh {
+            self.dispatch_core_command(EngineCommand::LoadReferenceMesh {
                 path: mp,
                 scale: 1.0,
             });
@@ -345,7 +353,7 @@ impl PvStudioApp {
             }
             let mut dlg = ActiveDialog::from_main_component(mc);
             dlg.hydrate_from_doc(&tab.doc);
-            self.dialogs.active_dialog = Some(dlg);
+            self.open_active_dialog(dlg);
         } else if let Some(att) = tab.doc.find_attachment(sel) {
             if let pv_model::AttachmentKind::Nozzle { is_manhole, .. } = &att.kind
                 && let Some(sub) = sub_hint.filter(|s| !s.is_empty())
@@ -365,12 +373,27 @@ impl PvStudioApp {
             }
             if let Some(mut dlg) = ActiveDialog::from_attachment(att) {
                 dlg.hydrate_from_doc(&tab.doc);
-                self.dialogs.active_dialog = Some(dlg);
+                self.open_active_dialog(dlg);
             } else {
                 self.engine.status_message =
                     "该类型附属件可在右侧属性栏直接修改颜色、显隐与制造报工".to_string();
             }
         }
+    }
+
+    /// 统一打开/切换前端参数弹窗：打开新弹窗前先安全回滚任何挂起的实时预览事务并复原选区
+    pub fn open_active_dialog(&mut self, dlg: ActiveDialog) {
+        dialogs::rollback_pending_dialog_preview(self, None);
+        self.dialogs.active_dialog = Some(dlg);
+        self.dialogs.active_dialog_dirty = false;
+        self.dialogs.active_dialog_was_open = false;
+        self.dialogs.confirm_discard_active_dialog = false;
+    }
+
+    /// 统一关闭并清零全部文档弹窗（先回滚挂起的实时预览事务，保证原标签 Undo 栈零损失）
+    pub fn clear_document_dialogs_and_rollback(&mut self) {
+        dialogs::rollback_pending_dialog_preview(self, None);
+        self.dialogs.clear_document_dialogs();
     }
 
     /// 打开新建元件弹窗并自动向下继承当前文档的设备主材预设
@@ -390,7 +413,7 @@ impl PvStudioApp {
             dlg.apply_material_preset(&tab.doc.meta.material_preset);
             dlg.hydrate_from_doc(&tab.doc);
         }
-        self.dialogs.active_dialog = Some(dlg);
+        self.open_active_dialog(dlg);
     }
 
     /// 打开设备主材预设弹窗（借鉴 VCAD `mainmt`）
@@ -459,7 +482,7 @@ impl PvStudioApp {
         if let Some(tab) = self.engine.current_mut() {
             tab.viewport.highlight_clashes = true;
         }
-        self.dialogs.active_dialog = Some(ActiveDialog::ClashReport);
+        self.open_active_dialog(ActiveDialog::ClashReport);
     }
 
     /// 打开高惠风格 BOM 零部件明细弹窗
@@ -547,8 +570,11 @@ impl PvStudioApp {
         }) {
             return Some(dir);
         }
-        if std::path::Path::new("projects").is_dir() {
-            return Some("projects".to_string());
+        let projects_dir = pv_storage::app_paths::AppPaths::resolve()
+            .data_dir
+            .join("projects");
+        if projects_dir.is_dir() {
+            return Some(projects_dir.to_string_lossy().into_owned());
         }
         let exp = std::path::Path::new(self.io.export_prefs.output_dir.trim());
         exp.is_dir().then(|| exp.to_string_lossy().into_owned())
@@ -700,8 +726,8 @@ impl PvStudioApp {
         };
         match after_close {
             PendingCloseAction::CloseTab(idx) => {
+                self.clear_document_dialogs_and_rollback();
                 self.engine.close_tab(idx);
-                self.dialogs.clear_document_dialogs();
                 self.ui.clear_selection_and_drafts();
             }
             PendingCloseAction::ExitApp => {
@@ -758,7 +784,7 @@ impl PvStudioApp {
                 let path = std::path::Path::new(chosen.trim());
                 if !project_dialogs::is_reference_mesh_file(path) {
                     self.engine.status_message =
-                        format!("导入底模失败：仅支持 .stl / .obj 格式（{chosen}）");
+                        format!("导入底模失败：支持 .stl/.obj/.3mf/.glb/.gltf（{chosen}）");
                 } else {
                     let scale =
                         if let Some(ProjectDialog::ProjectFileIo { ref_mesh_scale, .. }) =
@@ -769,8 +795,7 @@ impl PvStudioApp {
                             1.0
                         };
                     let outcome = self
-                        .engine
-                        .try_dispatch(EngineCommand::LoadReferenceMesh {
+                        .try_dispatch_core_command(EngineCommand::LoadReferenceMesh {
                             path: chosen.clone(),
                             scale,
                         })
@@ -784,31 +809,7 @@ impl PvStudioApp {
             (NativePickTarget::Folder, Some(chosen)) => {
                 let p = std::path::Path::new(chosen.trim());
                 if p.is_dir() {
-                    let models = project_dialogs::scan_model_files_in_dir(p, 6);
-                    let ref_meshes = project_dialogs::scan_reference_mesh_files_in_dir(p, 6);
-                    let m_cnt = models.len();
-                    let r_cnt = ref_meshes.len();
-                    if let Some(ProjectDialog::ProjectFileIo {
-                        folder_path,
-                        folder_scanned_files,
-                        folder_ref_meshes,
-                        ..
-                    }) = &mut self.dialogs.project_dialog
-                    {
-                        *folder_path = chosen;
-                        *folder_scanned_files = models;
-                        *folder_ref_meshes = ref_meshes;
-                    } else {
-                        self.dialogs.project_dialog = Some(ProjectDialog::ProjectFileIo {
-                            scanned_files: project_dialogs::scan_local_pvdoc_files(),
-                            folder_path: chosen,
-                            folder_scanned_files: models,
-                            folder_ref_meshes: ref_meshes,
-                            ref_mesh_scale: 1.0,
-                        });
-                    }
-                    self.engine.status_message =
-                        format!("目录扫描完成：{m_cnt} 个项目模型，{r_cnt} 个参考底模 (.stl/.obj)");
+                    self.spawn_async_dir_scan(chosen, false);
                 }
             }
             (NativePickTarget::SavePvdoc, Some(chosen)) => {
@@ -878,15 +879,18 @@ impl PvStudioApp {
             ) => {
                 self.engine.status_message = "已取消文件或目录选择".to_string();
             }
-            (NativePickTarget::AiConditionFile, _) => {}
+            (NativePickTarget::AiConditionFile | NativePickTarget::AiWorkspaceDir, _) => {}
         }
     }
 
     pub fn open_project_file_io_dialog(&mut self) {
         let scanned = project_dialogs::scan_local_pvdoc_files();
+        let projects_dir = pv_storage::app_paths::AppPaths::resolve()
+            .data_dir
+            .join("projects");
         self.dialogs.project_dialog = Some(ProjectDialog::ProjectFileIo {
             scanned_files: scanned,
-            folder_path: "projects".to_string(),
+            folder_path: projects_dir.to_string_lossy().into_owned(),
             folder_scanned_files: Vec::new(),
             folder_ref_meshes: Vec::new(),
             ref_mesh_scale: 1.0,
@@ -934,15 +938,12 @@ impl PvStudioApp {
         let mut model_paths: Vec<String> = Vec::new();
         let mut ref_mesh_paths: Vec<String> = Vec::new();
         let mut ai_cond_paths: Vec<String> = Vec::new();
+        let mut dir_paths: Vec<String> = Vec::new();
         let mut skipped_other = 0_usize;
         for file in dropped {
             let path = file.path();
             if path.is_dir() {
-                model_paths.extend(project_dialogs::scan_model_files_in_dir(path, 6));
-                ref_mesh_paths.extend(project_dialogs::scan_reference_mesh_files_in_dir(path, 6));
-                for c in pv_ai::planner::batch_build::collect_batch_spec_files(path, 4) {
-                    ai_cond_paths.push(c.to_string_lossy().into_owned());
-                }
+                dir_paths.push(path.to_string_lossy().into_owned());
             } else if project_dialogs::is_supported_model_file(path) {
                 model_paths.push(path.to_string_lossy().to_string());
             } else if project_dialogs::is_reference_mesh_file(path) {
@@ -959,11 +960,21 @@ impl PvStudioApp {
         ref_mesh_paths.dedup();
         ai_cond_paths.sort();
         ai_cond_paths.dedup();
+        dir_paths.sort();
+        dir_paths.dedup();
 
         if !ai_cond_paths.is_empty() {
             self.ui.show_inspector_panel = true;
             self.ui.inspector_tab = InspectorTab::AiModeling;
             ai_file_ingest::ingest_batch_files_into_ai_chat(self, &ai_cond_paths);
+        }
+
+        if !dir_paths.is_empty() {
+            let has_only_dirs = model_paths.is_empty() && ref_mesh_paths.is_empty();
+            self.spawn_async_dirs_scan(dir_paths, true);
+            if has_only_dirs {
+                return;
+            }
         }
 
         if model_paths.is_empty() && ref_mesh_paths.is_empty() {
@@ -986,56 +997,26 @@ impl PvStudioApp {
 
         const MAX_BATCH: usize = 12;
         const MAX_REF: usize = 6;
-        let total_models = model_paths.len();
-        let mut loaded_models = 0_usize;
-        let mut failed_models = 0_usize;
-        let mut first_load_err: Option<String> = None;
-        for p in model_paths.into_iter().take(MAX_BATCH) {
-            let outcome = match self
-                .engine
-                .try_dispatch_export(ExportCommand::LoadDocument { path: p })
-            {
-                Ok(outcome) => outcome,
-                Err(err) => pv_engine::CommandOutcome {
-                    ok: false,
-                    message: err.to_string(),
-                    active_tab: self.engine.active_tab,
-                    scene_revision: self.engine.current().map(|t| t.scene.revision).unwrap_or(0),
-                },
-            };
-            if !outcome.ok {
-                failed_models += 1;
-                if first_load_err.is_none() {
-                    first_load_err = Some(outcome.message);
-                }
-            } else {
-                loaded_models += 1;
-            }
+        let selected_models: Vec<String> = model_paths.into_iter().take(MAX_BATCH).collect();
+        let queued_models = selected_models.len();
+        if !selected_models.is_empty() {
+            self.spawn_async_load_files(selected_models);
         }
         let mut loaded_refs = 0_usize;
         for mp in ref_mesh_paths.into_iter().take(MAX_REF) {
-            self.engine.dispatch(EngineCommand::LoadReferenceMesh {
+            self.dispatch_core_command(EngineCommand::LoadReferenceMesh {
                 path: mp,
                 scale: 1.0,
             });
             loaded_refs += 1;
         }
-        if failed_models > 0 {
-            let err_hint = first_load_err.as_deref().unwrap_or("文件解析失败");
+        if queued_models > 0 && loaded_refs > 0 {
             self.engine.status_message = format!(
-                "拖放导入完成：成功 {loaded_models} 个模型 / {loaded_refs} 个底模，失败 {failed_models} 个（{err_hint}）"
+                "已叠加 {loaded_refs} 个只读参考底模，并在后台异步加载 {queued_models} 个模型"
             );
-        } else if total_models > MAX_BATCH {
+        } else if skipped_other > 0 && queued_models > 0 {
             self.engine.status_message = format!(
-                "拖入目录共发现 {total_models} 个模型，已按上限打开前 {loaded_models} 个标签页（可在 文件→打开 中按需选择其余模型）"
-            );
-        } else if loaded_models > 0 && loaded_refs > 0 {
-            self.engine.status_message = format!(
-                "已通过拖放导入 {loaded_models} 个参数化模型并叠加 {loaded_refs} 个只读参考底模"
-            );
-        } else if skipped_other > 0 && loaded_models > 0 {
-            self.engine.status_message = format!(
-                "已通过拖放导入 {loaded_models} 个模型（忽略 {skipped_other} 个不支持格式的文件）"
+                "已在后台异步加载 {queued_models} 个模型（忽略 {skipped_other} 个不支持格式的文件）"
             );
         }
     }
@@ -1083,12 +1064,13 @@ impl PvStudioApp {
             plugins::PluginKind::PricingProfile => {
                 match plugins::load_pricing_profile_plugin(&plugin) {
                     Ok(profile) => {
-                        self.engine.dispatch(EngineCommand::UpdatePricingProfile {
+                        if self.dispatch_core_command(EngineCommand::UpdatePricingProfile {
                             profile: profile.clone(),
-                        });
-                        self.engine.dispatch(EngineCommand::ComputeQuote {
-                            profile_override: Some(profile),
-                        });
+                        }) {
+                            self.dispatch_core_command(EngineCommand::ComputeQuote {
+                                profile_override: Some(profile),
+                            });
+                        }
                     }
                     Err(err) => {
                         self.engine.status_message = err;
@@ -1139,6 +1121,61 @@ impl PvStudioApp {
             .join(filename)
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// 判定引擎命令在审图只读模式下是否应被拦截（直接复用 `EngineCommand::is_document_mutating` 唯一真源，
+    /// 并叠加审图模式特例：放行批注记录、模式切换与新建/预设切换，拦截检查点写入）
+    pub(crate) fn is_document_mutating(cmd: &EngineCommand) -> bool {
+        match cmd {
+            EngineCommand::BatchTransaction { commands, .. } => {
+                commands.iter().any(Self::is_document_mutating)
+            }
+            EngineCommand::AddReviewNote { .. }
+            | EngineCommand::ToggleNoteResolved { .. }
+            | EngineCommand::SetWorkMode { .. }
+            | EngineCommand::NewEmptyDocument
+            | EngineCommand::OpenPreset { .. } => false,
+            EngineCommand::SaveCheckpoint { .. } => true,
+            other => other.is_document_mutating(),
+        }
+    }
+
+    /// 桌面端核心引擎命令统一派发闸口：审图只读模式下（且非 AI 试改预览态）拦截全部写模型命令
+    /// 桌面端核心引擎命令统一派发闸口：带审图模式只读守卫与全局安全拦截
+    pub fn dispatch_core_command(&mut self, cmd: EngineCommand) -> bool {
+        if self.review.review_mode_active
+            && self.review.ai_trial_preview.is_none()
+            && Self::is_document_mutating(&cmd)
+        {
+            self.engine.status_message =
+                "当前处于审图批注只读模式，已拦截修改模型命令；如需试改请点击「AI 试改」或切换至三维建模设计"
+                    .to_string();
+            return false;
+        }
+        if matches!(
+            cmd,
+            EngineCommand::NewEmptyDocument | EngineCommand::OpenPreset { .. }
+        ) {
+            self.clear_document_dialogs_and_rollback();
+        }
+        self.engine.dispatch(cmd);
+        true
+    }
+
+    /// 桌面端核心引擎命令统一派发闸口（带结果返回，供需要读取 `CommandOutcome` 的调用方使用）
+    pub fn try_dispatch_core_command(
+        &mut self,
+        cmd: EngineCommand,
+    ) -> Result<pv_engine::CommandOutcome, String> {
+        if self.review.review_mode_active
+            && self.review.ai_trial_preview.is_none()
+            && Self::is_document_mutating(&cmd)
+        {
+            let msg = "当前处于审图批注只读模式，已拦截修改模型命令；如需试改请点击「AI 试改」或切换至三维建模设计".to_string();
+            self.engine.status_message = msg.clone();
+            return Err(msg);
+        }
+        self.engine.try_dispatch(cmd).map_err(|e| e.to_string())
     }
 
     /// 统一导出拦截入口：导出与文档文件 I/O 命令先弹窗确认路径
@@ -1260,9 +1297,17 @@ impl PvStudioApp {
         if let Some(action) = confirm {
             self.dialogs.pending_delete_action = Some(action);
         } else {
-            self.engine.dispatch(EngineCommand::DeleteNode { node_id });
-            if !self.engine.status_message.contains("Ctrl+Z") {
-                self.engine.status_message.push_str("（Ctrl+Z 可撤销）");
+            self.dispatch_core_command(EngineCommand::DeleteNode { node_id });
+            if self.engine.status_message
+                != "当前处于审图批注只读模式，已拦截修改模型命令；如需试改请点击「AI 试改」或切换至三维建模设计"
+                && !self
+                    .engine
+                    .status_message
+                    .contains(pv_engine::SHORTCUT_UNDO)
+            {
+                self.engine
+                    .status_message
+                    .push_str(&format!("（{} 可撤销）", pv_engine::SHORTCUT_UNDO));
             }
         }
     }
@@ -1284,7 +1329,7 @@ impl PvStudioApp {
         if let Some(action) = confirm {
             self.dialogs.pending_delete_action = Some(action);
         } else {
-            self.engine.dispatch(EngineCommand::DeleteAssemblyPoint {
+            self.dispatch_core_command(EngineCommand::DeleteAssemblyPoint {
                 assembly_index: index,
             });
         }
@@ -1295,6 +1340,8 @@ impl PvStudioApp {
         if self.engine.tabs.len() <= 1 {
             return;
         }
+        // 先回滚任何尚未确认的轻悬浮预览事务，避免只开窗预览却误将原干净模型判成“未保存”或丢失原标签 Undo 栈
+        dialogs::rollback_pending_dialog_preview(self, None);
         if self.engine.tabs.get(idx).is_some_and(|t| t.doc.dirty) {
             self.dialogs.pending_close_action = Some(PendingCloseAction::CloseTab(idx));
         } else {
@@ -1304,8 +1351,8 @@ impl PvStudioApp {
             ) {
                 dialogs::rollback_mesh_precision(self);
             }
+            self.clear_document_dialogs_and_rollback();
             self.engine.close_tab(idx);
-            self.dialogs.clear_document_dialogs();
             self.ui.clear_selection_and_drafts();
         }
     }
@@ -1335,24 +1382,28 @@ impl PvStudioApp {
         match result {
             Ok(out) => {
                 let cmd_count = out.commands.len();
-                if cmd_count > 1 {
-                    self.engine.dispatch(EngineCommand::BatchTransaction {
+                let allowed = if cmd_count > 1 {
+                    self.dispatch_core_command(EngineCommand::BatchTransaction {
                         label: format!("插件「{plugin_name}」批量操作"),
                         commands: out.commands,
-                    });
+                    })
                 } else if let Some(cmd) = out.commands.into_iter().next() {
-                    self.engine.dispatch(cmd);
-                }
-                if let Some(msg) = out.status_message {
-                    self.engine.status_message = msg;
-                } else if !out.exported_files.is_empty() {
-                    self.engine.status_message = format!(
-                        "插件「{plugin_name}」已导出：{}",
-                        out.exported_files.join(", ")
-                    );
+                    self.dispatch_core_command(cmd)
                 } else {
-                    self.engine.status_message =
-                        format!("插件「{plugin_name}」执行完成（已派发 {cmd_count} 条命令）");
+                    true
+                };
+                if allowed {
+                    if let Some(msg) = out.status_message {
+                        self.engine.status_message = msg;
+                    } else if !out.exported_files.is_empty() {
+                        self.engine.status_message = format!(
+                            "插件「{plugin_name}」已导出：{}",
+                            out.exported_files.join(", ")
+                        );
+                    } else {
+                        self.engine.status_message =
+                            format!("插件「{plugin_name}」执行完成（已派发 {cmd_count} 条命令）");
+                    }
                 }
             }
             Err(err) => {
@@ -1361,49 +1412,468 @@ impl PvStudioApp {
         }
     }
 
+    /// 后台工作线程异步加载单个或批量 `.pvdoc` / `.ghpv` / `.sc` 模型（不阻塞 60fps UI 主循环）
+    pub fn spawn_async_load_files(&mut self, paths: Vec<String>) {
+        if paths.is_empty() {
+            return;
+        }
+        if paths.len() == 1 {
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let file_name = std::path::Path::new(&path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&path)
+                .to_string();
+            let path_for_worker = path.clone();
+            self.io.bg_pipeline.spawn_job_with_payload(
+                TaskKind::BigFileLoad,
+                0,
+                0,
+                format!("加载 {file_name}"),
+                Box::new(move |token, progress| {
+                    if token.is_cancelled() {
+                        return Err("文件加载已取消".to_string());
+                    }
+                    progress.set_pct(25);
+                    let (tab, message) = pv_engine::load_document_tab_from_path(&path_for_worker)
+                        .map_err(|e| e.to_string())?;
+                    if token.is_cancelled() {
+                        return Err("文件加载已取消".to_string());
+                    }
+                    progress.set_pct(100);
+                    Ok((
+                        message.clone(),
+                        Box::new(AsyncTabLoadedPayload {
+                            path: path_for_worker,
+                            tab: Box::new(tab),
+                            message,
+                        }),
+                    ))
+                }),
+            );
+            self.engine.status_message = format!("正在后台加载模型：{file_name}…");
+        } else {
+            let total = paths.len();
+            self.io.bg_pipeline.spawn_job_with_payload(
+                TaskKind::MultiFileLoad,
+                0,
+                0,
+                format!("批量加载 {total} 份模型"),
+                Box::new(move |token, progress| {
+                    let mut loaded = Vec::new();
+                    let mut errors = Vec::new();
+                    for (idx, p) in paths.iter().enumerate() {
+                        if token.is_cancelled() {
+                            return Err("批量加载已取消".to_string());
+                        }
+                        let pct = (((idx + 1) * 100) / total.max(1)).min(100) as u8;
+                        match pv_engine::load_document_tab_from_path(p) {
+                            Ok((tab, msg)) => loaded.push((p.clone(), tab, msg)),
+                            Err(err) => errors.push(format!("{p}: {err}")),
+                        }
+                        progress.set_pct(pct);
+                    }
+                    if token.is_cancelled() {
+                        return Err("批量加载已取消".to_string());
+                    }
+                    let summary = if errors.is_empty() {
+                        format!("批量加载完成：共 {} 份模型", loaded.len())
+                    } else {
+                        format!(
+                            "批量加载完成：成功 {} 份，失败 {} 份",
+                            loaded.len(),
+                            errors.len()
+                        )
+                    };
+                    Ok((
+                        summary,
+                        Box::new(AsyncMultiLoadedPayload { loaded, errors }),
+                    ))
+                }),
+            );
+            self.engine.status_message = format!("正在后台批量加载 {total} 份模型…");
+        }
+    }
+
+    /// 后台线程递归扫描单/多个目录下的模型、`.stl/.obj` 底模与 AI 条件文件
+    pub fn spawn_async_dirs_scan(&mut self, dir_paths: Vec<String>, open_loaded_batch: bool) {
+        if dir_paths.is_empty() {
+            return;
+        }
+        let primary_dir = dir_paths.first().cloned().unwrap_or_default();
+        let primary_dir_display = primary_dir.clone();
+        let dir_count = dir_paths.len();
+        self.io.bg_pipeline.spawn_job_with_payload(
+            TaskKind::DirScan,
+            0,
+            0,
+            if dir_count > 1 {
+                format!("扫描 {dir_count} 个目录")
+            } else {
+                "扫描项目目录".to_string()
+            },
+            Box::new(move |token, progress| {
+                if token.is_cancelled() {
+                    return Err("目录扫描已取消".to_string());
+                }
+                let mut models = Vec::new();
+                let mut ref_meshes = Vec::new();
+                let mut ai_conds = Vec::new();
+                for (idx, dp) in dir_paths.iter().enumerate() {
+                    if token.is_cancelled() {
+                        return Err("目录扫描已取消".to_string());
+                    }
+                    let root = std::path::Path::new(dp);
+                    models.extend(project_dialogs::scan_model_files_in_dir(root, 6));
+                    ref_meshes.extend(project_dialogs::scan_reference_mesh_files_in_dir(root, 6));
+                    for c in pv_ai::planner::batch_build::collect_batch_spec_files(root, 4) {
+                        ai_conds.push(c.to_string_lossy().into_owned());
+                    }
+                    let pct = (((idx + 1) * 100) / dir_count.max(1)).min(100) as u8;
+                    progress.set_pct(pct);
+                }
+                models.sort();
+                models.dedup();
+                ref_meshes.sort();
+                ref_meshes.dedup();
+                ai_conds.sort();
+                ai_conds.dedup();
+                let msg = format!(
+                    "目录扫描完成：{} 个模型，{} 个 .stl/.obj 底模",
+                    models.len(),
+                    ref_meshes.len()
+                );
+                Ok((
+                    msg,
+                    Box::new(AsyncDirScanPayload {
+                        dir_path: primary_dir,
+                        models,
+                        ref_meshes,
+                        ai_conds,
+                        open_loaded_batch,
+                    }),
+                ))
+            }),
+        );
+        self.engine.status_message = if dir_count > 1 {
+            format!("正在后台扫描 {dir_count} 个目录…")
+        } else {
+            format!("正在后台扫描目录：{primary_dir_display}…")
+        };
+    }
+
+    /// 后台线程递归扫描单个目录下的模型与 `.stl/.obj` 底模文件
+    pub fn spawn_async_dir_scan(&mut self, dir_path: String, open_loaded_batch: bool) {
+        self.spawn_async_dirs_scan(vec![dir_path], open_loaded_batch);
+    }
+
+    /// 后台线程异步重算 14 列设备报价与 BOM（过期 revision 自动作废）
+    pub fn spawn_async_quote_compute(&mut self) {
+        let Some(tab) = self.engine.current() else {
+            return;
+        };
+        let tab_uid = tab.tab_uid;
+        let doc_rev = tab.scene.revision;
+        let doc = tab.doc.clone();
+        let scene = Arc::clone(&tab.scene);
+        let profile = tab.pricing_profile.clone();
+        self.io.bg_pipeline.spawn_job_with_payload(
+            TaskKind::BomRecalc,
+            tab_uid,
+            doc_rev,
+            "14 列报价核算".to_string(),
+            Box::new(move |token, progress| {
+                if token.is_cancelled() {
+                    return Err("报价核算已取消".to_string());
+                }
+                progress.set_pct(30);
+                let report = pv_engine::QuoteEngine::evaluate(&doc, &scene, &profile)
+                    .map_err(|e| format!("报价核算失败：{e}"))?;
+                if token.is_cancelled() {
+                    return Err("报价核算已取消".to_string());
+                }
+                progress.set_pct(100);
+                Ok((
+                    "后台 14 列报价与 BOM 核算完成".to_string(),
+                    Box::new(AsyncQuotePayload { report }),
+                ))
+            }),
+        );
+        self.engine.status_message = "正在后台核算 BOM 与 14 列报价…".to_string();
+    }
+
     fn poll_background_pipeline(&mut self, ctx: &egui::Context) {
-        if let Some(tab) = self.engine.current() {
-            self.io
-                .bg_pipeline
-                .cancel_stale_auto_backup(tab.tab_uid, tab.scene.revision);
+        let open_tabs: Vec<(u64, u64)> = self
+            .engine
+            .tabs
+            .iter()
+            .map(|t| (t.tab_uid, t.scene.revision))
+            .collect();
+        self.io.bg_pipeline.cancel_stale_for_open_tabs(&open_tabs);
+
+        if self.io.bg_pipeline.has_active_jobs() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
-        if self.io.bg_pipeline.has_active_backup() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(120));
-        }
-        for job_res in self.io.bg_pipeline.poll() {
-            match job_res {
-                BackgroundJobResult::BackupFinished {
-                    path,
-                    bytes,
-                    manual,
-                    result,
-                    ..
-                } => {
+        for mut ev in self.io.bg_pipeline.poll_jobs() {
+            if let Some(BackgroundJobResult::BackupFinished {
+                path,
+                bytes,
+                manual,
+                result,
+                ..
+            }) = ev.backup.take()
+            {
+                let op = self.diag.next_op_id();
+                match result {
+                    Ok(()) => {
+                        self.diag.record_event(
+                            op,
+                            "INFO",
+                            "backup",
+                            &format!("后台备份完成：{path}（{bytes} 字节）"),
+                        );
+                        if manual {
+                            self.engine.status_message =
+                                format!("已备份当前模型至 {path}（{bytes} 字节）");
+                        }
+                    }
+                    Err(err) => {
+                        self.diag.record_event(
+                            op,
+                            "WARN",
+                            "backup",
+                            &format!("后台备份异常：{err}"),
+                        );
+                        if manual {
+                            self.engine.status_message = format!("手动备份失败：{err}");
+                        }
+                    }
+                }
+                continue;
+            }
+            if ev.cancelled {
+                continue;
+            }
+            match ev.kind {
+                TaskKind::Backup => {}
+                TaskKind::StepExport
+                | TaskKind::DxfExport
+                | TaskKind::DwgExport
+                | TaskKind::PackageExport => {
                     let op = self.diag.next_op_id();
-                    match result {
-                        Ok(()) => {
-                            self.diag.record_event(
-                                op,
-                                "INFO",
-                                "backup",
-                                &format!("后台备份完成：{path}（{bytes} 字节）"),
-                            );
-                            if manual {
-                                self.engine.status_message =
-                                    format!("已备份当前模型至 {path}（{bytes} 字节）");
-                            }
+                    match ev.outcome {
+                        Ok(msg) => {
+                            self.diag.record_event(op, "INFO", "export", &msg);
+                            self.engine.status_message = msg;
                         }
                         Err(err) => {
-                            self.diag.record_event(
-                                op,
-                                "WARN",
-                                "backup",
-                                &format!("后台备份异常：{err}"),
+                            self.diag.record_event(op, "WARN", "export", &err);
+                            self.engine.status_message = err;
+                        }
+                    }
+                }
+                TaskKind::BigFileLoad => {
+                    let payload = ev.take_payload::<AsyncTabLoadedPayload>();
+                    match (ev.outcome, payload) {
+                        (Ok(_), Some(payload)) => {
+                            project_dialogs::record_recent_file(
+                                &mut self.io.recent_files,
+                                &payload.path,
                             );
-                            if manual {
-                                self.engine.status_message = format!("手动备份失败：{err}");
+                            self.engine.attach_loaded_tab(
+                                &payload.path,
+                                *payload.tab,
+                                payload.message,
+                            );
+                        }
+                        (Err(err), _) => {
+                            self.engine.status_message = err;
+                        }
+                        _ => {}
+                    }
+                }
+                TaskKind::MultiFileLoad => {
+                    if let Some(payload) = ev.take_payload::<AsyncMultiLoadedPayload>() {
+                        let ok_cnt = payload.loaded.len();
+                        let err_cnt = payload.errors.len();
+                        for (p, tab, msg) in payload.loaded {
+                            project_dialogs::record_recent_file(&mut self.io.recent_files, &p);
+                            self.engine.attach_loaded_tab(&p, tab, msg);
+                        }
+                        self.engine.status_message = if err_cnt > 0 {
+                            let hint = payload.errors.first().map_or("加载异常", String::as_str);
+                            format!("批量加载完成：成功 {ok_cnt} 个，失败 {err_cnt} 个（{hint}）")
+                        } else {
+                            format!("已在后台打开 {ok_cnt} 个模型标签页")
+                        };
+                    } else if let Err(err) = ev.outcome {
+                        self.engine.status_message = err;
+                    }
+                }
+                TaskKind::DirScan => {
+                    if let Some(payload) = ev.take_payload::<AsyncDirScanPayload>() {
+                        if payload.open_loaded_batch {
+                            const MAX_BATCH: usize = 12;
+                            const MAX_REF: usize = 6;
+                            if !payload.ai_conds.is_empty() {
+                                self.ui.show_inspector_panel = true;
+                                self.ui.inspector_tab = InspectorTab::AiModeling;
+                                ai_file_ingest::ingest_batch_files_into_ai_chat(
+                                    self,
+                                    &payload.ai_conds,
+                                );
+                            }
+                            let m_batch: Vec<String> =
+                                payload.models.into_iter().take(MAX_BATCH).collect();
+                            let m_cnt = m_batch.len();
+                            if !m_batch.is_empty() {
+                                self.spawn_async_load_files(m_batch);
+                            }
+                            let mut ref_cnt = 0_usize;
+                            for mp in payload.ref_meshes.into_iter().take(MAX_REF) {
+                                self.dispatch_core_command(EngineCommand::LoadReferenceMesh {
+                                    path: mp,
+                                    scale: 1.0,
+                                });
+                                ref_cnt += 1;
+                            }
+                            if m_cnt == 0 && ref_cnt == 0 && !payload.ai_conds.is_empty() {
+                                self.engine.status_message = format!(
+                                    "已从拖放目录解析 {} 个 AI 工程条件文件",
+                                    payload.ai_conds.len()
+                                );
+                            } else if m_cnt == 0 && ref_cnt == 0 && payload.ai_conds.is_empty() {
+                                self.engine.status_message =
+                                    "拖入的文件夹中未找到支持的模型、底模或工艺条件文件"
+                                        .to_string();
+                            }
+                        } else {
+                            let m_cnt = payload.models.len();
+                            let r_cnt = payload.ref_meshes.len();
+                            if let Some(ProjectDialog::ProjectFileIo {
+                                folder_path,
+                                folder_scanned_files,
+                                folder_ref_meshes,
+                                ..
+                            }) = &mut self.dialogs.project_dialog
+                            {
+                                *folder_path = payload.dir_path;
+                                *folder_scanned_files = payload.models;
+                                *folder_ref_meshes = payload.ref_meshes;
+                            } else {
+                                self.dialogs.project_dialog = Some(ProjectDialog::ProjectFileIo {
+                                    scanned_files: project_dialogs::scan_local_pvdoc_files(),
+                                    folder_path: payload.dir_path,
+                                    folder_scanned_files: payload.models,
+                                    folder_ref_meshes: payload.ref_meshes,
+                                    ref_mesh_scale: 1.0,
+                                });
+                            }
+                            self.engine.status_message = format!(
+                                "目录扫描完成：发现 {m_cnt} 个模型文件、{r_cnt} 个 .stl/.obj 底模"
+                            );
+                        }
+                    } else if let Err(err) = ev.outcome {
+                        self.engine.status_message = err;
+                    }
+                }
+                TaskKind::Preview2DRebuild => {
+                    let payload = ev.take_payload::<AsyncPreview2DPayload>();
+                    match (ev.outcome, payload) {
+                        (Ok(_), Some(payload)) => {
+                            if let Some(ProjectDialog::Drawing2DPreview(state)) =
+                                &mut self.dialogs.project_dialog
+                            {
+                                state.pending_key = None;
+                                state.rebuild_deferred = false;
+                                if self.engine.current().is_some_and(|t| {
+                                    t.tab_uid == payload.cache.key.tab_uid
+                                        && t.scene.revision == payload.cache.key.scene_revision
+                                }) {
+                                    if !payload.part_nos.is_empty() {
+                                        let active_nos: std::collections::BTreeSet<&str> =
+                                            payload.part_nos.iter().map(String::as_str).collect();
+                                        state
+                                            .checked_parts
+                                            .retain(|p| active_nos.contains(p.as_str()));
+                                        state
+                                            .known_parts
+                                            .retain(|p| active_nos.contains(p.as_str()));
+                                        for pno in payload.part_nos {
+                                            if state.known_parts.insert(pno.clone()) {
+                                                state.checked_parts.insert(pno);
+                                            }
+                                        }
+                                    }
+                                    state.cache = Some(payload.cache);
+                                    state.cancelled_key = None;
+                                }
                             }
                         }
+                        (Err(err), _) => {
+                            if let Some(ProjectDialog::Drawing2DPreview(state)) =
+                                &mut self.dialogs.project_dialog
+                            {
+                                state.cancelled_key = state.pending_key.take();
+                                state.rebuild_deferred = false;
+                            }
+                            self.engine.status_message = err;
+                        }
+                        _ => {
+                            if let Some(ProjectDialog::Drawing2DPreview(state)) =
+                                &mut self.dialogs.project_dialog
+                            {
+                                state.pending_key = None;
+                            }
+                        }
+                    }
+                }
+                TaskKind::BomRecalc => {
+                    let payload = ev.take_payload::<AsyncQuotePayload>();
+                    if let (Ok(_), Some(payload)) = (&ev.outcome, payload) {
+                        let _ = self.engine.apply_async_quote_if_matching(
+                            ev.key.tab_uid,
+                            ev.key.doc_revision,
+                            payload.report,
+                        );
+                    } else if let Err(err) = ev.outcome {
+                        self.engine.status_message = err;
+                    }
+                }
+                TaskKind::StrengthRecalc => {
+                    let prev_pending = self.io.pending_strength_key.take();
+                    let payload = ev.take_payload::<AsyncStrengthPayload>();
+                    match (ev.outcome, payload) {
+                        (Ok(_), Some(payload)) => {
+                            if let Some(ProjectDialog::StrengthCalc {
+                                hazard_group,
+                                check_full_vacuum,
+                                cache,
+                            }) = &mut self.dialogs.project_dialog
+                                && *hazard_group == payload.hazard_group
+                                && *check_full_vacuum == payload.check_full_vacuum
+                                && self.engine.current().is_some_and(|t| {
+                                    t.tab_uid == payload.tab_uid
+                                        && t.scene.revision == payload.scene_revision
+                                })
+                            {
+                                *cache = Some(Box::new(project_dialogs::StrengthCalcCache {
+                                    tab_uid: payload.tab_uid,
+                                    scene_revision: payload.scene_revision,
+                                    hazard_group: payload.hazard_group,
+                                    check_full_vacuum: payload.check_full_vacuum,
+                                    report: payload.report,
+                                }));
+                                self.io.cancelled_strength_key = None;
+                            }
+                        }
+                        (Err(err), _) => {
+                            self.io.cancelled_strength_key = prev_pending;
+                            self.engine.status_message = err;
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -1421,14 +1891,14 @@ impl PvStudioApp {
             match act {
                 UiAction::SwitchTab(i) => {
                     if i != self.engine.active_tab {
+                        self.clear_document_dialogs_and_rollback();
                         self.engine.active_tab = i;
-                        self.dialogs.clear_document_dialogs();
                         self.ui.clear_selection_and_drafts();
                     }
                 }
                 UiAction::RequestCloseTab(i) => self.request_close_tab(i),
                 UiAction::NewEmptyDocument => {
-                    self.engine.dispatch(EngineCommand::NewEmptyDocument);
+                    self.dispatch_core_command(EngineCommand::NewEmptyDocument);
                 }
                 UiAction::OpenEditSelected => self.open_edit_dialog_for_selected(),
                 UiAction::ClearSelection => {
@@ -1466,18 +1936,34 @@ impl PvStudioApp {
                 UiAction::SetContextMenu(menu) => {
                     self.ui.viewport_context_menu = menu;
                 }
-                UiAction::OpenTriClipDialog => {
-                    self.dialogs.active_dialog = Some(ActiveDialog::TriClip);
+                UiAction::OpenClipDrawer => {
+                    InspectorTab::open_clip_drawer(self, ctx);
                 }
                 UiAction::FitView => self.engine.fit_current_view(),
                 UiAction::ApplyStandardView(sv) => self.engine.apply_standard_view(sv),
                 UiAction::ShowAllParts => {
-                    self.engine.dispatch(EngineCommand::ShowAllParts);
+                    self.dispatch_core_command(EngineCommand::ShowAllParts);
                 }
                 UiAction::ComputeQuote => {
-                    self.engine.dispatch(EngineCommand::ComputeQuote {
-                        profile_override: None,
-                    });
+                    self.spawn_async_quote_compute();
+                }
+                UiAction::CancelBackgroundJob(kind) => {
+                    self.io.bg_pipeline.cancel_job(kind);
+                    match kind {
+                        TaskKind::StrengthRecalc => {
+                            self.io.cancelled_strength_key = self.io.pending_strength_key.take();
+                        }
+                        TaskKind::Preview2DRebuild => {
+                            if let Some(ProjectDialog::Drawing2DPreview(state)) =
+                                &mut self.dialogs.project_dialog
+                            {
+                                state.cancelled_key = state.pending_key.take();
+                                state.rebuild_deferred = false;
+                            }
+                        }
+                        _ => {}
+                    }
+                    self.engine.status_message = format!("已取消后台任务：{}", kind.display_name());
                 }
                 UiAction::OpenDrcInspector => {
                     self.ui.show_inspector_panel = true;
@@ -1489,12 +1975,13 @@ impl PvStudioApp {
                     self.engine.status_message = msg;
                 }
                 UiAction::UndoAgentActivity => {
-                    self.engine.dispatch(EngineCommand::Undo);
-                    self.agent.agent_activity.record_activity(
-                        "undo",
-                        "已通过视口徽标撤销最近改动",
-                        None,
-                    );
+                    if self.dispatch_core_command(EngineCommand::Undo) {
+                        self.agent.agent_activity.record_activity(
+                            "undo",
+                            "已通过视口徽标撤销最近改动",
+                            None,
+                        );
+                    }
                 }
                 UiAction::HideAgentBadge => {
                     self.agent.agent_activity.cursor_visible = false;
@@ -1541,6 +2028,7 @@ impl PvStudioApp {
                 control_bridge: None,
                 agent_activity: control_bridge::AgentActivityState::default(),
                 workspace_root: std::path::PathBuf::from("."),
+                allow_ai_disk_write: true,
             },
             review: ReviewOverlayState::default(),
             diag: DiagnosticsRuntime::new_in_memory(),
@@ -1562,11 +2050,15 @@ impl eframe::App for PvStudioApp {
         self.poll_background_pipeline(&ctx);
         self.poll_pending_plugin(&ctx);
         self.poll_native_picker(&ctx);
+        let read_only_review =
+            self.review.review_mode_active && self.review.ai_trial_preview.is_none();
         if let Some(bridge) = &self.agent.control_bridge
             && bridge.drain_and_execute(
                 &mut self.engine,
                 &mut self.agent.agent_activity,
                 Some(&self.agent.workspace_root),
+                read_only_review,
+                self.agent.allow_ai_disk_write,
             )
         {
             ctx.request_repaint();
@@ -1672,22 +2164,25 @@ impl eframe::App for PvStudioApp {
         // 统一结算本帧产生的 UI 动作
         self.settle_ui_actions(&ctx, frame_actions);
 
-        // 6. 浮层：Esc 单层消费链（后开先关：参数弹窗 → 项目弹窗 → 右键菜单 → 测距/选中）
+        // 6. 浮层：Esc 单层消费链（AI 设置弹窗 → 参数弹窗 → 项目弹窗 → 右键菜单 → 测距/选中）
         let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let top_modal_open = self.dialogs.pending_export_action.is_some()
             || self.dialogs.pending_delete_action.is_some()
             || self.dialogs.pending_close_action.is_some()
+            || self.dialogs.confirm_discard_active_dialog
+            || self.dialogs.confirm_discard_project_dialog
+            || self.dialogs.confirm_review_quote_apply
             || self.dialogs.show_about_dialog
             || self.dialogs.show_palette
             || self.ui.viewport_context_menu.is_some();
-        // 参数弹窗可能由项目弹窗再打开（如公式计算书），Esc 必须先关参数弹窗，
-        // 否则会把下层项目弹窗关掉、把上层留在屏幕上。
-        let active_esc = esc_pressed && !top_modal_open;
+        let active_esc = esc_pressed && !top_modal_open && !self.agent.ai_modeling.show_settings;
         let project_esc = active_esc && self.dialogs.active_dialog.is_none();
-
         self.show_viewport_context_menu(&ctx);
         show_active_dialog(self, &ctx, active_esc);
         ai_modeling_panel::show_detached_ai_window(self, &ctx);
+        ai_settings_dialog::show_ai_settings_modal(self, &ctx, esc_pressed && !top_modal_open);
+        step_import_dialog::show_step_import_modal(self, &ctx);
+        ref_canvas_dialog::show_ref_canvas_window(self, &ctx);
         show_project_dialog(self, &ctx, project_esc);
         show_command_palette(self, &ctx);
         self.show_about_window(&ctx);
@@ -1836,5 +2331,420 @@ fn migrate_legacy_user_data(paths: &pv_storage::app_paths::AppPaths) {
             }
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_review_mode_blocks_ctrl_z_ai_tree_inspector_and_bridge() {
+        let mut app = PvStudioApp::new_for_test();
+        assert!(app.dispatch_core_command(EngineCommand::OpenPreset {
+            key: "v1101".to_string(),
+        }));
+        assert!(app.dispatch_core_command(EngineCommand::SaveCheckpoint {
+            label: "基线".to_string(),
+        }));
+
+        // 进入审图只读模式
+        app.set_ui_work_mode(review_mode::UiWorkMode::Review);
+        assert!(app.review.review_mode_active);
+        assert!(app.review.ai_trial_preview.is_none());
+
+        // 1. Ctrl+Z / QAT / 元件树 Undo/Redo 必须拦截
+        assert!(!app.dispatch_core_command(EngineCommand::Undo));
+        assert!(!app.dispatch_core_command(EngineCommand::Redo));
+
+        // 2. 属性栏写模型命令（UpdateLining / SetMfgStage / RestoreCheckpoint / SetComponentStandard / DeleteNode）必须拦截
+        assert!(!app.dispatch_core_command(EngineCommand::UpdateLining {
+            lining: pv_model::LiningSpec::default(),
+        }));
+        assert!(!app.dispatch_core_command(EngineCommand::SetMfgStage {
+            node_id: 1,
+            stage: pv_model::MfgStage::Completed,
+        }));
+        assert!(!app.dispatch_core_command(EngineCommand::RestoreCheckpoint { index: 0 }));
+        assert!(
+            !app.dispatch_core_command(EngineCommand::SetComponentStandard {
+                node_id: 1,
+                standard: "GB/T 150.3-2024".to_string(),
+            })
+        );
+        assert!(!app.dispatch_core_command(EngineCommand::DeleteNode { node_id: 1 }));
+        assert!(
+            !app.dispatch_core_command(EngineCommand::UpdatePricingProfile {
+                profile: pv_engine::PricingProfile::default(),
+            })
+        );
+        assert!(!app.dispatch_core_command(EngineCommand::BatchTransaction {
+            label: "混合事务".to_string(),
+            commands: vec![EngineCommand::ShowAllParts, EngineCommand::Undo],
+        }));
+        assert!(!app.dispatch_core_command(EngineCommand::ToggleStressTubeBundle));
+        assert!(!app.dispatch_core_command(EngineCommand::DuplicateNode { node_id: 1 }));
+        assert!(!app.dispatch_core_command(EngineCommand::AutoAssignColors));
+        assert!(!app.dispatch_core_command(EngineCommand::ToggleOrientation { assembly_index: 0 }));
+
+        // ApiAgent 底层工具执行入口在审图只读模式下同样强制拦截写工具
+        let ws_ro = app.agent.workspace_root.clone();
+        let (tool_reply, _, _, tool_mut) =
+            ai_agent::run_tool_on_engine(&mut app.engine, "undo", &json!({}), &ws_ro, true, true);
+        assert!(!tool_mut);
+        assert!(tool_reply.contains("\"ok\":false"));
+
+        // 3. 只读/批注/临时报价测算命令放行
+        assert!(app.dispatch_core_command(EngineCommand::ShowAllParts));
+        assert!(app.dispatch_core_command(EngineCommand::AddReviewNote {
+            target_node: None,
+            author: "审图员".to_string(),
+            content: "核查壁厚".to_string(),
+        }));
+        assert!(app.dispatch_core_command(EngineCommand::ComputeQuote {
+            profile_override: None,
+        }));
+
+        // 4. ControlBridge 在审图只读态拦截写模型工具，放行只读工具
+        let blocked_req = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "undo", "arguments": {} }
+        });
+        let blocked_resp = control_bridge::execute_rpc_on_desktop(
+            &mut app.engine,
+            &mut app.agent.agent_activity,
+            &blocked_req,
+            None,
+            true,
+            true,
+        );
+        assert_eq!(
+            blocked_resp
+                .as_ref()
+                .and_then(|v| v.get("error"))
+                .and_then(|e| e.get("code"))
+                .and_then(|c| c.as_i64()),
+            Some(-32000)
+        );
+        let readonly_req = json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": "inspect_tree", "arguments": {} }
+        });
+        let readonly_resp = control_bridge::execute_rpc_on_desktop(
+            &mut app.engine,
+            &mut app.agent.agent_activity,
+            &readonly_req,
+            None,
+            true,
+            true,
+        );
+        assert!(
+            readonly_resp
+                .as_ref()
+                .and_then(|v| v.get("result"))
+                .is_some()
+        );
+
+        // 5. AI 面板执行修改指令强制切入「AI 试改预览态」并允许在试改事务内修改
+        ai_modeling_panel::execute_natural_language_prompt(&mut app, "把筒体壁厚改为 20");
+        assert!(
+            app.review.ai_trial_preview.is_some(),
+            "审图模式下 AI 面板改模必须自动切入试改预览态"
+        );
+    }
+
+    #[test]
+    fn test_dialog_confirm_clears_dirty_and_x_triggers_confirm() {
+        let mut app = PvStudioApp::new_for_test();
+        let ctx = egui::Context::default();
+        let raw = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+
+        // 场景 A：编辑后点击确定提交，应清除 dirty，不触发放弃确认
+        app.dialogs.active_dialog_dirty = true;
+        app.dialogs.confirm_discard_active_dialog = false;
+        app.dialogs.confirm_discard_project_dialog = false;
+        let mut submit_state = dialogs::DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: true,
+            close_clicked: true,
+            submit_cmd: Some(EngineCommand::ShowAllParts),
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        };
+        let mut out_a = ctx.run_ui(raw(), |ui| {
+            dialogs::finalize_active_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                ActiveDialog::new_cylinder(1200.0),
+                &mut submit_state,
+            );
+        });
+        out_a.textures_delta.clear();
+        assert!(!app.dialogs.active_dialog_dirty);
+        assert!(!app.dialogs.confirm_discard_active_dialog);
+        assert!(app.dialogs.active_dialog.is_none());
+
+        // 场景 B：编辑后点击右上角 ×（keep_open = false），应触发放弃确认并复位 keep_open
+        app.dialogs.active_dialog_dirty = true;
+        app.dialogs.confirm_discard_active_dialog = false;
+        let mut x_state = dialogs::DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: false,
+            close_clicked: false,
+            submit_cmd: None,
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        };
+        let mut out_b = ctx.run_ui(raw(), |ui| {
+            dialogs::finalize_active_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                ActiveDialog::new_cylinder(1200.0),
+                &mut x_state,
+            );
+        });
+        out_b.textures_delta.clear();
+        assert!(app.dialogs.confirm_discard_active_dialog);
+        assert!(!app.dialogs.confirm_discard_project_dialog);
+        assert!(x_state.keep_open);
+        assert!(app.dialogs.active_dialog.is_some());
+
+        // 场景 C：确认框已打开期间，即使再次发生底层关闭请求（close_clicked=true, keep_open=false），
+        // 也不得绕过确认静默丢弃编辑
+        let mut second_close = dialogs::DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: false,
+            close_clicked: true,
+            submit_cmd: None,
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        };
+        let mut out_c = ctx.run_ui(raw(), |ui| {
+            dialogs::finalize_active_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                ActiveDialog::new_cylinder(1200.0),
+                &mut second_close,
+            );
+        });
+        out_c.textures_delta.clear();
+        assert!(app.dialogs.confirm_discard_active_dialog);
+        assert!(app.dialogs.active_dialog_dirty);
+        assert!(second_close.keep_open);
+        assert!(!second_close.close_clicked);
+        assert!(app.dialogs.active_dialog.is_some());
+
+        // 场景 D：确认框打开期间按 Esc，应取消确认框并留在编辑状态而不丢失修改
+        let esc_raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut after_esc = dialogs::DialogFrameState {
+            shell_mat: Some("Q345R".to_string()),
+            design_p: 0.6,
+            design_t: 100.0,
+            corr_a: 2.0,
+            weld_phi: 0.85,
+            keep_open: true,
+            close_clicked: false,
+            submit_cmd: None,
+            extra_cmds: Vec::new(),
+            apply_bg: None,
+            apply_scheme: None,
+        };
+        let mut out_d = ctx.run_ui(esc_raw.clone(), |ui| {
+            dialogs::finalize_active_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                ActiveDialog::new_cylinder(1200.0),
+                &mut after_esc,
+            );
+        });
+        out_d.textures_delta.clear();
+        assert!(!app.dialogs.confirm_discard_active_dialog);
+        assert!(app.dialogs.active_dialog_dirty);
+        assert!(app.dialogs.active_dialog.is_some());
+
+        // 场景 E：项目弹窗（Quote14）脏状态下点关闭触发确认框；确认框期间再次关闭/按 Esc 不得丢弃
+        app.dialogs.project_dialog_dirty = true;
+        app.dialogs.confirm_discard_project_dialog = false;
+        let quote_dlg = ProjectDialog::Quote14 {
+            profile: pv_engine::PricingProfile::default(),
+            show_profile_editor: false,
+            cache: None,
+        };
+        let mut p_frame1 = project_dialogs::ProjectDialogFrameState {
+            keep_open: false,
+            close_clicked: true,
+            ..Default::default()
+        };
+        let mut pout1 = ctx.run_ui(raw(), |ui| {
+            project_dialogs::finalize_project_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                quote_dlg.clone(),
+                &mut p_frame1,
+            );
+        });
+        pout1.textures_delta.clear();
+        assert!(app.dialogs.confirm_discard_project_dialog);
+        assert!(app.dialogs.project_dialog_dirty);
+        assert!(app.dialogs.project_dialog.is_some());
+
+        let mut p_frame2 = project_dialogs::ProjectDialogFrameState {
+            keep_open: false,
+            close_clicked: true,
+            ..Default::default()
+        };
+        let mut pout2 = ctx.run_ui(raw(), |ui| {
+            project_dialogs::finalize_project_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                quote_dlg.clone(),
+                &mut p_frame2,
+            );
+        });
+        pout2.textures_delta.clear();
+        assert!(app.dialogs.confirm_discard_project_dialog);
+        assert!(app.dialogs.project_dialog_dirty);
+        assert!(p_frame2.keep_open);
+        assert!(!p_frame2.close_clicked);
+
+        let mut p_frame3 = project_dialogs::ProjectDialogFrameState {
+            keep_open: true,
+            close_clicked: false,
+            ..Default::default()
+        };
+        let mut pout3 = ctx.run_ui(esc_raw, |ui| {
+            project_dialogs::finalize_project_dialog_frame(
+                &mut app,
+                ui.ctx(),
+                quote_dlg.clone(),
+                &mut p_frame3,
+            );
+        });
+        pout3.textures_delta.clear();
+        assert!(!app.dialogs.confirm_discard_project_dialog);
+        assert!(app.dialogs.project_dialog_dirty);
+        assert!(app.dialogs.project_dialog.is_some());
+    }
+
+    #[test]
+    fn test_no_forbidden_brand_terms_in_desktop_ui() {
+        fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        collect_rs_files(&path, out);
+                    } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
+                        out.push(path);
+                    }
+                }
+            }
+        }
+
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_rs_files(&src_dir, &mut files);
+        files.sort();
+        assert!(files.len() >= 20, "应覆盖全部桌面端源码文件");
+
+        for path in files {
+            let rel = path
+                .strip_prefix(&src_dir)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let Ok(src) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let is_acp_client = rel == "acp_client.rs";
+            for (idx, line) in src.lines().enumerate() {
+                let trimmed = line.trim();
+                // 测试区块开始即止（只审计非 #[cfg(test)] 生产代码）
+                if trimmed == "#[cfg(test)]" {
+                    break;
+                }
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                assert!(
+                    !trimmed.contains("pv-fab-quote"),
+                    "{rel}:{} 不得暴露内部 crate 名 pv-fab-quote",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("pv-export"),
+                    "{rel}:{} 不得暴露内部 crate 名 pv-export",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("HuyangPV"),
+                    "{rel}:{} 不得保留内部品牌名",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("vcad_tables"),
+                    "{rel}:{} 不得保留内部表名",
+                    idx + 1
+                );
+                assert!(
+                    !trimmed.contains("高惠"),
+                    "{rel}:{} 不得含品牌词高惠",
+                    idx + 1
+                );
+                if trimmed.contains("GHPV") {
+                    // 仅允许解析兼容旧文件字段键 `[GHPV:` / `GHPV.` / `.ghpv`
+                    let is_compat_key = trimmed.contains("\"[GHPV:") || trimmed.contains("\"GHPV.");
+                    assert!(
+                        is_compat_key,
+                        "{rel}:{} 非兼容解析路径不得保留 GHPV: {trimmed}",
+                        idx + 1
+                    );
+                }
+                if !is_acp_client {
+                    assert!(
+                        !trimmed.contains("huyang-pv"),
+                        "{rel}:{} 不得暴露内部代号 huyang-pv: {trimmed}",
+                        idx + 1
+                    );
+                }
+            }
+        }
+        assert!(!include_str!("ribbon/tabs.rs").contains("\"保存快照\""));
+        assert!(!include_str!("inspector_panel/tabs.rs").contains("\"保存快照\""));
     }
 }

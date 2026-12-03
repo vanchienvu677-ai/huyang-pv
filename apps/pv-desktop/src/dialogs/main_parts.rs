@@ -1,7 +1,11 @@
 //! 主构件三段式参数对话框（封头、筒体、锥壳、设备法兰、球冠/碟形封头、膨胀节、裙座、垫片、管板、平盖）
 
+use super::main_parts_flange_cone::render_dialog_conformance_banner;
 use super::*;
-use crate::dialog_helpers::render_material_mech_card;
+use crate::dialog_helpers::{
+    StandardDrivenHeaderState, render_material_mech_card, render_standard_driven_header,
+};
+use pv_standards::{HeadActual, check_head_conformance};
 
 /// 筒体始端/末端相邻承压构件的识别结果：`Some((构件名, 名义壁厚 mm))`。
 ///
@@ -540,13 +544,66 @@ pub(super) fn try_show_main_part_dialog(
                 head_invalid_reason.is_none() && min_formed >= head_calc.design_thickness_mm;
 
             let is_edit = edit_id.is_some();
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let std_id = egui::Id::NULL.with(("pv_eh_std_hdr", edit_id.unwrap_or(0)));
+            let std_head = StandardsCatalog::find_head_eha((*di_mm).round() as u32);
+            let init_eh_dev = check_head_conformance(
+                std_head,
+                HeadActual {
+                    inner_diameter_mm: Some(*di_mm),
+                    straight_flange_mm: Some(*straight_flange_mm),
+                    inner_depth_hi_mm: Some(*di_mm * 0.25),
+                    crown_radius_mm: None,
+                    knuckle_radius_mm: None,
+                },
+                None,
+            )
+            .is_non_standard();
+            let mut std_hdr = ctx
+                .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
+                .unwrap_or_else(|| {
+                    let mut s = StandardDrivenHeaderState::new(if standard.trim().is_empty() {
+                        "GB/T 25198-2023"
+                    } else {
+                        standard.as_str()
+                    });
+                    if is_edit && init_eh_dev {
+                        s.lock_to_standard = false;
+                    }
+                    s
+                });
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_elliptical_head",
+                "elliptical_head_param",
                 "椭圆封头 (GB/T 25198-2023)",
-                [720.0, 540.0],
+                [720.0, 560.0],
                 &mut keep_open,
                 |ui| {
+                    let hdr_out = render_standard_driven_header(
+                        ui,
+                        "eh_std_hdr_cb",
+                        "封头",
+                        &mut std_hdr,
+                        std_head.is_some(),
+                    );
+                    if hdr_out.standard_applied
+                        && let Some(rec) = std_head
+                    {
+                        *straight_flange_mm = rec.straight_flange_h;
+                        *standard = std_hdr.standard_code.clone();
+                    }
+                    let eh_conf = check_head_conformance(
+                        std_head,
+                        HeadActual {
+                            inner_diameter_mm: Some(*di_mm),
+                            straight_flange_mm: Some(*straight_flange_mm),
+                            inner_depth_hi_mm: Some(*di_mm * 0.25),
+                            crown_radius_mm: None,
+                            knuckle_radius_mm: None,
+                        },
+                        None,
+                    );
+                    render_dialog_conformance_banner(ui, &eh_conf);
+                    ui.add_space(3.0);
                     gh_tab_bar(ui, &mut eh_tab, &["几何信息", "设计条件"]);
 
                     if eh_tab == 0 {
@@ -587,8 +644,12 @@ pub(super) fn try_show_main_part_dialog(
                                         });
                                         ui.end_row();
                                         ui.label("直边 h / 名义厚 δn:");
+                                        let lock_sf = std_hdr.lock_to_standard && std_head.is_some();
                                         ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(straight_flange_mm).range(15.0..=100.0).suffix("mm"));
+                                            ui.add_enabled(
+                                                !lock_sf,
+                                                egui::DragValue::new(straight_flange_mm).range(15.0..=100.0).suffix("mm"),
+                                            );
                                             ui.label("δn:");
                                             ui.add(egui::DragValue::new(thickness_mm).range(3.0..=150.0).speed(0.5).suffix("mm"));
                                         });
@@ -889,11 +950,61 @@ pub(super) fn try_show_main_part_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let eh_preview_kind = MainComponentKind::EllipticalHead {
+                inner_diameter_mm: *di_mm,
+                thickness_mm: *thickness_mm,
+                blank_thickness_mm: *blank_thickness_mm,
+                min_formed_thickness_mm: *blank_thickness_mm * (1.0 - *thinning_pct / 100.0),
+                straight_flange_mm: *straight_flange_mm,
+                flipped: *flipped,
+                standard: standard.clone(),
+            };
+            let eh_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                di_mm.to_bits().hash(h);
+                straight_flange_mm.to_bits().hash(h);
+                thickness_mm.to_bits().hash(h);
+                blank_thickness_mm.to_bits().hash(h);
+                thinning_pct.to_bits().hash(h);
+                flipped.hash(h);
+                standard.hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "elliptical_head_param",
+                eh_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: eh_preview_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: eh_preview_kind.clone(),
+                    visual: PartVisual::rgb(78, 152, 218),
+                },
+            );
             ctx.data_mut(|d| {
                 if !keep_open || close_clicked {
                     d.remove_temp::<usize>(eh_tab_id);
+                    d.remove_temp::<StandardDrivenHeaderState>(std_id);
                 } else {
                     d.insert_temp(eh_tab_id, eh_tab);
+                    d.insert_temp(std_id, std_hdr);
                 }
             });
             if !keep_open || close_clicked {
@@ -974,9 +1085,9 @@ pub(super) fn try_show_main_part_dialog(
                 cyl_invalid_reason.is_none() && *thickness_mm >= cyl_calc.design_thickness_mm;
 
             let is_edit = edit_id.is_some();
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_cylinder",
+                "cylinder_param",
                 title,
                 [720.0, 535.0],
                 &mut keep_open,
@@ -1151,13 +1262,67 @@ pub(super) fn try_show_main_part_dialog(
                             });
                             ui.vertical(|ui| {
                                 ui.set_width(310.0);
-                                ui.label(
-                                    RichText::new(format!("图示 ({shell_kind})"))
-                                        .size(11.0)
-                                        .color(theme::TEXT_SECONDARY),
-                                );
-                                let (rect, _) = ui.allocate_exact_size(Vec2::new(310.0, 210.0), egui::Sense::hover());
-                                diagrams::draw_cylinder_diagram(ui.painter(), rect, *di_mm, *thickness_mm, *length_mm);
+                                let cyl_sheet_id = egui::Id::NULL
+                                    .with(("pv_dlg_sheet_cylinder", edit_id.unwrap_or(0)));
+                                let mut show_std_sheet = false;
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("图示 ({shell_kind})"))
+                                            .size(11.0)
+                                            .color(theme::TEXT_SECONDARY),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            show_std_sheet =
+                                                dialog_sheet_toggle_ui(ui, ctx, cyl_sheet_id);
+                                        },
+                                    );
+                                });
+                                if show_std_sheet {
+                                    let tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
+                                    let params_hash = sheet_params_hash(|h| {
+                                        use std::hash::Hash;
+                                        di_mm.to_bits().hash(h);
+                                        thickness_mm.to_bits().hash(h);
+                                        length_mm.to_bits().hash(h);
+                                        material.hash(h);
+                                        eff_phi.to_bits().hash(h);
+                                    });
+                                    render_dialog_sheet_preview(
+                                        ui,
+                                        ctx,
+                                        &DialogSheetPreviewSpec {
+                                            cache_id: cyl_sheet_id,
+                                            tab_uid,
+                                            params_hash,
+                                            view_kind: crate::dialog_helpers::extra_view_kind::CYLINDER,
+                                            desired_size: Vec2::new(310.0, 210.0),
+                                            enlarged_title: "筒体参数化国标工程图纸",
+                                        },
+                                        || {
+                                            crate::dialog_helpers::build_cylinder_dialog_sheet(
+                                                *di_mm,
+                                                *thickness_mm,
+                                                *length_mm,
+                                                material,
+                                                eff_phi,
+                                            )
+                                        },
+                                    );
+                                } else {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        Vec2::new(310.0, 210.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    diagrams::draw_cylinder_diagram(
+                                        ui.painter(),
+                                        rect,
+                                        *di_mm,
+                                        *thickness_mm,
+                                        *length_mm,
+                                    );
+                                }
                                 ui.add_space(6.0);
                                 crate::dialog_helpers::cad_result_card(
                                     ui,
@@ -1297,13 +1462,67 @@ pub(super) fn try_show_main_part_dialog(
                     close_clicked = true;
                 }
             }
-            ctx.data_mut(|d| {
-                if !state.keep_open || state.close_clicked {
-                    d.remove_temp::<usize>(cyl_tab_id);
-                } else {
-                    d.insert_temp(cyl_tab_id, cyl_tab);
-                }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let cyl_preview_kind = MainComponentKind::Cylinder {
+                inner_diameter_mm: *di_mm,
+                thickness_mm: *thickness_mm,
+                length_mm: *length_mm,
+            };
+            let cyl_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                di_mm.to_bits().hash(h);
+                thickness_mm.to_bits().hash(h);
+                length_mm.to_bits().hash(h);
+                insert_before.hash(h);
             });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "cylinder_param",
+                cyl_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: cyl_preview_kind.clone(),
+                },
+                || {
+                    if let Some((ap_idx, ins_idx)) = *insert_before {
+                        EngineCommand::InsertMainComponent {
+                            assembly_index: ap_idx,
+                            insert_index: ins_idx,
+                            name: name.clone(),
+                            material: material.clone(),
+                            kind: cyl_preview_kind.clone(),
+                            visual: PartVisual::rgba(82, 182, 224, 210),
+                        }
+                    } else {
+                        EngineCommand::AppendMainComponent {
+                            assembly_index: active_ap_idx,
+                            name: name.clone(),
+                            material: material.clone(),
+                            kind: cyl_preview_kind.clone(),
+                            visual: PartVisual::rgba(82, 182, 224, 210),
+                        }
+                    }
+                },
+            );
+            if !keep_open || close_clicked {
+                ctx.data_mut(|d| d.remove_temp::<usize>(cyl_tab_id));
+                let sheet_id = egui::Id::NULL.with(("pv_dlg_sheet_cylinder", edit_id.unwrap_or(0)));
+                clear_dialog_sheet_preview(ctx, sheet_id);
+            } else {
+                ctx.data_mut(|d| d.insert_temp(cyl_tab_id, cyl_tab));
+            }
         }
         _ => {
             return main_parts_flange_cone::try_show_cone_or_flange_dialog(dlg, app, ctx, state);

@@ -8,8 +8,8 @@ use crate::PvStudioApp;
 use egui::{Frame, Margin, RichText, Ui};
 use pv_engine::EngineCommand;
 use pv_model::{
-    AttachmentKind, CladSpec, ComponentDesignCondition, MainComponent, MainComponentKind,
-    MainPlacementOverride, NodeId,
+    AttachmentKind, CladSpec, ComponentDesignCondition, MainComponentKind, MainPlacementOverride,
+    NodeId,
 };
 use pv_ui_kit::theme;
 
@@ -140,14 +140,14 @@ pub(super) fn render_inline_node_editors(
     };
     let tab_uid = tab.tab_uid;
     let rev = tab.scene.revision;
-    let proj_meta = tab.doc.meta.clone();
-
-    let live_main = tab.doc.find_main(sel_id).cloned();
-    let live_att = tab.doc.find_attachment(sel_id).cloned();
-    if live_main.is_none() && live_att.is_none() {
+    let is_main = tab.doc.find_main(sel_id).is_some();
+    let is_att = !is_main && tab.doc.find_attachment(sel_id).is_some();
+    if !is_main && !is_att {
         return;
     }
 
+    // 票4 T4-C：按 `(tab_uid, rev, sel_id)` 复用就地编辑草稿，仅缓存失效时克隆一次目标节点，
+    // 消除 60fps 主循环中每帧深拷贝 `MainComponent` / `Attachment` 与 `ProjectMeta`
     let draft_id = egui::Id::NULL.with("pv_inline_node_draft");
     let mut state = ui.ctx().data_mut(|d| {
         if let Some(prev) = d.get_temp::<InlineEditState>(draft_id)
@@ -157,18 +157,20 @@ pub(super) fn render_inline_node_editors(
         {
             return Some(prev);
         }
-        let target = if let Some(mc) = &live_main {
+        let target = if let Some(mc) = tab.doc.find_main(sel_id) {
             InlineTargetDraft::Main {
                 name: mc.name.clone(),
                 material: mc.material.clone(),
                 kind: mc.kind.clone(),
             }
         } else {
-            live_att.as_ref().map(|att| InlineTargetDraft::Att {
-                name: att.name.clone(),
-                material: att.material.clone(),
-                kind: Box::new(att.kind.clone()),
-            })?
+            tab.doc
+                .find_attachment(sel_id)
+                .map(|att| InlineTargetDraft::Att {
+                    name: att.name.clone(),
+                    material: att.material.clone(),
+                    kind: Box::new(att.kind.clone()),
+                })?
         };
         Some(InlineEditState {
             tab_uid,
@@ -260,16 +262,12 @@ pub(super) fn render_inline_node_editors(
             });
 
         if commit {
-            match (&st.target, &live_main, &live_att) {
-                (
-                    InlineTargetDraft::Main {
-                        name,
-                        material,
-                        kind,
-                    },
-                    Some(mc),
-                    _,
-                ) => {
+            let pending_cmd = app.engine.current().and_then(|tab| match &st.target {
+                InlineTargetDraft::Main {
+                    name,
+                    material,
+                    kind,
+                } => tab.doc.find_main(sel_id).and_then(|mc| {
                     let norm_name = if name.trim().is_empty() {
                         mc.name.clone()
                     } else {
@@ -280,29 +278,25 @@ pub(super) fn render_inline_node_editors(
                     } else {
                         material.trim().to_string()
                     };
-                    if norm_name != mc.name || norm_mat != mc.material || *kind != mc.kind {
-                        if app.can_mutate_geometry("原地修改主构件参数") {
-                            app.engine.dispatch(EngineCommand::UpdateMainComponent {
-                                node_id: sel_id,
-                                name: norm_name,
-                                material: norm_mat,
-                                kind: kind.clone(),
-                            });
-                            ui.ctx().data_mut(|d| d.remove::<InlineEditState>(draft_id));
-                        }
-                    } else {
-                        ui.ctx().data_mut(|d| d.insert_temp(draft_id, st));
-                    }
-                }
-                (
-                    InlineTargetDraft::Att {
-                        name,
-                        material,
-                        kind,
-                    },
-                    _,
-                    Some(att),
-                ) => {
+                    (norm_name != mc.name || norm_mat != mc.material || *kind != mc.kind).then(
+                        || {
+                            (
+                                "原地修改主构件参数",
+                                EngineCommand::UpdateMainComponent {
+                                    node_id: sel_id,
+                                    name: norm_name,
+                                    material: norm_mat,
+                                    kind: kind.clone(),
+                                },
+                            )
+                        },
+                    )
+                }),
+                InlineTargetDraft::Att {
+                    name,
+                    material,
+                    kind,
+                } => tab.doc.find_attachment(sel_id).and_then(|att| {
                     let norm_name = if name.trim().is_empty() {
                         att.name.clone()
                     } else {
@@ -313,21 +307,28 @@ pub(super) fn render_inline_node_editors(
                     } else {
                         material.trim().to_string()
                     };
-                    if norm_name != att.name || norm_mat != att.material || **kind != att.kind {
-                        if app.can_mutate_geometry("原地修改附属件参数") {
-                            app.engine.dispatch(EngineCommand::UpdateAttachment {
-                                node_id: sel_id,
-                                name: norm_name,
-                                material: norm_mat,
-                                kind: (**kind).clone(),
-                            });
-                            ui.ctx().data_mut(|d| d.remove::<InlineEditState>(draft_id));
-                        }
-                    } else {
-                        ui.ctx().data_mut(|d| d.insert_temp(draft_id, st));
-                    }
+                    (norm_name != att.name || norm_mat != att.material || **kind != att.kind).then(
+                        || {
+                            (
+                                "原地修改附属件参数",
+                                EngineCommand::UpdateAttachment {
+                                    node_id: sel_id,
+                                    name: norm_name,
+                                    material: norm_mat,
+                                    kind: (**kind).clone(),
+                                },
+                            )
+                        },
+                    )
+                }),
+            });
+            if let Some((reason, cmd)) = pending_cmd {
+                if app.can_mutate_geometry(reason) {
+                    app.dispatch_core_command(cmd);
+                    ui.ctx().data_mut(|d| d.remove::<InlineEditState>(draft_id));
                 }
-                _ => {}
+            } else {
+                ui.ctx().data_mut(|d| d.insert_temp(draft_id, st));
             }
         } else {
             let _keep = editing;
@@ -336,24 +337,24 @@ pub(super) fn render_inline_node_editors(
     }
 
     // 2. 主构件「单构件设计条件（覆写总工况）」独立折叠编辑区
-    if let Some(mc) = live_main.as_ref() {
+    if is_main {
         let mut fctx = FieldEditCtx {
             ak: active_hint_key,
             hovered_hint,
             editing: &mut false,
             commit: &mut false,
         };
-        render_design_cond_section(app, ui, mc, rev, &proj_meta, &mut fctx);
+        render_design_cond_section(app, ui, sel_id, rev, &mut fctx);
     }
     // 3. 主构件「三维偏心定位覆写」独立折叠编辑区（票1 E4③）
-    if let Some(mc) = live_main.as_ref() {
+    if is_main {
         let mut fctx = FieldEditCtx {
             ak: active_hint_key,
             hovered_hint,
             editing: &mut false,
             commit: &mut false,
         };
-        render_main_placement_section(app, ui, mc, rev, &mut fctx);
+        render_main_placement_section(app, ui, sel_id, rev, &mut fctx);
     }
 }
 
@@ -1651,35 +1652,39 @@ fn render_att_inline_fields(
 fn render_design_cond_section(
     app: &mut PvStudioApp,
     ui: &mut Ui,
-    mc: &MainComponent,
+    node_id: NodeId,
     rev: u64,
-    proj_meta: &pv_model::ProjectMeta,
     ctx: &mut FieldEditCtx<'_>,
 ) {
     let Some(tab) = app.engine.current() else {
         return;
     };
     let tab_uid = tab.tab_uid;
-    let live_clad = tab.doc.get_clad(mc.id);
-    let live_cond = tab.doc.get_design_cond(mc.id);
     let dc_id = egui::Id::NULL.with("pv_inline_dcond_draft");
 
     let mut dstate = ui.ctx().data_mut(|d| {
         if let Some(prev) = d.get_temp::<DesignCondDraft>(dc_id)
             && prev.tab_uid == tab_uid
             && prev.revision == rev
-            && prev.node_id == mc.id
+            && prev.node_id == node_id
         {
             return prev;
         }
         DesignCondDraft {
             tab_uid,
             revision: rev,
-            node_id: mc.id,
-            cond: live_cond.clone(),
-            clad: live_clad.clone(),
+            node_id,
+            cond: tab.doc.get_design_cond(node_id).clone(),
+            clad: tab.doc.get_clad(node_id).clone(),
         }
     });
+    // 继承态仅读 4 个 Copy 标量，彻底避免每帧克隆整份 ProjectMeta
+    let (meta_p, meta_t, meta_c, meta_phi) = (
+        tab.doc.meta.design_pressure_a_mpa,
+        tab.doc.meta.design_temp_a_c,
+        tab.doc.meta.corr_allow_a_mm,
+        tab.doc.meta.weld_joint_efficiency,
+    );
 
     let input_w = (ui.available_width() - key_col_width(ui.available_width(), ui.ctx()) - 18.0)
         .clamp(86.0, 175.0);
@@ -1699,10 +1704,10 @@ fn render_design_cond_section(
                     .family(theme::semibold_family())
                     .color(theme::ACCENT_DARK),
             )
-            .id_salt(("pv_dcond_hdr", mc.id))
+            .id_salt(("pv_dcond_hdr", node_id))
             .default_open(dstate.cond.override_enabled)
             .show(ui, |ui| {
-                cad_prop_grid(ui, ("pv_dcond_grid", mc.id), |ui| {
+                cad_prop_grid(ui, ("pv_dcond_grid", node_id), |ui| {
                     let was_override = dstate.cond.override_enabled;
                     bool_toggle_row(
                         ui,
@@ -1712,7 +1717,7 @@ fn render_design_cond_section(
                         ctx,
                     );
                     if !was_override && dstate.cond.override_enabled {
-                        let base = ComponentDesignCondition::from_project_meta(proj_meta);
+                        let base = ComponentDesignCondition::from_project_meta(&tab.doc.meta);
                         dstate.cond.design_internal_p_mpa = base.design_internal_p_mpa;
                         dstate.cond.design_internal_t_c = base.design_internal_t_c;
                         dstate.cond.inner_corr_mm = base.inner_corr_mm;
@@ -1724,24 +1729,21 @@ fn render_design_cond_section(
                         glossary_prop_row(
                             ui,
                             "当前有效内压",
-                            &format!("{:.2} MPa (继承整机)", proj_meta.design_pressure_a_mpa),
+                            &format!("{meta_p:.2} MPa (继承整机)"),
                             ctx.ak,
                             ctx.hovered_hint,
                         );
                         glossary_prop_row(
                             ui,
                             "当前有效温度",
-                            &format!("{:.0} ℃ (继承整机)", proj_meta.design_temp_a_c),
+                            &format!("{meta_t:.0} ℃ (继承整机)"),
                             ctx.ak,
                             ctx.hovered_hint,
                         );
                         glossary_prop_row(
                             ui,
                             "腐蚀裕量 / 焊缝φ",
-                            &format!(
-                                "{:.1} mm / φ={:.2}",
-                                proj_meta.corr_allow_a_mm, proj_meta.weld_joint_efficiency
-                            ),
+                            &format!("{meta_c:.1} mm / φ={meta_phi:.2}"),
                             ctx.ak,
                             ctx.hovered_hint,
                         );
@@ -1753,7 +1755,7 @@ fn render_design_cond_section(
                             ctx.ak,
                             ctx.hovered_hint,
                             |ui, _| {
-                                egui::ComboBox::from_id_salt(("pv_dc_cat", mc.id))
+                                egui::ComboBox::from_id_salt(("pv_dc_cat", node_id))
                                     .selected_text(&dstate.cond.material_category)
                                     .width(input_w)
                                     .show_ui(ui, |ui| {
@@ -1887,14 +1889,18 @@ fn render_design_cond_section(
             });
         });
 
-    if *ctx.commit && dstate.cond != live_cond {
+    let cond_changed = *ctx.commit
+        && app
+            .engine
+            .current()
+            .is_some_and(|t| dstate.cond != t.doc.get_design_cond(node_id));
+    if cond_changed {
         if app.can_mutate_geometry("修改单构件设计条件") {
-            app.engine
-                .dispatch(EngineCommand::SetNodeCladAndDesignCond {
-                    node_id: mc.id,
-                    clad: dstate.clad.clone(),
-                    design_cond: dstate.cond,
-                });
+            app.dispatch_core_command(EngineCommand::SetNodeCladAndDesignCond {
+                node_id,
+                clad: dstate.clad.clone(),
+                design_cond: dstate.cond,
+            });
             ui.ctx().data_mut(|d| d.remove::<DesignCondDraft>(dc_id));
         }
     } else {
@@ -1916,7 +1922,7 @@ struct PlacementDraft {
 fn render_main_placement_section(
     app: &mut PvStudioApp,
     ui: &mut Ui,
-    mc: &MainComponent,
+    node_id: NodeId,
     rev: u64,
     ctx: &mut FieldEditCtx<'_>,
 ) {
@@ -1924,21 +1930,21 @@ fn render_main_placement_section(
         return;
     };
     let tab_uid = tab.tab_uid;
-    let live_placement = tab.doc.get_main_placement(mc.id);
+    let live_placement = tab.doc.get_main_placement(node_id);
     let p_id = egui::Id::NULL.with("pv_inline_placement_draft");
 
     let mut pstate = ui.ctx().data_mut(|d| {
         if let Some(prev) = d.get_temp::<PlacementDraft>(p_id)
             && prev.tab_uid == tab_uid
             && prev.revision == rev
-            && prev.node_id == mc.id
+            && prev.node_id == node_id
         {
             return prev;
         }
         PlacementDraft {
             tab_uid,
             revision: rev,
-            node_id: mc.id,
+            node_id,
             placement: live_placement,
         }
     });
@@ -1958,7 +1964,7 @@ fn render_main_placement_section(
                     .family(theme::semibold_family())
                     .color(theme::ACCENT_DARK),
             )
-            .id_salt(("pv_placement_hdr", mc.id))
+            .id_salt(("pv_placement_hdr", node_id))
             .default_open(!live_placement.is_empty())
             .show(ui, |ui| {
                 ui.label(
@@ -1966,7 +1972,7 @@ fn render_main_placement_section(
                         .size(10.5)
                         .color(theme::TEXT_MUTED),
                 );
-                cad_prop_grid(ui, ("pv_placement_grid", mc.id), |ui| {
+                cad_prop_grid(ui, ("pv_placement_grid", node_id), |ui| {
                     drag_f64_row(
                         ui,
                         "径向偏心 U1(mm)",
@@ -2008,11 +2014,10 @@ fn render_main_placement_section(
 
     if *ctx.commit && pstate.placement != live_placement {
         if app.can_mutate_geometry("设置三维偏心定位覆写") {
-            app.engine
-                .dispatch(EngineCommand::SetMainPlacementOverride {
-                    node_id: mc.id,
-                    placement: pstate.placement,
-                });
+            app.dispatch_core_command(EngineCommand::SetMainPlacementOverride {
+                node_id,
+                placement: pstate.placement,
+            });
             ui.ctx().data_mut(|d| d.remove::<PlacementDraft>(p_id));
         }
     } else {

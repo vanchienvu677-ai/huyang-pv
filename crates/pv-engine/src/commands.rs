@@ -431,6 +431,78 @@ pub enum EngineCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AiCommand {}
 
+impl EngineCommand {
+    /// 判断命令是否会修改文档模型或切换文档（无通配臂穷举，供审图只读闸口与权限分级消费）
+    #[must_use]
+    pub fn is_document_mutating(&self) -> bool {
+        match self {
+            Self::ShowAllParts
+            | Self::IsolatePart { .. }
+            | Self::ToggleSubPartVisible { .. }
+            | Self::IsolateSubPart { .. }
+            | Self::InspectWeldSummary
+            | Self::ComputeQuote { .. }
+            | Self::RunStorageTankCalc { .. }
+            | Self::RunSphereTankCalc { .. }
+            | Self::RunSiloCalc { .. }
+            | Self::RunWoundTubeCalc { .. }
+            | Self::CrossCheckSw6 { .. }
+            | Self::SaveCheckpoint { .. }
+            | Self::LoadReferenceMesh { .. }
+            | Self::ToggleReferenceMeshesVisible
+            | Self::UpdateReferenceMeshPose { .. }
+            | Self::ClearReferenceMeshes => false,
+            Self::BatchTransaction { commands, .. } => {
+                commands.iter().any(Self::is_document_mutating)
+            }
+            Self::NewEmptyDocument
+            | Self::OpenPreset { .. }
+            | Self::AddAssemblyPoint { .. }
+            | Self::ToggleOrientation { .. }
+            | Self::AppendMainComponent { .. }
+            | Self::UpdateMainComponent { .. }
+            | Self::AttachToMain { .. }
+            | Self::DeleteNode { .. }
+            | Self::FlipEllipticalHead { .. }
+            | Self::SetPartVisual { .. }
+            | Self::SetMfgStage { .. }
+            | Self::UpdateMfgStatus { .. }
+            | Self::SetWorkMode { .. }
+            | Self::UpdateLining { .. }
+            | Self::ToggleStressTubeBundle
+            | Self::AddReviewNote { .. }
+            | Self::ToggleNoteResolved { .. }
+            | Self::RestoreCheckpoint { .. }
+            | Self::SetComponentStandard { .. }
+            | Self::AutoAssignColors
+            | Self::UpdatePricingProfile { .. }
+            | Self::BatchAddTowerPlatforms { .. }
+            | Self::InsertMainComponent { .. }
+            | Self::MoveMainComponent { .. }
+            | Self::DuplicateNode { .. }
+            | Self::UpdateAttachment { .. }
+            | Self::UpdateAssemblyPoint { .. }
+            | Self::DuplicateAssemblyPoint { .. }
+            | Self::DeleteAssemblyPoint { .. }
+            | Self::BatchAttachNozzles { .. }
+            | Self::ApplyNozzleSchedule { .. }
+            | Self::GenerateFromWizard { .. }
+            | Self::UpdateProjectMeta { .. }
+            | Self::UpdateMaterialPreset { .. }
+            | Self::SetNodeCladAndDesignCond { .. }
+            | Self::SetMainPartExtraMeta { .. }
+            | Self::SetPlatformDetailSpec { .. }
+            | Self::SetMainPlacementOverride { .. }
+            | Self::UpdateEnterpriseProfile { .. }
+            | Self::InsertReusableComponent { .. }
+            | Self::ApplyMaterialToNode { .. }
+            | Self::ApplyMaterialToAllShells { .. }
+            | Self::Undo
+            | Self::Redo => true,
+        }
+    }
+}
+
 /// L5 统一应用命令薄枚举（解耦四第 3 条：纯文档原语 / 导出文件 I/O / AI 规划三域统一路由）
 ///
 /// 上层（桌面端 / CLI / MCP / Server）经 [`crate::PvEngine::dispatch_app`]

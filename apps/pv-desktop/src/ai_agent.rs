@@ -70,6 +70,12 @@ pub struct AiAgentConfig {
     pub api_model: String,
     pub api_key: String,
     pub max_tool_rounds: usize,
+    /// 推理采样温度（0.0 = 确定性工程输出，最高 1.0）
+    pub temperature: f32,
+    /// 单次 HTTP / HTTPS 请求超时秒数（默认 90 秒）
+    pub request_timeout_secs: u64,
+    /// 建模变更后是否支持将视口快照附带给支持视觉的多模态模型自检
+    pub attach_viewport_screenshot: bool,
 }
 
 impl Default for AiAgentConfig {
@@ -82,6 +88,9 @@ impl Default for AiAgentConfig {
             api_model: AiProviderPreset::DeepSeek.default_model().to_string(),
             api_key: String::new(),
             max_tool_rounds: 8,
+            temperature: 0.1,
+            request_timeout_secs: 90,
+            attach_viewport_screenshot: false,
         }
     }
 }
@@ -203,17 +212,20 @@ impl AiAgentRunner {
         })
     }
 
-    /// 启动多轮 Tool-Calling LLM 协同会话后台线程
+    /// 启动多轮 Tool-Calling LLM 协同会话后台线程（可选附带多模态 `image_url` base64 图像）
     pub fn start_chat_session(
         config: &AiAgentConfig,
         system_prompt: String,
         user_prompt: String,
+        image_data_urls: Vec<String>,
         repaint_ctx: egui::Context,
     ) -> Result<Self, String> {
         let endpoint = config.api_endpoint.trim().to_string();
         let model = config.api_model.trim().to_string();
         let api_key = config.effective_api_key();
         let max_rounds = config.max_tool_rounds.clamp(1, 16);
+        let temperature = config.temperature.clamp(0.0, 1.0);
+        let timeout_secs = config.request_timeout_secs.clamp(15, 300);
         if endpoint.is_empty() || model.is_empty() {
             return Err("请先在「设置」中填写接口地址与模型名称".to_string());
         }
@@ -232,9 +244,21 @@ impl AiAgentRunner {
             .name("pv-ai-agent-loop".to_string())
             .spawn(move || {
                 let tools = openai_tool_definitions();
+                let user_msg = if image_data_urls.is_empty() {
+                    json!({ "role": "user", "content": user_prompt })
+                } else {
+                    let mut parts = vec![json!({ "type": "text", "text": user_prompt })];
+                    for url in image_data_urls {
+                        parts.push(json!({
+                            "type": "image_url",
+                            "image_url": { "url": url }
+                        }));
+                    }
+                    json!({ "role": "user", "content": parts })
+                };
                 let mut messages = vec![
                     json!({ "role": "system", "content": system_prompt }),
-                    json!({ "role": "user", "content": user_prompt }),
+                    user_msg,
                 ];
 
                 for round in 1..=max_rounds {
@@ -253,9 +277,14 @@ impl AiAgentRunner {
                         "messages": messages,
                         "tools": tools,
                         "tool_choice": "auto",
-                        "temperature": 0.1
+                        "temperature": temperature
                     });
-                    let resp = match post_chat_completions(&endpoint, &api_key, &req) {
+                    let resp = match post_chat_completions_with_timeout(
+                        &endpoint,
+                        &api_key,
+                        &req,
+                        timeout_secs,
+                    ) {
                         Ok(v) => v,
                         Err(err) => {
                             let _ = event_tx.send(AgentEvent::Failed(err));
@@ -383,23 +412,33 @@ pub fn build_agent_system_prompt(engine: &PvEngine) -> String {
     };
 
     format!(
-        "你是 HuyangPV 压力容器三维参数化与工艺设计 AI 工程师助手。\n\
+        "你是 PVStudio 压力容器三维参数化与工艺设计 AI 工程师助手。\n\
          请始终使用简体中文简洁回复工程师，必须基于工具返回的真实数据作答，严禁编造尺寸/重量。\n\n\
          {overview}\n\n\
          {doc_summary}"
     )
 }
 
-/// 在桌面主线程为后台智能体执行单个工具并返回紧凑 JSON 字符串（供回传给模型）
+/// 在桌面主线程为后台智能体执行单个工具并返回紧凑 JSON 字符串（供回传给模型；审图只读态强制拦截写工具）
 pub fn run_tool_on_engine(
     engine: &mut PvEngine,
     tool_name: &str,
     args: &Value,
     ws_root: &Path,
+    read_only_review: bool,
+    allow_disk_io: bool,
 ) -> (String, Option<pv_model::NodeId>, String, bool) {
+    if read_only_review && !crate::control_bridge::is_readonly_mcp_tool(tool_name) {
+        let msg = format!(
+            "当前处于审图批注只读模式，已拦截写模型工具「{tool_name}」（请先切换至 AI 试改预览）"
+        );
+        engine.status_message = msg.clone();
+        let err_json = json!({ "ok": false, "error": msg }).to_string();
+        return (err_json, None, msg, false);
+    }
     let ctx = AiToolContext {
         workspace_root: Some(ws_root),
-        allow_disk_io: true,
+        allow_disk_io,
     };
     let mutated = matches!(
         tool_name,
@@ -510,11 +549,21 @@ fn parse_openai_choice(resp: &Value) -> Result<ParsedChoice, String> {
     })
 }
 
-/// 发送 `/chat/completions` POST 请求（`http://` 走标准库 `TcpStream`，`https://` 走安全 `curl -K` 配置文件）
+/// 发送 `/chat/completions` POST 请求（默认 90 秒超时）
 pub fn post_chat_completions(
     endpoint: &str,
     api_key: &str,
     req_body: &Value,
+) -> Result<Value, String> {
+    post_chat_completions_with_timeout(endpoint, api_key, req_body, 90)
+}
+
+/// 发送带指定超时秒数的 `/chat/completions` POST 请求（`http://` 走标准库 `TcpStream`，`https://` 走安全 `curl -K` 配置文件）
+pub fn post_chat_completions_with_timeout(
+    endpoint: &str,
+    api_key: &str,
+    req_body: &Value,
+    timeout_secs: u64,
 ) -> Result<Value, String> {
     let base = endpoint.trim().trim_end_matches('/');
     let url = if base.ends_with("/chat/completions") {
@@ -523,19 +572,25 @@ pub fn post_chat_completions(
         format!("{base}/chat/completions")
     };
     let payload_str = req_body.to_string();
+    let timeout = timeout_secs.clamp(15, 300);
 
     if let Some(rest) = url.strip_prefix("http://") {
-        return post_http_plain(rest, api_key, &payload_str);
+        return post_http_plain(rest, api_key, &payload_str, timeout);
     }
     if url.starts_with("https://") {
-        return post_https_via_curl(&url, api_key, &payload_str);
+        return post_https_via_curl(&url, api_key, &payload_str, timeout);
     }
     Err(format!(
         "不支持的协议地址（仅支持 http:// 或 https://）：{url}"
     ))
 }
 
-fn post_http_plain(host_and_path: &str, api_key: &str, body: &str) -> Result<Value, String> {
+fn post_http_plain(
+    host_and_path: &str,
+    api_key: &str,
+    body: &str,
+    timeout_secs: u64,
+) -> Result<Value, String> {
     let (host_port, req_path) = match host_and_path.split_once('/') {
         Some((h, p)) => (h, format!("/{p}")),
         None => (host_and_path, "/chat/completions".to_string()),
@@ -548,7 +603,7 @@ fn post_http_plain(host_and_path: &str, api_key: &str, body: &str) -> Result<Val
 
     let mut stream = TcpStream::connect(&connect_addr)
         .map_err(|e| format!("连接本地接口 {connect_addr} 失败：{e}"))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(90)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(timeout_secs)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
 
     let auth_header = if api_key.trim().is_empty() {
@@ -641,14 +696,20 @@ fn read_chunked_body(reader: &mut BufReader<TcpStream>) -> Result<Vec<u8>, Strin
     Ok(out)
 }
 
-fn post_https_via_curl(url: &str, api_key: &str, body: &str) -> Result<Value, String> {
+fn post_https_via_curl(
+    url: &str,
+    api_key: &str,
+    body: &str,
+    timeout_secs: u64,
+) -> Result<Value, String> {
     use std::process::{Command, Stdio};
 
+    let timeout_str = timeout_secs.to_string();
     let mut cmd = Command::new("curl");
     cmd.args([
         "-sS",
         "--max-time",
-        "90",
+        &timeout_str,
         "-X",
         "POST",
         "-H",

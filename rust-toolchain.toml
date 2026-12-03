@@ -1,0 +1,7 @@
+# 工具链固定(票4 泳道 T4-D):锁定当前 stable 的完整版本号,消除本地与 CI
+# 各自漂移最新 stable 造成的编译器差异(根 Cargo.toml 注释约定 MSRV 由 CI
+# 固定工具链承载)。本机已安装 stable 1.100.0 (0ef1bc386 2026-11-09) 且自带
+# rustfmt 1.11.0;旧 1.99.1 工具链无 rustfmt,不得回退。
+# CI(dtolnay/rust-toolchain@stable)可联网按此文件自动装齐对应版本。
+[toolchain]
+channel = "1.100.0"

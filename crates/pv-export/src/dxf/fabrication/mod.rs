@@ -8,6 +8,7 @@
 
 mod collect;
 mod render;
+pub mod sheet_metal_unfold;
 
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use crate::dxf::{DxfTextEncoding, PaperSize};

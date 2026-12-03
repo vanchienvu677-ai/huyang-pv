@@ -2815,9 +2815,22 @@ pub const HUYANG_PTFE_ELBOW_TEE_CROSS_SPECS: &[PtfeElbowTeeCrossSpec] = &[
     },
 ];
 
-/// 按公称通径精确查询湖阳 PN1.6 衬氟弯头/三通/四通细部尺寸（表外 DN 返回 `None`）
+/// 按公称通径精确查询湖阳 PN1.6 衬氟弯头/三通/四通细部尺寸（未核准或表外 DN 返回 `None`）
 #[must_use]
 pub fn find_huyang_ptfe_elbow_tee_cross(dn_mm: u32) -> Option<&'static PtfeElbowTeeCrossSpec> {
+    if !HUYANG_PTFE_ELBOW_TEE_CROSS_APPROVED {
+        return None;
+    }
+    HUYANG_PTFE_ELBOW_TEE_CROSS_SPECS
+        .iter()
+        .find(|r| r.dn_mm == dn_mm)
+}
+
+/// 仅限手册只读预览未核准的湖阳 PN1.6 衬氟弯头/三通/四通细部尺寸（严禁用于下料与出图）
+#[must_use]
+pub fn preview_unapproved_ptfe_elbow_tee_cross(
+    dn_mm: u32,
+) -> Option<&'static PtfeElbowTeeCrossSpec> {
     HUYANG_PTFE_ELBOW_TEE_CROSS_SPECS
         .iter()
         .find(|r| r.dn_mm == dn_mm)
@@ -3077,8 +3090,8 @@ mod tests {
         for pair in HUYANG_PTFE_ELBOW_TEE_CROSS_SPECS.windows(2) {
             assert!(pair[0].dn_mm < pair[1].dn_mm);
         }
-        assert!(find_huyang_ptfe_elbow_tee_cross(400).is_none());
-        if let Some(e150) = find_huyang_ptfe_elbow_tee_cross(150) {
+        assert!(preview_unapproved_ptfe_elbow_tee_cross(400).is_none());
+        if let Some(e150) = preview_unapproved_ptfe_elbow_tee_cross(150) {
             assert_eq!(e150.body_pipe_spec, "168×5");
             assert!(approx_eq(e150.center_height_c1_mm, 400.0));
             assert!(approx_eq(e150.tee_cross_span_mm, 260.0));
@@ -3086,6 +3099,15 @@ mod tests {
         } else {
             unreachable!("DN150 PTFE elbow/tee/cross must exist");
         }
+    }
+
+    #[test]
+    fn test_unapproved_ptfe_table_blocked() {
+        const {
+            assert!(!HUYANG_PTFE_ELBOW_TEE_CROSS_APPROVED);
+        }
+        assert!(find_huyang_ptfe_elbow_tee_cross(150).is_none());
+        assert!(preview_unapproved_ptfe_elbow_tee_cross(150).is_some());
     }
 
     /// 审核 P0-1 回归：矛盾数据未修复前，软冻结旗必须保持 false。

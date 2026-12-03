@@ -9,12 +9,13 @@
 use crate::bom::{BomBuilder, BomSummary};
 use crate::consumable::{ConsumableCalculator, WeldConsumableSummary};
 use crate::error::FabQuoteError;
+use crate::material::MaterialGroup;
 use crate::ndt_pwht::{NdtPwhtEngine, NdtPwhtReport};
 use crate::pricing::PricingProfile;
-use crate::weld_extractor::{WeldExtractionConfig, WeldExtractor};
+use crate::weld_extractor::{WeldExtractionConfig, WeldExtractor, resolved_tubesheet_kind};
 use pv_calc::{Tsg21Classifier, evaluate_document_lining_area};
 use pv_kernel::EvaluatedScene;
-use pv_model::{LiningKind, PvDocument};
+use pv_model::{AttachmentKind, LiningKind, MainComponentKind, PvDocument, TubeBundleKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -90,6 +91,44 @@ impl Quote14Columns {
     }
 }
 
+/// 第 5 列冷作与机加工附加专项费率（外部定价注入入口，全部默认 `None`/TBD 严禁硬编码价格）
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Col05ExtraRates {
+    /// 折流板单孔钻孔加工费（元/孔；TBD）
+    pub baffle_drill_cny_per_hole: Option<f64>,
+    /// 换热管胀接/管头端口加工单价（元/端口；TBD）
+    pub tube_expand_cny_per_end: Option<f64>,
+    /// 拉杆及定距管加工装配合价单价（元/根；TBD）
+    pub tie_rod_machining_cny_each: Option<f64>,
+    /// 浮头组件（浮头小管板/钩圈/外头盖法兰止口）精密车削单套费（元/套；TBD）
+    pub floating_head_machining_cny_each: Option<f64>,
+    /// 不锈钢/复合板冷作与机加工综合难度系数（`>= 1.0`，增量计为 `(k - 1.0) * 不锈钢及复合板吨位 * 吨冷作价`；TBD）
+    pub stainless_clad_cold_work_factor: Option<f64>,
+}
+
+/// 第 5 列冷作与机加工工作量与明细拆解
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Col05MachiningBreakdown {
+    /// 换热器折流板钻孔总数（真实管束腿数 + 拉杆孔 × 折流板数）
+    pub baffle_drill_holes: u32,
+    /// 换热管胀接加工端口总数（固定/浮头双端 ×2，U 形管单端 ×1）
+    pub tube_expansion_ends: u32,
+    /// 拉杆与定距管加工总根数
+    pub tie_rod_machining_count: u32,
+    /// 浮头精密车削加工组件数
+    pub floating_head_machining_count: u32,
+    /// 非外购不锈钢与复合板主材冷作总重量（kg）
+    pub stainless_clad_cold_work_kg: f64,
+    /// 折流板钻孔费小计（仅配齐单价时有值）
+    pub baffle_drill_cny: Option<f64>,
+    /// 胀管及拉杆加工费小计（仅配齐单价时有值）
+    pub tube_expand_and_tie_rod_cny: Option<f64>,
+    /// 浮头精密车削加工费小计（仅配齐单价时有值）
+    pub floating_head_machining_cny: Option<f64>,
+    /// 不锈钢/复合板冷作难度系数增额（仅配齐系数与吨价时有值）
+    pub stainless_clad_surcharge_cny: Option<f64>,
+}
+
 /// 完整 14 列报价与焊材定额审计报告
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QuoteReport {
@@ -105,6 +144,9 @@ pub struct QuoteReport {
     pub welds: WeldConsumableSummary,
     pub ndt_pwht: NdtPwhtReport,
     pub columns: Quote14Columns,
+    /// 第 5 列冷作与机加工明细拆解（含折流板钻孔/胀管拉杆/浮头加工/不锈钢与复合板增量）
+    #[serde(default)]
+    pub col05_breakdown: Col05MachiningBreakdown,
     pub missing_tbd_fields: Vec<String>,
     /// 因缺失关键厂内单价/费率而处于待核定 (TBD) 状态的 14 列列号（1..=14）
     #[serde(default)]
@@ -128,11 +170,21 @@ fn lining_price_key(kind: LiningKind) -> Option<&'static str> {
 pub struct Quote14Engine;
 
 impl Quote14Engine {
-    /// 执行整机 BOM 归集、焊缝提取、焊材定额、NDT/PWHT 判定与 14 列报价核算
+    /// 执行整机 BOM 归集、焊缝提取、焊材定额、NDT/PWHT 判定与 14 列报价核算（使用默认全 TBD 专项机加工附加费率）
     pub fn evaluate(
         doc: &PvDocument,
         scene: &EvaluatedScene,
         profile: &PricingProfile,
+    ) -> Result<QuoteReport, FabQuoteError> {
+        Self::evaluate_with_col05_rates(doc, scene, profile, &Col05ExtraRates::default())
+    }
+
+    /// 执行整机 BOM 归集与 14 列报价核算（支持注入第 5 列换热器与难加工材质附加单价表）
+    pub fn evaluate_with_col05_rates(
+        doc: &PvDocument,
+        scene: &EvaluatedScene,
+        profile: &PricingProfile,
+        col05_rates: &Col05ExtraRates,
     ) -> Result<QuoteReport, FabQuoteError> {
         if !profile.vat_rate.is_finite() || profile.vat_rate < 0.0 {
             return Err(FabQuoteError::InvalidParameter(format!(
@@ -216,8 +268,38 @@ impl Quote14Engine {
             + (bom.clad_plate_weight_kg / util)
                 * profile.clad_plate_price_cny_per_kg.unwrap_or(0.0).max(0.0);
 
+        // 外购标准件尺寸改制非标检查：凡 ModifiedFromStandard 的外购件，取消自动套标准外购价并触发复核警告与 TBD
+        let modified_purchased_items: Vec<&crate::bom::BomItem> = bom
+            .items
+            .iter()
+            .filter(|it| {
+                it.is_standard_purchased
+                    && !it.remarks.contains("运输鞍座(临时)")
+                    && it.standard_status.is_modified()
+            })
+            .collect();
+        let modified_purchased_wt: f64 = modified_purchased_items
+            .iter()
+            .map(|it| it.total_weight_kg)
+            .sum();
+        let has_modified_purchased_std = !modified_purchased_items.is_empty();
+        for item in &modified_purchased_items {
+            let detail = item
+                .standard_status
+                .format_deviation_summary()
+                .unwrap_or_else(|| "改自标准非标件".to_string());
+            warnings.push(format!(
+                "外购件「{}」为改制非标件（{} | {}），已取消自动套用标准外购件单价，第 2 列待人工核定 (TBD)",
+                item.name,
+                item.standard_status.format_standard_column(),
+                detail
+            ));
+            missing_tbd_fields.push(format!("外购非标改制件复核: {}", item.name));
+        }
+
         // 第 2 列：外购标准件及附件费
-        let col02_standard_parts = bom.standard_parts_weight_kg
+        let auto_priced_std_wt = (bom.standard_parts_weight_kg - modified_purchased_wt).max(0.0);
+        let col02_standard_parts = auto_priced_std_wt
             * profile
                 .standard_part_price_cny_per_kg
                 .unwrap_or(0.0)
@@ -269,12 +351,153 @@ impl Quote14Engine {
                     .unwrap_or(0.0)
                     .max(0.0);
 
-        // 第 5 列：冷作与机加工费（吨冷作加工费 + 管板钻孔费）
+        // 第 5 列：冷作与机加工费（基础吨冷作费 + 管板钻孔 + 折流板钻孔 + 胀管/拉杆 + 浮头车削 + 不锈钢/复合板难度系数）
         let total_tons = bom.total_net_weight_kg / 1000.0;
+        let mut col05_breakdown = Col05MachiningBreakdown::default();
+        for ap in &doc.assemblies {
+            for mc in &ap.main_chain {
+                if matches!(mc.kind, MainComponentKind::Tubesheet { .. }) {
+                    let extra = doc.get_main_extra_meta(mc.id);
+                    if resolved_tubesheet_kind(&extra, &mc.name) == "浮头式" {
+                        col05_breakdown.floating_head_machining_count += 1;
+                    }
+                }
+                for att in &mc.attachments {
+                    if let AttachmentKind::TubeBundle {
+                        bundle_kind,
+                        baffle_count,
+                        tie_rod_count,
+                        ..
+                    } = att.kind
+                    {
+                        let leg_count = scene
+                            .instanced_batches
+                            .iter()
+                            .find(|b| b.node_id == att.id)
+                            .map_or(0, |b| b.instances.len())
+                            as u32;
+                        if baffle_count > 0 && leg_count == 0 {
+                            warnings.push(format!(
+                                "换热管束「{}」含 {} 块折流板但尚未求值出真实管腿数，折流板钻孔工作量暂按拉杆孔核算 (TBD)",
+                                att.name, baffle_count
+                            ));
+                        }
+                        let holes_per_baffle = leg_count + tie_rod_count;
+                        col05_breakdown.baffle_drill_holes += baffle_count * holes_per_baffle;
+                        let ends_per_leg = match bundle_kind {
+                            TubeBundleKind::FixedTubesheet => 2,
+                            TubeBundleKind::UTube => 1,
+                        };
+                        col05_breakdown.tube_expansion_ends += leg_count * ends_per_leg;
+                        col05_breakdown.tie_rod_machining_count += tie_rod_count;
+                    }
+                }
+            }
+        }
+        col05_breakdown.stainless_clad_cold_work_kg = bom
+            .items
+            .iter()
+            .filter(|it| {
+                !it.is_standard_purchased
+                    && !it.remarks.contains("运输鞍座(临时)")
+                    && (it.material_group == MaterialGroup::StainlessSteel
+                        || it.material_group == MaterialGroup::DuplexStainless
+                        || it.material_group.is_clad())
+            })
+            .map(|it| it.total_weight_kg)
+            .sum();
+
+        let mut col05_missing_extra_rate = false;
+        if col05_breakdown.baffle_drill_holes > 0 {
+            if let Some(rate) = col05_rates.baffle_drill_cny_per_hole {
+                let fee = f64::from(col05_breakdown.baffle_drill_holes) * rate.max(0.0);
+                col05_breakdown.baffle_drill_cny = Some(fee);
+            } else {
+                col05_missing_extra_rate = true;
+                let msg = format!(
+                    "第 5 列：换热器折流板钻孔({} 孔)单价未配置 (TBD)",
+                    col05_breakdown.baffle_drill_holes
+                );
+                warnings.push(msg.clone());
+                missing_tbd_fields.push(msg);
+            }
+        }
+        let mut exp_rod_fee = 0.0_f64;
+        let mut exp_rod_ok = true;
+        let mut has_exp_or_rod = false;
+        if col05_breakdown.tube_expansion_ends > 0 {
+            has_exp_or_rod = true;
+            if let Some(r_exp) = col05_rates.tube_expand_cny_per_end {
+                exp_rod_fee += f64::from(col05_breakdown.tube_expansion_ends) * r_exp.max(0.0);
+            } else {
+                exp_rod_ok = false;
+                col05_missing_extra_rate = true;
+                let msg = format!(
+                    "第 5 列：换热管胀管({} 端)单价未配置 (TBD)",
+                    col05_breakdown.tube_expansion_ends
+                );
+                warnings.push(msg.clone());
+                missing_tbd_fields.push(msg);
+            }
+        }
+        if col05_breakdown.tie_rod_machining_count > 0 {
+            has_exp_or_rod = true;
+            if let Some(r_rod) = col05_rates.tie_rod_machining_cny_each {
+                exp_rod_fee += f64::from(col05_breakdown.tie_rod_machining_count) * r_rod.max(0.0);
+            } else {
+                exp_rod_ok = false;
+                col05_missing_extra_rate = true;
+                let msg = format!(
+                    "第 5 列：拉杆及定距管({} 根)加工单价未配置 (TBD)",
+                    col05_breakdown.tie_rod_machining_count
+                );
+                warnings.push(msg.clone());
+                missing_tbd_fields.push(msg);
+            }
+        }
+        if has_exp_or_rod && exp_rod_ok {
+            col05_breakdown.tube_expand_and_tie_rod_cny = Some(exp_rod_fee);
+        }
+        if col05_breakdown.floating_head_machining_count > 0 {
+            if let Some(rate) = col05_rates.floating_head_machining_cny_each {
+                let fee = f64::from(col05_breakdown.floating_head_machining_count) * rate.max(0.0);
+                col05_breakdown.floating_head_machining_cny = Some(fee);
+            } else {
+                col05_missing_extra_rate = true;
+                let msg = format!(
+                    "第 5 列：浮头组件精密车削与密封止口({} 套)加工费未配置 (TBD)",
+                    col05_breakdown.floating_head_machining_count
+                );
+                warnings.push(msg.clone());
+                missing_tbd_fields.push(msg);
+            }
+        }
+        if col05_breakdown.stainless_clad_cold_work_kg > 1e-6 {
+            if let Some(factor) = col05_rates.stainless_clad_cold_work_factor {
+                let extra_k = (factor - 1.0).max(0.0);
+                let fee = (col05_breakdown.stainless_clad_cold_work_kg / 1000.0)
+                    * profile.cold_work_cny_per_ton.unwrap_or(0.0).max(0.0)
+                    * extra_k;
+                col05_breakdown.stainless_clad_surcharge_cny = Some(fee);
+            } else {
+                col05_missing_extra_rate = true;
+                let msg = format!(
+                    "第 5 列：不锈钢/复合板冷作机加工难度系数({:.1} kg)未配置 (TBD)",
+                    col05_breakdown.stainless_clad_cold_work_kg
+                );
+                warnings.push(msg.clone());
+                missing_tbd_fields.push(msg);
+            }
+        }
+
         let col05_cold_machining = total_tons
             * profile.cold_work_cny_per_ton.unwrap_or(0.0).max(0.0)
             + f64::from(bom.total_tubesheet_holes)
-                * profile.tubesheet_drill_cny_per_hole.unwrap_or(0.0).max(0.0);
+                * profile.tubesheet_drill_cny_per_hole.unwrap_or(0.0).max(0.0)
+            + col05_breakdown.baffle_drill_cny.unwrap_or(0.0)
+            + col05_breakdown.tube_expand_and_tie_rod_cny.unwrap_or(0.0)
+            + col05_breakdown.floating_head_machining_cny.unwrap_or(0.0)
+            + col05_breakdown.stainless_clad_surcharge_cny.unwrap_or(0.0);
 
         // 第 6 列：焊接人工费（燃弧工时 / 暂载率 × 焊工工时费率）
         let duty = match profile.welding_duty_cycle {
@@ -405,17 +628,36 @@ impl Quote14Engine {
             cent_rounding_diff_cny,
         };
 
+        let has_unknown_material = bom
+            .items
+            .iter()
+            .any(|it| matches!(it.material_group, MaterialGroup::UnknownMaterial(_)))
+            || welds
+                .seams
+                .iter()
+                .any(|s| matches!(s.material_group, MaterialGroup::UnknownMaterial(_)));
+        let has_special_alloy_main = bom.items.iter().any(|it| {
+            matches!(
+                it.material_group,
+                MaterialGroup::TitaniumAlloy
+                    | MaterialGroup::NickelAlloy
+                    | MaterialGroup::CrMoSteel
+            )
+        });
         let mut tbd_columns = Vec::new();
         if (bom.carbon_steel_weight_kg > 0.0 && profile.carbon_steel_price_cny_per_kg.is_none())
             || (bom.stainless_steel_weight_kg > 0.0
                 && profile.stainless_steel_price_cny_per_kg.is_none())
             || (bom.clad_plate_weight_kg > 0.0 && profile.clad_plate_price_cny_per_kg.is_none())
             || (bom.total_net_weight_kg > 0.0 && profile.material_utilization_ratio.is_none())
+            || has_unknown_material
+            || has_special_alloy_main
         {
             tbd_columns.push(1);
         }
         if (bom.standard_parts_weight_kg > 0.0 && profile.standard_part_price_cny_per_kg.is_none())
             || (bom.total_bolts > 0 && profile.bolt_set_price_cny_each.is_none())
+            || has_modified_purchased_std
         {
             tbd_columns.push(2);
         }
@@ -425,7 +667,10 @@ impl Quote14Engine {
         }) {
             tbd_columns.push(3);
         }
-        if (welds.carbon_consumable_kg > 0.0 && profile.carbon_weld_consumable_cny_per_kg.is_none())
+        if (!welds.seams.is_empty() && (welds.has_tbd_groove || welds.has_tbd_quota))
+            || has_unknown_material
+            || (welds.carbon_consumable_kg > 0.0
+                && profile.carbon_weld_consumable_cny_per_kg.is_none())
             || (welds.stainless_consumable_kg > 0.0
                 && profile.stainless_weld_consumable_cny_per_kg.is_none())
             || (welds.transition_consumable_kg > 0.0
@@ -438,11 +683,15 @@ impl Quote14Engine {
         }
         if (total_tons > 0.0 && profile.cold_work_cny_per_ton.is_none())
             || (bom.total_tubesheet_holes > 0 && profile.tubesheet_drill_cny_per_hole.is_none())
+            || col05_missing_extra_rate
         {
             tbd_columns.push(5);
         }
-        if welds.total_arc_hours > 0.0
-            && (profile.welding_labor_cny_per_hr.is_none() || profile.welding_duty_cycle.is_none())
+        if (!welds.seams.is_empty() && (welds.has_tbd_groove || welds.has_tbd_quota))
+            || has_unknown_material
+            || (welds.total_arc_hours > 0.0
+                && (profile.welding_labor_cny_per_hr.is_none()
+                    || profile.welding_duty_cycle.is_none()))
         {
             tbd_columns.push(6);
         }
@@ -459,7 +708,8 @@ impl Quote14Engine {
         {
             tbd_columns.push(8);
         }
-        if (bom.carbon_outer_area_m2 > 0.0 && profile.carbon_paint_cny_per_m2.is_none())
+        if has_unknown_material
+            || (bom.carbon_outer_area_m2 > 0.0 && profile.carbon_paint_cny_per_m2.is_none())
             || (bom.stainless_surface_area_m2 > 0.0
                 && profile.stainless_pickling_cny_per_m2.is_none())
         {
@@ -510,6 +760,7 @@ impl Quote14Engine {
             welds,
             ndt_pwht,
             columns,
+            col05_breakdown,
             missing_tbd_fields,
             tbd_columns,
             warnings,
@@ -810,6 +1061,275 @@ mod tests {
         assert!(report.column_is_tbd(7));
         assert!(report.column_is_tbd(8));
         assert_eq!(report.ndt_pwht.pwht_total_cny, 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn test_quote14_missing_groove_propagates_tbd() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
+        let scene = evaluate_document(&doc);
+        let mut profile = test_fixture_profile();
+        // 置空坡口余高模板，触发 has_tbd_groove
+        profile.groove_profile.cap_height_mm = None;
+
+        let report = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(report.welds.has_tbd_groove);
+        for col in [4, 6, 12, 13, 14] {
+            assert!(
+                report.column_is_tbd(col),
+                "缺失坡口参数时第 {col} 列必须为 TBD"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_titanium_never_falls_back_to_carbon_steel() -> Result<(), FabQuoteError> {
+        let ti = crate::material::parse_material("TA2", None)?;
+        assert_eq!(ti.group, MaterialGroup::TitaniumAlloy);
+        assert!((ti.weld_metal_density_kg_m3 - 4510.0).abs() < 1e-6);
+
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
+        if let Some(ap) = doc.assemblies.first_mut() {
+            for mc in &mut ap.main_chain {
+                mc.material = "TA2".to_string();
+                mc.density_kg_m3 = 4510.0;
+                mc.attachments.clear();
+            }
+        }
+        let scene = evaluate_document(&doc);
+        let report = Quote14Engine::evaluate(&doc, &scene, &test_fixture_profile())?;
+        assert_eq!(report.bom.carbon_steel_weight_kg, 0.0);
+        assert!(
+            report
+                .bom
+                .items
+                .iter()
+                .any(|it| it.material_group == MaterialGroup::TitaniumAlloy)
+        );
+        assert!(report.column_is_tbd(1));
+
+        // 未知牌号必须标记 UnknownMaterial 且强制第 1/4/6/9/12/13/14 列 TBD
+        if let Some(ap) = doc.assemblies.first_mut() {
+            for mc in &mut ap.main_chain {
+                mc.material = "MYSTERY_SUPERALLOY_X".to_string();
+                mc.density_kg_m3 = 0.0;
+            }
+        }
+        let scene2 = evaluate_document(&doc);
+        let report2 = Quote14Engine::evaluate(&doc, &scene2, &test_fixture_profile())?;
+        for col in [1, 4, 6, 9, 12, 13, 14] {
+            assert!(
+                report2.column_is_tbd(col),
+                "未知材料不得回退碳钢，第 {col} 列必须为 TBD"
+            );
+        }
+
+        // 附属件（及独立法兰）未知牌号同样禁止静默回退碳钢或沿用接管材质分组
+        let mut doc3 = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc3);
+        if let Some(ap) = doc3.assemblies.first_mut()
+            && let Some(mc) = ap.main_chain.first_mut()
+        {
+            mc.material = "Q345R".to_string();
+            for att in &mut mc.attachments {
+                if let AttachmentKind::Nozzle { flange_spec, .. } = &mut att.kind {
+                    flange_spec.flange_material = "UNKNOWN_FORGE_ALLOY".to_string();
+                }
+            }
+            if let Some(first_att) = mc.attachments.first_mut() {
+                first_att.material = "UNKNOWN_ATT_ALLOY".to_string();
+                first_att.density_kg_m3 = 0.0;
+            }
+        }
+        let scene3 = evaluate_document(&doc3);
+        let report3 = Quote14Engine::evaluate(&doc3, &scene3, &test_fixture_profile())?;
+        assert!(
+            report3.bom.items.iter().any(|it| matches!(
+                it.material_group,
+                MaterialGroup::UnknownMaterial(ref g)
+                    if g == "UNKNOWN_ATT_ALLOY" || g == "UNKNOWN_FORGE_ALLOY"
+            )),
+            "未知附属件与独立法兰材料必须保留 UnknownMaterial 而非回退碳钢/接管材料"
+        );
+        for col in [1, 4, 6, 9, 12, 13, 14] {
+            assert!(
+                report3.column_is_tbd(col),
+                "未知附属件/法兰材料时第 {col} 列必须为 TBD"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_modified_flange_triggers_quote14_tbd() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
+        let mut nozzle_id_opt = None;
+        for ap in &mut doc.assemblies {
+            for mc in &mut ap.main_chain {
+                for att in &mut mc.attachments {
+                    if let AttachmentKind::Nozzle {
+                        is_manhole: false,
+                        flange_spec,
+                        ..
+                    } = &mut att.kind
+                        && nozzle_id_opt.is_none()
+                    {
+                        flange_spec.has_blind_flange = true;
+                        flange_spec.has_mating_fasteners = true;
+                        nozzle_id_opt = Some(att.id);
+                    }
+                }
+            }
+        }
+        let nozzle_id = nozzle_id_opt
+            .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要接管".to_string()))?;
+
+        let scene = evaluate_document(&doc);
+        let profile = test_fixture_profile();
+        let baseline = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(
+            !baseline.column_is_tbd(2),
+            "标准法兰未改尺寸时第 2 列应已核定"
+        );
+
+        doc.set_standard_override(
+            nozzle_id,
+            Some(&pv_model::StandardDimOverride {
+                outer_diameter_mm: Some(250.0),
+                ..Default::default()
+            }),
+        );
+        let modified = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(
+            modified.column_is_tbd(2),
+            "外购管法兰外径修改偏离标准后，第 2 列必须强制为 TBD"
+        );
+        for col in [12, 13, 14] {
+            assert!(modified.column_is_tbd(col), "第 {col} 列必须级联 TBD");
+        }
+        assert!(
+            modified.columns.col02_standard_parts < baseline.columns.col02_standard_parts,
+            "ModifiedFromStandard 外购法兰应取消自动套标准外购价"
+        );
+        assert!(
+            modified
+                .warnings
+                .iter()
+                .filter(|w| w.contains("非标(改自"))
+                .count()
+                == 1,
+            "仅修改主法兰时不应误伤配对垫片与盲板 BL 触发重复警告：{:?}",
+            modified.warnings
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_floating_head_and_clad_weld_capp_quote_e2e() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_aes_floating_head_exchanger();
+        set_classification_inputs(&mut doc);
+        doc.meta.design_pressure_b_mpa = 2.5;
+        doc.meta.set_leak_test(Some("氦质谱检漏 1e-6 Pa·m³/s"));
+        doc.meta.set_insulation_material(Some("硅酸铝针刺毯"));
+        doc.meta.set_insulation_thickness_mm(Some(60.0));
+
+        // 为壳程主筒体配置复合板，为固定管板标记浮头式并配置壳程焊颈
+        let mut shell_id = None;
+        let mut tubesheet_id = None;
+        for ap in &doc.assemblies {
+            for mc in &ap.main_chain {
+                if shell_id.is_none()
+                    && matches!(mc.kind, MainComponentKind::Cylinder { .. })
+                    && mc.name.contains("壳程")
+                {
+                    shell_id = Some(mc.id);
+                }
+                if tubesheet_id.is_none() && matches!(mc.kind, MainComponentKind::Tubesheet { .. })
+                {
+                    tubesheet_id = Some(mc.id);
+                }
+            }
+        }
+        let sh_id =
+            shell_id.ok_or_else(|| FabQuoteError::InvalidParameter("缺少壳程筒体".to_string()))?;
+        let ts_id =
+            tubesheet_id.ok_or_else(|| FabQuoteError::InvalidParameter("缺少管板".to_string()))?;
+
+        doc.set_clad(
+            sh_id,
+            &pv_model::CladSpec {
+                enabled: true,
+                clad_material: "S31603".to_string(),
+                clad_thickness_mm: 3.0,
+                ..Default::default()
+            },
+        );
+        let mut ts_meta = doc.get_main_extra_meta(ts_id);
+        ts_meta.tubesheet_kind = "浮头式".to_string();
+        ts_meta.tubesheet_grade = "I".to_string();
+        ts_meta.tubesheet_shell_hub_height_mm = 45.0;
+        doc.set_main_extra_meta(ts_id, &ts_meta);
+
+        let scene = evaluate_document(&doc);
+        let profile = test_fixture_profile();
+
+        // 1. WeldExtractor 复合板过渡层焊材 + 100%复层PT
+        let seams = WeldExtractor::extract(&doc, &scene, &WeldExtractionConfig::default())?;
+        assert!(
+            seams.iter().any(|s| {
+                s.material_group.is_clad()
+                    && s.clad_transition_consumable_tag
+                        .as_deref()
+                        .is_some_and(|t| t.contains("E309MoL"))
+                    && s.requires_100pct_clad_pt
+            }),
+            "复合板焊缝必须携带过渡层焊材牌号并触发 100% 复层 PT"
+        );
+
+        // 2. CAPP 工艺卡：浮头试压环抽芯 + PressureTestEngine 双腔水压 + 泄漏试验 + 外保温
+        let card = crate::capp::CappEngine::generate(&doc, &scene, &profile)?;
+        let md = crate::capp::CappEngine::to_markdown(&card);
+        assert!(md.contains("浮头换热器抽芯检验与专用试压环装配试压"));
+        assert!(md.contains("B 腔"));
+        assert!(md.contains("致密性及泄漏试验"));
+        assert!(md.contains("氦质谱检漏"));
+        assert!(md.contains("硅酸铝针刺毯"));
+
+        // 3. 14 列报价：第 5 列工作量完整提取，缺专项单价严格传播第 5/12/13/14 列 TBD；传入单价后解除 TBD
+        let report_tbd = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(report_tbd.columns.audit_invariants_ok());
+        assert!(report_tbd.welds.transition_consumable_kg > 0.0);
+        assert!(report_tbd.col05_breakdown.baffle_drill_holes > 0);
+        assert!(report_tbd.col05_breakdown.tube_expansion_ends > 0);
+        assert!(report_tbd.col05_breakdown.tie_rod_machining_count > 0);
+        assert!(report_tbd.col05_breakdown.floating_head_machining_count >= 1);
+        assert!(report_tbd.col05_breakdown.stainless_clad_cold_work_kg > 0.0);
+        for col in [5, 12, 13, 14] {
+            assert!(
+                report_tbd.column_is_tbd(col),
+                "缺第5列专项单价时第 {col} 列必须为 TBD"
+            );
+        }
+
+        let paid_rates = Col05ExtraRates {
+            baffle_drill_cny_per_hole: Some(3.5),
+            tube_expand_cny_per_end: Some(12.0),
+            tie_rod_machining_cny_each: Some(85.0),
+            floating_head_machining_cny_each: Some(4200.0),
+            stainless_clad_cold_work_factor: Some(1.25),
+        };
+        let report_paid =
+            Quote14Engine::evaluate_with_col05_rates(&doc, &scene, &profile, &paid_rates)?;
+        assert!(report_paid.columns.audit_invariants_ok());
+        assert!(
+            report_paid.columns.col05_cold_machining
+                > report_tbd.columns.col05_cold_machining + 5000.0
+        );
+        assert!(!report_paid.column_is_tbd(5));
         Ok(())
     }
 }

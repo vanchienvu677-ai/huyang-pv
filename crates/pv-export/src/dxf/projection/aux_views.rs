@@ -6,7 +6,55 @@ use pv_kernel::{EvaluatedScene, bolt_hole_angle_deg};
 use pv_model::{AttachmentKind, MainComponentKind, PvDocument};
 use std::f64::consts::PI;
 
+/// 管口方位图按标高自动分段（单设备管口数 > 12 时拆分，防止方位圆内标签叠死）
+struct OrientationBand {
+    /// 段名（下段 / 中段 / 塔顶）
+    title_suffix: &'static str,
+    /// 段内管口 `(方位角, DN, 名称)`
+    items: Vec<(f64, f64, String)>,
+    /// 段标高下限（mm，真实值）
+    elev_lo: f64,
+    /// 段标高上限（mm，真实值）
+    elev_hi: f64,
+}
+
+/// 方位角归一化到 `[0°, 360°)`（恢复基线 `rem_euclid` 口径：负角 / 超 360° / 跨 0°
+/// 方位统一折算，保证 2° 容差合并与升序排序不回归，评审 P3-3）
+#[must_use]
+pub fn normalize_angle_deg(angle_deg: f64) -> f64 {
+    angle_deg.rem_euclid(360.0)
+}
+
+/// 按标高把管口清单分为 2~3 段（≤24 个分 2 段，>24 个分 3 段）
+fn split_orientation_bands(items: &[(f64, f64, String, f64)]) -> Vec<OrientationBand> {
+    let n_bands = if items.len() > 24 { 3 } else { 2 };
+    let mut sorted: Vec<(f64, f64, String, f64)> = items.to_vec();
+    sorted.sort_by(|a, b| a.3.total_cmp(&b.3));
+    let names: [&'static str; 3] = ["下段", "中段", "塔顶"];
+    let per = sorted.len().div_ceil(n_bands);
+    let mut bands = Vec::with_capacity(n_bands);
+    for b_idx in 0..n_bands {
+        let start = b_idx * per;
+        if start >= sorted.len() {
+            break;
+        }
+        let end = (start + per).min(sorted.len());
+        let seg = &sorted[start..end];
+        bands.push(OrientationBand {
+            title_suffix: names[b_idx.min(2)],
+            items: seg.iter().map(|(a, d, n, _)| (*a, *d, n.clone())).collect(),
+            elev_lo: seg.first().map_or(0.0, |s| s.3),
+            elev_hi: seg.last().map_or(0.0, |s| s.3),
+        });
+    }
+    bands
+}
+
 /// 绘制管口方位图 / 端视图（中心位于 `(cx, cy)`）
+///
+/// 单设备管口数 > 12 时自动按标高分 2~3 段绘制多个方位圆（下段 / 中段 / 塔顶），
+/// 各段圆心沿纵向错开，半径按段数缩小防止图面溢出。
+#[allow(clippy::too_many_arguments)]
 pub fn project_nozzle_orientation_view(
     sheet: &mut DrawingSheet,
     doc: &PvDocument,
@@ -14,8 +62,133 @@ pub fn project_nozzle_orientation_view(
     cy: f64,
     shell_radius_mm: f64,
     text_h: f64,
+    show_orientation_symbol: bool,
 ) {
-    let r = shell_radius_mm.max(150.0);
+    // 收集全部径向接管/仪表口（带真实标高），按标高段自动拆分方位圆
+    let mut items: Vec<(f64, f64, String, f64)> = Vec::new();
+    for ap in &doc.assemblies {
+        let mut cursor_mm = 0.0_f64;
+        for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
+            let prev_mc = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
+            let nested_in_skirt = pv_model::is_skirt_nested_bottom_head(prev_mc, mc);
+            let advance = mc.kind.axial_advance_mm();
+            let seg_cursor_mm = if nested_in_skirt {
+                cursor_mm - advance
+            } else {
+                cursor_mm
+            };
+            if !nested_in_skirt {
+                cursor_mm += advance;
+            }
+            for att in &mc.attachments {
+                // 各径向接管类附件统一提取 (方位角, DN, 标高)；
+                // 呼吸/阻火成套件无独立轴向偏移字段，标高取所在段末
+                let radial_item = match &att.kind {
+                    AttachmentKind::Nozzle {
+                        angle_deg,
+                        dn_mm,
+                        axial_offset_mm,
+                        ..
+                    } => Some((angle_deg, dn_mm, seg_cursor_mm + axial_offset_mm)),
+                    AttachmentKind::SightGlass {
+                        angle_deg,
+                        dn_mm,
+                        axial_offset_mm,
+                        ..
+                    }
+                    | AttachmentKind::Handhole {
+                        angle_deg,
+                        dn_mm,
+                        axial_offset_mm,
+                        ..
+                    }
+                    | AttachmentKind::LevelGauge {
+                        angle_deg,
+                        dn_mm,
+                        axial_offset_mm,
+                        ..
+                    }
+                    | AttachmentKind::SafetyReliefDevice {
+                        angle_deg,
+                        dn_mm,
+                        axial_offset_mm,
+                        ..
+                    }
+                    | AttachmentKind::DrainAndVentSet {
+                        angle_deg,
+                        dn_mm,
+                        axial_offset_mm,
+                        ..
+                    } => Some((angle_deg, dn_mm, seg_cursor_mm + axial_offset_mm)),
+                    AttachmentKind::BreatherAndArrestor {
+                        angle_deg, dn_mm, ..
+                    } => Some((angle_deg, dn_mm, seg_cursor_mm + advance)),
+                    _ => None,
+                };
+                if let Some((angle_deg, dn_mm, elev)) = radial_item {
+                    items.push((
+                        normalize_angle_deg(*angle_deg),
+                        *dn_mm,
+                        att.name.clone(),
+                        elev,
+                    ));
+                }
+            }
+        }
+    }
+
+    let bands = if items.len() > 12 {
+        split_orientation_bands(&items)
+    } else {
+        vec![OrientationBand {
+            title_suffix: "",
+            items: items
+                .iter()
+                .map(|(a, d, n, _)| (*a, *d, n.clone()))
+                .collect(),
+            elev_lo: 0.0,
+            elev_hi: 0.0,
+        }]
+    };
+    let band_cnt = bands.len();
+    // 多段时各圆半径缩小并沿纵向错开，整组仍以 `(cx, cy)` 为几何中心
+    let r = shell_radius_mm.max(150.0) * if band_cnt > 1 { 0.72 } else { 1.0 };
+    let pitch = 2.0 * r + text_h * 9.0;
+    for (b_idx, band) in bands.iter().enumerate() {
+        let cy_band = cy + 0.5 * ((band_cnt - 1) as f64) * pitch - (b_idx as f64) * pitch;
+        let title = if band.title_suffix.is_empty() {
+            "管口方位图".to_string()
+        } else {
+            format!(
+                "管口方位图({} EL{:.0}~EL{:.0})",
+                band.title_suffix, band.elev_lo, band.elev_hi
+            )
+        };
+        draw_orientation_circle(
+            sheet,
+            cx,
+            cy_band,
+            r,
+            &band.items,
+            &title,
+            text_h,
+            show_orientation_symbol,
+        );
+    }
+}
+
+/// 绘制单个管口方位圆（刻度盘 + 十字方位符号 + 管口位号引出 + 标题）
+#[allow(clippy::too_many_arguments)]
+fn draw_orientation_circle(
+    sheet: &mut DrawingSheet,
+    cx: f64,
+    cy: f64,
+    r: f64,
+    items: &[(f64, f64, String)],
+    title: &str,
+    text_h: f64,
+    show_orientation_symbol: bool,
+) {
     sheet.add_circle("PV_OUTLINE", cx, cy, r);
     sheet.add_circle("PV_HIDDEN", cx, cy, (r - 12.0).max(r * 0.92));
 
@@ -39,7 +212,7 @@ pub fn project_nozzle_orientation_view(
             cx + dx * (r_dial + tick_len),
             cy + dy * (r_dial + tick_len),
         );
-        if is_major && deg_i % 90 != 0 {
+        if is_major && deg_i % 90 != 0 && show_orientation_symbol {
             let lbl_r = r_dial + text_h * 1.45;
             sheet.add_text(
                 "PV_TEXT",
@@ -53,86 +226,54 @@ pub fn project_nozzle_orientation_view(
         }
     }
 
-    // 0° / 90° / 180° / 270° 十字中心线
+    // 0° / 90° / 180° / 270° 十字中心线与方位符号
     let ext = r + text_h * 3.0;
     sheet.add_line("PV_CENTER", cx - ext, cy, cx + ext, cy);
     sheet.add_line("PV_CENTER", cx, cy - ext, cx, cy + ext);
-    sheet.add_text(
-        "PV_TEXT",
-        cx,
-        cy + ext + text_h * 0.8,
-        text_h * 0.9,
-        0.0,
-        TextAlign::Center,
-        "0°",
-    );
-    sheet.add_text(
-        "PV_TEXT",
-        cx + ext + text_h * 1.4,
-        cy,
-        text_h * 0.9,
-        0.0,
-        TextAlign::Left,
-        "90°",
-    );
-    sheet.add_text(
-        "PV_TEXT",
-        cx,
-        cy - ext - text_h * 1.4,
-        text_h * 0.9,
-        0.0,
-        TextAlign::Center,
-        "180°",
-    );
-    sheet.add_text(
-        "PV_TEXT",
-        cx - ext - text_h * 1.4,
-        cy,
-        text_h * 0.9,
-        0.0,
-        TextAlign::Right,
-        "270°",
-    );
-
-    // 收集全部径向接管/仪表口，按方位角 2° 容差分组合并，同方位沿射线依次错位堆叠防重叠
-    let mut items: Vec<(f64, f64, String)> = Vec::new();
-    for ap in &doc.assemblies {
-        for mc in &ap.main_chain {
-            for att in &mc.attachments {
-                let radial_item = match att.kind {
-                    AttachmentKind::Nozzle {
-                        angle_deg, dn_mm, ..
-                    }
-                    | AttachmentKind::SightGlass {
-                        angle_deg, dn_mm, ..
-                    }
-                    | AttachmentKind::Handhole {
-                        angle_deg, dn_mm, ..
-                    }
-                    | AttachmentKind::LevelGauge {
-                        angle_deg, dn_mm, ..
-                    }
-                    | AttachmentKind::SafetyReliefDevice {
-                        angle_deg, dn_mm, ..
-                    }
-                    | AttachmentKind::BreatherAndArrestor {
-                        angle_deg, dn_mm, ..
-                    }
-                    | AttachmentKind::DrainAndVentSet {
-                        angle_deg, dn_mm, ..
-                    } => Some((angle_deg.rem_euclid(360.0), dn_mm)),
-                    _ => None,
-                };
-                if let Some((angle_deg, dn_mm)) = radial_item {
-                    items.push((angle_deg, dn_mm, att.name.clone()));
-                }
-            }
-        }
+    if show_orientation_symbol {
+        sheet.add_text(
+            "PV_TEXT",
+            cx,
+            cy + ext + text_h * 0.8,
+            text_h * 0.9,
+            0.0,
+            TextAlign::Center,
+            "0°",
+        );
+        sheet.add_text(
+            "PV_TEXT",
+            cx + ext + text_h * 1.4,
+            cy,
+            text_h * 0.9,
+            0.0,
+            TextAlign::Left,
+            "90°",
+        );
+        sheet.add_text(
+            "PV_TEXT",
+            cx,
+            cy - ext - text_h * 1.4,
+            text_h * 0.9,
+            0.0,
+            TextAlign::Center,
+            "180°",
+        );
+        sheet.add_text(
+            "PV_TEXT",
+            cx - ext - text_h * 1.4,
+            cy,
+            text_h * 0.9,
+            0.0,
+            TextAlign::Right,
+            "270°",
+        );
     }
-    items.sort_by(|a, b| a.0.total_cmp(&b.0));
 
+    // 同方位角按 2° 容差分组合并，同组沿射线依次错位堆叠防重叠
+    let mut sorted: Vec<(f64, f64, String)> = items.to_vec();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut groups: Vec<Vec<(f64, f64, String)>> = Vec::new();
-    for item in items {
+    for item in sorted {
         if let Some(last_grp) = groups.last_mut()
             && let Some(first) = last_grp.first()
             && (item.0 - first.0).abs() <= 2.0
@@ -199,7 +340,7 @@ pub fn project_nozzle_orientation_view(
         text_h * 1.2,
         0.0,
         TextAlign::Center,
-        "管口方位图",
+        title,
     );
 }
 
@@ -485,5 +626,24 @@ pub fn project_unfold_plate_layout(
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 评审 P3-3 回归：方位角归一化恢复基线 rem_euclid 口径（负角 / 超 360° / 跨 0° 合并）
+    #[test]
+    fn normalize_angle_deg_folds_negative_and_over360_angles() {
+        assert!((normalize_angle_deg(-90.0) - 270.0).abs() < 1e-9);
+        assert!((normalize_angle_deg(-10.0) - 350.0).abs() < 1e-9);
+        assert!((normalize_angle_deg(450.0) - 90.0).abs() < 1e-9);
+        assert!((normalize_angle_deg(720.0)).abs() < 1e-9);
+        // 跨 0° 邻近角（358° 与 -2°）归一后落入 2° 容差合并窗
+        let a = normalize_angle_deg(358.0);
+        let b = normalize_angle_deg(-2.0);
+        assert!((a - b).abs() <= 2.0, "跨 0° 方位应可合并: {a} vs {b}");
+        assert!((0.0..360.0).contains(&normalize_angle_deg(-1234.5)));
     }
 }

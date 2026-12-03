@@ -6,13 +6,17 @@
 //! - 依附主构件上下文与绝对标高 EL 换算 + 轴向越界提醒
 //! - 补齐裙座、垫片(含径向扩大)、固定管板(毛重/净重)、平盖、立式耳座、外加强圈、塔器/卧式平台、直梯/盘梯 8 个专属弹窗
 
+mod floating;
 mod sheet_preview;
 mod skirt_and_parts;
 mod supports_and_access;
 
+pub use floating::LivePreviewDebounce;
 pub use sheet_preview::{
-    DialogSheetPreviewSpec, clear_dialog_sheet_preview, dialog_sheet_toggle_ui,
-    render_dialog_sheet_preview, sheet_params_hash,
+    DialogSheetPreviewSpec, build_cone_dialog_sheet, build_cylinder_dialog_sheet,
+    build_flat_cover_dialog_sheet, build_skirt_dialog_sheet, build_stiffening_ring_dialog_sheet,
+    build_support_leg_lug_dialog_sheet, build_tubesheet_dialog_sheet, clear_dialog_sheet_preview,
+    dialog_sheet_toggle_ui, extra_view_kind, render_dialog_sheet_preview, sheet_params_hash,
 };
 pub use skirt_and_parts::{
     show_flat_cover_dialog, show_gasket_dialog, show_skirt_dialog, show_tubesheet_dialog,
@@ -39,23 +43,150 @@ pub enum DialogAction {
     ConfirmClose,
 }
 
+/// 常用材料快选条目类别（板 / 锻 / 管筛选口径，票 4 T4-B）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaterialCategory {
+    /// 容器钢板 / 不锈钢板
+    Plate,
+    /// 法兰 / 管板锻件
+    Forging,
+    /// 承压无缝钢管
+    Pipe,
+    /// 复合板 / 堆焊
+    Clad,
+    /// 非受压结构钢（支座 / 梯台）
+    Structural,
+}
+
+impl MaterialCategory {
+    /// 中文筛选标签
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Plate => "板材",
+            Self::Forging => "锻件",
+            Self::Pipe => "管材",
+            Self::Clad => "复合",
+            Self::Structural => "结构",
+        }
+    }
+}
+
 /// 常用 GB/T 150 / NB/T 47008 / GB/T 24511 压力容器材料快选条目
-const QUICK_MATERIALS: &[(&str, &str)] = &[
-    ("Q345R", "低合金容器板 (GB/T 713)"),
-    ("Q245R", "碳钢容器板 (GB/T 713)"),
-    ("16MnDR", "低温容器板 -40℃"),
-    ("Q370R", "高强球罐板"),
-    ("S30408", "304 不锈钢 (GB/T 24511)"),
-    ("S31603", "316L 耐蚀不锈钢"),
-    ("S32168", "321 稳定化不锈钢"),
-    ("16MnII", "II 级锻件 (法兰/接管)"),
-    ("16MnIII", "III 级锻件 (管板/高压)"),
-    ("20#", "承压无缝钢管 (GB/T 9948)"),
-    ("Q235B", "非受压结构钢 (支座/梯台)"),
-    ("Q345R+S31603", "不锈钢爆炸复合板"),
+pub struct MaterialQuickItem {
+    /// 材料牌号
+    pub grade: &'static str,
+    /// 用途说明
+    pub desc: &'static str,
+    /// 类别（板 / 锻 / 管筛选）
+    pub category: MaterialCategory,
+}
+
+const QUICK_MATERIALS: &[MaterialQuickItem] = &[
+    MaterialQuickItem {
+        grade: "Q345R",
+        desc: "低合金容器板 (GB/T 713)",
+        category: MaterialCategory::Plate,
+    },
+    MaterialQuickItem {
+        grade: "Q245R",
+        desc: "碳钢容器板 (GB/T 713)",
+        category: MaterialCategory::Plate,
+    },
+    MaterialQuickItem {
+        grade: "16MnDR",
+        desc: "低温容器板 -40℃",
+        category: MaterialCategory::Plate,
+    },
+    MaterialQuickItem {
+        grade: "Q370R",
+        desc: "高强球罐板",
+        category: MaterialCategory::Plate,
+    },
+    MaterialQuickItem {
+        grade: "S30408",
+        desc: "304 不锈钢 (GB/T 24511)",
+        category: MaterialCategory::Plate,
+    },
+    MaterialQuickItem {
+        grade: "S31603",
+        desc: "316L 耐蚀不锈钢",
+        category: MaterialCategory::Plate,
+    },
+    MaterialQuickItem {
+        grade: "S32168",
+        desc: "321 稳定化不锈钢",
+        category: MaterialCategory::Plate,
+    },
+    MaterialQuickItem {
+        grade: "16MnII",
+        desc: "II 级锻件 (法兰/接管)",
+        category: MaterialCategory::Forging,
+    },
+    MaterialQuickItem {
+        grade: "16MnIII",
+        desc: "III 级锻件 (管板/高压)",
+        category: MaterialCategory::Forging,
+    },
+    MaterialQuickItem {
+        grade: "20#",
+        desc: "承压无缝钢管 (GB/T 9948)",
+        category: MaterialCategory::Pipe,
+    },
+    MaterialQuickItem {
+        grade: "Q235B",
+        desc: "非受压结构钢 (支座/梯台)",
+        category: MaterialCategory::Structural,
+    },
+    MaterialQuickItem {
+        grade: "Q345R+S31603",
+        desc: "不锈钢爆炸复合板",
+        category: MaterialCategory::Clad,
+    },
 ];
 
-/// 材料输入框 + `…` 材料库快选菜单 + 一键同主壳体
+/// 读取会话级材料收藏列表（收藏置顶排序依据）
+#[must_use]
+pub fn material_favorites_get(ctx: &egui::Context) -> Vec<String> {
+    ctx.data_mut(|d| d.get_temp::<Vec<String>>(egui::Id::NULL.with("pv_material_favorites")))
+        .unwrap_or_default()
+}
+
+/// 切换某牌号的会话级收藏状态（收藏后在各弹窗材料快选菜单置顶显示）
+pub fn material_favorites_toggle(ctx: &egui::Context, grade: &str) {
+    ctx.data_mut(|d| {
+        let key = egui::Id::NULL.with("pv_material_favorites");
+        let mut favs = d.get_temp::<Vec<String>>(key).unwrap_or_default();
+        if let Some(pos) = favs.iter().position(|g| g == grade) {
+            favs.remove(pos);
+        } else {
+            favs.insert(0, grade.to_string());
+        }
+        d.insert_temp(key, favs);
+    });
+}
+
+/// 材料快选条目排序与筛选：类别筛选 + 收藏置顶（单一公共 [`material_picker_ui`] 的纯逻辑内核）
+#[must_use]
+pub fn material_quick_items_filtered(
+    filter: Option<MaterialCategory>,
+    favorites: &[String],
+) -> Vec<&'static MaterialQuickItem> {
+    let mut items: Vec<&'static MaterialQuickItem> = QUICK_MATERIALS
+        .iter()
+        .filter(|item| filter.is_none_or(|f| item.category == f))
+        .collect();
+    // 收藏置顶：按收藏列表顺序稳定前置，未收藏条目保持原表顺序
+    items.sort_by_key(|item| {
+        favorites
+            .iter()
+            .position(|g| g.eq_ignore_ascii_case(item.grade))
+            .unwrap_or(usize::MAX)
+    });
+    items
+}
+
+/// 公共材料选择弹窗条目：输入框 + `…` 快选菜单（常用收藏置顶 + 板/锻/管筛选 + 一键同主壳体）
 pub fn material_picker_ui(
     ui: &mut Ui,
     id_salt: &str,
@@ -69,7 +200,7 @@ pub fn material_picker_ui(
         ui.menu_button(
             RichText::new("…").size(11.0).color(theme::TEXT_PRIMARY),
             |ui| {
-                ui.set_min_width(210.0);
+                ui.set_min_width(250.0);
                 ui.label(
                     RichText::new("GB/T 150 常用材料快选")
                         .size(11.0)
@@ -83,28 +214,86 @@ pub fn material_picker_ui(
                     *material = sm.to_string();
                     ui.close();
                 }
+                // 板 / 锻 / 管等类别筛选（会话级记忆）
+                let filter_key = egui::Id::NULL.with(("pv_material_filter", id_salt));
+                let mut filter = ui
+                    .ctx()
+                    .data_mut(|d| d.get_temp::<Option<MaterialCategory>>(filter_key))
+                    .unwrap_or(None);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let filter_options: [(Option<MaterialCategory>, &str); 6] = [
+                        (None, "全部"),
+                        (
+                            Some(MaterialCategory::Plate),
+                            MaterialCategory::Plate.label(),
+                        ),
+                        (
+                            Some(MaterialCategory::Forging),
+                            MaterialCategory::Forging.label(),
+                        ),
+                        (Some(MaterialCategory::Pipe), MaterialCategory::Pipe.label()),
+                        (Some(MaterialCategory::Clad), MaterialCategory::Clad.label()),
+                        (
+                            Some(MaterialCategory::Structural),
+                            MaterialCategory::Structural.label(),
+                        ),
+                    ];
+                    for (value, label) in filter_options {
+                        if ui
+                            .selectable_label(filter == value, label)
+                            .on_hover_text(format!("筛选{label}材料"))
+                            .clicked()
+                        {
+                            filter = value;
+                        }
+                    }
+                });
+                ui.ctx().data_mut(|d| d.insert_temp(filter_key, filter));
+
+                let favorites = material_favorites_get(ui.ctx());
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .id_salt(id_salt)
-                    .max_height(210.0)
+                    .max_height(230.0)
                     .show(ui, |ui| {
-                        for (grade, desc) in QUICK_MATERIALS {
-                            if ui
-                                .selectable_label(
-                                    material.eq_ignore_ascii_case(grade),
-                                    format!("{grade}  —  {desc}"),
-                                )
-                                .clicked()
-                            {
-                                *material = (*grade).to_string();
-                                ui.close();
-                            }
+                        for item in material_quick_items_filtered(filter, &favorites) {
+                            let is_fav =
+                                favorites.iter().any(|g| g.eq_ignore_ascii_case(item.grade));
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .selectable_label(
+                                        material.eq_ignore_ascii_case(item.grade),
+                                        format!(
+                                            "{} {}  —  {}",
+                                            if is_fav { "★" } else { "☆" },
+                                            item.grade,
+                                            item.desc
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    *material = item.grade.to_string();
+                                    ui.close();
+                                }
+                                if ui
+                                    .small_button(if is_fav { "★" } else { "☆" })
+                                    .on_hover_text(if is_fav {
+                                        "取消收藏"
+                                    } else {
+                                        "收藏置顶（会话内全部弹窗生效）"
+                                    })
+                                    .clicked()
+                                {
+                                    material_favorites_toggle(ui.ctx(), item.grade);
+                                }
+                            });
                         }
                     });
             },
         )
         .response
-        .on_hover_text("从 GB/T 150 材料库快速选材或同步主壳体材料");
+        .on_hover_text("从 GB/T 150 材料库快速选材或同步主壳体材料（☆ 收藏置顶、板/锻/管筛选）");
     });
 }
 
@@ -653,41 +842,6 @@ fn cad_modal_shell(
     close_clicked
 }
 
-/// 紧凑 CAD 模态窗体外壳（带自适配纵向滚动区，返回 `true` 表示点击了 `×`）
-pub fn cad_modal_window(
-    ctx: &egui::Context,
-    id: &str,
-    title: &str,
-    desired_w: f32,
-    desired_h: f32,
-    add_contents: impl FnOnce(&mut Ui),
-) -> bool {
-    cad_modal_shell(
-        ctx,
-        id,
-        title,
-        desired_w,
-        desired_h,
-        true,
-        |ui, screen_rect| {
-            let max_scroll_h = (screen_rect.height() - 68.0).max(320.0);
-            Frame::new()
-                .fill(theme::SURFACE_TOP)
-                .inner_margin(Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt(("pv_cad_modal_scroll", id))
-                        .max_height(max_scroll_h)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            add_contents(ui);
-                        });
-                });
-        },
-    )
-}
-
 /// 三段固定 Footer 结构 CAD 参数弹窗：
 /// 顶部 28px 渐变标题栏固定 → 中间独立 ScrollArea 滚动 → 底部钉死全宽贴边 `#eaeef3` Footer（零白缝、不随滚动离开视口）
 pub fn cad_modal_dialog<R>(
@@ -758,6 +912,259 @@ fn cad_modal_footer<R>(ui: &mut Ui, add_footer: impl FnOnce(&mut Ui) -> R) -> R 
         Stroke::new(1.0, theme::BORDER_LIGHT),
     );
     footer.inner
+}
+
+/// 无全屏暗幕的侧边轻悬浮参数弹窗（票 4 泳道 T4-B）：
+/// - 不加遮罩、不设模态层——弹窗打开期间可继续旋转 / 缩放 3D 视口（边调参边看模型）；
+/// - 默认停靠 3D 视口右缘（为右栏检查器让位），按 `kind`（弹窗类型）会话级记忆拖动位置与缩放尺寸；
+/// - 支持边缘拖拽缩放（egui 原生 resizable），标题栏 / 关闭按钮与三段式弹窗同一观感。
+///
+/// 返回 Footer 内回调的输出；点击 `×` 或传入 `keep_open=false` 时返回 `None`。
+pub fn cad_floating_param_dialog<R>(
+    ctx: &egui::Context,
+    kind: &str,
+    title: &str,
+    desired_size: [f32; 2],
+    keep_open: &mut bool,
+    add_body: impl FnOnce(&mut Ui),
+    add_footer: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    if !*keep_open {
+        return None;
+    }
+    let screen_rect = ctx.content_rect();
+    let win_id = egui::Id::NULL.with(("pv_floating_param_win", kind));
+    let mut close_clicked = false;
+    let size_key = win_id.with("manual_size");
+    let pos_key = win_id.with("manual_pos");
+
+    let clamped_size = gh_window_clamp_size(ctx, desired_size[0], desired_size[1]);
+    // 尺寸记忆：上一次边缘拖拽缩放后的尺寸（会话级，随 `kind` 区分）
+    let mut size = ctx
+        .data(|d| d.get_temp::<egui::Vec2>(size_key))
+        .unwrap_or_else(|| egui::Vec2::from(clamped_size));
+    size = floating::floating_size_clamped(size, screen_rect);
+    // 位置记忆：上一次拖动位置；无记忆时按弹窗类型默认停靠 3D 视口右缘
+    let default_pos = floating::floating_dock_default_pos(screen_rect, [size.x, size.y]);
+    let mut pos = ctx
+        .data(|d| d.get_temp::<egui::Pos2>(pos_key))
+        .unwrap_or(default_pos);
+    pos = floating::floating_pos_clamped(pos, [size.x, size.y], screen_rect);
+
+    let win_frame = Frame::new()
+        .fill(theme::SURFACE_TOP)
+        .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(Margin::ZERO)
+        .shadow(egui::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: Color32::from_rgba_unmultiplied(15, 23, 42, 48),
+        });
+
+    let mut footer_out: Option<R> = None;
+    let mut title_dragged = false;
+    let response = egui::Window::new(title)
+        .id(win_id)
+        .title_bar(false)
+        .resizable(true)
+        .collapsible(false)
+        .constrain(true)
+        .order(egui::Order::Middle)
+        .current_pos(pos)
+        .default_size(size)
+        .frame(win_frame)
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+
+            // 28px 渐变标题栏（与三段式弹窗同观感）
+            let w = ui.available_width().max(240.0);
+            let (hdr_rect, _) = ui.allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::hover());
+            let top_half = egui::Rect::from_min_max(
+                hdr_rect.left_top(),
+                egui::pos2(hdr_rect.right(), hdr_rect.center().y),
+            );
+            let bot_half = egui::Rect::from_min_max(
+                egui::pos2(hdr_rect.left(), hdr_rect.center().y),
+                hdr_rect.right_bottom(),
+            );
+            ui.painter().rect_filled(
+                top_half,
+                CornerRadius {
+                    nw: 3,
+                    ne: 3,
+                    sw: 0,
+                    se: 0,
+                },
+                Color32::from_rgb(245, 247, 250),
+            );
+            ui.painter()
+                .rect_filled(bot_half, 0.0, Color32::from_rgb(228, 232, 238));
+            ui.painter().line_segment(
+                [hdr_rect.left_bottom(), hdr_rect.right_bottom()],
+                Stroke::new(1.0, theme::BORDER_LIGHT),
+            );
+
+            let title_rect = egui::Rect::from_min_max(
+                egui::pos2(hdr_rect.left() + 10.0, hdr_rect.top()),
+                egui::pos2(
+                    (hdr_rect.right() - 32.0).max(hdr_rect.left() + 60.0),
+                    hdr_rect.bottom(),
+                ),
+            );
+            let mut title_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("pv_floating_title", kind))
+                    .max_rect(title_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            title_ui.add(
+                egui::Label::new(
+                    RichText::new(title)
+                        .size(12.0)
+                        .family(theme::semibold_family())
+                        .color(theme::TEXT_PRIMARY),
+                )
+                .truncate(),
+            );
+
+            let close_rect = egui::Rect::from_center_size(
+                egui::pos2(hdr_rect.right() - 14.0, hdr_rect.center().y),
+                egui::vec2(22.0, 20.0),
+            );
+            let close_resp = ui
+                .interact(
+                    close_rect,
+                    ui.scope_id().with(("pv_floating_close", kind)),
+                    egui::Sense::click(),
+                )
+                .on_hover_text("关闭并回滚预览 (Esc)");
+            let drag_rect = egui::Rect::from_min_max(
+                hdr_rect.left_top(),
+                egui::pos2(close_rect.left() - 4.0, hdr_rect.bottom()),
+            );
+            let drag_resp = ui.interact(
+                drag_rect,
+                ui.scope_id().with(("pv_floating_drag", kind)),
+                egui::Sense::click_and_drag(),
+            );
+            if drag_resp.dragged_by(egui::PointerButton::Primary) {
+                pos += drag_resp.drag_delta();
+                title_dragged = true;
+            }
+            if drag_resp.hovered() {
+                ctx.set_cursor_icon(if drag_resp.dragged() {
+                    egui::CursorIcon::Grabbing
+                } else {
+                    egui::CursorIcon::Grab
+                });
+            }
+            if close_resp.hovered() {
+                ui.painter()
+                    .rect_filled(close_rect, 2.0, Color32::from_rgb(254, 226, 226));
+            }
+            ui.painter().text(
+                close_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "×",
+                egui::FontId::proportional(13.5),
+                if close_resp.hovered() {
+                    Color32::from_rgb(185, 28, 28)
+                } else {
+                    theme::TEXT_SECONDARY
+                },
+            );
+            if close_resp.clicked() {
+                close_clicked = true;
+            }
+
+            // 统一注入白底 CAD 表单控件视觉风格
+            ui.spacing_mut().interact_size = egui::vec2(64.0, 21.0);
+            let w_inact = &mut ui.visuals_mut().widgets.inactive;
+            w_inact.weak_bg_fill = theme::SURFACE_WHITE;
+            w_inact.bg_fill = theme::SURFACE_WHITE;
+            w_inact.bg_stroke = Stroke::new(1.0, theme::BORDER_LIGHT);
+
+            Frame::new()
+                .fill(theme::SURFACE_TOP)
+                .inner_margin(Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    let max_body_h = (floating::FLOATING_DOCK_MARGIN * 2.0 + 76.0).max(96.0);
+                    let body_h = (screen_rect.height() - 28.0 - 76.0)
+                        .max(floating::floating_size_clamped(size, screen_rect).y - 28.0 - 76.0)
+                        .max(max_body_h)
+                        .min(screen_rect.height() * 0.85);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("pv_floating_scroll", kind))
+                        .max_height(body_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            add_body(ui);
+                        });
+                });
+            footer_out = Some(cad_modal_footer(ui, add_footer));
+        });
+
+    // 回写会话级位置与尺寸记忆（随 `kind` 区分弹窗类型）
+    if let Some(resp) = response {
+        let final_rect = resp.response.rect;
+        let final_pos = if title_dragged {
+            pos
+        } else {
+            final_rect.left_top()
+        };
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                pos_key,
+                floating::floating_pos_clamped(final_pos, [size.x, size.y], screen_rect),
+            );
+            d.insert_temp(
+                size_key,
+                floating::floating_size_clamped(final_rect.size(), screen_rect),
+            );
+        });
+    }
+
+    if close_clicked {
+        *keep_open = false;
+    }
+    footer_out
+}
+
+/// 轻悬浮实时 3D 预览统一派发口（80ms 防抖 + 指针释放判定）。
+///
+/// 弹窗调参期间调用方每帧以 `kind`（与 [`cad_floating_param_dialog`] 同键）、
+/// `epoch`（预览会话代次，按次递增隔离防抖缓存）与 `params_hash`（参数签名）调用本函数：
+/// 签名变化即登记，指针释放且签名稳定满 [`LIVE_PREVIEW_DEBOUNCE_MS`] 后才执行 `dispatch`
+/// （拖动滑杆期间绝不逐帧派发）。
+pub fn live_preview_dispatch(
+    ctx: &egui::Context,
+    kind: &str,
+    epoch: u64,
+    params_hash: u64,
+    dispatch: impl FnOnce(),
+) {
+    let key = egui::Id::NULL.with(("pv_live_preview_debounce", kind, epoch));
+    let mut state = ctx
+        .data_mut(|d| d.get_temp::<LivePreviewDebounce>(key))
+        .unwrap_or_default();
+    let now_ms = (ctx.input(|i| i.time) * 1000.0) as u64;
+    state.note_params(params_hash, now_ms);
+    let pointer_down = ctx.input(|i| i.pointer.any_down());
+    let due = state.take_due(ctx, now_ms, pointer_down);
+    ctx.data_mut(|d| d.insert_temp(key, state));
+    if due.is_some() {
+        dispatch();
+    }
+}
+
+/// 清理指定 `kind` 与 `epoch` 的实时 3D 预览防抖缓存（关闭/取消/提交后调用，防止同参数二次开窗被吞）
+pub fn clear_live_preview_debounce(ctx: &egui::Context, kind: &str, epoch: u64) {
+    let key = egui::Id::NULL.with(("pv_live_preview_debounce", kind, epoch));
+    ctx.data_mut(|d| d.remove_temp::<LivePreviewDebounce>(key));
 }
 
 /// 大画布 / 大表格弹窗的固定 Footer 变体：正文由外壳提供唯一一条纵向滚动条，底部操作条钉在
@@ -1501,6 +1908,7 @@ pub fn render_standard_driven_header(
 #[cfg(test)]
 mod modal_layout_tests {
     use super::*;
+    use pv_engine::EngineCommand;
 
     #[test]
     fn cad_modal_dialog_footer_stays_within_small_viewport() -> Result<(), String> {
@@ -1722,6 +2130,149 @@ mod modal_layout_tests {
         assert!(
             gh_form_left_column_width(700.0) < gh_form_left_column_width(800.0),
             "弹窗越宽左栏应越宽（上限内单调）"
+        );
+    }
+
+    /// 票 4 T4-B 公共材料选择弹窗：类别筛选正确收窄，收藏条目稳定置顶
+    #[test]
+    fn material_quick_items_filter_by_category_and_put_favorites_first() {
+        // 不筛选：返回全部快选条目
+        let all = material_quick_items_filtered(None, &[]);
+        assert_eq!(all.len(), 12, "不筛选时应返回全部 12 条快选材料");
+        // 板材筛选：只剩容器板 / 不锈钢板
+        let plates = material_quick_items_filtered(Some(MaterialCategory::Plate), &[]);
+        assert!(
+            plates.iter().all(|i| i.category == MaterialCategory::Plate),
+            "板材筛选后不得混入其它类别"
+        );
+        assert!(plates.iter().any(|i| i.grade == "Q345R"));
+        assert!(
+            !plates.iter().any(|i| i.grade == "20#"),
+            "管材不应出现在板材筛选结果"
+        );
+        // 锻件筛选只含锻件
+        let forges = material_quick_items_filtered(Some(MaterialCategory::Forging), &[]);
+        assert_eq!(forges.len(), 2);
+        // 收藏置顶：收藏 S30408 与 20# 后两牌号排在最前，其余保持原表顺序
+        let favs = vec!["20#".to_string(), "S30408".to_string()];
+        let mixed = material_quick_items_filtered(None, &favs);
+        assert_eq!(mixed[0].grade, "20#", "收藏列表第一项应置顶");
+        assert_eq!(mixed[1].grade, "S30408", "收藏列表第二项应次位");
+        // 收藏 + 筛选组合：管材筛选下收藏的 20# 置顶
+        let fav_pipe = material_quick_items_filtered(Some(MaterialCategory::Pipe), &favs);
+        assert_eq!(fav_pipe.first().map(|i| i.grade), Some("20#"));
+    }
+
+    /// 票 4 T4-B 公共材料选择弹窗：收藏切换与会话级记忆（同一 Context 内可见）
+    #[test]
+    fn material_favorites_toggle_is_session_scoped_and_idempotent() {
+        let ctx = egui::Context::default();
+        assert!(material_favorites_get(&ctx).is_empty(), "新会话无收藏");
+        material_favorites_toggle(&ctx, "S30408");
+        material_favorites_toggle(&ctx, "20#");
+        let favs = material_favorites_get(&ctx);
+        assert_eq!(favs, vec!["20#".to_string(), "S30408".to_string()]);
+        // 再次切换 20# 取消收藏，剩余 S30408
+        material_favorites_toggle(&ctx, "20#");
+        assert_eq!(material_favorites_get(&ctx), vec!["S30408".to_string()]);
+    }
+
+    /// 轻悬浮实时 3D 预览：取消回滚零 Undo 污染，确定提交只记 1 步 Undo
+    #[test]
+    fn floating_live_preview_cancel_rollback_and_confirm_single_undo_step() {
+        /// 读取当前文档第一个受压壳体主构件的材料（预览调参的可观测面）
+        fn first_shell_material(engine: &pv_engine::PvEngine) -> String {
+            engine
+                .current()
+                .and_then(|t| {
+                    t.doc
+                        .assemblies
+                        .iter()
+                        .flat_map(|ap| ap.main_chain.iter())
+                        .find(|m| {
+                            matches!(
+                                m.kind,
+                                MainComponentKind::Cylinder { .. }
+                                    | MainComponentKind::EllipticalHead { .. }
+                            )
+                        })
+                })
+                .map(|m| m.material.clone())
+                .unwrap_or_default()
+        }
+
+        let mut engine = pv_engine::PvEngine::new();
+        let baseline_mat = first_shell_material(&engine);
+        assert!(!baseline_mat.is_empty(), "预载演示文档应含受压壳体主构件");
+        let undo_before = engine
+            .current()
+            .map_or(0, pv_engine::DocumentTab::undo_depth);
+
+        // —— 取消路径：事务内修改材料 → 回滚 → 文档恢复、撤销栈零新增 ——
+        let token = engine.begin_undo_transaction();
+        engine.dispatch(EngineCommand::ApplyMaterialToAllShells {
+            material: "S30408".to_string(),
+            density_kg_m3: 7930.0,
+        });
+        assert_eq!(
+            first_shell_material(&engine),
+            "S30408",
+            "预览期间模型应实时反映调参"
+        );
+        let rolled = if let Some(tok) = token {
+            engine.rollback_undo_transaction(tok)
+        } else {
+            false
+        };
+        assert!(rolled, "取消路径必须成功回滚预览事务");
+        assert_eq!(
+            first_shell_material(&engine),
+            baseline_mat,
+            "取消回滚后材料必须恢复至弹窗打开前"
+        );
+        let undo_after_cancel = engine
+            .current()
+            .map_or(0, pv_engine::DocumentTab::undo_depth);
+        assert_eq!(
+            undo_after_cancel, undo_before,
+            "取消回滚后撤销栈不得新增任何步骤（零 Undo 污染）"
+        );
+
+        // —— 确定路径：事务内修改材料 → 提交 → 撤销栈恰好 +1 步 ——
+        let undo_before_confirm = engine
+            .current()
+            .map_or(0, pv_engine::DocumentTab::undo_depth);
+        let token = engine.begin_undo_transaction();
+        engine.dispatch(EngineCommand::ApplyMaterialToAllShells {
+            material: "S31603".to_string(),
+            density_kg_m3: 7980.0,
+        });
+        engine.dispatch(EngineCommand::ApplyMaterialToAllShells {
+            material: "S31603".to_string(),
+            density_kg_m3: 7980.0,
+        });
+        if let Some(tok) = token {
+            engine.commit_undo_transaction(tok, true);
+        }
+        assert_eq!(
+            first_shell_material(&engine),
+            "S31603",
+            "确定后调参必须生效"
+        );
+        let undo_after_confirm = engine
+            .current()
+            .map_or(0, pv_engine::DocumentTab::undo_depth);
+        assert_eq!(
+            undo_after_confirm,
+            undo_before_confirm + 1,
+            "多次连续调参的确定提交只应记 1 步撤销"
+        );
+        // 撤销 1 步即可回到弹窗打开前（单步可还原整段调参）
+        engine.dispatch(EngineCommand::Undo);
+        assert_ne!(
+            first_shell_material(&engine),
+            "S31603",
+            "单步撤销应整段还原弹窗调参"
         );
     }
 }

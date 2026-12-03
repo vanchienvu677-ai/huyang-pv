@@ -349,8 +349,7 @@ pub(super) fn render_extra_user_tab(
         if app.can_mutate_geometry("修改工程附加参数或用户数据") {
             let mut next_meta = original_meta;
             next_meta.extra_params = draft.values;
-            app.engine
-                .dispatch(EngineCommand::UpdateProjectMeta { meta: next_meta });
+            app.dispatch_core_command(EngineCommand::UpdateProjectMeta { meta: next_meta });
             clear_draft(ui);
         }
     } else {

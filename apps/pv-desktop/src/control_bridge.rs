@@ -128,6 +128,12 @@ impl Drop for ControlBridge {
 }
 
 impl ControlBridge {
+    /// 获取会话签发的随机 Bearer Token 文件路径（仅用于展示保护状态，绝不读出明文）
+    #[must_use]
+    pub fn token_path(&self) -> Option<&Path> {
+        self.token_path.as_deref()
+    }
+
     /// 启动本地回环监听线程（仅绑 `127.0.0.1`，并签发 256-bit 随机 Bearer Token）
     pub fn start(port: u16, repaint_ctx: egui::Context) -> Result<Self, String> {
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -206,22 +212,55 @@ impl ControlBridge {
         engine: &mut PvEngine,
         activity: &mut AgentActivityState,
         ws_root: Option<&PathBuf>,
+        read_only_review: bool,
+        allow_disk_io: bool,
     ) -> bool {
         let mut processed_any = false;
         while let Ok(item) = self.rx.try_recv() {
             processed_any = true;
-            let resp = execute_rpc_on_desktop(engine, activity, &item.request, ws_root);
+            let resp = execute_rpc_on_desktop(
+                engine,
+                activity,
+                &item.request,
+                ws_root,
+                read_only_review,
+                allow_disk_io,
+            );
             let _ = item.reply_tx.send(resp);
         }
         processed_any
     }
 }
 
-fn execute_rpc_on_desktop(
+/// 判定 MCP 工具是否属于只读查询/视图辅助（审图只读模式下允许放行）
+pub(crate) fn is_readonly_mcp_tool(tool_name: &str) -> bool {
+    matches!(
+        tool_name,
+        "skill_reference"
+            | "list_commands"
+            | "describe_command"
+            | "inspect_design"
+            | "measure"
+            | "check_parameters"
+            | "inspect_tree"
+            | "check_clash"
+            | "compute_quote"
+            | "screenshot"
+            | "extract_spec"
+            | "selfcheck"
+            | "export_designspec_schema"
+            | "list_templates"
+            | "agent_cursor"
+    )
+}
+
+pub(crate) fn execute_rpc_on_desktop(
     engine: &mut PvEngine,
     activity: &mut AgentActivityState,
     req: &Value,
     ws_root: Option<&PathBuf>,
+    read_only_review: bool,
+    allow_disk_io: bool,
 ) -> Option<Value> {
     let req_id = req.get("id")?.clone();
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
@@ -276,10 +315,15 @@ fn execute_rpc_on_desktop(
                 });
                 let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
                 Ok(json!({ "content": [{ "type": "text", "text": text }] }))
+            } else if read_only_review && !is_readonly_mcp_tool(tool_name) {
+                let msg =
+                    format!("当前处于审图批注只读模式，已拦截写模型控制桥接工具「{tool_name}」");
+                engine.status_message = msg.clone();
+                Err((-32000, msg))
             } else {
                 let ctx = AiToolContext {
                     workspace_root: ws_root.map(PathBuf::as_path),
-                    allow_disk_io: true,
+                    allow_disk_io,
                 };
                 match dispatch_ai_tool(engine, tool_name, &args, &ctx) {
                     Ok(res) => {

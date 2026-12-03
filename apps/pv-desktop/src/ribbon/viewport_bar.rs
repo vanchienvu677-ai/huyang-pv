@@ -2,7 +2,6 @@
 
 use super::draw_row_bottom_line;
 use crate::PvStudioApp;
-use crate::dialogs::ActiveDialog;
 use egui::{CornerRadius, Frame, Margin, RichText, Ui};
 use pv_engine::EngineCommand;
 use pv_ui_kit::icons::CadIcon;
@@ -11,6 +10,7 @@ use pv_viewport::{DisplayMode, StandardView};
 
 /// 绘制第 5 行：通栏视口快捷工具条（1:1 复刻 GHPV V2.1 紧凑纯图标行 + 3D 方块视角 + 消隐线框）
 pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
+    let mut open_tri_clip = false;
     let row5 = Frame::new()
         .fill(theme::SURFACE_TOP)
         .inner_margin(Margin::symmetric(8, 3))
@@ -129,11 +129,10 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             let tri_cnt = tab.viewport.tri_clip.enabled_count();
                             let clip_active =
                                 tri_cnt > 0 || tab.viewport.clip_axis != pv_viewport::ClipAxis::Off;
-                            let mut open_tri_clip = false;
                             let clip_resp = toolbar_icon_btn(
                                 ui,
                                 CadIcon::Clip,
-                                "剖视图 (左键切换右侧剖视抽屉 / 右键弹出三向精调窗)",
+                                "剖视图 (左键切换右侧剖视抽屉 / 右键打开高级剖切设定)",
                                 clip_active,
                             );
                             if clip_resp.clicked() {
@@ -167,14 +166,12 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                                 });
                             }
                             clip_resp.context_menu(|ui| {
-                                if ui.button("三向剖视图精确设置...").clicked() {
+                                if ui.button("打开高级剖切设定（斜剖/毫米/1/4 剖）").clicked()
+                                {
                                     open_tri_clip = true;
                                     ui.close();
                                 }
                             });
-                            if open_tri_clip {
-                                app.dialogs.active_dialog = Some(ActiveDialog::TriClip);
-                            }
 
                             // 爆炸图 / 5 阶段组装动画 / 换热器抽芯：统一收归紧凑弹出菜单，保持工具条清爽纯图标感
                             let exp_active = tab.viewport.explode_factor > 0.01
@@ -451,12 +448,12 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                             if toolbar_icon_btn(ui, CadIcon::EyeAll, "显示全部隐藏构件", false)
                                 .clicked()
                             {
-                                app.engine.dispatch(EngineCommand::ShowAllParts);
+                                app.dispatch_core_command(EngineCommand::ShowAllParts);
                             }
                             if toolbar_icon_btn(ui, CadIcon::AutoColor, "一键自动配色", false)
                                 .clicked()
                             {
-                                app.engine.dispatch(EngineCommand::AutoAssignColors);
+                                app.dispatch_core_command(EngineCommand::AutoAssignColors);
                             }
                             if toolbar_icon_btn(ui, CadIcon::Settings, "视口与显示设置", false)
                                 .clicked()
@@ -468,4 +465,7 @@ pub fn show_viewport_toolbar(app: &mut PvStudioApp, ui: &mut Ui) {
                 });
         });
     draw_row_bottom_line(ui, row5.response.rect, theme::BORDER_LIGHT);
+    if open_tri_clip {
+        crate::inspector_panel::InspectorTab::open_clip_drawer(app, ui.ctx());
+    }
 }

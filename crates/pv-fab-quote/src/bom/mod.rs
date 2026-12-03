@@ -14,6 +14,7 @@ mod tests;
 
 use crate::material::MaterialGroup;
 use pv_model::NodeId;
+pub use pv_standards::StandardConformance;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -137,6 +138,9 @@ pub struct BomItem {
     /// 备注列（对齐高惠 BOM：`S.S=25.921` 覆层净重、`运输鞍座(临时)` 等）
     #[serde(default)]
     pub remarks: String,
+    /// 标准件尺寸符合性状态（区分完全按标 / 改自标准 / 非标按图，驱动 BOM 与报价核定）
+    #[serde(default)]
+    pub standard_status: StandardConformance,
 }
 
 /// 整机 BOM 汇总结果

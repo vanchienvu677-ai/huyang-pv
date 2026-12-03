@@ -46,7 +46,7 @@ fn print_usage() {
     );
     println!("  pv-cli ai-bench promote --correction <id>");
     println!(
-        "  pv-cli mcp [--connect <127.0.0.1:27888> | --headless] [--preset ...]   启动 JSON-RPC 2.0 stdio MCP Server（默认优先连线桌面端）"
+        "  pv-cli mcp [--connect <127.0.0.1:27888> | --headless] [--permission read_only|canvas_reversible|full_access] [--preset ...]   启动 JSON-RPC 2.0 stdio MCP Server"
     );
 }
 
@@ -116,6 +116,12 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "mcp" => {
+            let permission = match flag_value(args, "--permission") {
+                Some(raw) => pv_ext::mcp::parse_permission_level(&serde_json::Value::String(
+                    raw.to_string(),
+                ))?,
+                None => pv_ext::mcp::McpPermissionLevel::FullAccess,
+            };
             let mut engine = load_engine_from_args(args)?;
             let headless = args.iter().any(|a| a == "--headless");
             let bridge_addr = if headless {
@@ -123,7 +129,7 @@ fn run(args: &[String]) -> Result<(), String> {
             } else {
                 Some(flag_value(args, "--connect").unwrap_or(mcp::DEFAULT_DESKTOP_CONTROL_ADDR))
             };
-            mcp::run_stdio_mcp_with_bridge(&mut engine, bridge_addr)
+            mcp::run_stdio_mcp_with_options(&mut engine, bridge_addr, permission)
         }
         "inspect" => {
             // R5：兼容裸路径参数（`--file` 优先；`--preset/--file/--warnings` 的取值不计为路径）
@@ -188,77 +194,91 @@ fn run(args: &[String]) -> Result<(), String> {
                 _ => StepExportMode::AssemblyInstanced,
             };
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch_export(ExportCommand::ExportStep {
-                path: out.to_string(),
-                options: StepExportOptions {
-                    mode,
-                    ..Default::default()
-                },
-            });
-            println!("{}", engine.status_message);
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportStep {
+                    path: out.to_string(),
+                    options: StepExportOptions {
+                        mode,
+                        ..Default::default()
+                    },
+                })
+                .map_err(|e| e.to_string())?;
+            println!("{}", outcome.message);
             Ok(())
         }
         "export-dxf" => {
             let out = flag_value(args, "--out").ok_or("缺少 --out <path.dxf>")?;
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch_export(ExportCommand::ExportDxf {
-                path: out.to_string(),
-                options: DxfExportOptions::default(),
-            });
-            println!("{}", engine.status_message);
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportDxf {
+                    path: out.to_string(),
+                    options: DxfExportOptions::default(),
+                })
+                .map_err(|e| e.to_string())?;
+            println!("{}", outcome.message);
             Ok(())
         }
         "export-dwg" => {
             let out = flag_value(args, "--out").ok_or("缺少 --out <path.dwg>")?;
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch_export(ExportCommand::ExportDwg {
-                path: out.to_string(),
-                options: DwgExportOptions::default(),
-            });
-            println!("{}", engine.status_message);
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportDwg {
+                    path: out.to_string(),
+                    options: DwgExportOptions::default(),
+                })
+                .map_err(|e| e.to_string())?;
+            println!("{}", outcome.message);
             Ok(())
         }
         "export-part-drawings" => {
             let out_dir = flag_value(args, "--out-dir").ok_or("缺少 --out-dir <dir>")?;
             let also_export_dwg = !args.iter().any(|a| a == "--no-dwg");
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch_export(ExportCommand::ExportPartDrawings {
-                output_dir: out_dir.to_string(),
-                encoding: DxfTextEncoding::AutoCadUnicode,
-                also_export_dwg,
-                dwg_version: DwgVersion::R2018,
-                selected_part_nos: None,
-            });
-            println!("{}", engine.status_message);
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportPartDrawings {
+                    output_dir: out_dir.to_string(),
+                    encoding: DxfTextEncoding::AutoCadUnicode,
+                    also_export_dwg,
+                    dwg_version: DwgVersion::R2018,
+                    selected_part_nos: None,
+                })
+                .map_err(|e| e.to_string())?;
+            println!("{}", outcome.message);
             Ok(())
         }
         "export-fea" => {
             let out = flag_value(args, "--out").ok_or("缺少 --out <path.inp>")?;
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch_export(ExportCommand::ExportFeaInp {
-                path: out.to_string(),
-                options: FeaExportOptions::default(),
-            });
-            println!("{}", engine.status_message);
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportFeaInp {
+                    path: out.to_string(),
+                    options: FeaExportOptions::default(),
+                })
+                .map_err(|e| e.to_string())?;
+            println!("{}", outcome.message);
             Ok(())
         }
         "export-pdms" => {
             let out = flag_value(args, "--out").ok_or("缺少 --out <path.mac>")?;
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch_export(ExportCommand::ExportPdmsMacro {
-                path: out.to_string(),
-                options: PdmsExportOptions::default(),
-            });
-            println!("{}", engine.status_message);
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::ExportPdmsMacro {
+                    path: out.to_string(),
+                    options: PdmsExportOptions::default(),
+                })
+                .map_err(|e| e.to_string())?;
+            println!("{}", outcome.message);
             Ok(())
         }
         "capp" => {
             let out = flag_value(args, "--out").map(str::to_string);
             let mut engine = load_engine_from_args(args)?;
-            engine.dispatch_export(ExportCommand::GenerateCappCard {
-                output_md_path: out,
-            });
-            println!("{}", engine.status_message);
+            let outcome = engine
+                .try_dispatch_export(ExportCommand::GenerateCappCard {
+                    output_md_path: out,
+                })
+                .map_err(|e| e.to_string())?;
+            println!("{}", outcome.message);
             Ok(())
         }
         "screenshot" => {
@@ -360,29 +380,37 @@ fn run_batch_build_cli(rest: &[String]) -> Result<(), String> {
             safe_tag
         };
         let pvdoc_path = out_dir.join(format!("{stem}.pvdoc"));
-        engine.dispatch_export(ExportCommand::SaveDocument {
-            path: pvdoc_path.to_string_lossy().into_owned(),
-        });
+        engine
+            .try_dispatch_export(ExportCommand::SaveDocument {
+                path: pvdoc_path.to_string_lossy().into_owned(),
+            })
+            .map_err(|e| e.to_string())?;
         if export_dxf {
             let dxf_path = out_dir.join(format!("{stem}.dxf"));
-            engine.dispatch_export(ExportCommand::ExportDxf {
-                path: dxf_path.to_string_lossy().into_owned(),
-                options: DxfExportOptions::default(),
-            });
+            engine
+                .try_dispatch_export(ExportCommand::ExportDxf {
+                    path: dxf_path.to_string_lossy().into_owned(),
+                    options: DxfExportOptions::default(),
+                })
+                .map_err(|e| e.to_string())?;
         }
         if export_dwg {
             let dwg_path = out_dir.join(format!("{stem}.dwg"));
-            engine.dispatch_export(ExportCommand::ExportDwg {
-                path: dwg_path.to_string_lossy().into_owned(),
-                options: DwgExportOptions::default(),
-            });
+            engine
+                .try_dispatch_export(ExportCommand::ExportDwg {
+                    path: dwg_path.to_string_lossy().into_owned(),
+                    options: DwgExportOptions::default(),
+                })
+                .map_err(|e| e.to_string())?;
         }
         if export_step {
             let stp_path = out_dir.join(format!("{stem}.stp"));
-            engine.dispatch_export(ExportCommand::ExportStep {
-                path: stp_path.to_string_lossy().into_owned(),
-                options: StepExportOptions::default(),
-            });
+            engine
+                .try_dispatch_export(ExportCommand::ExportStep {
+                    path: stp_path.to_string_lossy().into_owned(),
+                    options: StepExportOptions::default(),
+                })
+                .map_err(|e| e.to_string())?;
         }
     }
 

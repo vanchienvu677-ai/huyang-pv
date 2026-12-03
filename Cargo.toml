@@ -25,7 +25,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.4.0"
+version = "2.5.0"
 edition = "2024"
 license-file = "LICENSE-PROPRIETARY.txt"
 authors = ["PVStudio Team"]
@@ -79,7 +79,7 @@ schemars = "1.2"
 thiserror = "2.0"
 bytemuck = { version = "1.25", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
-zip = { version = "2.6", default-features = false, features = ["deflate"] }
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
 acadrust = { version = "0.6.8", default-features = false }
 cadrum = { version = "=0.9.2", default-features = false }
 
