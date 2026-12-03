@@ -1,6 +1,6 @@
 //! 规则驱动 CAPP 制造工艺过程卡 & GB/T 150 强度校核与设计计算书业务弹窗
 
-use super::{CappWeldsCache, ProjectDialog, ProjectDialogFrameState, StrengthCalcCache};
+use super::{CappWeldsCache, ProjectDialog, ProjectDialogFrameState};
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
@@ -387,6 +387,12 @@ pub(super) fn try_show_capp_strength(
                     ui.separator();
 
                     if let Some(tab) = app.engine.current() {
+                        let desired_strength_key = (
+                            tab.tab_uid,
+                            tab.scene.revision,
+                            *hazard_group,
+                            *check_full_vacuum,
+                        );
                         let need_rebuild = cache.as_ref().is_none_or(|c| {
                             c.tab_uid != tab.tab_uid
                                 || c.scene_revision != tab.scene.revision
@@ -394,18 +400,59 @@ pub(super) fn try_show_capp_strength(
                                 || c.check_full_vacuum != *check_full_vacuum
                         });
                         if need_rebuild {
-                            let rep = Arc::new(StrengthReportEngine::evaluate(
-                                &tab.doc,
-                                *hazard_group,
-                                *check_full_vacuum,
-                            ));
-                            *cache = Some(Box::new(StrengthCalcCache {
-                                tab_uid: tab.tab_uid,
-                                scene_revision: tab.scene.revision,
-                                hazard_group: *hazard_group,
-                                check_full_vacuum: *check_full_vacuum,
-                                report: rep,
-                            }));
+                            let already_running = app.io.pending_strength_key
+                                == Some(desired_strength_key)
+                                && app.io.bg_pipeline.active_job_revision(
+                                    crate::background_tasks::TaskKind::StrengthRecalc,
+                                ) == Some((tab.tab_uid, tab.scene.revision));
+                            if !already_running {
+                                app.io.pending_strength_key = Some(desired_strength_key);
+                                let doc_clone = tab.doc.clone();
+                                let uid = tab.tab_uid;
+                                let rev = tab.scene.revision;
+                                let haz = *hazard_group;
+                                let vac = *check_full_vacuum;
+                                app.io.bg_pipeline.spawn_job_with_payload(
+                                    crate::background_tasks::TaskKind::StrengthRecalc,
+                                    uid,
+                                    rev,
+                                    "GB/T 150 强度校核".to_string(),
+                                    Box::new(move |token, progress| {
+                                        if token.is_cancelled() {
+                                            return Err("强度重算已取消".to_string());
+                                        }
+                                        progress.set_pct(25);
+                                        let rep = Arc::new(StrengthReportEngine::evaluate(
+                                            &doc_clone, haz, vac,
+                                        ));
+                                        if token.is_cancelled() {
+                                            return Err("强度重算已取消".to_string());
+                                        }
+                                        progress.set_pct(100);
+                                        Ok((
+                                            "GB/T 150 整机强度校核完成".to_string(),
+                                            Box::new(
+                                                crate::background_tasks::AsyncStrengthPayload {
+                                                    tab_uid: uid,
+                                                    scene_revision: rev,
+                                                    hazard_group: haz,
+                                                    check_full_vacuum: vac,
+                                                    report: rep,
+                                                },
+                                            ),
+                                        ))
+                                    }),
+                                );
+                            }
+                            if cache.is_none() {
+                                ui.label(
+                                    RichText::new(
+                                        "⏳ 正在后台线程执行 GB/T 150 逐件强度与稳定性校核…",
+                                    )
+                                    .size(12.0)
+                                    .color(theme::ACCENT_DARK),
+                                );
+                            }
                         }
                         if let Some(rep) = cache.as_ref().map(|c| &c.report) {
                             has_rep.set(true);

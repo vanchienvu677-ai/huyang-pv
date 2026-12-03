@@ -29,6 +29,17 @@ pub enum PreviewMode {
     VisibleProjection,
 }
 
+impl PreviewMode {
+    const fn label(self) -> &'static str {
+        match self {
+            PreviewMode::Engineering => "施工总图",
+            PreviewMode::PartDrawings => "部件详图",
+            PreviewMode::FabUnfold => "焊缝展开",
+            PreviewMode::VisibleProjection => "投影轮廓",
+        }
+    }
+}
+
 /// 2D 图纸预览缓存键（仅文档版本或出图参数变更时重建图纸）
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawing2DPreviewCacheKey {
@@ -88,6 +99,8 @@ pub struct Drawing2DPreviewState {
     pub monochrome_print: bool,
     pub layer_mask: canvas_2d::LayerMask,
     pub cache: Option<Box<Drawing2DPreviewCache>>,
+    /// 正在后台线程重建中的 2D 预览缓存键（避免同参数多帧重复派发）
+    pub pending_key: Option<Drawing2DPreviewCacheKey>,
 }
 
 impl Drawing2DPreviewState {
@@ -124,6 +137,7 @@ impl Drawing2DPreviewState {
             monochrome_print: false,
             layer_mask: canvas_2d::LayerMask::all(),
             cache: None,
+            pending_key: None,
         }
     }
 }
@@ -157,6 +171,7 @@ pub fn show_drawing_2d_preview_window(
         monochrome_print,
         layer_mask,
         cache,
+        pending_key,
     } = state;
 
     let prev_mode = *mode;
@@ -551,61 +566,90 @@ pub fn show_drawing_2d_preview_window(
                 };
                 let need_rebuild = cache.as_ref().is_none_or(|c| c.key != desired_key);
                 if need_rebuild {
-                    if *rebuild_deferred {
-                        let mut part_sheets = Vec::new();
-                        let sheet = match *mode {
-                            PreviewMode::FabUnfold => tab
-                                .build_fabrication_dxf_preview_sheet(fab_opts)
-                                .map(Arc::new),
-                            PreviewMode::VisibleProjection => {
-                                tab.build_visible_projection_preview_sheet().map(Arc::new)
-                            }
-                            PreviewMode::Engineering => {
-                                tab.build_dxf_preview_sheet(opts).map(Arc::new)
-                            }
-                            PreviewMode::PartDrawings => {
-                                part_sheets = tab.build_part_drawing_preview_entries();
-                                let active_nos: std::collections::BTreeSet<&str> = part_sheets
-                                    .iter()
-                                    .map(|(pno, _, _, _)| pno.as_str())
-                                    .collect();
-                                checked_parts.retain(|p| active_nos.contains(p.as_str()));
-                                known_parts.retain(|p| active_nos.contains(p.as_str()));
-                                for (pno, _, _, _) in &part_sheets {
-                                    if known_parts.insert(pno.clone()) {
-                                        checked_parts.insert(pno.clone());
-                                    }
+                    let active_matches = pending_key.as_ref() == Some(&desired_key)
+                        && app.io.bg_pipeline.active_job_revision(
+                            crate::background_tasks::TaskKind::Preview2DRebuild,
+                        ) == Some((tab.tab_uid, tab.scene.revision));
+                    if !active_matches {
+                        *pending_key = Some(desired_key.clone());
+                        let tab_snap = tab.clone();
+                        let key_clone = desired_key;
+                        let mode_val = *mode;
+                        let opts_clone = opts.clone();
+                        let fab_clone = fab_opts.clone();
+                        let uid = tab_snap.tab_uid;
+                        let rev = tab_snap.scene.revision;
+                        app.io.bg_pipeline.spawn_job_with_payload(
+                            crate::background_tasks::TaskKind::Preview2DRebuild,
+                            uid,
+                            rev,
+                            format!("2D 预览({})", mode_val.label()),
+                            Box::new(move |token, progress| {
+                                if token.is_cancelled() {
+                                    return Err("2D 预览重建已取消".to_string());
                                 }
-                                part_sheets
-                                    .first()
-                                    .map(|(_, _, _, s)| Arc::clone(s))
-                                    .ok_or_else(|| "当前设备未识别到可拆分的独立部件图".to_string())
-                            }
-                        };
-                        let seam_report = if *mode == PreviewMode::FabUnfold {
-                            Some(tab.analyze_shell_weld_seams(fab_opts))
-                        } else {
-                            None
-                        };
-                        *cache = Some(Box::new(Drawing2DPreviewCache {
-                            key: desired_key,
-                            sheet,
-                            part_sheets,
-                            seam_report,
-                        }));
-                        *rebuild_deferred = false;
-                    } else {
-                        // 参数刚变化：先显示加载态，下一帧再同步重建（跨帧加载）
-                        *rebuild_deferred = true;
-                        rebuilding_now = true;
-                        ctx.request_repaint();
+                                progress.set_pct(20);
+                                let mut part_sheets = Vec::new();
+                                let sheet = match mode_val {
+                                    PreviewMode::FabUnfold => tab_snap
+                                        .build_fabrication_dxf_preview_sheet(&fab_clone)
+                                        .map(Arc::new),
+                                    PreviewMode::VisibleProjection => tab_snap
+                                        .build_visible_projection_preview_sheet()
+                                        .map(Arc::new),
+                                    PreviewMode::Engineering => {
+                                        tab_snap.build_dxf_preview_sheet(&opts_clone).map(Arc::new)
+                                    }
+                                    PreviewMode::PartDrawings => {
+                                        part_sheets = tab_snap.build_part_drawing_preview_entries();
+                                        part_sheets
+                                            .first()
+                                            .map(|(_, _, _, s)| Arc::clone(s))
+                                            .ok_or_else(|| {
+                                                "当前设备未识别到可拆分的独立部件图".to_string()
+                                            })
+                                    }
+                                };
+                                if token.is_cancelled() {
+                                    return Err("2D 预览重建已取消".to_string());
+                                }
+                                progress.set_pct(75);
+                                let seam_report = if mode_val == PreviewMode::FabUnfold {
+                                    Some(tab_snap.analyze_shell_weld_seams(&fab_clone))
+                                } else {
+                                    None
+                                };
+                                let part_nos: Vec<String> = part_sheets
+                                    .iter()
+                                    .map(|(pno, _, _, _)| pno.clone())
+                                    .collect();
+                                let built = Drawing2DPreviewCache {
+                                    key: key_clone,
+                                    sheet,
+                                    part_sheets,
+                                    seam_report,
+                                };
+                                progress.set_pct(100);
+                                Ok((
+                                    format!("2D 预览重建完成：{}", mode_val.label()),
+                                    Box::new(crate::background_tasks::AsyncPreview2DPayload {
+                                        cache: Box::new(built),
+                                        part_nos,
+                                    }),
+                                ))
+                            }),
+                        );
                     }
+                    rebuilding_now = true;
+                    *rebuild_deferred = false;
                 } else {
                     *rebuild_deferred = false;
+                    *pending_key = None;
                 }
             } else {
                 *cache = None;
                 *rebuild_deferred = false;
+                *pending_key = None;
             }
 
             // 独立部件图模式下的分类勾选与逐张部件详图勾选切换栏

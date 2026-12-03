@@ -24,7 +24,7 @@ use pv_export::{
     export_selected_part_drawings_with_compliance, export_step_ap214,
     export_visible_projection_dxf_r12,
 };
-use pv_fab_quote::{CappEngine, PricingProfile, WeldClass, WeldConsumableEngine};
+use pv_fab_quote::{CappEngine, PricingProfile, QuoteReport, WeldClass, WeldConsumableEngine};
 use pv_model::AttachmentKind;
 use pv_storage::{
     is_ghpv_file, load_ghpv_with_geometry_and_report, load_pvdoc, save_ghpv_with_preview,
@@ -45,6 +45,71 @@ fn atomic_write_bytes(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
 }
 
 impl PvEngine {
+    /// 基于单个文档快照构造隔离引擎实例（供桌面端异步导出线程独立跑出图与校核而不阻塞主线程）
+    #[must_use]
+    pub fn from_single_tab(tab: DocumentTab) -> Self {
+        Self {
+            tabs: vec![tab],
+            active_tab: 0,
+            copied_visual: None,
+            status_message: String::new(),
+            untitled_counter: 1,
+            batch_dispatch_depth: 0,
+        }
+    }
+
+    /// 在独立隔离工作线程对克隆快照执行导出命令，返回状态提示文案或错误信息
+    pub fn run_export_on_tab_snapshot(
+        tab: DocumentTab,
+        cmd: ExportCommand,
+    ) -> Result<String, String> {
+        let mut temp = Self::from_single_tab(tab);
+        temp.try_dispatch_export(cmd)
+            .map(|out| out.message)
+            .map_err(|err| err.to_string())
+    }
+
+    /// 将后台异步加载好的 `DocumentTab` 挂接回主引擎（重复打开自动去重并激活对应标签页）
+    pub fn attach_loaded_tab(&mut self, path: &str, tab: DocumentTab, msg: String) -> String {
+        let req_key = normalize_doc_path_key(path);
+        if let Some(existing_idx) = self.tabs.iter().position(|t| {
+            t.source_path
+                .as_deref()
+                .is_some_and(|sp| normalize_doc_path_key(sp) == req_key)
+        }) {
+            self.active_tab = existing_idx;
+            let title = self.tabs[existing_idx].doc.title.clone();
+            let dup_msg = format!("文档「{title}」已打开，已切换至对应标签页");
+            self.status_message = dup_msg.clone();
+            return dup_msg;
+        }
+        self.tabs.push(tab);
+        self.active_tab = self.tabs.len().saturating_sub(1);
+        self.status_message = msg.clone();
+        msg
+    }
+
+    /// 当后台 14 列报价任务回传时校验 `(tab_uid, doc_revision)` 是否仍与当前文档匹配，匹配则落账
+    pub fn apply_async_quote_if_matching(
+        &mut self,
+        tab_uid: u64,
+        doc_revision: u64,
+        report: QuoteReport,
+    ) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.tab_uid == tab_uid) else {
+            return false;
+        };
+        if tab.scene.revision != doc_revision {
+            return false;
+        }
+        let msg = format_quote_summary(&report);
+        tab.quote_cache = Some(std::sync::Arc::new(report));
+        if self.current().is_some_and(|cur| cur.tab_uid == tab_uid) {
+            self.status_message = msg;
+        }
+        true
+    }
+
     pub(crate) fn handle_compute_quote(
         &mut self,
         profile_override: Option<PricingProfile>,
@@ -54,20 +119,7 @@ impl PvEngine {
         };
         match tab.recompute_quote(profile_override.as_ref()) {
             Ok(report) => {
-                let total_cny = report.columns.col14_display_cents();
-                let tbd_cnt = report.missing_tbd_fields.len();
-                let seam_cnt = report.welds.seams.len();
-                let weld_m = report.welds.total_weld_length_m;
-                let msg = if tbd_cnt > 0 {
-                    format!(
-                        "报价核算完成：含税总价 ¥{total_cny:.2}（{tbd_cnt} 项厂内单价/定额待录入 TBD）| 焊缝 {seam_cnt} 条 / {weld_m:.2} m"
-                    )
-                } else {
-                    format!(
-                        "报价核算完成：含税总价 ¥{total_cny:.2}（成本 ¥{:.2}）| 焊缝 {seam_cnt} 条 / {weld_m:.2} m",
-                        report.columns.col12_total_cost
-                    )
-                };
+                let msg = format_quote_summary(&report);
                 self.status_message = msg.clone();
                 Ok(self.ok_outcome(msg))
             }
@@ -760,103 +812,16 @@ impl PvEngine {
             self.status_message = msg.clone();
             return Ok(self.ok_outcome(msg));
         }
-        if pv_kernel::is_solidcraft_sc_file(std::path::Path::new(&path)) {
-            #[cfg(feature = "solidcore-brep")]
-            {
-                match pv_kernel::brep::solidcraft::load_solidcraft_sc(
-                    std::path::Path::new(&path),
-                    pv_kernel::mesh_precision(),
-                ) {
-                    Ok(imported) => {
-                        let title = imported.title.clone();
-                        let part_cnt = imported.parts.len();
-                        let warn_cnt = imported.warnings.len();
-                        let first_warn = imported.warnings.first().cloned();
-                        let tab = DocumentTab::from_solidcraft_import(imported, path.clone());
-                        let total_wt = tab.scene.summary.dry_weight_kg;
-                        let tri_cnt = tab.scene.summary.triangle_count;
-                        self.tabs.push(tab);
-                        self.active_tab = self.tabs.len().saturating_sub(1);
-                        let msg = if warn_cnt == 0 {
-                            format!(
-                                "已加载 SolidCraft 模型「{title}」：{part_cnt} 个 B-Rep 零件，总重 {total_wt:.1} kg，{tri_cnt} 三角面（来自 {path}）"
-                            )
-                        } else {
-                            let hint = first_warn.as_deref().unwrap_or("存在回退提示");
-                            format!(
-                                "已加载 SolidCraft 模型「{title}」：{part_cnt} 个零件（⚠ 含 {warn_cnt} 项提示，首项：{hint}）"
-                            )
-                        };
-                        self.status_message = msg.clone();
-                        Ok(self.ok_outcome(msg))
-                    }
-                    Err(err) => {
-                        let msg = format!("加载文档失败：{err}");
-                        self.status_message = msg.clone();
-                        Err(EngineError::IoFailed { message: msg })
-                    }
-                }
-            }
-            #[cfg(not(feature = "solidcore-brep"))]
-            {
-                let msg = "加载文档失败：当前构建未启用 solidcore-brep 特性，无法解码 .sc 文件"
-                    .to_string();
+        match load_document_tab_from_path(&path) {
+            Ok((tab, msg)) => {
+                self.tabs.push(tab);
+                self.active_tab = self.tabs.len().saturating_sub(1);
                 self.status_message = msg.clone();
-                Err(EngineError::ValidationFailed { message: msg })
+                Ok(self.ok_outcome(msg))
             }
-        } else if is_ghpv_file(&path) {
-            match load_ghpv_with_geometry_and_report(&path) {
-                Ok((doc, geometry, report)) => {
-                    let title = doc.title.clone();
-                    let mut tab = DocumentTab::from_document(doc);
-                    tab.source_path = Some(path.clone());
-                    let geometry_result =
-                        geometry.map(|geometry| tab.attach_ghpv_geometry(geometry));
-                    let geometry_message = match geometry_result {
-                        Some(Ok(count)) => format!("，已读取 {count} 个导入几何节点"),
-                        Some(Err(error)) => format!("，三维几何读取失败：{error}"),
-                        None => String::new(),
-                    };
-                    self.tabs.push(tab);
-                    self.active_tab = self.tabs.len().saturating_sub(1);
-                    let msg = if report.warnings.is_empty() {
-                        format!("已加载兼容模型「{title}」{geometry_message}（来自 {path}）")
-                    } else {
-                        let first = report
-                            .warnings
-                            .first()
-                            .map_or("存在降级项", |w| w.detail.as_str());
-                        format!(
-                            "已加载兼容模型「{title}」{geometry_message}（⚠ 含 {} 项导入告警，首项：{first}）",
-                            report.warnings.len()
-                        )
-                    };
-                    self.status_message = msg.clone();
-                    Ok(self.ok_outcome(msg))
-                }
-                Err(err) => {
-                    let msg = format!("加载文档失败：{err}");
-                    self.status_message = msg.clone();
-                    Err(EngineError::IoFailed { message: msg })
-                }
-            }
-        } else {
-            match load_pvdoc(&path) {
-                Ok(doc) => {
-                    let title = doc.title.clone();
-                    let mut tab = DocumentTab::from_document(doc);
-                    tab.source_path = Some(path.clone());
-                    self.tabs.push(tab);
-                    self.active_tab = self.tabs.len().saturating_sub(1);
-                    let msg = format!("已加载文档「{title}」（来自 {path}）");
-                    self.status_message = msg.clone();
-                    Ok(self.ok_outcome(msg))
-                }
-                Err(err) => {
-                    let msg = format!("加载文档失败：{err}");
-                    self.status_message = msg.clone();
-                    Err(EngineError::IoFailed { message: msg })
-                }
+            Err(err) => {
+                self.status_message = err.to_string();
+                Err(err)
             }
         }
     }
@@ -1185,4 +1150,109 @@ impl PvEngine {
 /// 为 STEP/DXF/HTML 导出构造统一的技术特性与法定划类摘要
 fn build_export_tech_summary(tab: &DocumentTab) -> ExportTechSummary {
     tab.build_export_tech_summary().1
+}
+
+fn format_quote_summary(report: &QuoteReport) -> String {
+    let total_cny = report.columns.col14_display_cents();
+    let tbd_cnt = report.missing_tbd_fields.len();
+    let seam_cnt = report.welds.seams.len();
+    let weld_m = report.welds.total_weld_length_m;
+    if tbd_cnt > 0 {
+        format!(
+            "报价核算完成：含税总价 ¥{total_cny:.2}（{tbd_cnt} 项厂内单价/定额待录入 TBD）| 焊缝 {seam_cnt} 条 / {weld_m:.2} m"
+        )
+    } else {
+        format!(
+            "报价核算完成：含税总价 ¥{total_cny:.2}（成本 ¥{:.2}）| 焊缝 {seam_cnt} 条 / {weld_m:.2} m",
+            report.columns.col12_total_cost
+        )
+    }
+}
+
+/// 纯同步工作函数：读取并求值 `.pvdoc` / `.ghpv` / `.sc` 为完整 `DocumentTab`（可安全在后台线程执行）
+pub fn load_document_tab_from_path(path: &str) -> Result<(DocumentTab, String), EngineError> {
+    if pv_kernel::is_solidcraft_sc_file(std::path::Path::new(path)) {
+        #[cfg(feature = "solidcore-brep")]
+        {
+            match pv_kernel::brep::solidcraft::load_solidcraft_sc(
+                std::path::Path::new(path),
+                pv_kernel::mesh_precision(),
+            ) {
+                Ok(imported) => {
+                    let title = imported.title.clone();
+                    let part_cnt = imported.parts.len();
+                    let warn_cnt = imported.warnings.len();
+                    let first_warn = imported.warnings.first().cloned();
+                    let tab = DocumentTab::from_solidcraft_import(imported, path.to_string());
+                    let total_wt = tab.scene.summary.dry_weight_kg;
+                    let tri_cnt = tab.scene.summary.triangle_count;
+                    let msg = if warn_cnt == 0 {
+                        format!(
+                            "已加载 SolidCraft 模型「{title}」：{part_cnt} 个 B-Rep 零件，总重 {total_wt:.1} kg，{tri_cnt} 三角面（来自 {path}）"
+                        )
+                    } else {
+                        let hint = first_warn.as_deref().unwrap_or("存在回退提示");
+                        format!(
+                            "已加载 SolidCraft 模型「{title}」：{part_cnt} 个零件（⚠ 含 {warn_cnt} 项提示，首项：{hint}）"
+                        )
+                    };
+                    Ok((tab, msg))
+                }
+                Err(err) => Err(EngineError::IoFailed {
+                    message: format!("加载文档失败：{err}"),
+                }),
+            }
+        }
+        #[cfg(not(feature = "solidcore-brep"))]
+        {
+            let _ = path;
+            Err(EngineError::ValidationFailed {
+                message: "加载文档失败：当前构建未启用 solidcore-brep 特性，无法解码 .sc 文件"
+                    .to_string(),
+            })
+        }
+    } else if is_ghpv_file(path) {
+        match load_ghpv_with_geometry_and_report(path) {
+            Ok((doc, geometry, report)) => {
+                let title = doc.title.clone();
+                let mut tab = DocumentTab::from_document(doc);
+                tab.source_path = Some(path.to_string());
+                let geometry_result = geometry.map(|geometry| tab.attach_ghpv_geometry(geometry));
+                let geometry_message = match geometry_result {
+                    Some(Ok(count)) => format!("，已读取 {count} 个导入几何节点"),
+                    Some(Err(error)) => format!("，三维几何读取失败：{error}"),
+                    None => String::new(),
+                };
+                let msg = if report.warnings.is_empty() {
+                    format!("已加载兼容模型「{title}」{geometry_message}（来自 {path}）")
+                } else {
+                    let first = report
+                        .warnings
+                        .first()
+                        .map_or("存在降级项", |w| w.detail.as_str());
+                    format!(
+                        "已加载兼容模型「{title}」{geometry_message}（⚠ 含 {} 项导入告警，首项：{first}）",
+                        report.warnings.len()
+                    )
+                };
+                Ok((tab, msg))
+            }
+            Err(err) => Err(EngineError::IoFailed {
+                message: format!("加载文档失败：{err}"),
+            }),
+        }
+    } else {
+        match load_pvdoc(path) {
+            Ok(doc) => {
+                let title = doc.title.clone();
+                let mut tab = DocumentTab::from_document(doc);
+                tab.source_path = Some(path.to_string());
+                let msg = format!("已加载文档「{title}」（来自 {path}）");
+                Ok((tab, msg))
+            }
+            Err(err) => Err(EngineError::IoFailed {
+                message: format!("加载文档失败：{err}"),
+            }),
+        }
+    }
 }

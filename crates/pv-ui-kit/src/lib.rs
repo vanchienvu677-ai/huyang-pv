@@ -22,16 +22,21 @@ pub fn ribbon_large_btn(
     active: bool,
     planned_badge: Option<&str>,
 ) -> Response {
-    // 根据中文短标实际宽度自适应扩展（最小 50px，兼顾文字完整度与 1480px 宽屏单行全显）
-    let text_w = ui
-        .painter()
-        .layout_no_wrap(
-            label.to_string(),
-            egui::FontId::proportional(10.5),
-            theme::TEXT_PRIMARY,
-        )
-        .size()
-        .x;
+    let dim = planned_badge.is_some();
+    let text_color = if dim {
+        theme::TEXT_MUTED
+    } else if active {
+        theme::ACCENT_DARK
+    } else {
+        theme::TEXT_PRIMARY
+    };
+    // 票4 T4-C：预布局一次 `Arc<Galley>` 兼顾测宽与复绘，消除同帧二次文字排版
+    let label_galley = ui.painter().layout_no_wrap(
+        label.to_string(),
+        egui::FontId::proportional(10.5),
+        text_color,
+    );
+    let text_w = label_galley.size().x;
     let desired = Vec2::new((text_w + 8.0).max(50.0), 48.0);
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
 
@@ -66,7 +71,6 @@ pub fn ribbon_large_btn(
             egui::pos2(rect.center().x, rect.top() + 16.0),
             Vec2::splat(26.0),
         );
-        let dim = planned_badge.is_some();
         icons::paint_icon(painter, icon_rect, icon, dim);
 
         // 计划阶段角标（如 P2 / P3）
@@ -89,21 +93,14 @@ pub fn ribbon_large_btn(
             );
         }
 
-        // 底部标签文字
-        let text_color = if dim {
-            theme::TEXT_MUTED
-        } else if active {
-            theme::ACCENT_DARK
-        } else {
-            theme::TEXT_PRIMARY
-        };
-        painter.text(
-            egui::pos2(rect.center().x, rect.bottom() - 8.0),
-            egui::Align2::CENTER_CENTER,
-            label,
-            egui::FontId::proportional(10.5),
-            text_color,
-        );
+        // 底部标签文字：直接复绘首阶段生成的 `Arc<Galley>`
+        let text_pos = egui::Align2::CENTER_CENTER
+            .anchor_size(
+                egui::pos2(rect.center().x, rect.bottom() - 8.0),
+                label_galley.size(),
+            )
+            .min;
+        painter.galley(text_pos, label_galley, text_color);
     }
 
     response
@@ -164,21 +161,21 @@ pub fn toolbar_icon_btn_enabled(
     response.on_hover_text(tooltip)
 }
 
-/// 标准 GHPV V2.1 Ribbon 分组容器（紧凑高度 62px 顶对齐 + 底部淡灰居中分组名 + 右侧细竖分割线）
+/// 标准 GHPV V2.1 Ribbon 分组容器（对齐 height=68px 顶对齐 + 底部淡灰居中分组名 + 右侧细竖分割线）
 ///
 /// 使用显式 `top_down` 与 `left_to_right(Center)` 固定高度，避免外层嵌套 `horizontal` 引起
 /// 多个分组之间逐组垂直阶梯下沉。调用方需置于 `Layout::left_to_right(Align::TOP)` 容器内。
 pub fn ribbon_group(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
-    const GROUP_HEIGHT: f32 = 62.0;
-    const BTN_ROW_HEIGHT: f32 = 48.0;
+    // 票4 T4-A / T4-C 跨泳道对齐：与 `tabs.rs` 54px 双行微按钮组容器严格等高
+    const GROUP_HEIGHT: f32 = 68.0;
+    const BTN_ROW_HEIGHT: f32 = 54.0;
     const TITLE_HEIGHT: f32 = 14.0;
 
     let title_font = egui::FontId::proportional(9.5);
-    let title_w = ui
-        .painter()
-        .layout_no_wrap(title.to_string(), title_font.clone(), theme::TEXT_MUTED)
-        .size()
-        .x;
+    let title_galley =
+        ui.painter()
+            .layout_no_wrap(title.to_string(), title_font, theme::TEXT_MUTED);
+    let title_w = title_galley.size().x;
 
     ui.allocate_ui_with_layout(
         Vec2::new(0.0, GROUP_HEIGHT),
@@ -196,13 +193,11 @@ pub fn ribbon_group(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)
             let content_w = btn_row.response.rect.width().max(title_w + 8.0);
             let (cap_rect, _) =
                 ui.allocate_exact_size(Vec2::new(content_w, TITLE_HEIGHT), Sense::hover());
-            ui.painter().text(
-                cap_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                title,
-                title_font,
-                theme::TEXT_MUTED,
-            );
+            let title_pos = egui::Align2::CENTER_CENTER
+                .anchor_size(cap_rect.center(), title_galley.size())
+                .min;
+            ui.painter()
+                .galley(title_pos, title_galley, theme::TEXT_MUTED);
         },
     );
 

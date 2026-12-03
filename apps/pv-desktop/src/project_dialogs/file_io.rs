@@ -1144,8 +1144,11 @@ pub(super) fn try_show_export_and_file_io(
                                 .add_enabled(
                                     !picker_busy,
                                     egui::Button::new(
-                                        RichText::new("打开项目文件 (Ctrl+O)…")
-                                            .color(Color32::WHITE),
+                                        RichText::new(format!(
+                                            "打开项目文件 ({})…",
+                                            pv_engine::SHORTCUT_OPEN
+                                        ))
+                                        .color(Color32::WHITE),
                                     )
                                     .fill(theme::ACCENT_BLUE),
                                 )
@@ -1269,23 +1272,18 @@ pub(super) fn try_show_export_and_file_io(
                                         .start(NativePickTarget::Folder, ctx.clone());
                                 }
                                 if ui.button("递归扫描").clicked() {
-                                    let p = std::path::Path::new(folder_path.trim());
+                                    let trimmed = folder_path.trim();
+                                    let p = std::path::Path::new(trimmed);
                                     if p.is_dir() {
-                                        *folder_scanned_files = scan_model_files_in_dir(p, 6);
-                                        *folder_ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
+                                        app.spawn_async_dir_scan(trimmed.to_string(), false);
                                         *rescan_local_files = true;
-                                        *toast_msg = Some(format!(
-                                            "目录扫描完成：{} 个模型，{} 个 .stl/.obj 底模",
-                                            folder_scanned_files.len(),
-                                            folder_ref_meshes.len()
-                                        ));
+                                        *toast_msg =
+                                            Some(format!("已在后台启动目录扫描：{trimmed}"));
                                     } else {
                                         folder_scanned_files.clear();
                                         folder_ref_meshes.clear();
-                                        *toast_msg = Some(format!(
-                                            "目录不存在或不是文件夹：{}",
-                                            folder_path.trim()
-                                        ));
+                                        *toast_msg =
+                                            Some(format!("目录不存在或不是文件夹：{}", trimmed));
                                     }
                                 }
                                 if !folder_scanned_files.is_empty()
@@ -1299,14 +1297,9 @@ pub(super) fn try_show_export_and_file_io(
                                         )
                                         .clicked()
                                 {
-                                    for fpath in folder_scanned_files.iter().take(12) {
-                                        cmds.push(
-                                            ExportCommand::LoadDocument {
-                                                path: fpath.clone(),
-                                            }
-                                            .into(),
-                                        );
-                                    }
+                                    let batch: Vec<String> =
+                                        folder_scanned_files.iter().take(12).cloned().collect();
+                                    app.spawn_async_load_files(batch);
                                     *close_clicked = true;
                                 }
                             });
@@ -2060,23 +2053,6 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         return false;
     }
     if p.is_dir() {
-        let models = scan_model_files_in_dir(p, 6);
-        let ref_meshes = scan_reference_mesh_files_in_dir(p, 6);
-        if !models.is_empty() || !ref_meshes.is_empty() {
-            let model_cnt = models.len();
-            let mesh_cnt = ref_meshes.len();
-            app.dialogs.project_dialog = Some(ProjectDialog::ProjectFileIo {
-                scanned_files: scan_local_pvdoc_files(),
-                folder_path: trimmed.to_string(),
-                folder_scanned_files: models,
-                folder_ref_meshes: ref_meshes,
-                ref_mesh_scale: 1.0,
-            });
-            app.engine.status_message = format!(
-                "已扫描目录「{trimmed}」：发现 {model_cnt} 个参数化模型、{mesh_cnt} 个参考底模，请在列表中选择打开"
-            );
-            return true;
-        }
         let conds = pv_ai::planner::batch_build::collect_batch_spec_files(p, 4);
         if !conds.is_empty() {
             let paths: Vec<String> = conds
@@ -2088,8 +2064,8 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
             crate::ai_file_ingest::ingest_batch_files_into_ai_chat(app, &paths);
             return true;
         }
-        app.engine.status_message = format!("所选目录中未发现支持的条件文件或模型：{trimmed}");
-        return false;
+        app.spawn_async_dir_scan(trimmed.to_string(), false);
+        return true;
     }
     if is_reference_mesh_file(p) {
         let outcome = match app.try_dispatch_core_command(EngineCommand::LoadReferenceMesh {
@@ -2116,21 +2092,8 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
         record_recent_file(&mut app.io.recent_files, trimmed);
         return true;
     }
-    let outcome = match app.engine.try_dispatch_export(ExportCommand::LoadDocument {
-        path: trimmed.to_string(),
-    }) {
-        Ok(outcome) => outcome,
-        Err(err) => pv_engine::CommandOutcome {
-            ok: false,
-            message: err.to_string(),
-            active_tab: app.engine.active_tab,
-            scene_revision: 0,
-        },
-    };
-    if outcome.ok {
-        record_recent_file(&mut app.io.recent_files, trimmed);
-    }
-    outcome.ok
+    app.spawn_async_load_files(vec![trimmed.to_string()]);
+    true
 }
 
 /// 扫描 `AppPaths::resolve()` 标准目录下的 `.pvdoc` 与 `.ghpv` 项目文件

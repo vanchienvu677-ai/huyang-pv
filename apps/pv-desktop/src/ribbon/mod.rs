@@ -108,16 +108,33 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 pv_ui_kit::icons::paint_icon(ui.painter(), badge_rect, CadIcon::AppLogo, false);
 
                 // 高频 QAT 快捷图标内联至首行（新建/打开/保存/撤销/重做/命令面板），省去整行独立 QAT
-                if toolbar_icon_btn(ui, CadIcon::NewDoc, "新建空白文档 (Ctrl+N)", false).clicked() {
+                if toolbar_icon_btn(
+                    ui,
+                    CadIcon::NewDoc,
+                    &format!("新建空白文档 ({})", pv_engine::SHORTCUT_NEW),
+                    false,
+                )
+                .clicked()
+                {
                     app.dispatch_core_command(EngineCommand::NewEmptyDocument);
                 }
-                if toolbar_icon_btn(ui, CadIcon::OpenDoc, "打开本地项目 (.pvdoc / .ghpv, Ctrl+O)", false)
-                    .clicked()
+                if toolbar_icon_btn(
+                    ui,
+                    CadIcon::OpenDoc,
+                    &format!("打开本地项目 (.pvdoc / .ghpv, {})", pv_engine::SHORTCUT_OPEN),
+                    false,
+                )
+                .clicked()
                 {
                     app.trigger_native_open_project(ui.ctx());
                 }
-                if toolbar_icon_btn(ui, CadIcon::SaveDoc, "保存本地项目 (.pvdoc, Ctrl+S)", false)
-                    .clicked()
+                if toolbar_icon_btn(
+                    ui,
+                    CadIcon::SaveDoc,
+                    &format!("保存本地项目 (.pvdoc, {})", pv_engine::SHORTCUT_SAVE),
+                    false,
+                )
+                .clicked()
                 {
                     let _ = app.quick_save_current_document(ui.ctx());
                 }
@@ -127,9 +144,9 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                     .map(|t| (t.undo_depth(), t.redo_depth()))
                     .unwrap_or((0, 0));
                 let undo_tip = if undo_depth > 0 {
-                    format!("撤销 (Ctrl+Z，可撤销 {undo_depth} 步)")
+                    format!("撤销 ({}，可撤销 {undo_depth} 步)", pv_engine::SHORTCUT_UNDO)
                 } else {
-                    "撤销 (Ctrl+Z，暂无可撤销步骤)".to_string()
+                    format!("撤销 ({}，暂无可撤销步骤)", pv_engine::SHORTCUT_UNDO)
                 };
                 if toolbar_icon_btn_enabled(ui, CadIcon::Undo, &undo_tip, false, undo_depth > 0)
                     .clicked()
@@ -137,9 +154,9 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                     app.dispatch_core_command(EngineCommand::Undo);
                 }
                 let redo_tip = if redo_depth > 0 {
-                    format!("重做 (Ctrl+Y，可重做 {redo_depth} 步)")
+                    format!("重做 ({}，可重做 {redo_depth} 步)", pv_engine::SHORTCUT_REDO)
                 } else {
-                    "重做 (Ctrl+Y，暂无可重做步骤)".to_string()
+                    format!("重做 ({}，暂无可重做步骤)", pv_engine::SHORTCUT_REDO)
                 };
                 if toolbar_icon_btn_enabled(ui, CadIcon::Redo, &redo_tip, false, redo_depth > 0)
                     .clicked()

@@ -580,9 +580,14 @@ impl PvStudioApp {
         }
         if let Some(cmd) = confirm_cmd
             && self.dispatch_core_command(cmd)
-            && !self.engine.status_message.contains("Ctrl+Z")
+            && !self
+                .engine
+                .status_message
+                .contains(pv_engine::SHORTCUT_UNDO)
         {
-            self.engine.status_message.push_str("（Ctrl+Z 可撤销）");
+            self.engine
+                .status_message
+                .push_str(&format!("（{} 可撤销）", pv_engine::SHORTCUT_UNDO));
         }
     }
 
@@ -737,7 +742,53 @@ impl PvStudioApp {
                     let _ = std::fs::create_dir_all(parent);
                 }
                 pv_engine::apply_export_command_target(&mut command, clean_target, clean_extra);
-                self.engine.dispatch_export(*command);
+                if let Some(tab_snap) = self.engine.current().cloned() {
+                    let kind = match &*command {
+                        ExportCommand::ExportStep { .. } => {
+                            crate::background_tasks::TaskKind::StepExport
+                        }
+                        ExportCommand::ExportDxf { .. }
+                        | ExportCommand::ExportFabricationDxf { .. }
+                        | ExportCommand::ExportVisibleProjectionDxf { .. }
+                        | ExportCommand::ExportHlrIsometricDxf { .. } => {
+                            crate::background_tasks::TaskKind::DxfExport
+                        }
+                        ExportCommand::ExportDwg { .. }
+                        | ExportCommand::ExportPartDrawings { .. } => {
+                            crate::background_tasks::TaskKind::DwgExport
+                        }
+                        _ => crate::background_tasks::TaskKind::PackageExport,
+                    };
+                    let uid = tab_snap.tab_uid;
+                    let rev = tab_snap.scene.revision;
+                    let cmd_box = command;
+                    let job_label = kind.display_name().to_string();
+                    self.io.bg_pipeline.spawn_job(
+                        kind,
+                        uid,
+                        rev,
+                        job_label.clone(),
+                        Box::new(move |token, progress| {
+                            if token.is_cancelled() {
+                                return Err(format!("{job_label} 已取消"));
+                            }
+                            progress.set_pct(20);
+                            let res =
+                                pv_engine::PvEngine::run_export_on_tab_snapshot(tab_snap, *cmd_box);
+                            if token.is_cancelled() {
+                                return Err(format!("{job_label} 已取消"));
+                            }
+                            progress.set_pct(100);
+                            res
+                        }),
+                    );
+                    self.engine.status_message = format!(
+                        "已在后台启动{}（可继续建模或点击状态栏取消）",
+                        kind.display_name()
+                    );
+                } else {
+                    self.engine.dispatch_export(*command);
+                }
             }
             PendingExportAction::TextFile {
                 target_path,
