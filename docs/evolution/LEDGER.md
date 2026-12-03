@@ -431,7 +431,38 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 | T3-A2 | 票3 | `feat/v250-t3-part-drawings` | 8大类部件图按实汇总/总图件号绑定/非标自动A4·A3加工图/VCAD钣金展开 | 已合入 feat/v2.5.0 | `895c18f`+`41566c7`+`b33b378` (merge `2754f04`) | PASS（首轮 REJECT P1×3：伪造标准号/浮头盖虚报/伪密封面读取→修复轮 895c18f 真实修复并复验；复核遗留 R-1 两处 HG/T 21543-2014 无据年份由总控补修 41566c7 纠回有据 -2009；并入基线后目录图幅列对 A1 新增加长幅 E0004 编译缺口由总控补修 b33b378 改用 `PaperSize::label` 统一口径；P3-1 衬环透气孔法兰顺延） | 936 (集成全量五步门禁，较 T3-A1 +6) |
 | T3-B | 票3 | `feat/v250-t3-calc-deep` | GB150.2材料库扩容/PWHT表4/NB47042鞍座Zick/多腔试压/外压框架 | 已合入 feat/v2.5.0 | `5fc5432`+`10b5ede` (merge `645a106`) | PASS（外部评审修复 P0/P1 后合入；ZCode 闲时复验必过测试 3 项全绿） | 211 (58+8+127+18) |
 | T3-C | 票3 | `feat/v250-t3-quote-lining` | 浮头与侧表复合板焊缝CAPP/内衬球壳碟形面积与紧衬/报价第5列机加 | 已合入 feat/v2.5.0 | `fd61884` (merge `4f89b9b`) | PASS（ZCode 闲时独立评审：P0/P1/P2=0，P3 提示×6 已留痕评审报告） | 912 (集成全量五步门禁) |
-| T4-A | 票4 | `feat/v250-t4-chrome-ribbon` | 右侧30px竖条/7页签Ribbon/输出减负/任意前插/镜像复制/面包屑/快捷键窗 | 待办 | — | — | — |
-| T4-B | 票4 | `feat/v250-t4-dialog-float` | 6组弹窗合并/轻悬浮实时3D预览弹窗/设备法兰平台瘦身/2D预览扩面 | 待办 | — | — | — |
-| T4-C | 票4 | `feat/v250-t4-desktop-perf` | 多槽位异步后台管线/元件树缓存与虚拟化/零每帧克隆/惰性tooltip/Galley | 待办 | — | — | — |
-| T4-D | 票4 | `feat/v250-t4-ci-gates` | `rust-toolchain`/macOS CI/`xtask audit-gates`棘轮/双平台打包/旁装v2.5.0 | 待办 | — | — | — |
+| T4-A | 票4 | `feat/v250-t4-chrome-ribbon` | 右侧30px竖条/7页签Ribbon/输出减负/任意前插/镜像复制/面包屑/快捷键窗 | 已合入 feat/v2.5.0 | `ebfeeb4`+`f44ce95`+`9fe6f4e` (merge `ef83f70`) | PASS | 随集成门禁通过 |
+| T4-B | 票4 | `feat/v250-t4-dialog-float` | 6组弹窗合并/轻悬浮实时3D预览弹窗/设备法兰平台瘦身/2D预览扩面 | 已合入 feat/v2.5.0 | `153edae`+`dc386b0` (merge `07714b9`) | PASS（修复 P1×3 / P2×1 后复审放行） | 264 (185+3+59+3+2+7+5) |
+| T4-C | 票4 | `feat/v250-t4-desktop-perf` | 多槽位异步后台管线/元件树缓存与虚拟化/零每帧克隆/惰性tooltip/Galley | 已合入 feat/v2.5.0 | `d12d4db`+`ad6f621` (merge `555de96`) | PASS（修复 P1/P2 后复审放行） | 292 (191+3+22+61+3+2+7+5) |
+| T4-D | 票4 | `feat/v250-t4-ci-gates` | `rust-toolchain`/macOS CI/`xtask audit-gates`棘轮/双平台打包/旁装v2.5.0 | 已合入 feat/v2.5.0 | `e31f886`+`82817e3` (merge `7319286`) | PASS（修复 P0×2 / P1×5 / P2×3 后复审放行） | 983 (全仓终验实测 + xtask 25) |
+
+### v2.5.0 终验与收口总结（2026-12-03）
+
+#### 1. 终验实测与指标前后对比
+
+| 指标 | v2.4.0 收尾 | v2.5.0 终验 | 采集方式 / 备注 |
+|---|---|---|---|
+| 工作区版本 | `2.4.0` | **`2.5.0`** | `cargo run --locked -p xtask -- bump 2.5.0`（21 个包 + `Cargo.lock` 对齐） |
+| 全量测试（`--workspace`） | 849 passed / 0 failed | **`983 passed / 0 failed / 6 ignored`** | `cargo test --locked --workspace`（+134 passed） |
+| B-Rep 内核专项测试 | 未单列 | **`84 passed / 0 failed / 1 ignored`** | `cargo test --locked -p pv-kernel --features solidcore-brep`（lib 76 + oracle 8） |
+| 代码静态测试计数（`test_total`） | 850 | **`984`** | `cargo run --locked -q -p xtask -- metrics` |
+| 四道硬核棘轮门禁（`audit-gates`） | 未建立 | **4 道全部接入并全绿** | rs 346 行 / md 66 行 / >1500 行存量 54 文件 / TMA 160 / 20 crate 全有单测 / 桌面硬编码路径 2 处 |
+| CI 与发版覆盖 | Linux + Windows | **Linux + macOS + Windows + 供应链审计** | `.github/workflows/ci.yml` + `release.yml` + `rust-toolchain.toml` (`1.100.0`) + `deny.toml` |
+| AI 基准 / 注册 / 黄金案例 | 18 (1.0) / 106 / 8 | **18 (1.0) / 106 / 8** | `xtask metrics`（`engine_command_variants = 61`，`csv_escape_definitions = 1`） |
+
+#### 2. 口径变化与收紧留痕（结果转保守）
+
+- **多腔独立试压与夹套系数（T3-B / T3-C）**：双腔换热器 A/B 腔及夹套独立按 `1.25 × P_d × ([σ]/[σ]^t)` 核算，混装材质组合时试压校核结论转保守。
+- **卧式鞍座 Zick 校核与特种合金查表（T3-B / T1-A）**：落地 `NB/T 47042` 鞍座包角与轴向/周向应力校核及特种合金许用应力边界，近临界设备结论转保守。
+- **签发门槛与 TBD 强制阻断（T1-A / T1-B / T2-0）**：NDT、热处理、机加工定额与未闭环参数一律输出待核定，缺失必需依据时 `issue_gate` 拒绝签发正式交付物，不静默放行。
+- **焊缝提取断言收紧（终验收口）**：`crates/pv-fab-quote/src/weld_extractor.rs` 修复 `test_clad_and_tubesheet_kind_weld_rules` 原有否定子串盲区，剔除垫片令法兰直连管板后验证螺栓夹持/兼作法兰接口零焊缝且壳体侧保留带注解 C 类环缝（总行数保持 `1635` 行不破棘轮）。
+
+#### 3. 遗留处理与 v2.6.0 顺延清单（仅记账）
+
+- **全临时工位清理**：票 1~票 4 全部泳道 worktree 与 `feat/v250-*` 分支均已合入 `feat/v2.5.0` 并清理完毕，仅保留 `../huyang-pv`（主工作区，未修改）、`../huyang-pv-v2.4.0` 与 `../huyang-pv-v2.5.0` 供抽检。
+- **v2.6.0 顺延清单**：
+  1. `T3-A1` 顺延项 `P3-5/6/8`（部分国标焊接节点详图扩展）；
+  2. `T3-A2` 顺延项 `P3-1`（衬环透气孔及特殊法兰加工细部图）；
+  3. 四道棘轮存量债务削减（按只降不升原则逐版压低 rs/md 禁用词、TMA 放行及拆分超 3000 行超大模块）；
+  4. 子树级 `Arc` 撤销快照深化（接续原结构解耦遗留项）与跨页签异步作业多工况压测。
+- **旁装试用交付**：`~/Applications/PVStudio-v2.5.0.app`（严格旁装，未触碰 `/Applications/PVStudio.app`）。

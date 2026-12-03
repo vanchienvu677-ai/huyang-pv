@@ -1593,43 +1593,43 @@ mod tests {
 
     #[test]
     fn test_clad_and_tubesheet_kind_weld_rules() -> Result<(), FabQuoteError> {
-        // 1) 夹持式管板与相邻设备法兰之间必须判定为螺栓夹持，绝不生成 C 类焊缝
+        // 去除管板侧垫片使设备法兰2直连固定管板1，确保真实检验螺栓夹持分支
         let mut doc = pv_model::presets::preset_3e_128_kettle_exchanger();
-        let mut ts_ids = Vec::new();
-        for ap in &doc.assemblies {
-            for mc in &ap.main_chain {
-                if matches!(mc.kind, MainComponentKind::Tubesheet { .. }) {
-                    ts_ids.push(mc.id);
-                }
-            }
-        }
-        assert!(!ts_ids.is_empty());
-        let first_ts = ts_ids[0];
-        let mut clamp_meta = doc.get_main_extra_meta(first_ts);
-        clamp_meta.tubesheet_kind = "夹持式".to_string();
-        doc.set_main_extra_meta(first_ts, &clamp_meta);
-
+        let chain = &mut doc.assemblies[0].main_chain;
+        chain.retain(|m| !matches!(m.kind, MainComponentKind::Gasket { .. }));
+        let ts_idx = chain
+            .iter()
+            .position(|m| matches!(m.kind, MainComponentKind::Tubesheet { .. }))
+            .ok_or_else(|| FabQuoteError::InvalidParameter("缺管板".into()))?;
+        let (first_ts, ts_name, flange_name) = (
+            chain[ts_idx].id,
+            chain[ts_idx].name.clone(),
+            chain[ts_idx - 1].name.clone(),
+        );
         let scene = pv_kernel::evaluate_document(&doc);
-        let seams_clamp = WeldExtractor::extract(&doc, &scene, &WeldExtractionConfig::default())?;
-        assert!(
-            !seams_clamp
-                .iter()
-                .any(|s| s.weld_class == WeldClass::ClassC && s.name.contains("夹持")),
-            "夹持式管板对法兰侧不得错生 C 类环缝"
-        );
 
-        // 2) 兼作法兰管板：法兰/平盖侧无焊缝，壳体侧生成带注解的 C 类接头
-        let mut flange_meta = doc.get_main_extra_meta(first_ts);
-        flange_meta.tubesheet_kind = "兼作法兰".to_string();
-        doc.set_main_extra_meta(first_ts, &flange_meta);
-        let seams_flange = WeldExtractor::extract(&doc, &scene, &WeldExtractionConfig::default())?;
-        assert!(
-            seams_flange
-                .iter()
-                .any(|s| s.weld_class == WeldClass::ClassC
-                    && s.seam_process_note.contains("兼作法兰管板")),
-            "兼作法兰管板壳体侧应保留带工艺注明的 C 类焊缝"
-        );
+        // 基线（固定式）：直连法兰侧必生 C 类环缝
+        let seams_base = WeldExtractor::extract(&doc, &scene, &WeldExtractionConfig::default())?;
+        assert!(seams_base.iter().any(|s| s.weld_class == WeldClass::ClassC
+            && s.name.contains(&flange_name)
+            && s.name.contains(&ts_name)));
+
+        // 1) 夹持式 / 2) 兼作法兰：法兰侧零焊缝，壳体侧保留带对应注解的 C 类环缝
+        for (kind, note_key) in [("夹持式", "夹持式管板接头"), ("兼作法兰", "兼作法兰管板")]
+        {
+            let mut meta = doc.get_main_extra_meta(first_ts);
+            meta.tubesheet_kind = kind.to_string();
+            doc.set_main_extra_meta(first_ts, &meta);
+            let seams = WeldExtractor::extract(&doc, &scene, &WeldExtractionConfig::default())?;
+            assert!(
+                !seams
+                    .iter()
+                    .any(|s| s.name.contains(&flange_name) && s.name.contains(&ts_name))
+            );
+            assert!(seams.iter().any(
+                |s| s.weld_class == WeldClass::ClassC && s.seam_process_note.contains(note_key)
+            ));
+        }
         Ok(())
     }
 }

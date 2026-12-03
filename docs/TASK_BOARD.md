@@ -61,7 +61,7 @@
 | 任务 | 负责会话/人 | worktree / 分支 | 状态 | 备注 |
 |---|---|---|---|---|
 | 票2 T2-0/A/B/C + 票3 T3-B/C/A1/A2 六包（契约标定/向导/消费/BOM、材料深化、报价内衬、2D 布局、部件图） | 闲时任务-v2.5.0 | 各 v250-t2-*/t3-* 泳道 → 集成 feat/v2.5.0 | 已合 | 逐包独立评审；T3-A1 PASS（P2×7 修复+NF-1 总控补修）、T3-A2 首轮 REJECT→修复→复核→总控补修 R-1 后放行；泳道工位与分支已全部清理 |
-| 票4 T4-A/B/C/D 四泳道（Ribbon 减负/轻悬浮弹窗/异步化与 60fps/CI 棘轮与发版） | 闲时任务-v2.5.0 | huyang-pv-t4-chrome-ribbon / t4-dialog-float / t4-desktop-perf / t4-ci-gates | 进行中 | 基准 2754f04；合入顺序 A→B→C→D；T4-D 含 rust-toolchain（须 rustup 可解析）与 too_many_arguments/禁用词棘轮（以实测为基线） |
+| 票4 T4-A/B/C/D 四泳道（Ribbon 减负/轻悬浮弹窗/异步化与 60fps/CI 棘轮与发版） | 闲时任务-v2.5.0 | 已合入 feat/v2.5.0（`ef83f70` / `07714b9` / `555de96` / `7319286`） | 已合 | 基准 2754f04；A→B→C→D 四泳道全部经独立评审 PASS 后合入并清理全部临时工位与分支；已升版至 `2.5.0` 并旁装 `~/Applications/PVStudio-v2.5.0.app` |
 
 ## 历史认领（已合入，留存备查）
 
