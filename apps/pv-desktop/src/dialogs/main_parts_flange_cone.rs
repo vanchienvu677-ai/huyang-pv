@@ -861,8 +861,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             .default_open(false)
                             .show(ui, |ui| {
                                 ui.add_enabled_ui(!lock_vf, |ui| {
-                                    // ② 细部尺寸由骨架网格渲染（δ/h2/h1/R/d/f1/f2/f3），来源悬停可溯；
-                                    // 螺柱长 L 沿用基线语义不受锁定灰置约束（锁定态始终可编辑），单独渲染
+                                    // ② 细部尺寸由骨架网格渲染（δ/h2/h1/R/d/f1/f2/f3），来源悬停可溯
                                     let mut detail_group = spec_group.clone();
                                     detail_group.fields.retain(|f| {
                                         matches!(
@@ -878,17 +877,19 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                         )
                                     });
                                     let _ = spec_param_form_ui(ui, &detail_group, &mut spec_form, !lock_vf);
-                                    let _ = spec_field_row_ui(ui, &spec_group, &mut spec_form, "stud_length_mm", true);
-                                    ui.add_space(2.0);
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "备注：{} 默认值联动 {} 原表，悬停字段名可查来源",
-                                            detail_group.name, detail_group.standard_code
-                                        ))
-                                        .size(10.2)
-                                        .color(theme::TEXT_MUTED),
-                                    );
                                 });
+                                // 螺柱长 L 沿用基线语义不受锁定灰置约束（锁定态始终可编辑）——
+                                // 必须在 add_enabled_ui 禁用块之外渲染：egui 外层禁用会压制内层 enabled=true
+                                let _ = spec_field_row_ui(ui, &spec_group, &mut spec_form, "stud_length_mm", true);
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "备注：{} 默认值联动 {} 原表，悬停字段名可查来源",
+                                        spec_group.name, spec_group.standard_code
+                                    ))
+                                    .size(10.2)
+                                    .color(theme::TEXT_MUTED),
+                                );
                             });
                         });
 

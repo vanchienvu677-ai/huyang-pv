@@ -352,7 +352,10 @@ fn render_field_control(
             let cur = state.text(&spec.code).unwrap_or("").to_string();
             if spec.allowed_text_values().is_empty() {
                 let mut s = cur;
-                let resp = ui.add_enabled(editable, egui::TextEdit::singleline(&mut s));
+                let resp = with_disabled_hover(
+                    ui.add_enabled(editable, egui::TextEdit::singleline(&mut s)),
+                    disabled_hover,
+                );
                 if resp.changed() {
                     state.values.set_text(&spec.code, &s);
                     if editable {
