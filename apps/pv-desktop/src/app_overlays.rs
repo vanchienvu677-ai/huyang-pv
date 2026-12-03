@@ -10,6 +10,10 @@ impl PvStudioApp {
     /// 渲染 3D 视口短右键上下文菜单（对齐高惠手册 3.7 & 4.2 节）
     #[allow(deprecated)]
     pub(crate) fn show_viewport_context_menu(&mut self, ctx: &egui::Context) {
+        // 同步渲染由菜单/左树触发的独立轻量浮窗（新增装配点 / 快捷键与手势速查）
+        self.show_new_assembly_point_modal(ctx);
+        self.show_shortcuts_cheatsheet_modal(ctx);
+
         let Some((hit_id, pos)) = self.ui.viewport_context_menu else {
             return;
         };
@@ -30,7 +34,7 @@ impl PvStudioApp {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(172.0);
                     if let Some(id) = hit_id {
-                        let (title, flip_cmd, main_pos) = self
+                        let (title, flip_act, main_pos, inherit_mat) = self
                             .engine
                             .current()
                             .map(|tab| {
@@ -43,29 +47,17 @@ impl PvStudioApp {
                                                 .map(|mi| (ai, mi, mc.kind.end_diameter_mm()))
                                         },
                                     );
-                                    let flip = if matches!(
-                                        mc.kind,
-                                        pv_model::MainComponentKind::EllipticalHead { .. }
-                                    ) {
-                                        Some(EngineCommand::FlipEllipticalHead { node_id: id })
-                                    } else {
-                                        mc.kind.with_flipped_head().map(|kind| {
-                                            EngineCommand::UpdateMainComponent {
-                                                node_id: id,
-                                                name: mc.name.clone(),
-                                                material: mc.material.clone(),
-                                                kind,
-                                            }
-                                        })
-                                    };
-                                    (mc.name.clone(), flip, loc)
+                                    let flip = flip_main_component_action(mc);
+                                    (mc.name.clone(), flip, loc, mc.material.clone())
                                 } else if let Some(att) = tab.doc.find_attachment(id) {
-                                    (att.name.clone(), None, None)
+                                    (att.name.clone(), None, None, att.material.clone())
                                 } else {
-                                    ("选中构件".to_string(), None, None)
+                                    ("选中构件".to_string(), None, None, "Q345R".to_string())
                                 }
                             })
-                            .unwrap_or_else(|| ("选中构件".to_string(), None, None));
+                            .unwrap_or_else(|| {
+                                ("选中构件".to_string(), None, None, "Q345R".to_string())
+                            });
 
                         ui.label(
                             egui::RichText::new(title)
@@ -97,18 +89,35 @@ impl PvStudioApp {
                                 }
                             });
                         }
-                        if let Some(loc) = main_pos
-                            && ui.button("在此之前插入筒节...").clicked()
-                        {
-                            open_insert = Some(loc);
-                            close_menu = true;
+                        if let Some((ai, mi, di)) = main_pos {
+                            ui.menu_button("在此之前插入主构件 ▸", |ui| {
+                                match render_insert_main_component_submenu(
+                                    ui,
+                                    ai,
+                                    mi,
+                                    di,
+                                    &inherit_mat,
+                                ) {
+                                    Some(InsertBeforeAction::CylinderDialog(loc)) => {
+                                        open_insert = Some(loc);
+                                        close_menu = true;
+                                        ui.close();
+                                    }
+                                    Some(InsertBeforeAction::Command(cmd)) => {
+                                        pending_cmd = Some(*cmd);
+                                        close_menu = true;
+                                        ui.close();
+                                    }
+                                    None => {}
+                                }
+                            });
                         }
                         if ui.button("复制该构件").clicked() {
                             pending_cmd = Some(EngineCommand::DuplicateNode { node_id: id });
                             close_menu = true;
                         }
-                        if let Some(cmd) = flip_cmd
-                            && ui.button("翻转封头朝向").clicked()
+                        if let Some((flip_label, cmd)) = flip_act
+                            && ui.button(flip_label).clicked()
                         {
                             pending_cmd = Some(cmd);
                             close_menu = true;
@@ -191,6 +200,7 @@ impl PvStudioApp {
                 EngineCommand::DuplicateNode { .. }
                     | EngineCommand::FlipEllipticalHead { .. }
                     | EngineCommand::UpdateMainComponent { .. }
+                    | EngineCommand::InsertMainComponent { .. }
             );
             if !is_mut || self.can_mutate_geometry("右键修改构件") {
                 self.dispatch_core_command(cmd);
@@ -806,6 +816,861 @@ impl PvStudioApp {
             });
         if dismiss {
             self.ui.status_toast = None;
+        }
+    }
+
+    /// 票4 T4-A：渲染独立「新增装配点」浮窗（立/卧/斜姿态 + 相对活跃装配点偏移，杜绝硬编码首装配点串位）
+    pub(crate) fn show_new_assembly_point_modal(&mut self, ctx: &egui::Context) {
+        let state_id = egui::Id::NULL.with("pv_new_ap_modal_state");
+        let Some(mut state) = ctx.data_mut(|d| d.get_temp::<NewAssemblyPointModal>(state_id))
+        else {
+            return;
+        };
+        if !state.open {
+            return;
+        }
+
+        let mut keep_dialog = true;
+        let mut confirm_cmd: Option<EngineCommand> = None;
+        let mut cancelled = false;
+        let mut should_add = false;
+
+        let target_origin = state.resolved_origin_mm();
+        crate::dialog_helpers::cad_modal_dialog(
+            ctx,
+            "pv_overlay_new_assembly_point",
+            "新增装配点",
+            [450.0, 290.0],
+            &mut keep_dialog,
+            |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "基准参照：{}（{:.0}, {:.0}, {:.0}）mm",
+                        state.base_label,
+                        state.base_origin_mm[0],
+                        state.base_origin_mm[1],
+                        state.base_origin_mm[2],
+                    ))
+                    .size(11.5)
+                    .color(theme::TEXT_SECONDARY),
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label("设备姿态:");
+                    ui.radio_value(
+                        &mut state.orientation_mode,
+                        crate::dialogs::ApOrientationMode::Vertical,
+                        "立式 (+Z)",
+                    );
+                    ui.radio_value(
+                        &mut state.orientation_mode,
+                        crate::dialogs::ApOrientationMode::Horizontal,
+                        "卧式 (+X)",
+                    );
+                    ui.radio_value(
+                        &mut state.orientation_mode,
+                        crate::dialogs::ApOrientationMode::Tilted,
+                        "斜式 (倾角)",
+                    );
+                });
+                if state.orientation_mode == crate::dialogs::ApOrientationMode::Tilted {
+                    ui.horizontal(|ui| {
+                        ui.label("方位角 (°):");
+                        ui.add(egui::DragValue::new(&mut state.yaw_deg).speed(1.0));
+                        ui.add_space(10.0);
+                        ui.label("仰角 (°):");
+                        ui.add(
+                            egui::DragValue::new(&mut state.pitch_deg)
+                                .range(-89.0..=89.0)
+                                .speed(1.0),
+                        );
+                    });
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new("相对基准装配点坐标偏移 (mm)")
+                        .size(11.5)
+                        .strong(),
+                );
+                ui.horizontal(|ui| {
+                    ui.label("ΔX:");
+                    ui.add(egui::DragValue::new(&mut state.delta_mm[0]).speed(25.0));
+                    ui.label("ΔY:");
+                    ui.add(egui::DragValue::new(&mut state.delta_mm[1]).speed(25.0));
+                    ui.label("ΔZ:");
+                    ui.add(egui::DragValue::new(&mut state.delta_mm[2]).speed(25.0));
+                });
+                ui.add_space(4.0);
+                let live_origin = state.resolved_origin_mm();
+                ui.label(
+                    egui::RichText::new(format!(
+                        "新装配点世界坐标：({:.0}, {:.0}, {:.0}) mm",
+                        live_origin[0], live_origin[1], live_origin[2],
+                    ))
+                    .size(11.0)
+                    .color(theme::ACCENT_DARK),
+                );
+            },
+            |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("取消").clicked() {
+                        cancelled = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("确认新增").color(egui::Color32::WHITE),
+                            )
+                            .fill(theme::ACCENT_BLUE),
+                        )
+                        .clicked()
+                    {
+                        should_add = true;
+                    }
+                });
+            },
+        );
+
+        let esc_close = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if should_add {
+            let orientation = match state.orientation_mode {
+                crate::dialogs::ApOrientationMode::Vertical => pv_model::Orientation::Vertical,
+                crate::dialogs::ApOrientationMode::Horizontal => pv_model::Orientation::Horizontal,
+                crate::dialogs::ApOrientationMode::Tilted => pv_model::Orientation::Tilted {
+                    yaw_deg: state.yaw_deg,
+                    pitch_deg: state.pitch_deg,
+                },
+            };
+            confirm_cmd = Some(EngineCommand::AddAssemblyPoint {
+                orientation,
+                origin_mm: target_origin,
+            });
+            state.open = false;
+        } else if !keep_dialog || cancelled || esc_close {
+            state.open = false;
+        }
+
+        ctx.data_mut(|d| {
+            if state.open {
+                d.insert_temp(state_id, state);
+            } else {
+                d.remove::<NewAssemblyPointModal>(state_id);
+            }
+        });
+
+        if let Some(cmd) = confirm_cmd
+            && self.can_mutate_geometry("新增装配点")
+        {
+            self.dispatch_core_command(cmd);
+            if let Some(new_idx) = self
+                .engine
+                .current()
+                .and_then(|t| t.doc.assemblies.len().checked_sub(1))
+            {
+                self.ui.selected_assembly_idx = Some(new_idx);
+            }
+        }
+    }
+
+    /// 票4 T4-A：渲染独立可读的「快捷键与触控手势速查」窗口（不再把大段文本塞进底部单行状态栏）
+    pub(crate) fn show_shortcuts_cheatsheet_modal(&mut self, ctx: &egui::Context) {
+        let open_id = egui::Id::NULL.with("pv_shortcuts_cheatsheet_open");
+        let open = ctx
+            .data_mut(|d| d.get_temp::<bool>(open_id))
+            .unwrap_or(false);
+        if !open {
+            return;
+        }
+
+        let mut keep_dialog = true;
+        let close_btn = crate::dialog_helpers::cad_modal_dialog(
+            ctx,
+            "pv_overlay_shortcuts_cheatsheet",
+            "快捷键与触控手势速查",
+            [560.0, 440.0],
+            &mut keep_dialog,
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let cmd_key = if cfg!(target_os = "macos") {
+                            "⌘"
+                        } else {
+                            "Ctrl"
+                        };
+                        let sections: [(&str, &[(&str, &str)]); 4] = [
+                            (
+                                "3D 视口导航（鼠标 / 精密触摸板）",
+                                &[
+                                    ("左键拖动", "三维旋转视角（Orbit）"),
+                                    ("右键上下拖 / 滚轮", "以指针为中心无级缩放"),
+                                    ("中键 / Shift + 左键", "视口平面平移（Pan）"),
+                                    ("双指捏合 / 双指滑动", "触摸板缩放与旋转（Shift+双指平移）"),
+                                    ("单击 / 双击模型", "拾取高亮联动左树 / 双击弹出参数框"),
+                                ],
+                            ),
+                            (
+                                "常用视图与显示快捷键",
+                                &[
+                                    ("F", "缩放适配整机模型到视口中央"),
+                                    ("Home", "复位为经典等轴测并适配全机"),
+                                    ("X / W", "主壳体半透明透视 / 切换车间报工看板模式"),
+                                    ("H / Shift+H", "隐藏当前选中构件 / 恢复全部构件显示"),
+                                    ("Esc", "退出两点表面测距或取消当前右键菜单"),
+                                ],
+                            ),
+                            (
+                                "命令与建模编辑",
+                                &[
+                                    ("S", "打开全局模糊搜索命令面板"),
+                                    ("Delete / Backspace", "删除当前选中构件（含确认保护）"),
+                                    (
+                                        "Z / Y 搭配修饰键",
+                                        "撤销 / 重做建模步骤（支持事务批量回滚）",
+                                    ),
+                                ],
+                            ),
+                            (
+                                "文件与标准视图",
+                                &[
+                                    ("New / Open / Save", "新建、打开 .pvdoc/.ghpv、保存与另存为"),
+                                    (
+                                        "数字键 1 ~ 7 搭配修饰键",
+                                        "正/背/左/右/俯/仰/等轴测标准工程视角",
+                                    ),
+                                ],
+                            ),
+                        ];
+                        for (idx, (header, rows)) in sections.iter().enumerate() {
+                            if idx > 0 {
+                                ui.add_space(6.0);
+                            }
+                            ui.label(
+                                egui::RichText::new(*header)
+                                    .size(12.2)
+                                    .strong()
+                                    .color(theme::ACCENT_DARK),
+                            );
+                            ui.add_space(2.0);
+                            egui::Grid::new(("pv_shortcuts_grid", idx))
+                                .num_columns(2)
+                                .spacing([14.0, 4.0])
+                                .striped(true)
+                                .show(ui, |ui| {
+                                    for (key, desc) in *rows {
+                                        let formatted = if *key == "Z / Y 搭配修饰键" {
+                                            format!("{cmd_key}+Z / {cmd_key}+Shift+Z (或 Y)")
+                                        } else if *key == "New / Open / Save" {
+                                            format!("{cmd_key}+N / {cmd_key}+O / {cmd_key}+S")
+                                        } else if *key == "数字键 1 ~ 7 搭配修饰键" {
+                                            format!("{cmd_key}+1 ~ {cmd_key}+7")
+                                        } else {
+                                            (*key).to_string()
+                                        };
+                                        ui.label(
+                                            egui::RichText::new(formatted)
+                                                .size(11.5)
+                                                .strong()
+                                                .color(theme::TEXT_PRIMARY),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(*desc)
+                                                .size(11.5)
+                                                .color(theme::TEXT_SECONDARY),
+                                        );
+                                        ui.end_row();
+                                    }
+                                });
+                        }
+                    });
+            },
+            |ui| {
+                let mut clicked = false;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("关闭").color(egui::Color32::WHITE),
+                            )
+                            .fill(theme::ACCENT_BLUE),
+                        )
+                        .clicked()
+                    {
+                        clicked = true;
+                    }
+                });
+                clicked
+            },
+        );
+
+        let esc_close = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if !keep_dialog || close_btn == Some(true) || esc_close {
+            ctx.data_mut(|d| d.remove::<bool>(open_id));
+        }
+    }
+}
+
+/// 票4 T4-A：独立「新增装配点」弹窗临时表单状态（存于 egui TempData，免改 app_state.rs）
+#[derive(Debug, Clone)]
+struct NewAssemblyPointModal {
+    open: bool,
+    base_label: String,
+    base_origin_mm: [f64; 3],
+    orientation_mode: crate::dialogs::ApOrientationMode,
+    yaw_deg: f64,
+    pitch_deg: f64,
+    delta_mm: [f64; 3],
+}
+
+impl NewAssemblyPointModal {
+    fn resolved_origin_mm(&self) -> [f64; 3] {
+        [
+            self.base_origin_mm[0] + self.delta_mm[0],
+            self.base_origin_mm[1] + self.delta_mm[1],
+            self.base_origin_mm[2] + self.delta_mm[2],
+        ]
+    }
+}
+
+/// 打开「新增装配点」配置窗口（按当前活跃装配点初始化基准坐标与默认 Y+2600mm 偏移）
+pub(crate) fn open_new_assembly_point_modal(app: &PvStudioApp, ctx: &egui::Context) {
+    let ap_idx = crate::dialogs::resolve_active_assembly_index(app);
+    let (base_label, base_origin_mm, orientation_mode, yaw_deg, pitch_deg) = app
+        .engine
+        .current()
+        .and_then(|t| t.doc.assemblies.get(ap_idx))
+        .map(|ap| {
+            let (mode, yaw, pitch) =
+                crate::dialogs::ApOrientationMode::from_orientation(ap.orientation);
+            (ap.name.clone(), ap.origin_mm, mode, yaw, pitch)
+        })
+        .unwrap_or_else(|| {
+            (
+                "坐标系原点".to_string(),
+                [0.0, 0.0, 0.0],
+                crate::dialogs::ApOrientationMode::Vertical,
+                0.0,
+                90.0,
+            )
+        });
+    let state = NewAssemblyPointModal {
+        open: true,
+        base_label,
+        base_origin_mm,
+        orientation_mode,
+        yaw_deg,
+        pitch_deg,
+        delta_mm: if app
+            .engine
+            .current()
+            .is_some_and(|t| t.doc.assemblies.is_empty())
+        {
+            [0.0, 0.0, 0.0]
+        } else {
+            [0.0, 2600.0, 0.0]
+        },
+    };
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::NULL.with("pv_new_ap_modal_state"), state);
+    });
+}
+
+/// 打开独立可读的「快捷键与手势速查」窗口
+pub(crate) fn open_shortcuts_cheatsheet_modal(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::NULL.with("pv_shortcuts_cheatsheet_open"), true);
+    });
+}
+
+/// 票4 T4-A：「在此之前插入主构件 ▸」子菜单返回动作
+pub(crate) enum InsertBeforeAction {
+    CylinderDialog((usize, usize, f64)),
+    Command(Box<EngineCommand>),
+}
+
+/// 票4 T4-A：3D 右键与左树共用的「在此之前插入主构件 ▸」子菜单（覆盖 8 大类主构件）
+pub(crate) fn render_insert_main_component_submenu(
+    ui: &mut egui::Ui,
+    ap_idx: usize,
+    insert_index: usize,
+    ref_di_mm: f64,
+    inherit_material: &str,
+) -> Option<InsertBeforeAction> {
+    let di = ref_di_mm.max(300.0);
+    let mat = if inherit_material.trim().is_empty() {
+        "Q345R".to_string()
+    } else {
+        inherit_material.to_string()
+    };
+
+    if ui.button("筒体...（自定义参数）").clicked() {
+        return Some(InsertBeforeAction::CylinderDialog((
+            ap_idx,
+            insert_index,
+            di,
+        )));
+    }
+    ui.separator();
+
+    let insert_cmd =
+        |name: &str, material: String, kind: pv_model::MainComponentKind, rgb: (u8, u8, u8)| {
+            InsertBeforeAction::Command(Box::new(EngineCommand::InsertMainComponent {
+                assembly_index: ap_idx,
+                insert_index,
+                name: name.to_string(),
+                material,
+                kind,
+                visual: pv_model::PartVisual::rgba(rgb.0, rgb.1, rgb.2, 220),
+            }))
+        };
+
+    if ui.button("椭圆封头（左/下封头）").clicked() {
+        return Some(insert_cmd(
+            "椭圆封头",
+            mat,
+            pv_model::MainComponentKind::EllipticalHead {
+                inner_diameter_mm: di,
+                thickness_mm: 12.0,
+                blank_thickness_mm: 12.0,
+                min_formed_thickness_mm: 10.2,
+                straight_flange_mm: 25.0,
+                flipped: true,
+                standard: "GB/T 25198-2023".to_string(),
+            },
+            (92, 168, 220),
+        ));
+    }
+    if ui.button("椭圆封头（右/上封头）").clicked() {
+        return Some(insert_cmd(
+            "椭圆封头",
+            mat,
+            pv_model::MainComponentKind::EllipticalHead {
+                inner_diameter_mm: di,
+                thickness_mm: 12.0,
+                blank_thickness_mm: 12.0,
+                min_formed_thickness_mm: 10.2,
+                straight_flange_mm: 25.0,
+                flipped: false,
+                standard: "GB/T 25198-2023".to_string(),
+            },
+            (92, 168, 220),
+        ));
+    }
+    if ui.button("锥壳（变径段）").clicked() {
+        return Some(insert_cmd(
+            "锥壳",
+            mat,
+            pv_model::MainComponentKind::Cone {
+                d1_mm: di,
+                d2_mm: (di * 0.7).max(250.0),
+                thickness_mm: 12.0,
+                length_mm: 600.0,
+            },
+            (108, 178, 206),
+        ));
+    }
+    if ui.button("设备法兰").clicked() {
+        return Some(insert_cmd(
+            "设备法兰",
+            mat,
+            pv_model::MainComponentKind::EquipmentFlange {
+                inner_diameter_mm: di,
+                outer_diameter_mm: di + 160.0,
+                height_mm: 95.0,
+                bolt_count: ((di / 45.0).round().max(12.0) as u32 + 3) & !3,
+                facing: "MFM".to_string(),
+                pn_mpa: 1.6,
+                flipped: false,
+            },
+            (188, 152, 76),
+        ));
+    }
+    if ui.button("垫片").clicked() {
+        return Some(insert_cmd(
+            "垫片",
+            "金属缠绕垫".to_string(),
+            pv_model::MainComponentKind::Gasket {
+                inner_diameter_mm: di,
+                outer_diameter_mm: di + 80.0,
+                thickness_mm: 4.5,
+                radial_expand_mm: 0.0,
+            },
+            (72, 186, 128),
+        ));
+    }
+    if ui.button("固定管板").clicked() {
+        return Some(insert_cmd(
+            "固定管板",
+            "16MnIII".to_string(),
+            pv_model::MainComponentKind::Tubesheet {
+                outer_diameter_mm: di + 160.0,
+                thickness_mm: 65.0,
+                tube_od_mm: 25.0,
+                tube_pitch_mm: 32.0,
+                hole_count: ((di / 42.0).powi(2) * 0.72).round().max(36.0) as u32,
+            },
+            (218, 168, 86),
+        ));
+    }
+    if ui.button("波纹膨胀节").clicked() {
+        return Some(insert_cmd(
+            "波纹膨胀节",
+            "S30408".to_string(),
+            pv_model::MainComponentKind::ExpansionJoint {
+                inner_diameter_mm: di,
+                thickness_mm: 10.0,
+                length_mm: 650.0,
+                wave_count: 4,
+                wave_height_mm: 55.0,
+                wave_pitch_mm: 70.0,
+                ply_count: 2,
+                standard: "GB/T 16749-2018".to_string(),
+            },
+            (168, 152, 206),
+        ));
+    }
+    if ui.button("平盖封头").clicked() {
+        return Some(insert_cmd(
+            "平盖封头",
+            mat,
+            pv_model::MainComponentKind::FlatCover {
+                outer_diameter_mm: di + 120.0,
+                thickness_mm: (di * 0.025).clamp(16.0, 120.0).round(),
+            },
+            (142, 164, 186),
+        ));
+    }
+    None
+}
+
+/// 票4 T4-A：3D 右键与左树共用的主构件方向翻转命令（覆盖椭圆/球碟封头、设备法兰与锥壳两端对调）
+pub(crate) fn flip_main_component_action(
+    mc: &pv_model::MainComponent,
+) -> Option<(&'static str, EngineCommand)> {
+    match &mc.kind {
+        pv_model::MainComponentKind::EllipticalHead { .. } => Some((
+            "翻转封头朝向",
+            EngineCommand::FlipEllipticalHead { node_id: mc.id },
+        )),
+        pv_model::MainComponentKind::SphericalDishedHead { .. } => {
+            mc.kind.with_flipped_head().map(|kind| {
+                (
+                    "翻转封头朝向",
+                    EngineCommand::UpdateMainComponent {
+                        node_id: mc.id,
+                        name: mc.name.clone(),
+                        material: mc.material.clone(),
+                        kind,
+                    },
+                )
+            })
+        }
+        pv_model::MainComponentKind::EquipmentFlange {
+            inner_diameter_mm,
+            outer_diameter_mm,
+            height_mm,
+            bolt_count,
+            facing,
+            pn_mpa,
+            flipped,
+        } => Some((
+            "翻转法兰方向",
+            EngineCommand::UpdateMainComponent {
+                node_id: mc.id,
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                kind: pv_model::MainComponentKind::EquipmentFlange {
+                    inner_diameter_mm: *inner_diameter_mm,
+                    outer_diameter_mm: *outer_diameter_mm,
+                    height_mm: *height_mm,
+                    bolt_count: *bolt_count,
+                    facing: facing.clone(),
+                    pn_mpa: *pn_mpa,
+                    flipped: !*flipped,
+                },
+            },
+        )),
+        pv_model::MainComponentKind::Cone {
+            d1_mm,
+            d2_mm,
+            thickness_mm,
+            length_mm,
+        } if (*d1_mm - *d2_mm).abs() > 1e-6 => Some((
+            "翻转锥壳方向 (D1↔D2)",
+            EngineCommand::UpdateMainComponent {
+                node_id: mc.id,
+                name: mc.name.clone(),
+                material: mc.material.clone(),
+                kind: pv_model::MainComponentKind::Cone {
+                    d1_mm: *d2_mm,
+                    d2_mm: *d1_mm,
+                    thickness_mm: *thickness_mm,
+                    length_mm: *length_mm,
+                },
+            },
+        )),
+        _ => None,
+    }
+}
+
+/// 附属件对称 / 镜像复制模式
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttachmentMirrorMode {
+    /// 周向 +180° 镜像
+    CircumferentialOpposite,
+    /// 轴向 `L - offset` 镜像
+    AxialOpposite,
+}
+
+/// 票4 T4-A：派生附属件对称镜像副本（返回 `(新名称, 镜像后参数)`）
+pub(crate) fn derive_mirrored_attachment(
+    att: &pv_model::Attachment,
+    parent_axial_len_mm: f64,
+    mode: AttachmentMirrorMode,
+) -> Option<(String, pv_model::AttachmentKind)> {
+    use pv_model::AttachmentKind as AK;
+    let mut kind = att.kind.clone();
+    let flip_deg = |d: &mut f64| *d = (*d + 180.0).rem_euclid(360.0);
+    let flip_ax = |ax: &mut f64| -> bool {
+        if parent_axial_len_mm <= 1e-6 {
+            return false;
+        }
+        *ax = (parent_axial_len_mm - *ax).max(0.0);
+        true
+    };
+
+    let applied = match (&mut kind, mode) {
+        (
+            AK::Nozzle { angle_deg, .. }
+            | AK::SightGlass { angle_deg, .. }
+            | AK::NameplateAndGround { angle_deg, .. }
+            | AK::LevelGauge { angle_deg, .. }
+            | AK::Handhole { angle_deg, .. }
+            | AK::InternalBaffleOrPipe { angle_deg, .. }
+            | AK::SafetyReliefDevice { angle_deg, .. }
+            | AK::BreatherAndArrestor { angle_deg, .. }
+            | AK::DrainAndVentSet { angle_deg, .. }
+            | AK::CustomPart { angle_deg, .. }
+            | AK::Ladder { angle_deg, .. },
+            AttachmentMirrorMode::CircumferentialOpposite,
+        ) => {
+            flip_deg(angle_deg);
+            true
+        }
+        (
+            AK::SupportLug {
+                start_angle_deg, ..
+            }
+            | AK::SupportLeg {
+                start_angle_deg, ..
+            }
+            | AK::LiftingLug {
+                start_angle_deg, ..
+            }
+            | AK::Platform {
+                start_angle_deg, ..
+            }
+            | AK::HelicalStrake {
+                start_angle_deg, ..
+            }
+            | AK::BracketSupport {
+                start_angle_deg, ..
+            },
+            AttachmentMirrorMode::CircumferentialOpposite,
+        ) => {
+            flip_deg(start_angle_deg);
+            true
+        }
+        (AK::PreWeldClip { azimuths_deg, .. }, AttachmentMirrorMode::CircumferentialOpposite)
+            if !azimuths_deg.is_empty() =>
+        {
+            for az in azimuths_deg {
+                flip_deg(az);
+            }
+            true
+        }
+        (
+            AK::Nozzle {
+                axial_offset_mm, ..
+            }
+            | AK::Saddle {
+                axial_offset_mm, ..
+            }
+            | AK::SupportLug {
+                axial_offset_mm, ..
+            }
+            | AK::SupportLeg {
+                axial_offset_mm, ..
+            }
+            | AK::LiftingLug {
+                axial_offset_mm, ..
+            }
+            | AK::SightGlass {
+                axial_offset_mm, ..
+            }
+            | AK::NameplateAndGround {
+                axial_offset_mm, ..
+            }
+            | AK::LevelGauge {
+                axial_offset_mm, ..
+            }
+            | AK::Handhole {
+                axial_offset_mm, ..
+            }
+            | AK::InternalBaffleOrPipe {
+                axial_offset_mm, ..
+            }
+            | AK::BracketSupport {
+                axial_offset_mm, ..
+            }
+            | AK::SafetyReliefDevice {
+                axial_offset_mm, ..
+            }
+            | AK::BreatherAndArrestor {
+                axial_offset_mm, ..
+            }
+            | AK::DrainAndVentSet {
+                axial_offset_mm, ..
+            }
+            | AK::CustomPart {
+                axial_offset_mm, ..
+            },
+            AttachmentMirrorMode::AxialOpposite,
+        ) => flip_ax(axial_offset_mm),
+        _ => false,
+    };
+
+    if !applied {
+        return None;
+    }
+    let suffix = match mode {
+        AttachmentMirrorMode::CircumferentialOpposite => "_周向镜像",
+        AttachmentMirrorMode::AxialOpposite => "_轴向镜像",
+    };
+    Some((format!("{}{}", att.name, suffix), kind))
+}
+
+#[cfg(test)]
+mod t4a_overlay_tests {
+    use super::*;
+
+    #[test]
+    fn flip_main_component_covers_cone_and_equipment_flange() {
+        let flange = pv_model::MainComponent {
+            id: 11,
+            name: "设备法兰1".to_string(),
+            material: "16MnIII".to_string(),
+            kind: pv_model::MainComponentKind::EquipmentFlange {
+                inner_diameter_mm: 1000.0,
+                outer_diameter_mm: 1160.0,
+                height_mm: 95.0,
+                bolt_count: 24,
+                facing: "MFM".to_string(),
+                pn_mpa: 1.6,
+                flipped: false,
+            },
+            density_kg_m3: 7850.0,
+            visual: pv_model::PartVisual::default(),
+            mfg: pv_model::MfgStatus::default(),
+            attachments: Vec::new(),
+        };
+        let flange_act = flip_main_component_action(&flange);
+        assert!(flange_act.is_some(), "设备法兰应支持翻转方向");
+        if let Some((lbl, cmd)) = flange_act {
+            assert!(lbl.contains("翻转"));
+            assert!(matches!(
+                cmd,
+                EngineCommand::UpdateMainComponent {
+                    kind: pv_model::MainComponentKind::EquipmentFlange { flipped: true, .. },
+                    ..
+                }
+            ));
+        }
+
+        let cone = pv_model::MainComponent {
+            id: 12,
+            name: "异径锥壳".to_string(),
+            material: "Q345R".to_string(),
+            kind: pv_model::MainComponentKind::Cone {
+                d1_mm: 1200.0,
+                d2_mm: 800.0,
+                thickness_mm: 12.0,
+                length_mm: 600.0,
+            },
+            density_kg_m3: 7850.0,
+            visual: pv_model::PartVisual::default(),
+            mfg: pv_model::MfgStatus::default(),
+            attachments: Vec::new(),
+        };
+        let cone_act = flip_main_component_action(&cone);
+        assert!(cone_act.is_some(), "不等径锥壳应支持两端对调翻转");
+        if let Some((_, cmd)) = cone_act {
+            assert!(matches!(
+                cmd,
+                EngineCommand::UpdateMainComponent {
+                    kind: pv_model::MainComponentKind::Cone {
+                        d1_mm,
+                        d2_mm,
+                        ..
+                    },
+                    ..
+                } if (d1_mm - 800.0).abs() < 1e-6 && (d2_mm - 1200.0).abs() < 1e-6
+            ));
+        }
+    }
+
+    #[test]
+    fn mirror_attachment_supports_circumferential_and_axial() {
+        let nozzle = pv_model::Attachment {
+            id: 21,
+            name: "N1".to_string(),
+            material: "20#".to_string(),
+            kind: pv_model::AttachmentKind::Nozzle {
+                dn_mm: 100.0,
+                projection_mm: 750.0,
+                wall_thickness_mm: 6.0,
+                axial_offset_mm: 400.0,
+                angle_deg: 270.0,
+                has_repad: false,
+                pn_mpa: 1.6,
+                is_manhole: false,
+                flange_spec: pv_model::NozzleFlangeSpec::default(),
+            },
+            density_kg_m3: 7850.0,
+            visual: pv_model::PartVisual::default(),
+            mfg: pv_model::MfgStatus::default(),
+        };
+        let circ = derive_mirrored_attachment(
+            &nozzle,
+            2000.0,
+            AttachmentMirrorMode::CircumferentialOpposite,
+        );
+        assert!(circ.is_some(), "管口应支持周向+180°镜像");
+        if let Some((circ_name, circ_kind)) = circ {
+            assert!(circ_name.contains("周向镜像"));
+            assert!(matches!(
+                circ_kind,
+                pv_model::AttachmentKind::Nozzle {
+                    angle_deg,
+                    axial_offset_mm,
+                    ..
+                } if (angle_deg - 90.0).abs() < 1e-6 && (axial_offset_mm - 400.0).abs() < 1e-6
+            ));
+        }
+
+        let axial =
+            derive_mirrored_attachment(&nozzle, 2000.0, AttachmentMirrorMode::AxialOpposite);
+        assert!(axial.is_some(), "管口应支持 L - offset 轴向镜像");
+        if let Some((ax_name, ax_kind)) = axial {
+            assert!(ax_name.contains("轴向镜像"));
+            assert!(matches!(
+                ax_kind,
+                pv_model::AttachmentKind::Nozzle {
+                    axial_offset_mm,
+                    angle_deg,
+                    ..
+                } if (axial_offset_mm - 1600.0).abs() < 1e-6 && (angle_deg - 270.0).abs() < 1e-6
+            ));
         }
     }
 }

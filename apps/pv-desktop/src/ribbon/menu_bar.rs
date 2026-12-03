@@ -651,11 +651,8 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         });
 
         ui.separator();
-        if ui.button("新增装配点").clicked() {
-            app.dispatch_core_command(EngineCommand::AddAssemblyPoint {
-                orientation: pv_model::Orientation::Vertical,
-                origin_mm: [0.0, 0.0, 0.0],
-            });
+        if ui.button("新增装配点...").clicked() {
+            crate::app_overlays::open_new_assembly_point_modal(app, ui.ctx());
             ui.close();
         }
     });
@@ -800,14 +797,8 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
 
     // 7. 帮助
     ui.menu_button("帮助", |ui| {
-        if ui.button("快捷键与手势速查").clicked() {
-            app.engine.status_message =
-                format!(
-                    "快捷键：F 适配全机 | Home 复位等轴测 | X 半透明 | H 隐藏 | Shift+H 全显 | {} 复制 | {} 标准视角 | Esc 退测距/取消选中 | S 命令面板",
-                    shortcut_label("D"),
-                    shortcut_label("1~7")
-                )
-                    .to_string();
+        if ui.button("快捷键与手势速查...").clicked() {
+            crate::app_overlays::open_shortcuts_cheatsheet_modal(ui.ctx());
             ui.close();
         }
         if ui.button("导出脱敏诊断包 (.zip)...").clicked() {
