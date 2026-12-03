@@ -481,7 +481,7 @@ DoD 达成：pv-model 零 `std::fs`（grep 0）；pv-engine 零中文子串判�
 - **遗留分支补清**：LEDGER 前文称「feat/v250-* 分支均已清理」，实查尚余 4 个 t1 泳道分支
   （`feat/v250-t1-calc/-desktop-p0/-kernel-gpu/-sec-export`），经 `merge-base --is-ancestor`
   验证均为 `feat/v2.5.0` 祖先后删除；至此 `feat/v250-*` 本地分支计数归零。
-- **红线复核**：`/Applications/PVStudio.app` 与 `SolidCraft压力容器插件` 目录时间戳均早于本升级
+- **红线复核**：`/Applications/PVStudio.app` 与外部容器插件参考目录时间戳均早于本升级
   流水线，未触碰；旁装包 `~/Applications/PVStudio-v2.5.0.app` Info.plist 版本号 `2.5.0`。
 - **发布后提交归属**：`1dd2d3a`~`2c882b5` 共 8 个提交为其他会话在集成工位上的续作
   （属 v2.5.0 发布后的增量演进），本复核只验不改；票间锁 `/tmp/pv_v250_ticket.lock` 由本运行

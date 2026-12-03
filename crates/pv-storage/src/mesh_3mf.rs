@@ -50,14 +50,18 @@ pub fn parse_3mf_bytes(bytes: &[u8]) -> Result<LoadedTriangleMesh, String> {
         let Ok(mut entry) = archive.by_index(idx) else {
             continue;
         };
-        let name = entry.name().to_ascii_lowercase();
+        let raw_name = entry
+            .name()
+            .map_err(|e| format!("读取 3MF 条目名称失败：{e}"))?
+            .into_owned();
+        let name = raw_name.to_ascii_lowercase();
         if !name.ends_with(".model") {
             continue;
         }
         let mut buf = Vec::new();
         entry
             .read_to_end(&mut buf)
-            .map_err(|e| format!("读取 3MF 模型条目 {} 失败：{e}", entry.name()))?;
+            .map_err(|e| format!("读取 3MF 模型条目 {raw_name} 失败：{e}"))?;
         model_xmls.push(String::from_utf8_lossy(&buf).into_owned());
     }
     if model_xmls.is_empty() {

@@ -79,11 +79,13 @@ impl SafeZipBudget {
             let entry = archive
                 .by_index(idx)
                 .map_err(|e| StorageError::Io(format!("读取 ZIP 条目 #{idx} 元数据失败: {e}")))?;
-            validate_entry_name(entry.name())?;
+            let entry_name = entry
+                .name()
+                .map_err(|e| StorageError::Io(format!("ZIP 条目 #{idx} 文件名编码无效: {e}")))?;
+            validate_entry_name(&entry_name)?;
             if is_unix_symlink(entry.unix_mode()) {
                 return Err(StorageError::Io(format!(
-                    "ZIP 归档包含禁止的符号链接条目：{}",
-                    entry.name()
+                    "ZIP 归档包含禁止的符号链接条目：{entry_name}"
                 )));
             }
         }

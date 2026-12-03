@@ -202,9 +202,19 @@ fn link_occt_libraries(occt_include: &Path, occt_lib_dir: &Path) {
 /// Built-in SHA-256 checksums for official prebuilt OCCT tarballs (`<release_name>` -> hex).
 /// Targets absent from this table require `CADRUM_PREBUILT_SHA256` or `--features source`.
 #[cfg(not(feature = "source"))]
-fn known_prebuilt_sha256(_release: &str) -> Option<&'static str> {
-	// Extend with verified release hashes as upstream tarballs are pinned.
-	None
+fn known_prebuilt_sha256(release: &str) -> Option<&'static str> {
+	// 与上游 `lzpel/cadrum` tag `occt-8_0_1_rev4` Release 资产 digest 对齐。
+	match release {
+		"occt-8_0_1_rev4-aarch64_apple_darwin" => Some("a7027442e5c85a4fd7812dfe9123f86fa49861d97552adb405a6184a5b9fe0de"),
+		"occt-8_0_1_rev4-aarch64_unknown_linux_gnu" => Some("40f41ae6d75b4f9113928d45a18f5ab632fdbaae23cd137e5bc04423944268a8"),
+		"occt-8_0_1_rev4-wasm32_unknown_unknown" => Some("cacdc83becc9016da3938b7efb6f2aca96abf6687e4b2f05e482a8afd31b284f"),
+		"occt-8_0_1_rev4-x86_64_apple_darwin" => Some("d70884e37f405c848f18e271fd570804dd13722c3efa63661f0213c09e1e3c53"),
+		"occt-8_0_1_rev4-x86_64_pc_windows_gnu" => Some("7aec05ee25740cbaac461021ae12f425319c143886c182a1341f9625e69f55dd"),
+		"occt-8_0_1_rev4-x86_64_pc_windows_msvc_MD" => Some("3239e3d740be45cffe22652474312bb97e893a6d2755745ecd4e7b8e3bfd622e"),
+		"occt-8_0_1_rev4-x86_64_pc_windows_msvc_MT" => Some("07ba2e52032858527ca183c1f568b57f7a06d27b69e209289e7aade7dfd2b64d"),
+		"occt-8_0_1_rev4-x86_64_unknown_linux_gnu" => Some("93ab160564adf0c2716a78d6c86053725c31df8a9b0117a69a673bdda953e406"),
+		_ => None,
+	}
 }
 
 #[cfg(not(feature = "source"))]
