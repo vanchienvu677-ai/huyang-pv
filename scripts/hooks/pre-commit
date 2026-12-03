@@ -1,5 +1,6 @@
 #!/bin/bash
-# HuyangPV 提交门禁：编译检查 + L0~L5 分层架构校验 + clippy（含测试目标）
+# HuyangPV 提交门禁（五步）：fmt + check(--all-targets) + layers + audit-gates
+# + clippy(--all-targets)。与 CI static-gate 同口径。
 # 依据 vesselcad-rs 教训：任何会话不得向 main 提交编译不过的代码。
 # 应急跳过：git commit --no-verify（仅限明确知情的场景）
 set -u
@@ -23,22 +24,24 @@ if ! git diff --cached --name-only --diff-filter=ACMR | grep -qE '\.(rs|toml)$';
     exit 0
 fi
 
-echo "🔍 pre-commit [1/4]: cargo fmt --all -- --check ..."
+echo "🔍 pre-commit [1/5]: cargo fmt --all -- --check ..."
 if ! out="$(cargo fmt --all -- --check 2>&1)"; then
     echo "$out" | head -40 >&2
     echo "❌ pre-commit: 格式检查未通过，请先运行 cargo fmt --all" >&2
     exit 1
 fi
 
-echo "🔍 pre-commit [2/4]: cargo check --workspace ..."
-if ! out="$(cargo check --workspace 2>&1)"; then
+echo "🔍 pre-commit [2/5]: cargo check --workspace --all-targets ..."
+# 必须带 --all-targets：与 CI static-gate 同口径，缺省不含测试目标，
+# 测试代码编译不过会被这里漏过（本仓库已因此返工）。
+if ! out="$(cargo check --workspace --all-targets 2>&1)"; then
     echo "$out" | tail -30 >&2
-    echo "❌ pre-commit: cargo check 未通过，禁止提交编译不过的代码" >&2
+    echo "❌ pre-commit: cargo check（含测试目标）未通过，禁止提交编译不过的代码" >&2
     echo "   （应急：git commit --no-verify）" >&2
     exit 1
 fi
 
-echo "🔍 pre-commit [3/4]: cargo xtask layers（L0~L5 分层门禁）..."
+echo "🔍 pre-commit [3/5]: cargo xtask layers（L0~L5 分层门禁）..."
 if ! out="$(cargo run -q -p xtask -- layers 2>&1)"; then
     echo "$out" | tail -30 >&2
     echo "❌ pre-commit: 分层架构校验未通过" >&2
@@ -46,7 +49,15 @@ if ! out="$(cargo run -q -p xtask -- layers 2>&1)"; then
     exit 1
 fi
 
-echo "🔍 pre-commit [4/4]: cargo clippy --workspace --all-targets -D warnings ..."
+echo "🔍 pre-commit [4/5]: cargo xtask audit-gates（四道硬核棘轮）..."
+if ! out="$(cargo run -q -p xtask -- audit-gates 2>&1)"; then
+    echo "$out" | tail -30 >&2
+    echo "❌ pre-commit: audit-gates 棘轮门禁未通过（禁用词/行数/too_many_arguments/零测试与硬编码路径基线只降不升）" >&2
+    echo "   （应急：git commit --no-verify）" >&2
+    exit 1
+fi
+
+echo "🔍 pre-commit [5/5]: cargo clippy --workspace --all-targets -D warnings ..."
 # 必须带 --all-targets：cargo clippy 默认不含测试目标，
 # 而本工作区 expect_used / panic / too_many_arguments 均为 deny，
 # 漏测目标会让这些 lint 静默通过（本仓库已因此返工四次）。
@@ -57,5 +68,5 @@ if ! out="$(cargo clippy --workspace --all-targets -- -D warnings 2>&1)"; then
     exit 1
 fi
 
-echo "✅ pre-commit: 编译、分层与 clippy 门禁全部通过"
+echo "✅ pre-commit: 编译、分层、棘轮与 clippy 门禁全部通过"
 exit 0
