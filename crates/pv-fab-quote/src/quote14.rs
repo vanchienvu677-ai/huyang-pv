@@ -376,6 +376,12 @@ impl Quote14Engine {
                             .find(|b| b.node_id == att.id)
                             .map_or(0, |b| b.instances.len())
                             as u32;
+                        if baffle_count > 0 && leg_count == 0 {
+                            warnings.push(format!(
+                                "换热管束「{}」含 {} 块折流板但尚未求值出真实管腿数，折流板钻孔工作量暂按拉杆孔核算 (TBD)",
+                                att.name, baffle_count
+                            ));
+                        }
                         let holes_per_baffle = leg_count + tie_rod_count;
                         col05_breakdown.baffle_drill_holes += baffle_count * holes_per_baffle;
                         let ends_per_leg = match bundle_kind {
@@ -393,7 +399,9 @@ impl Quote14Engine {
             .iter()
             .filter(|it| {
                 !it.is_standard_purchased
+                    && !it.remarks.contains("运输鞍座(临时)")
                     && (it.material_group == MaterialGroup::StainlessSteel
+                        || it.material_group == MaterialGroup::DuplexStainless
                         || it.material_group.is_clad())
             })
             .map(|it| it.total_weight_kg)
@@ -414,23 +422,41 @@ impl Quote14Engine {
                 missing_tbd_fields.push(msg);
             }
         }
-        if col05_breakdown.tube_expansion_ends > 0 || col05_breakdown.tie_rod_machining_count > 0 {
-            if let (Some(r_exp), Some(r_rod)) = (
-                col05_rates.tube_expand_cny_per_end,
-                col05_rates.tie_rod_machining_cny_each,
-            ) {
-                let fee = f64::from(col05_breakdown.tube_expansion_ends) * r_exp.max(0.0)
-                    + f64::from(col05_breakdown.tie_rod_machining_count) * r_rod.max(0.0);
-                col05_breakdown.tube_expand_and_tie_rod_cny = Some(fee);
+        let mut exp_rod_fee = 0.0_f64;
+        let mut exp_rod_ok = true;
+        let mut has_exp_or_rod = false;
+        if col05_breakdown.tube_expansion_ends > 0 {
+            has_exp_or_rod = true;
+            if let Some(r_exp) = col05_rates.tube_expand_cny_per_end {
+                exp_rod_fee += f64::from(col05_breakdown.tube_expansion_ends) * r_exp.max(0.0);
             } else {
+                exp_rod_ok = false;
                 col05_missing_extra_rate = true;
                 let msg = format!(
-                    "第 5 列：换热管胀管({} 端)及拉杆({} 根)机加工单价未配置 (TBD)",
-                    col05_breakdown.tube_expansion_ends, col05_breakdown.tie_rod_machining_count
+                    "第 5 列：换热管胀管({} 端)单价未配置 (TBD)",
+                    col05_breakdown.tube_expansion_ends
                 );
                 warnings.push(msg.clone());
                 missing_tbd_fields.push(msg);
             }
+        }
+        if col05_breakdown.tie_rod_machining_count > 0 {
+            has_exp_or_rod = true;
+            if let Some(r_rod) = col05_rates.tie_rod_machining_cny_each {
+                exp_rod_fee += f64::from(col05_breakdown.tie_rod_machining_count) * r_rod.max(0.0);
+            } else {
+                exp_rod_ok = false;
+                col05_missing_extra_rate = true;
+                let msg = format!(
+                    "第 5 列：拉杆及定距管({} 根)加工单价未配置 (TBD)",
+                    col05_breakdown.tie_rod_machining_count
+                );
+                warnings.push(msg.clone());
+                missing_tbd_fields.push(msg);
+            }
+        }
+        if has_exp_or_rod && exp_rod_ok {
+            col05_breakdown.tube_expand_and_tie_rod_cny = Some(exp_rod_fee);
         }
         if col05_breakdown.floating_head_machining_count > 0 {
             if let Some(rate) = col05_rates.floating_head_machining_cny_each {

@@ -137,25 +137,32 @@ impl CappEngine {
         let mut tubesheet_kind_labels: Vec<&'static str> = Vec::new();
         let mut tube_leg_count = 0_usize;
         let mut u_tube_legs = 0_usize;
-        let mut representative_shell: Option<(&str, f64)> = None;
+        let mut fallback_shell: Option<(&str, f64)> = None;
+        let mut chamber_a_shell: Option<(&str, f64)> = None;
+        let mut chamber_b_shell: Option<(&str, f64)> = None;
 
         for ap in &doc.assemblies {
             for mc in &ap.main_chain {
-                if representative_shell.is_none()
-                    && matches!(
-                        mc.kind,
-                        MainComponentKind::Cylinder { .. }
-                            | MainComponentKind::SphereShell { .. }
-                            | MainComponentKind::Cone { .. }
-                    )
-                {
-                    let thk = match mc.kind {
-                        MainComponentKind::Cylinder { thickness_mm, .. }
-                        | MainComponentKind::SphereShell { thickness_mm, .. }
-                        | MainComponentKind::Cone { thickness_mm, .. } => thickness_mm,
-                        _ => 12.0,
-                    };
-                    representative_shell = Some((mc.material.as_str(), thk));
+                if let Some(thk) = match mc.kind {
+                    MainComponentKind::Cylinder { thickness_mm, .. }
+                    | MainComponentKind::EllipticalHead { thickness_mm, .. }
+                    | MainComponentKind::SphericalDishedHead { thickness_mm, .. }
+                    | MainComponentKind::SphereShell { thickness_mm, .. }
+                    | MainComponentKind::Cone { thickness_mm, .. } => Some(thickness_mm),
+                    _ => None,
+                } {
+                    let cand = (mc.material.as_str(), thk);
+                    if fallback_shell.is_none() {
+                        fallback_shell = Some(cand);
+                    }
+                    let is_b_side = mc.name.contains("壳程") || mc.name.contains("夹套");
+                    if is_b_side {
+                        if chamber_b_shell.is_none() {
+                            chamber_b_shell = Some(cand);
+                        }
+                    } else if chamber_a_shell.is_none() {
+                        chamber_a_shell = Some(cand);
+                    }
                 }
                 if matches!(mc.kind, MainComponentKind::Tubesheet { .. }) {
                     has_tubesheet = true;
@@ -169,6 +176,13 @@ impl CappEngine {
                     }
                 }
                 for att in &mc.attachments {
+                    if let AttachmentKind::ExternalJacketOrCoil {
+                        wall_thickness_mm, ..
+                    } = att.kind
+                        && chamber_b_shell.is_none()
+                    {
+                        chamber_b_shell = Some((att.material.as_str(), wall_thickness_mm.max(4.0)));
+                    }
                     if let AttachmentKind::TubeBundle { bundle_kind, .. } = att.kind {
                         let batch_legs = scene
                             .instanced_batches
@@ -183,6 +197,8 @@ impl CappEngine {
                 }
             }
         }
+        let rep_a = chamber_a_shell.or(fallback_shell);
+        let rep_b = chamber_b_shell.or(rep_a);
         let has_lining = doc.lining.kind != LiningKind::None;
         let is_glass_flake = doc.lining.kind == LiningKind::GlassFlake;
 
@@ -337,67 +353,48 @@ impl CappEngine {
             );
         }
 
-        // 耐压试验接入 PressureTestEngine（支持 A/B 双腔独立核算及液柱静压，缺材质许用应力则标 TBD）
+        // 耐压试验接入 PressureTestEngine（A/B 双腔各自独立核查主材应力比与常压工况，且 B 腔统一由 infer_basis 区分夹套 1.25× 与套管 1.5×）
         let pressure_test_desc = {
             let col_h = document_max_level_mm(doc).max(0.0);
-            let mat_res_a = representative_shell.map(|(m, t)| {
-                (
-                    lookup_gb150_material(m, t, doc.meta.design_temp_a_c),
-                    lookup_gb150_material(m, t, doc.meta.design_temp_b_c),
-                )
-            });
+            let qa_opt = rep_a.map(|(m, t)| lookup_gb150_material(m, t, doc.meta.design_temp_a_c));
+            let qb_opt = rep_b.map(|(m, t)| lookup_gb150_material(m, t, doc.meta.design_temp_b_c));
             let (sigma_a_20, sigma_a_t, sig_a_ok) =
-                mat_res_a.as_ref().map_or((0.0, 0.0, false), |(qa, _)| {
+                qa_opt.as_ref().map_or((0.0, 0.0, false), |qa| {
                     let ok = qa.exact_match && qa.range_violation.is_none() && qa.sigma_t_mpa > 0.0;
                     (qa.sigma_20_mpa, qa.sigma_t_mpa, ok)
                 });
             let (sigma_b_20, sigma_b_t, sig_b_ok) =
-                mat_res_a.as_ref().map_or((0.0, 0.0, false), |(_, qb)| {
+                qb_opt.as_ref().map_or((0.0, 0.0, false), |qb| {
                     let ok = qb.exact_match && qb.range_violation.is_none() && qb.sigma_t_mpa > 0.0;
                     (qb.sigma_20_mpa, qb.sigma_t_mpa, ok)
                 });
+
+            let p_a = doc.meta.design_pressure_a_mpa;
+            let a_is_atm = p_a.is_finite() && p_a.abs() <= 1e-6;
             let b_opt = (doc.meta.design_pressure_b_mpa.abs() > 1e-6)
                 .then_some(doc.meta.design_pressure_b_mpa);
+            let b_basis = PressureTestEngine::infer_basis(&doc.meta.equipment_name);
 
-            let (ra, rb_opt) = if sig_a_ok {
-                let b_basis = if has_tubesheet {
-                    PressureTestBasis::GbT150Vessel
-                } else {
-                    PressureTestBasis::HgT2650JacketedHeatExchanger
-                };
-                PressureTestEngine::evaluate_multichamber_pressure_tests(
-                    doc.meta.design_pressure_a_mpa,
-                    sigma_a_t,
-                    sigma_a_20,
-                    PressureTestBasis::GbT150Vessel,
-                    col_h,
-                    b_opt.filter(|_| sig_b_ok),
-                    sigma_b_t.max(1.0),
-                    sigma_b_20.max(1.0),
-                    b_basis,
-                    0.0,
-                )
-            } else {
-                (
-                    PressureTestEngine::calculate_with_static_head(
-                        doc.meta.design_pressure_a_mpa,
-                        1.0,
-                        1.0,
-                        PressureTestBasis::GbT150Vessel,
-                        col_h,
-                        1000.0,
-                    ),
-                    None,
-                )
-            };
+            let (ra, rb_opt) = PressureTestEngine::evaluate_multichamber_pressure_tests(
+                p_a,
+                if sig_a_ok { sigma_a_t } else { 1.0 },
+                if sig_a_ok { sigma_a_20 } else { 1.0 },
+                PressureTestBasis::GbT150Vessel,
+                col_h,
+                b_opt.filter(|pb| (pb.abs() <= 1e-6) || sig_b_ok),
+                if sig_b_ok { sigma_b_t } else { 1.0 },
+                if sig_b_ok { sigma_b_20 } else { 1.0 },
+                b_basis,
+                0.0,
+            );
 
-            let a_pt_str = if !sig_a_ok {
-                "TBD（主材温度/牌号未完成许用应力比核定）".to_string()
-            } else if ra.is_atmospheric {
+            let a_pt_str = if a_is_atm {
                 format!(
                     "0.000 MPa (常压满水静压试验，液柱净重 {:.0} kg)",
                     scene.summary.hydro_test_weight_kg
                 )
+            } else if !sig_a_ok {
+                "TBD（A腔主材温度/牌号未完成许用应力比核定）".to_string()
             } else {
                 format!(
                     "{:.3} MPa（含液柱静压 {:.3} MPa）",
@@ -405,16 +402,15 @@ impl CappEngine {
                 )
             };
             let b_pt_str = match (b_opt, rb_opt) {
-                (Some(_), Some(rb)) if sig_b_ok => {
+                (Some(_), Some(rb)) => {
                     format!("；B 腔(壳程/夹套)水压试验 {:.3} MPa", rb.hydraulic_mpa)
                 }
-                (Some(pb), _) => format!("；B 腔设计压力 {pb:.3} MPa，试验压力 TBD"),
+                (Some(pb), None) => format!("；B 腔设计压力 {pb:.3} MPa，试验压力 TBD"),
                 (None, _) => String::new(),
             };
             format!(
-                "A 腔设计压力 {:.3} MPa → 液压试验压力 {}{b_pt_str}；真实工作压力 {}，充水试压总重 {:.0} kg；双表校验保压 ≥30 min",
-                doc.meta.design_pressure_a_mpa,
-                a_pt_str,
+                "A 腔设计压力 {:.3} MPa → 液压试验压力 {a_pt_str}{b_pt_str}；真实工作压力 {}，充水试压总重 {:.0} kg；双表校验保压 ≥30 min",
+                p_a,
                 doc.meta
                     .working_pressure_mpa()
                     .map_or_else(|| "TBD".to_string(), |p| format!("{p:.3} MPa")),
@@ -727,6 +723,42 @@ mod tests {
             s.operation_name.contains("焊后热处理要求复核") && s.qc_point == QcPointLevel::HoldPoint
         }));
         assert!(CappEngine::to_markdown(&card).contains("TBD（须复核）"));
+        Ok(())
+    }
+
+    #[test]
+    fn capp_jacketed_b_chamber_uses_1_25x_and_stays_independent() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
+        // A 腔常压且未知材料，B 腔(夹套)为 Q345R 0.4 MPa / 20℃，不应被 A 腔吞掉且系数应为 1.25 -> 0.500 MPa
+        doc.meta.design_pressure_a_mpa = 0.0;
+        doc.meta.design_pressure_b_mpa = 0.4;
+        doc.meta.design_temp_b_c = 20.0;
+        if let Some(ap) = doc.assemblies.first_mut()
+            && let Some(mc) = ap
+                .main_chain
+                .iter_mut()
+                .find(|m| !matches!(m.kind, MainComponentKind::EquipmentFlange { .. }))
+        {
+            mc.material = "Q345R".to_string();
+        }
+        let scene = evaluate_document(&doc);
+        let card = CappEngine::generate(&doc, &scene, &PricingProfile::default())?;
+        let test_step = card
+            .steps
+            .iter()
+            .find(|s| s.operation_name.contains("耐压试验"))
+            .ok_or_else(|| FabQuoteError::InvalidParameter("缺少耐压试验工序".to_string()))?;
+        assert!(
+            test_step
+                .key_requirements
+                .contains("0.000 MPa (常压满水静压试验")
+        );
+        assert!(
+            test_step.key_requirements.contains("0.500 MPa"),
+            "常规带夹套 B 腔应按 1.25× 得 0.500 MPa 而非 1.5×，实际: {}",
+            test_step.key_requirements
+        );
         Ok(())
     }
 }

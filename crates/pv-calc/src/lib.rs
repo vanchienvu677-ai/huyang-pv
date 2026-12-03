@@ -198,7 +198,7 @@ pub fn lining_spec_to_system(spec: &LiningSpec) -> LiningSystem {
     lining_spec_to_system_with_mode(spec, None)
 }
 
-/// 计算单个球面/碟形/球冠封头内表面积（m²，严格区分半球 / 球冠 / 碟形并含直边段）
+/// 计算单个球面/碟形/球冠封头内表面积（m²，严格区分半球 / 球冠 / 碟形，复用 pv-lining 单一旋转曲面积分公式）
 fn dished_head_inner_area_m2(
     head_kind: pv_model::SphericalHeadKind,
     inner_diameter_mm: f64,
@@ -206,42 +206,36 @@ fn dished_head_inner_area_m2(
     knuckle_radius_mm: f64,
     straight_flange_mm: f64,
 ) -> f64 {
-    if !inner_diameter_mm.is_finite() || inner_diameter_mm <= 0.0 {
-        return 0.0;
-    }
-    let r_i = inner_diameter_mm * 0.5;
-    let sf = straight_flange_mm.max(0.0);
-    let sf_area_mm2 = PI * inner_diameter_mm * sf;
-    let cr_eff = if crown_radius_mm > r_i * 0.5 {
-        crown_radius_mm
-    } else {
-        inner_diameter_mm
-    };
-    let dome_area_mm2 = match head_kind {
-        pv_model::SphericalHeadKind::Hemispherical => 2.0 * PI * r_i * r_i,
-        pv_model::SphericalHeadKind::SphericalCap => {
-            let h = pv_model::spherical_head_dome_height_mm(
-                head_kind,
-                inner_diameter_mm,
-                crown_radius_mm,
-                knuckle_radius_mm,
-            )
-            .max(0.0);
-            2.0 * PI * cr_eff * h
-        }
+    match head_kind {
+        pv_model::SphericalHeadKind::Hemispherical => DishedHeadLiningInput::exact_inner_area_m2(
+            inner_diameter_mm,
+            crown_radius_mm,
+            0.0,
+            straight_flange_mm,
+            true,
+        ),
+        pv_model::SphericalHeadKind::SphericalCap => DishedHeadLiningInput::exact_inner_area_m2(
+            inner_diameter_mm,
+            crown_radius_mm,
+            0.0,
+            straight_flange_mm,
+            false,
+        ),
         pv_model::SphericalHeadKind::Torispherical => {
-            let h = pv_model::spherical_head_dome_height_mm(
-                head_kind,
+            let eff_kr = if knuckle_radius_mm > 1e-3 {
+                knuckle_radius_mm
+            } else {
+                inner_diameter_mm * 0.1
+            };
+            DishedHeadLiningInput::exact_inner_area_m2(
                 inner_diameter_mm,
                 crown_radius_mm,
-                knuckle_radius_mm,
+                eff_kr,
+                straight_flange_mm,
+                false,
             )
-            .max(0.0);
-            // 按旋转曲面帽面积 π*(r_i^2 + h^2) + 折边增幅近似，精确连续且必大于同径平板
-            PI * (r_i * r_i + h * h) * 1.03
         }
-    };
-    (dome_area_mm2 + sf_area_mm2) * 1e-6
+    }
 }
 
 /// 从 `PvDocument` 提取全部内表面几何并核算整机衬胶/衬氟面积与衬层重量（支持显式传入 PTFE 贴衬/紧衬模式）
@@ -651,5 +645,38 @@ mod tests {
         assert!((bonded.wastage_factor - 1.15).abs() < 1e-6);
         assert!((molded.wastage_factor - 1.10).abs() < 1e-6);
         assert!(bonded.total_gross_area_m2 > molded.total_gross_area_m2);
+
+        // 验证 SphericalCap(缺省 crown_radius=0 不翻倍整球) 与 Torispherical 精确分段积分面积
+        let cap_zero = dished_head_inner_area_m2(
+            pv_model::SphericalHeadKind::SphericalCap,
+            1000.0,
+            0.0,
+            0.0,
+            0.0,
+        );
+        assert!(
+            cap_zero > 1.2 && cap_zero < 1.65,
+            "SphericalCap 缺省 Ri 不得翻倍成整球面积(3.14 m²)，实际 {cap_zero}"
+        );
+        let cap_1000 = dished_head_inner_area_m2(
+            pv_model::SphericalHeadKind::SphericalCap,
+            1000.0,
+            1000.0,
+            0.0,
+            0.0,
+        );
+        assert!((cap_1000 - 0.8418).abs() < 0.01);
+
+        let tori = dished_head_inner_area_m2(
+            pv_model::SphericalHeadKind::Torispherical,
+            1000.0,
+            1000.0,
+            100.0,
+            0.0,
+        );
+        assert!(
+            (tori - 0.9900).abs() < 0.01,
+            "Di=1000/Ri=1000/r=100 碟形精确积分面积应约 0.990 m²，实际 {tori}"
+        );
     }
 }

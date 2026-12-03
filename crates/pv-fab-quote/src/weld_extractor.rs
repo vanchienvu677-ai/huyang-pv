@@ -222,11 +222,7 @@ impl WeldExtractor {
         let has_floating_head = doc.assemblies.iter().any(|ap| {
             ap.main_chain.iter().any(|m| {
                 matches!(m.kind, MainComponentKind::Tubesheet { .. })
-                    && (doc
-                        .get_main_extra_meta(m.id)
-                        .tubesheet_kind
-                        .contains("浮头")
-                        || m.name.contains("浮头"))
+                    && resolved_tubesheet_kind(&doc.get_main_extra_meta(m.id), &m.name) == "浮头式"
             })
         });
 
@@ -689,7 +685,7 @@ impl WeldExtractor {
                                 requires_back_purge: is_ss,
                                 clad_transition_consumable_tag: clad_trans.clone(),
                                 clad_overlay_consumable_tag: clad_over.clone(),
-                                requires_100pct_clad_pt: is_ss || is_clad_mc,
+                                requires_100pct_clad_pt: is_clad_mc,
                                 seam_process_note: if is_clad_mc {
                                     "复合板壳体开孔接管100%PT".to_string()
                                 } else {
@@ -1591,6 +1587,48 @@ mod tests {
             seams
                 .iter()
                 .any(|s| s.name.contains("常压罐顶1 罐顶瓜瓣及包边角焊缝"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_clad_and_tubesheet_kind_weld_rules() -> Result<(), FabQuoteError> {
+        // 1) 夹持式管板与相邻设备法兰之间必须判定为螺栓夹持，绝不生成 C 类焊缝
+        let mut doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let mut ts_ids = Vec::new();
+        for ap in &doc.assemblies {
+            for mc in &ap.main_chain {
+                if matches!(mc.kind, MainComponentKind::Tubesheet { .. }) {
+                    ts_ids.push(mc.id);
+                }
+            }
+        }
+        assert!(!ts_ids.is_empty());
+        let first_ts = ts_ids[0];
+        let mut clamp_meta = doc.get_main_extra_meta(first_ts);
+        clamp_meta.tubesheet_kind = "夹持式".to_string();
+        doc.set_main_extra_meta(first_ts, &clamp_meta);
+
+        let scene = pv_kernel::evaluate_document(&doc);
+        let seams_clamp = WeldExtractor::extract(&doc, &scene, &WeldExtractionConfig::default())?;
+        assert!(
+            !seams_clamp
+                .iter()
+                .any(|s| s.weld_class == WeldClass::ClassC && s.name.contains("夹持")),
+            "夹持式管板对法兰侧不得错生 C 类环缝"
+        );
+
+        // 2) 兼作法兰管板：法兰/平盖侧无焊缝，壳体侧生成带注解的 C 类接头
+        let mut flange_meta = doc.get_main_extra_meta(first_ts);
+        flange_meta.tubesheet_kind = "兼作法兰".to_string();
+        doc.set_main_extra_meta(first_ts, &flange_meta);
+        let seams_flange = WeldExtractor::extract(&doc, &scene, &WeldExtractionConfig::default())?;
+        assert!(
+            seams_flange
+                .iter()
+                .any(|s| s.weld_class == WeldClass::ClassC
+                    && s.seam_process_note.contains("兼作法兰管板")),
+            "兼作法兰管板壳体侧应保留带工艺注明的 C 类焊缝"
         );
         Ok(())
     }

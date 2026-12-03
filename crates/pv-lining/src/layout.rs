@@ -253,35 +253,73 @@ pub struct DishedHeadLiningInput {
 }
 
 impl DishedHeadLiningInput {
+    /// 按精确分段旋转曲面积分计算半球 / 球冠 / 带折边碟形封头理论内表面积（m²）
+    ///
+    /// - `is_hemispherical == true`：半球 $2\pi r_i^2 + \pi D_i h_{\mathrm{sf}}$
+    /// - `knuckle_radius_mm <= 1e-6`（球冠）：严格几何恒等式 $\pi(r_i^2 + h^2) + \pi D_i h_{\mathrm{sf}}$
+    /// - `knuckle_radius_mm > 1e-6`（碟形）：球冠带 $2\pi R_i^2(1-\cos\varphi)$ + 折边环带 $2\pi r[(r_i-r)(\pi/2-\varphi)+r\cos\varphi]$ + 直边 $\pi D_i h_{\mathrm{sf}}$
+    #[must_use]
+    pub fn exact_inner_area_m2(
+        inner_diameter_mm: f64,
+        crown_radius_mm: f64,
+        knuckle_radius_mm: f64,
+        straight_flange_mm: f64,
+        is_hemispherical: bool,
+    ) -> f64 {
+        let di = inner_diameter_mm.max(0.0);
+        if !di.is_finite() || di <= 0.0 {
+            return 0.0;
+        }
+        let r_i = di * 0.5;
+        let sf = straight_flange_mm.max(0.0);
+        let sf_area_mm2 = PI * di * sf;
+        if is_hemispherical {
+            return (2.0 * PI * r_i * r_i + sf_area_mm2) * 1e-6;
+        }
+
+        let kr = knuckle_radius_mm.max(0.0);
+        if kr <= 1e-6 {
+            // 球冠封头：与 pv-model 一致当未传有效 Ri 时按 cr >= r_i + 1.0 保底，避免 2π·Di·(Di/2) 翻倍为整球
+            let cr = if crown_radius_mm > r_i {
+                crown_radius_mm
+            } else {
+                r_i + 1.0
+            };
+            let h = (cr - (cr * cr - r_i * r_i).max(0.0).sqrt()).max(0.0);
+            return (PI * (r_i * r_i + h * h) + sf_area_mm2) * 1e-6;
+        }
+
+        // 带折边碟形封头（缺省 Ri 回退常用 Di，同时约束 cr > r_i 且 kr < r_i）
+        let r_k = kr.min(r_i * 0.49);
+        let cr = if crown_radius_mm > r_i {
+            crown_radius_mm
+        } else {
+            di
+        };
+        let sin_phi = ((r_i - r_k) / (cr - r_k).max(1.0)).clamp(0.0, 1.0);
+        let phi = sin_phi.asin();
+        let cos_phi = (1.0 - sin_phi * sin_phi).max(0.0).sqrt();
+        let crown_area_mm2 = 2.0 * PI * cr * cr * (1.0 - cos_phi);
+        let knuckle_area_mm2 =
+            2.0 * PI * r_k * ((r_i - r_k) * (std::f64::consts::FRAC_PI_2 - phi) + r_k * cos_phi);
+        ((crown_area_mm2 + knuckle_area_mm2 + sf_area_mm2) * 1e-6).max(PI * r_i * r_i * 1e-6)
+    }
+
     /// 计算单个球面/碟形/球冠封头理论内表面积（m²）
     #[must_use]
     pub fn area_m2(&self) -> f64 {
         if self.surface_area_m2.is_finite() && self.surface_area_m2 > 0.0 {
             return self.surface_area_m2;
         }
-        let di = self.inner_diameter_mm.max(0.0);
-        if di <= 0.0 {
-            return 0.0;
-        }
-        let r_i = di * 0.5;
-        let sf = self.straight_flange_mm.max(0.0);
-        let cr = if self.crown_radius_mm > r_i * 0.5 {
-            self.crown_radius_mm
-        } else {
-            di
-        };
-        let kr = self.knuckle_radius_mm.max(0.0);
-        // 由球冠半径、过渡圆弧半径解析估算拱高及曲面面积：若无明显折边则按标准球冠公式 2*π*R*h
-        let h_dome = if kr <= 1e-3 && (cr - r_i).abs() <= 1e-3 {
-            r_i
-        } else {
-            let sin_phi = (r_i - kr).max(0.0) / (cr - kr).max(r_i * 0.25);
-            let cos_phi = (1.0 - sin_phi.min(1.0).powi(2)).sqrt();
-            (cr - kr).max(0.0) * (1.0 - cos_phi) + kr
-        };
-        let crown_area_mm2 = 2.0 * PI * cr * h_dome.max(0.0);
-        let sf_area_mm2 = PI * di * sf;
-        ((crown_area_mm2 + sf_area_mm2) * 1e-6).max(PI * r_i * r_i * 1e-6)
+        let r_i = self.inner_diameter_mm * 0.5;
+        let is_hemi = self.knuckle_radius_mm <= 1e-3 && (self.crown_radius_mm - r_i).abs() <= 1e-3;
+        Self::exact_inner_area_m2(
+            self.inner_diameter_mm,
+            self.crown_radius_mm,
+            self.knuckle_radius_mm,
+            self.straight_flange_mm,
+            is_hemi,
+        )
     }
 }
 
