@@ -38,8 +38,13 @@ pub(crate) fn render_shared_attachment_submenu(
             chosen = Some(ActiveDialog::new_nozzle_smart(app, true));
             ui.close();
         }
-        if ui.button("批量管口导入...").clicked() {
-            chosen = Some(ActiveDialog::new_batch_nozzles(di));
+        if ui.button("管口表管理工作台 (批量导入/CSV)...").clicked() {
+            let doc = app
+                .engine
+                .current()
+                .map(|t| t.doc.clone())
+                .unwrap_or_else(|| pv_model::presets::empty_document(0));
+            chosen = Some(ActiveDialog::new_nozzle_workbench(&doc, di, 1));
             ui.close();
         }
         if ui.button("快开手孔...").clicked() {
@@ -377,9 +382,10 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             app.trigger_registered_command(ui.ctx(), "edit.batch_liquid_insulation");
             ui.close();
         }
-        if ui.button("管口表双向联动...").clicked() {
+        if ui.button("管口表管理工作台 (总表联动)...").clicked() {
+            let di = app.suggested_diameter_mm();
             if let Some(tab) = app.engine.current() {
-                let dlg = ActiveDialog::new_nozzle_schedule_editor(&tab.doc);
+                let dlg = ActiveDialog::new_nozzle_workbench(&tab.doc, di, 0);
                 app.open_new_dialog(dlg);
             }
             ui.close();

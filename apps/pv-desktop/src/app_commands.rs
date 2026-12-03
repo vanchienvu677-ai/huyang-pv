@@ -283,7 +283,12 @@ impl PvStudioApp {
                 ));
             }
             "attach.batch_nozzles" => {
-                self.open_new_dialog(ActiveDialog::new_batch_nozzles(di));
+                let doc = self
+                    .engine
+                    .current()
+                    .map(|t| t.doc.clone())
+                    .unwrap_or_else(|| pv_model::presets::empty_document(0));
+                self.open_new_dialog(ActiveDialog::new_nozzle_workbench(&doc, di, 1));
             }
             "assembly.duplicate" => {
                 self.dispatch_core_command(EngineCommand::DuplicateAssemblyPoint {
@@ -332,7 +337,7 @@ impl PvStudioApp {
             }
             "attach.nozzle_schedule" => {
                 if let Some(tab) = self.engine.current() {
-                    let dlg = ActiveDialog::new_nozzle_schedule_editor(&tab.doc);
+                    let dlg = ActiveDialog::new_nozzle_workbench(&tab.doc, di, 0);
                     self.dialogs.active_dialog = Some(dlg);
                 }
             }
@@ -377,18 +382,18 @@ impl PvStudioApp {
                     .unwrap_or((1.6, 2.8, 0.85, 0.0));
                 let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
                 let di = self.suggested_diameter_mm();
-                self.dialogs.active_dialog = Some(ActiveDialog::CustomCalc {
-                    title: "圆筒内压计算厚度".to_string(),
-                    formula_expr: "P * D / (2 * S * phi - P) + C".to_string(),
-                    unit: "mm".to_string(),
-                    vars: vec![
+                self.dialogs.active_dialog = Some(ActiveDialog::new_custom_calculator(
+                    "圆筒内压计算厚度".to_string(),
+                    "P * D / (2 * S * phi - P) + C".to_string(),
+                    "mm".to_string(),
+                    vec![
                         ("P".to_string(), p),
                         ("D".to_string(), di),
                         ("S".to_string(), s_t),
                         ("phi".to_string(), phi),
                         ("C".to_string(), c),
                     ],
-                });
+                ));
             }
             _ => {}
         }

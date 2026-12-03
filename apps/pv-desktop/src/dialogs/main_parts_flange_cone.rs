@@ -109,9 +109,9 @@ pub(super) fn try_show_cone_or_flange_dialog(
             let cone_ok = *thickness_mm >= cone_design_t;
 
             let is_edit = edit_id.is_some();
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_cone",
+                "cone_param",
                 "锥壳变径段 (GB/T 150.3-2024)",
                 [670.0, 520.0],
                 &mut keep_open,
@@ -254,16 +254,69 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 });
                             }
                         });
-                        let canvas =
-                            diagrams::diagram_zoom_canvas(ui, "cone_zoom", 240.0, 195.0);
-                        diagrams::draw_cone_diagram(
-                            canvas.painter(),
-                            canvas.rect(),
-                            *d1_mm,
-                            *d2_mm,
-                            *thickness_mm,
-                            *length_mm,
-                        );
+                        ui.vertical(|ui| {
+                            ui.set_width(240.0);
+                            let cone_sheet_id = egui::Id::NULL
+                                .with(("pv_dlg_sheet_cone", edit_id.unwrap_or(0)));
+                            let mut show_std_sheet = false;
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("图示 ({cone_kind})"))
+                                        .size(10.5)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        show_std_sheet =
+                                            dialog_sheet_toggle_ui(ui, ctx, cone_sheet_id);
+                                    },
+                                );
+                            });
+                            if show_std_sheet {
+                                let tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
+                                let params_hash = sheet_params_hash(|h| {
+                                    use std::hash::Hash;
+                                    d1_mm.to_bits().hash(h);
+                                    d2_mm.to_bits().hash(h);
+                                    length_mm.to_bits().hash(h);
+                                    thickness_mm.to_bits().hash(h);
+                                    material.hash(h);
+                                });
+                                render_dialog_sheet_preview(
+                                    ui,
+                                    ctx,
+                                    &DialogSheetPreviewSpec {
+                                        cache_id: cone_sheet_id,
+                                        tab_uid,
+                                        params_hash,
+                                        view_kind: crate::dialog_helpers::extra_view_kind::CONE,
+                                        desired_size: Vec2::new(240.0, 180.0),
+                                        enlarged_title: "锥壳参数化国标工程图纸",
+                                    },
+                                    || {
+                                        crate::dialog_helpers::build_cone_dialog_sheet(
+                                            *d1_mm,
+                                            *d2_mm,
+                                            *length_mm,
+                                            *thickness_mm,
+                                            material,
+                                        )
+                                    },
+                                );
+                            } else {
+                                let canvas =
+                                    diagrams::diagram_zoom_canvas(ui, "cone_zoom", 240.0, 180.0);
+                                diagrams::draw_cone_diagram(
+                                    canvas.painter(),
+                                    canvas.rect(),
+                                    *d1_mm,
+                                    *d2_mm,
+                                    *thickness_mm,
+                                    *length_mm,
+                                );
+                            }
+                        });
                     });
                     ui.add_space(4.0);
                     let cone_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
@@ -353,11 +406,59 @@ pub(super) fn try_show_cone_or_flange_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let cone_preview_kind = MainComponentKind::Cone {
+                d1_mm: *d1_mm,
+                d2_mm: *d2_mm,
+                thickness_mm: *thickness_mm,
+                length_mm: *length_mm,
+            };
+            let cone_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                d1_mm.to_bits().hash(h);
+                d2_mm.to_bits().hash(h);
+                thickness_mm.to_bits().hash(h);
+                length_mm.to_bits().hash(h);
+                cone_kind.hash(h);
+                flipped.hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "cone_param",
+                cone_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: cone_preview_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: cone_preview_kind.clone(),
+                    visual: PartVisual::rgba(198, 92, 205, 175),
+                },
+            );
             ctx.data_mut(|d| {
-                if !state.keep_open || state.close_clicked {
+                if !keep_open || close_clicked {
                     d.remove_temp::<usize>(cone_ui_id);
                     d.remove_temp::<u8>(cone_mode_id);
                     d.remove_temp::<f64>(cone_alpha_id);
+                    clear_dialog_sheet_preview(
+                        ctx,
+                        egui::Id::NULL.with(("pv_dlg_sheet_cone", edit_id.unwrap_or(0))),
+                    );
                 } else {
                     d.insert_temp(cone_ui_id, cone_tab);
                     d.insert_temp(cone_mode_id, cone_calc_mode);
@@ -442,9 +543,9 @@ pub(super) fn try_show_cone_or_flange_dialog(
             } else {
                 "确定"
             };
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_eq_flange",
+                "vessel_flange_param",
                 "设备法兰与配对螺柱 (NB/T 47021~47023)",
                 [720.0, 620.0],
                 &mut keep_open,
@@ -1157,6 +1258,54 @@ pub(super) fn try_show_cone_or_flange_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let vf_preview_kind = MainComponentKind::EquipmentFlange {
+                inner_diameter_mm: *di_mm,
+                outer_diameter_mm: *do_mm,
+                height_mm: *height_mm,
+                bolt_count: *bolt_count,
+                facing: facing.clone(),
+                pn_mpa: *pn_mpa,
+                flipped: *flipped,
+            };
+            let vf_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                di_mm.to_bits().hash(h);
+                do_mm.to_bits().hash(h);
+                height_mm.to_bits().hash(h);
+                bolt_count.hash(h);
+                facing.hash(h);
+                pn_mpa.to_bits().hash(h);
+                flipped.hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "vessel_flange_param",
+                vf_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: vf_preview_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: vf_preview_kind.clone(),
+                    visual: PartVisual::rgb(112, 82, 214),
+                },
+            );
             if !keep_open || close_clicked {
                 ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
                 clear_dialog_sheet_preview(

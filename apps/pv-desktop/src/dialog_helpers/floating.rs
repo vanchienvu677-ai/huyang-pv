@@ -93,9 +93,10 @@ pub fn floating_dock_default_pos(screen: egui::Rect, size: [f32; 2]) -> egui::Po
 /// 轻悬浮弹窗位置钳位：整体保持在屏幕可见范围内（至少保留标题栏可抓取）
 #[must_use]
 pub fn floating_pos_clamped(pos: egui::Pos2, size: [f32; 2], screen: egui::Rect) -> egui::Pos2 {
-    let min_x = (screen.right() - 80.0 - size[0]).max(screen.left() - size[0] + 80.0);
+    let min_x = screen.left() - size[0] + 80.0;
+    let max_x = (screen.right() - 80.0).max(min_x);
     egui::pos2(
-        pos.x.clamp(min_x, screen.right() - 80.0),
+        pos.x.clamp(min_x, max_x),
         pos.y
             .clamp(screen.top(), (screen.bottom() - 44.0).max(screen.top())),
     )
@@ -143,7 +144,11 @@ mod tests {
         let ctx = egui::Context::default();
         let mut debounce = LivePreviewDebounce::new();
         assert!(debounce.note_params(111, 1000), "首次调参应登记待派发签名");
-        assert!(!debounce.note_params(222, 1030), "抖动中只保留最新签名");
+        assert!(
+            debounce.note_params(222, 1030),
+            "抖动切换新参数应更新最新签名"
+        );
+        assert!(!debounce.note_params(222, 1035), "相同待派发签名不重复登记");
         assert_eq!(
             debounce.pending_hash,
             Some(222),

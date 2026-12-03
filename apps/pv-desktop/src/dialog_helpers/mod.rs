@@ -13,8 +13,10 @@ mod supports_and_access;
 
 pub use floating::LivePreviewDebounce;
 pub use sheet_preview::{
-    DialogSheetPreviewSpec, clear_dialog_sheet_preview, dialog_sheet_toggle_ui,
-    render_dialog_sheet_preview, sheet_params_hash,
+    DialogSheetPreviewSpec, build_cone_dialog_sheet, build_cylinder_dialog_sheet,
+    build_flat_cover_dialog_sheet, build_skirt_dialog_sheet, build_stiffening_ring_dialog_sheet,
+    build_support_leg_lug_dialog_sheet, build_tubesheet_dialog_sheet, clear_dialog_sheet_preview,
+    dialog_sheet_toggle_ui, extra_view_kind, render_dialog_sheet_preview, sheet_params_hash,
 };
 pub use skirt_and_parts::{
     show_flat_cover_dialog, show_gasket_dialog, show_skirt_dialog, show_tubesheet_dialog,

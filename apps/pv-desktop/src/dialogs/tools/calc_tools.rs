@@ -576,174 +576,355 @@ pub(super) fn try_show_calc_tool_dialog(
                 }
             }
             if let Some(report) = open_formula_report {
-                *dlg = ActiveDialog::FormulaCalcView {
-                    report,
-                    math_mode: true,
-                    decimals: 3,
-                    export_hint: String::new(),
-                };
+                *dlg = ActiveDialog::new_formula_calculator(report, 3);
                 keep_open = true;
                 close_clicked = false;
             }
         }
-        ActiveDialog::FormulaCalcView {
+        ActiveDialog::EngineeringCalculator {
+            active_tab,
             report,
             math_mode,
             decimals,
             export_hint,
+            custom_title,
+            custom_expr,
+            custom_unit,
+            custom_vars,
         } => {
+            let (shell_st, shell_s20) = app
+                .engine
+                .current()
+                .map(|t| t.primary_shell_stresses())
+                .unwrap_or((0.0, 0.0));
+            let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
+            let s_20 = if shell_s20 > 0.0 { shell_s20 } else { 189.0 };
+            let win_title = match report {
+                Some(rep) if *active_tab == 0 => format!("工程计算器 — {}", rep.title),
+                _ => "工程计算器 · 标准公式计算书 & 自定义表达式".to_string(),
+            };
             let close_now = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_calc_tools_2",
-                &format!("公式计算书 — {}", report.title),
+                &win_title,
                 [820.0, 610.0],
                 &mut keep_open,
                 |ui| {
-                    // 顶部工具条（方程公式模式 / 保留小数 / 导出 Word）
-                    ui.horizontal(|ui| {
-                        ui.label("方程公式:");
-                        ui.radio_value(math_mode, true, "数学公式");
-                        ui.radio_value(math_mode, false, "单行");
-                        ui.separator();
-                        ui.label("保留小数:");
-                        ui.add(egui::DragValue::new(decimals).range(1..=5));
-                        ui.separator();
-                        let raw_tag = app
-                            .engine
-                            .current()
-                            .map(|t| t.doc.meta.equipment_tag.as_str())
-                            .unwrap_or("PV");
-                        let stem = report.suggested_file_stem(raw_tag);
-                        if ui
-                            .button("📘 导出 Word (.doc)")
-                            .on_hover_text(
-                                "导出 Word / WPS 兼容的 .doc 工程计算书（A4 页面与公式排版）",
-                            )
-                            .clicked()
-                        {
-                            let doc_html = report.to_word_doc(*decimals);
-                            let out_path = app.export_file_path(&format!("{stem}.doc"));
-                            app.request_export_text_file(
-                                "工程计算书 (Word .doc)",
-                                out_path,
-                                doc_html,
-                            );
-                            *export_hint = "请在确认弹窗中确认导出路径".to_string();
-                        }
-                        if !export_hint.is_empty() {
-                            ui.label(
-                                RichText::new(export_hint.as_str())
-                                    .size(10.5)
-                                    .color(theme::WORKSHOP_GREEN),
-                            );
-                        }
-                    });
-                    ui.separator();
-
-                    Frame::new()
-                        .fill(Color32::WHITE)
-                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-                        .inner_margin(Margin::same(12))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(&report.title)
-                                    .size(15.0)
-                                    .strong()
-                                    .color(Color32::from_rgb(24, 52, 118)),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "依据标准：{}  |  {}",
-                                    report.standard_ref, report.summary_line
-                                ))
-                                .size(11.0)
-                                .color(theme::TEXT_MUTED),
-                            );
-                            ui.add_space(8.0);
-                            let prec = (*decimals).min(6);
-                            for sec in &report.sections {
-                                ui.add_space(6.0);
-                                ui.label(
-                                    RichText::new(&sec.heading)
-                                        .size(13.0)
-                                        .strong()
-                                        .color(Color32::from_rgb(26, 72, 148)),
-                                );
-                                ui.add_space(2.0);
-                                for st in &sec.steps {
-                                    let res_str =
-                                        format!("{:.prec$}", st.result_value, prec = prec);
-                                    if *math_mode {
-                                        ui.label(
-                                            RichText::new(format!("{}：", st.title))
-                                                .size(11.5)
-                                                .color(Color32::from_rgb(55, 65, 81)),
-                                        );
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.label(
-                                                RichText::new(&st.symbol_lhs)
-                                                    .italics()
-                                                    .color(Color32::from_rgb(29, 78, 216)),
-                                            );
-                                            ui.label("=");
-                                            ui.label(
-                                                RichText::new(&st.symbol_rhs)
-                                                    .italics()
-                                                    .color(Color32::from_rgb(29, 78, 216)),
-                                            );
-                                            ui.label("=");
-                                            ui.label(
-                                                RichText::new(&st.substituted_rhs)
-                                                    .color(Color32::from_rgb(31, 41, 55)),
-                                            );
-                                            ui.label("=");
-                                            ui.label(
-                                                RichText::new(&res_str)
-                                                    .strong()
-                                                    .color(Color32::BLACK),
-                                            );
-                                            if !st.unit.is_empty() {
-                                                ui.label(
-                                                    RichText::new(&st.unit)
-                                                        .color(Color32::from_rgb(21, 128, 61)),
-                                                );
-                                            }
-                                            if let Some(ok) = st.status_ok {
-                                                ui.label(
-                                                    RichText::new(if ok {
-                                                        "✓ 合格"
-                                                    } else {
-                                                        "✗ 超限"
-                                                    })
-                                                    .strong()
-                                                    .color(if ok {
-                                                        Color32::from_rgb(21, 128, 61)
-                                                    } else {
-                                                        Color32::from_rgb(210, 38, 38)
-                                                    }),
-                                                );
-                                            }
-                                        });
-                                        ui.add_space(4.0);
-                                    } else {
-                                        let badge = match st.status_ok {
-                                            Some(true) => "  [✓ 合格]",
-                                            Some(false) => "  [✗ 超限]",
-                                            None => "",
-                                        };
-                                        ui.label(format!(
-                                            "{}：{} = {} = {} {}{}",
-                                            st.title,
-                                            st.symbol_lhs,
-                                            st.substituted_rhs,
-                                            res_str,
-                                            st.unit,
-                                            badge
-                                        ));
-                                    }
+                    gh_tab_bar(
+                        ui,
+                        active_tab,
+                        &["标准公式计算书", "自定义表达式与计算书"],
+                    );
+                    ui.add_space(4.0);
+                    if *active_tab == 0 {
+                        if let Some(report) = report {
+                            // 顶部工具条（方程公式模式 / 保留小数 / 导出 Word）
+                            ui.horizontal(|ui| {
+                                ui.label("方程公式:");
+                                ui.radio_value(math_mode, true, "数学公式");
+                                ui.radio_value(math_mode, false, "单行");
+                                ui.separator();
+                                ui.label("保留小数:");
+                                ui.add(egui::DragValue::new(decimals).range(1..=5));
+                                ui.separator();
+                                let raw_tag = app
+                                    .engine
+                                    .current()
+                                    .map(|t| t.doc.meta.equipment_tag.as_str())
+                                    .unwrap_or("PV");
+                                let stem = report.suggested_file_stem(raw_tag);
+                                if ui
+                                    .button("📘 导出 Word (.doc)")
+                                    .on_hover_text(
+                                        "导出 Word / WPS 兼容的 .doc 工程计算书（A4 页面与公式排版）",
+                                    )
+                                    .clicked()
+                                {
+                                    let doc_html = report.to_word_doc(*decimals);
+                                    let out_path = app.export_file_path(&format!("{stem}.doc"));
+                                    app.request_export_text_file(
+                                        "工程计算书 (Word .doc)",
+                                        out_path,
+                                        doc_html,
+                                    );
+                                    *export_hint = "请在确认弹窗中确认导出路径".to_string();
                                 }
-                            }
+                                if !export_hint.is_empty() {
+                                    ui.label(
+                                        RichText::new(export_hint.as_str())
+                                            .size(10.5)
+                                            .color(theme::WORKSHOP_GREEN),
+                                    );
+                                }
+                            });
+                            ui.separator();
+
+                            Frame::new()
+                                .fill(Color32::WHITE)
+                                .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+                                .inner_margin(Margin::same(12))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(&report.title)
+                                            .size(15.0)
+                                            .strong()
+                                            .color(Color32::from_rgb(24, 52, 118)),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "依据标准：{}  |  {}",
+                                            report.standard_ref, report.summary_line
+                                        ))
+                                        .size(11.0)
+                                        .color(theme::TEXT_MUTED),
+                                    );
+                                    ui.add_space(8.0);
+                                    let prec = (*decimals).min(6);
+                                    for sec in &report.sections {
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new(&sec.heading)
+                                                .size(13.0)
+                                                .strong()
+                                                .color(Color32::from_rgb(26, 72, 148)),
+                                        );
+                                        ui.add_space(2.0);
+                                        for st in &sec.steps {
+                                            let res_str =
+                                                format!("{:.prec$}", st.result_value, prec = prec);
+                                            if *math_mode {
+                                                ui.label(
+                                                    RichText::new(format!("{}：", st.title))
+                                                        .size(11.5)
+                                                        .color(Color32::from_rgb(55, 65, 81)),
+                                                );
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.label(
+                                                        RichText::new(&st.symbol_lhs)
+                                                            .italics()
+                                                            .color(Color32::from_rgb(29, 78, 216)),
+                                                    );
+                                                    ui.label("=");
+                                                    ui.label(
+                                                        RichText::new(&st.symbol_rhs)
+                                                            .italics()
+                                                            .color(Color32::from_rgb(29, 78, 216)),
+                                                    );
+                                                    ui.label("=");
+                                                    ui.label(
+                                                        RichText::new(&st.substituted_rhs)
+                                                            .color(Color32::from_rgb(31, 41, 55)),
+                                                    );
+                                                    ui.label("=");
+                                                    ui.label(
+                                                        RichText::new(&res_str)
+                                                            .strong()
+                                                            .color(Color32::BLACK),
+                                                    );
+                                                    if !st.unit.is_empty() {
+                                                        ui.label(
+                                                            RichText::new(&st.unit)
+                                                                .color(Color32::from_rgb(21, 128, 61)),
+                                                        );
+                                                    }
+                                                    if let Some(ok) = st.status_ok {
+                                                        ui.label(
+                                                            RichText::new(if ok {
+                                                                "✓ 合格"
+                                                            } else {
+                                                                "✗ 超限"
+                                                            })
+                                                            .strong()
+                                                            .color(if ok {
+                                                                Color32::from_rgb(21, 128, 61)
+                                                            } else {
+                                                                Color32::from_rgb(210, 38, 38)
+                                                            }),
+                                                        );
+                                                    }
+                                                });
+                                                ui.add_space(4.0);
+                                            } else {
+                                                let badge = match st.status_ok {
+                                                    Some(true) => "  [✓ 合格]",
+                                                    Some(false) => "  [✗ 超限]",
+                                                    None => "",
+                                                };
+                                                ui.label(format!(
+                                                    "{}：{} = {} = {} {}{}",
+                                                    st.title,
+                                                    st.symbol_lhs,
+                                                    st.substituted_rhs,
+                                                    res_str,
+                                                    st.unit,
+                                                    badge
+                                                ));
+                                            }
+                                        }
+                                    }
+                                });
+                        } else {
+                            ui.label(
+                                RichText::new("当前尚未生成标准公式计算书；可在右侧「自定义表达式与计算书」求值后一键生成，或从强度校核 / 吊耳 / 接管弹窗打开。")
+                                    .size(11.5)
+                                    .color(theme::TEXT_SECONDARY),
+                            );
+                        }
+                    } else {
+                        gh_group_box(ui, "常用容器计算模板（1-click 载入）", |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.small_button("筒体内压壁厚").clicked() {
+                                    *custom_title = "圆筒内压计算厚度".to_string();
+                                    *custom_expr = "P * D / (2 * S * phi - P) + C".to_string();
+                                    *custom_unit = "mm".to_string();
+                                    *custom_vars = vec![
+                                        ("P".to_string(), design_p.max(0.6)),
+                                        ("D".to_string(), app.suggested_diameter_mm()),
+                                        ("S".to_string(), s_t),
+                                        ("phi".to_string(), weld_phi),
+                                        ("C".to_string(), corr_a + 0.8),
+                                    ];
+                                }
+                                if ui.small_button("球壳内压壁厚").clicked() {
+                                    *custom_title = "球壳内压计算厚度".to_string();
+                                    *custom_expr = "P * D / (4 * S * phi - P) + C".to_string();
+                                    *custom_unit = "mm".to_string();
+                                    *custom_vars = vec![
+                                        ("P".to_string(), design_p.max(1.6)),
+                                        ("D".to_string(), app.suggested_diameter_mm().max(6000.0)),
+                                        ("S".to_string(), s_t),
+                                        ("phi".to_string(), 1.0),
+                                        ("C".to_string(), corr_a + 0.8),
+                                    ];
+                                }
+                                if ui.small_button("水压试验压力").clicked() {
+                                    *custom_title = "液压试验压力 PT".to_string();
+                                    *custom_expr = "1.25 * P * (S20 / St)".to_string();
+                                    *custom_unit = "MPa".to_string();
+                                    *custom_vars = vec![
+                                        ("P".to_string(), design_p.max(1.0)),
+                                        ("S20".to_string(), s_20),
+                                        ("St".to_string(), s_t),
+                                    ];
+                                }
+                                if ui.small_button("热膨胀伸长量").clicked() {
+                                    *custom_title = "筒体轴向热膨胀量".to_string();
+                                    *custom_expr = "alpha * L * (T - 20) / 1000000".to_string();
+                                    *custom_unit = "mm".to_string();
+                                    *custom_vars = vec![
+                                        ("alpha".to_string(), 12.2),
+                                        ("L".to_string(), 6000.0),
+                                        ("T".to_string(), design_t.max(150.0)),
+                                    ];
+                                }
+                            });
                         });
+
+                        ui.add_space(5.0);
+                        gh_group_box(
+                            ui,
+                            "公式与变量表（支持 + - * / ^ 及括号）",
+                            |ui| {
+                                Grid::new("custom_calc_hdr")
+                                    .num_columns(2)
+                                    .spacing([8.0, 4.0])
+                                    .show(ui, |ui| {
+                                        ui.label("计算项名称:");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(custom_title)
+                                                    .desired_width(240.0),
+                                            );
+                                            ui.label("单位:");
+                                            ui.add(
+                                                egui::TextEdit::singleline(custom_unit)
+                                                    .desired_width(64.0),
+                                            );
+                                        });
+                                        ui.end_row();
+                                        ui.label("计算表达式:");
+                                        ui.add(
+                                            egui::TextEdit::singleline(custom_expr)
+                                                .desired_width(370.0),
+                                        );
+                                        ui.end_row();
+                                    });
+                                ui.add_space(4.0);
+                                let mut remove_idx: Option<usize> = None;
+                                Grid::new("custom_calc_vars")
+                                    .num_columns(3)
+                                    .spacing([8.0, 4.0])
+                                    .show(ui, |ui| {
+                                        for (idx, (k, v)) in custom_vars.iter_mut().enumerate() {
+                                            ui.add(
+                                                egui::TextEdit::singleline(k).desired_width(90.0),
+                                            );
+                                            ui.add(egui::DragValue::new(v).speed(0.5));
+                                            if ui.small_button("删除").clicked() {
+                                                remove_idx = Some(idx);
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
+                                if let Some(rm) = remove_idx
+                                    && rm < custom_vars.len()
+                                {
+                                    custom_vars.remove(rm);
+                                }
+                                if ui.small_button("+ 添加变量").clicked() {
+                                    custom_vars.push((format!("x{}", custom_vars.len() + 1), 1.0));
+                                }
+                            },
+                        );
+
+                        ui.add_space(5.0);
+                        match eval_custom_expr(custom_expr, custom_vars) {
+                            Ok(val) => {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("计算结果：{val:.4} {custom_unit}"))
+                                            .size(13.0)
+                                            .strong()
+                                            .color(theme::WORKSHOP_GREEN),
+                                    );
+                                    if ui
+                                        .small_button("📐 生成并切至标准公式计算书")
+                                        .clicked()
+                                    {
+                                        let sub =
+                                            substitute_identifier_tokens(custom_expr, custom_vars);
+                                        *report = Some(pv_engine::FormulaReport {
+                                            title: format!("自定义工程计算书 — {custom_title}"),
+                                            standard_ref: "用户自定义工程公式计算".to_string(),
+                                            summary_line: format!(
+                                                "{custom_title} = {val:.4} {custom_unit}"
+                                            ),
+                                            sections: vec![pv_engine::FormulaSection {
+                                                heading: "一、自定义参数代入与计算结果".to_string(),
+                                                steps: vec![pv_engine::FormulaStep {
+                                                    title: custom_title.clone(),
+                                                    symbol_lhs: "Result".to_string(),
+                                                    symbol_rhs: custom_expr.clone(),
+                                                    substituted_rhs: sub,
+                                                    result_value: val,
+                                                    unit: custom_unit.clone(),
+                                                    status_ok: None,
+                                                }],
+                                            }],
+                                        });
+                                        *active_tab = 0;
+                                    }
+                                });
+                            }
+                            Err(err) => {
+                                ui.label(
+                                    RichText::new(format!("表达式语法错误：{err}"))
+                                        .size(11.0)
+                                        .color(Color32::from_rgb(198, 46, 46)),
+                                );
+                            }
+                        }
+                    }
                 },
                 |ui| {
                     let mut clicked = false;
@@ -1052,215 +1233,6 @@ pub(super) fn try_show_calc_tool_dialog(
             .unwrap_or(false);
             if close_now {
                 close_clicked = true;
-            }
-        }
-        ActiveDialog::CustomCalc {
-            title,
-            formula_expr,
-            unit,
-            vars,
-        } => {
-            let mut open_formula_report: Option<pv_engine::FormulaReport> = None;
-            let (shell_st, shell_s20) = app
-                .engine
-                .current()
-                .map(|t| t.primary_shell_stresses())
-                .unwrap_or((0.0, 0.0));
-            let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
-            let s_20 = if shell_s20 > 0.0 { shell_s20 } else { 189.0 };
-            let close_now = crate::dialog_helpers::cad_modal_dialog(
-                ctx,
-                "pv_dlg_calc_tools_5",
-                "自定义工程计算器 · 自定义公式求值与 Word/PDF 计算书生成",
-                [590.0, 480.0],
-                &mut keep_open,
-                |ui| {
-                    gh_group_box(ui, "常用容器计算模板（1-click 载入）", |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.small_button("筒体内压壁厚").clicked() {
-                                *title = "圆筒内压计算厚度".to_string();
-                                *formula_expr = "P * D / (2 * S * phi - P) + C".to_string();
-                                *unit = "mm".to_string();
-                                *vars = vec![
-                                    ("P".to_string(), design_p.max(0.6)),
-                                    ("D".to_string(), app.suggested_diameter_mm()),
-                                    ("S".to_string(), s_t),
-                                    ("phi".to_string(), weld_phi),
-                                    ("C".to_string(), corr_a + 0.8),
-                                ];
-                            }
-                            if ui.small_button("球壳内压壁厚").clicked() {
-                                *title = "球壳内压计算厚度".to_string();
-                                *formula_expr = "P * D / (4 * S * phi - P) + C".to_string();
-                                *unit = "mm".to_string();
-                                *vars = vec![
-                                    ("P".to_string(), design_p.max(1.6)),
-                                    ("D".to_string(), app.suggested_diameter_mm().max(6000.0)),
-                                    ("S".to_string(), s_t),
-                                    ("phi".to_string(), 1.0),
-                                    ("C".to_string(), corr_a + 0.8),
-                                ];
-                            }
-                            if ui.small_button("水压试验压力").clicked() {
-                                *title = "液压试验压力 PT".to_string();
-                                *formula_expr = "1.25 * P * (S20 / St)".to_string();
-                                *unit = "MPa".to_string();
-                                *vars = vec![
-                                    ("P".to_string(), design_p.max(1.0)),
-                                    ("S20".to_string(), s_20),
-                                    ("St".to_string(), s_t),
-                                ];
-                            }
-                            if ui.small_button("热膨胀伸长量").clicked() {
-                                *title = "筒体轴向热膨胀量".to_string();
-                                *formula_expr = "alpha * L * (T - 20) / 1000000".to_string();
-                                *unit = "mm".to_string();
-                                *vars = vec![
-                                    ("alpha".to_string(), 12.2),
-                                    ("L".to_string(), 6000.0),
-                                    ("T".to_string(), design_t.max(150.0)),
-                                ];
-                            }
-                        });
-                    });
-
-                    ui.add_space(5.0);
-                    gh_group_box(
-                        ui,
-                        "公式与变量表（支持 + - * / ^ 及括号）",
-                        |ui| {
-                            Grid::new("custom_calc_hdr")
-                                .num_columns(2)
-                                .spacing([8.0, 4.0])
-                                .show(ui, |ui| {
-                                    ui.label("计算项名称:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(
-                                            egui::TextEdit::singleline(title).desired_width(240.0),
-                                        );
-                                        ui.label("单位:");
-                                        ui.add(
-                                            egui::TextEdit::singleline(unit).desired_width(64.0),
-                                        );
-                                    });
-                                    ui.end_row();
-                                    ui.label("计算表达式:");
-                                    ui.add(
-                                        egui::TextEdit::singleline(formula_expr)
-                                            .desired_width(370.0),
-                                    );
-                                    ui.end_row();
-                                });
-                            ui.add_space(4.0);
-                            let mut remove_idx: Option<usize> = None;
-                            Grid::new("custom_calc_vars")
-                                .num_columns(3)
-                                .spacing([8.0, 4.0])
-                                .show(ui, |ui| {
-                                    for (idx, (k, v)) in vars.iter_mut().enumerate() {
-                                        ui.add(egui::TextEdit::singleline(k).desired_width(90.0));
-                                        ui.add(egui::DragValue::new(v).speed(0.5));
-                                        if ui.small_button("删除").clicked() {
-                                            remove_idx = Some(idx);
-                                        }
-                                        ui.end_row();
-                                    }
-                                });
-                            if let Some(rm) = remove_idx
-                                && rm < vars.len()
-                            {
-                                vars.remove(rm);
-                            }
-                            if ui.small_button("+ 添加变量").clicked() {
-                                vars.push((format!("x{}", vars.len() + 1), 1.0));
-                            }
-                        },
-                    );
-
-                    ui.add_space(5.0);
-                    match eval_custom_expr(formula_expr, vars) {
-                        Ok(val) => {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("计算结果：{val:.4} {unit}"))
-                                        .size(13.0)
-                                        .strong()
-                                        .color(theme::WORKSHOP_GREEN),
-                                );
-                                if ui
-                                    .small_button("📐 打开公式计算书 (导出 Word/PDF)")
-                                    .clicked()
-                                {
-                                    let sub = substitute_identifier_tokens(formula_expr, vars);
-                                    open_formula_report = Some(pv_engine::FormulaReport {
-                                        title: format!("自定义工程计算书 — {title}"),
-                                        standard_ref: "用户自定义工程公式计算".to_string(),
-                                        summary_line: format!("{title} = {val:.4} {unit}"),
-                                        sections: vec![pv_engine::FormulaSection {
-                                            heading: "一、自定义参数代入与计算结果".to_string(),
-                                            steps: vec![pv_engine::FormulaStep {
-                                                title: title.clone(),
-                                                symbol_lhs: "Result".to_string(),
-                                                symbol_rhs: formula_expr.clone(),
-                                                substituted_rhs: sub,
-                                                result_value: val,
-                                                unit: unit.clone(),
-                                                status_ok: None,
-                                            }],
-                                        }],
-                                    });
-                                }
-                            });
-                        }
-                        Err(err) => {
-                            ui.label(
-                                RichText::new(format!("表达式语法错误：{err}"))
-                                    .size(11.0)
-                                    .color(Color32::from_rgb(198, 46, 46)),
-                            );
-                        }
-                    }
-                },
-                |ui| {
-                    let mut clicked = false;
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("可导出并生成 Word (.doc) 计算书")
-                                .size(11.0)
-                                .color(theme::TEXT_MUTED),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("关闭").size(11.5).color(theme::TEXT_PRIMARY),
-                                    )
-                                    .fill(theme::SURFACE_WHITE)
-                                    .stroke(Stroke::new(1.0, Color32::from_rgb(148, 163, 184)))
-                                    .min_size(egui::vec2(66.0, 24.0)),
-                                )
-                                .clicked()
-                            {
-                                clicked = true;
-                            }
-                        });
-                    });
-                    clicked
-                },
-            )
-            .unwrap_or(false);
-            if close_now {
-                close_clicked = true;
-            }
-            if let Some(report) = open_formula_report {
-                *dlg = ActiveDialog::FormulaCalcView {
-                    report,
-                    math_mode: true,
-                    decimals: 3,
-                    export_hint: String::new(),
-                };
-                keep_open = true;
-                close_clicked = false;
             }
         }
         ActiveDialog::QuickSphereCalc {

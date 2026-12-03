@@ -2,9 +2,12 @@
 
 use super::skirt_and_parts::{load_dialog_std_hdr, render_conformance_banner};
 use super::{
-    DialogAction, ParentMountContext, StandardDrivenHeaderState, dialog_footer_buttons_ui,
-    exact_gb150_material, gh_form_left_column_width, gh_group_box, gh_kv_chip, material_picker_ui,
-    render_parent_el_banner, render_standard_driven_header,
+    DialogAction, DialogSheetPreviewSpec, ParentMountContext, StandardDrivenHeaderState,
+    build_stiffening_ring_dialog_sheet, build_support_leg_lug_dialog_sheet,
+    clear_dialog_sheet_preview, dialog_footer_buttons_ui, dialog_sheet_toggle_ui,
+    exact_gb150_material, extra_view_kind, gh_form_left_column_width, gh_group_box, gh_kv_chip,
+    material_picker_ui, render_dialog_sheet_preview, render_parent_el_banner,
+    render_standard_driven_header, sheet_params_hash,
 };
 use egui::{Color32, Grid, RichText, Vec2};
 use pv_engine::{EngineCommand, default_ladder_width_for_standard, guardrail_height_for_standard};
@@ -61,9 +64,9 @@ pub fn show_support_lug_dialog(
         init_matched_ear.is_none(),
     );
     let btn = "确定";
-    let action = crate::dialog_helpers::cad_modal_dialog(
+    let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
-        "pv_dlg_supp_acc_1",
+        "support_lug_param",
         "立式耳式支座 · NB/T 47065.3 / NB/T 47065.5",
         [620.0, 425.0],
         keep_open,
@@ -160,16 +163,67 @@ pub fn show_support_lug_dialog(
                         ui.checkbox(slotted_hole, "采用长圆孔（防热膨胀卡死）");
                         ui.end_row();
                     });
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(225.0, 185.0), egui::Sense::hover());
-                diagrams::draw_lug_support_diagram(
-                    ui.painter(),
-                    rect,
-                    *count,
-                    *start_angle_deg,
-                    *slotted_hole,
-                    selected_ear.map_or("非标", |e| e.model_code),
-                    selected_ear.map_or(0.0, |e| e.max_load_kn),
-                );
+                ui.vertical(|ui| {
+                    let lug_sheet_id =
+                        egui::Id::NULL.with(("pv_dlg_sheet_support_lug", edit_id.unwrap_or(0)));
+                    let mut show_std_sheet = false;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("耳座简图 / 国标图")
+                                .size(10.5)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            show_std_sheet = dialog_sheet_toggle_ui(ui, ctx, lug_sheet_id);
+                        });
+                    });
+                    if show_std_sheet {
+                        let base_w = selected_ear.map_or(200.0, |e| e.base_width_mm);
+                        let ear_h = selected_ear.map_or(320.0, |e| e.height_mm);
+                        let base_t = 20.0_f64;
+                        let params_hash = sheet_params_hash(|h| {
+                            use std::hash::Hash;
+                            base_w.to_bits().hash(h);
+                            ear_h.to_bits().hash(h);
+                            count.hash(h);
+                            material.hash(h);
+                        });
+                        render_dialog_sheet_preview(
+                            ui,
+                            ctx,
+                            &DialogSheetPreviewSpec {
+                                cache_id: lug_sheet_id,
+                                tab_uid: 0,
+                                params_hash,
+                                view_kind: extra_view_kind::SUPPORT_LEG_LUG,
+                                desired_size: Vec2::new(225.0, 175.0),
+                                enlarged_title: "立式耳座国标工程图纸 (NB/T 47065.3)",
+                            },
+                            || {
+                                build_support_leg_lug_dialog_sheet(
+                                    true,
+                                    base_w,
+                                    ear_h,
+                                    base_t,
+                                    *count,
+                                    material,
+                                )
+                            },
+                        );
+                    } else {
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(225.0, 185.0), egui::Sense::hover());
+                        diagrams::draw_lug_support_diagram(
+                            ui.painter(),
+                            rect,
+                            *count,
+                            *start_angle_deg,
+                            *slotted_hole,
+                            selected_ear.map_or("非标", |e| e.model_code),
+                            selected_ear.map_or(0.0, |e| e.max_load_kn),
+                        );
+                    }
+                });
             });
             if let Some(ear) = selected_ear {
                 let total_kg = ear.unit_weight_kg * f64::from(*count);
@@ -217,6 +271,10 @@ pub fn show_support_lug_dialog(
     .unwrap_or(DialogAction::None);
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+        clear_dialog_sheet_preview(
+            ctx,
+            egui::Id::NULL.with(("pv_dlg_sheet_support_lug", edit_id.unwrap_or(0))),
+        );
     } else {
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }
@@ -314,9 +372,9 @@ pub fn show_stiffening_ring_dialog(
     let mut std_hdr = load_dialog_std_hdr(ctx, std_id, "GB/T 150.3-2024", is_edit, init_sring_dev);
     let batch_cnt_cell = std::cell::Cell::new(ui_st.batch_count);
 
-    let action = crate::dialog_helpers::cad_modal_dialog(
+    let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
-        "pv_dlg_supp_acc_2",
+        "stiffening_ring_param",
         "外压加强圈 · GB/T 150.3-2024（型钢截面 / 惯性矩 / 批量布设）",
         [670.0, 485.0],
         keep_open,
@@ -538,18 +596,63 @@ pub fn show_stiffening_ring_dialog(
                 });
 
                 ui.vertical(|ui| {
-                    let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 178.0);
-                    diagrams::draw_stiffener_ring_diagram(
-                        ui.painter(),
-                        rect,
-                        &section.profile_kind,
-                        &profile_tag,
-                        *height_mm,
-                        *thickness_mm,
-                        outer_d_mm,
-                        section.on_inside,
-                        inertia_cm4,
-                    );
+                    let sring_sheet_id =
+                        egui::Id::NULL.with(("pv_dlg_sheet_stiffening_ring", edit_id.unwrap_or(0)));
+                    let mut show_std_sheet = false;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("加强圈图示 / 国标图")
+                                .size(10.5)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            show_std_sheet = dialog_sheet_toggle_ui(ui, ctx, sring_sheet_id);
+                        });
+                    });
+                    if show_std_sheet {
+                        let params_hash = sheet_params_hash(|h| {
+                            use std::hash::Hash;
+                            outer_d_mm.to_bits().hash(h);
+                            height_mm.to_bits().hash(h);
+                            thickness_mm.to_bits().hash(h);
+                            section.profile_kind.hash(h);
+                            material.hash(h);
+                        });
+                        render_dialog_sheet_preview(
+                            ui,
+                            ctx,
+                            &DialogSheetPreviewSpec {
+                                cache_id: sring_sheet_id,
+                                tab_uid: 0,
+                                params_hash,
+                                view_kind: extra_view_kind::STIFFENING_RING,
+                                desired_size: Vec2::new(235.0, 168.0),
+                                enlarged_title: "外压加强圈国标工程图纸 (GB/T 150.3)",
+                            },
+                            || {
+                                build_stiffening_ring_dialog_sheet(
+                                    outer_d_mm,
+                                    *height_mm,
+                                    *thickness_mm,
+                                    &section.profile_kind,
+                                    material,
+                                )
+                            },
+                        );
+                    } else {
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 178.0);
+                        diagrams::draw_stiffener_ring_diagram(
+                            ui.painter(),
+                            rect,
+                            &section.profile_kind,
+                            &profile_tag,
+                            *height_mm,
+                            *thickness_mm,
+                            outer_d_mm,
+                            section.on_inside,
+                            inertia_cm4,
+                        );
+                    }
                     ui.add_space(4.0);
                     gh_group_box(ui, "截面力学实时输出", |ui| {
                         gh_kv_chip(ui, "截面积 A", &format!("{area_cm2:.2} cm²"), false);
@@ -581,6 +684,10 @@ pub fn show_stiffening_ring_dialog(
     ctx.data_mut(|d| d.insert_temp(ui_id, ui_st.clone()));
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+        clear_dialog_sheet_preview(
+            ctx,
+            egui::Id::NULL.with(("pv_dlg_sheet_stiffening_ring", edit_id.unwrap_or(0))),
+        );
     } else {
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }
@@ -683,11 +790,16 @@ pub fn show_platform_dialog(
         > 0.1;
     let mut std_hdr = load_dialog_std_hdr(ctx, std_id, "HG/T 21543-2009", is_edit, init_plat_dev);
     let btn = "确定";
-    let action = crate::dialog_helpers::cad_modal_dialog(
+    let tab_id = egui::Id::NULL.with(("pv_plat_active_tab", edit_id.unwrap_or(0)));
+    let mut plat_tab = ctx
+        .data_mut(|d| d.get_temp::<usize>(tab_id))
+        .unwrap_or(0)
+        .min(1);
+    let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
-        "pv_dlg_supp_acc_3",
+        "platform_param",
         "平台图 · HG/T 21543 / GB 4053.3 / D-CV510901C",
-        [860.0, 560.0],
+        [720.0, 520.0],
         keep_open,
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *elevation_mm);
@@ -731,156 +843,187 @@ pub fn show_platform_dialog(
                 pspec.recommend_brackets(shell_r, *width_mm, *start_angle_deg, *sweep_angle_deg);
 
             ui.horizontal(|ui| {
-                // 左区：高惠 HG/T 21543 全字段双列表单 + 托架角度/槽钢方向推荐
+                // 左区（395px）：双页签分组展示平台几何定位与荷载材料细节
                 ui.vertical(|ui| {
-                    ui.set_width(515.0);
-                    gh_group_box(ui, "平台标高、半径与类型（HG/T 21543）", |ui| {
-                        Grid::new("plat_hgt_grid")
-                            .num_columns(4)
-                            .spacing([8.0, 5.0])
-                            .show(ui, |ui| {
-                                ui.label("平台标高(mm):");
-                                ui.add(egui::DragValue::new(elevation_mm).range(0.0..=60000.0).speed(50.0));
-                                ui.label("平台种类:");
-                                egui::ComboBox::from_id_salt("plat_kind_cb")
-                                    .selected_text(&pspec.platform_kind)
-                                    .width(128.0)
-                                    .show_ui(ui, |ui| {
-                                        for k in ["部分平台-左侧进", "部分平台-右侧进", "整圈平台", "双侧进"] {
-                                            if ui.selectable_label(pspec.platform_kind == k, k).clicked() {
-                                                pspec.platform_kind = k.to_string();
-                                                if k == "整圈平台" {
-                                                    *sweep_angle_deg = 360.0;
+                    ui.set_width(395.0);
+                    crate::dialog_helpers::gh_tab_bar(
+                        ui,
+                        &mut plat_tab,
+                        &["几何与定位", "荷载、材料与出图"],
+                    );
+                    ui.add_space(4.0);
+                    if plat_tab == 0 {
+                        gh_group_box(ui, "平台标高、半径与方位定位（HG/T 21543）", |ui| {
+                            Grid::new("plat_geom_grid")
+                                .num_columns(2)
+                                .spacing([10.0, 5.0])
+                                .show(ui, |ui| {
+                                    ui.label("平台标高 (mm):");
+                                    ui.add(egui::DragValue::new(elevation_mm).range(0.0..=60000.0).speed(50.0));
+                                    ui.end_row();
+
+                                    ui.label("平台种类:");
+                                    egui::ComboBox::from_id_salt("plat_kind_cb")
+                                        .selected_text(&pspec.platform_kind)
+                                        .width(160.0)
+                                        .show_ui(ui, |ui| {
+                                            for k in ["部分平台-左侧进", "部分平台-右侧进", "整圈平台", "双侧进"] {
+                                                if ui.selectable_label(pspec.platform_kind == k, k).clicked() {
+                                                    pspec.platform_kind = k.to_string();
+                                                    if k == "整圈平台" {
+                                                        *sweep_angle_deg = 360.0;
+                                                    }
                                                 }
                                             }
-                                        }
-                                    });
-                                ui.end_row();
+                                        });
+                                    ui.end_row();
 
-                                ui.label("设备外半径 R:");
-                                ui.label(RichText::new(format!("{shell_r:.0} mm")).strong().color(theme::ACCENT_DARK));
-                                ui.label("进平台角 ain(°):");
-                                ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
-                                ui.end_row();
+                                    ui.label("设备外半径 / 平台内半径:");
+                                    ui.label(
+                                        RichText::new(format!("R = {shell_r:.0} mm  |  R1 = {plat_inner_r:.0} mm"))
+                                            .strong()
+                                            .color(theme::ACCENT_DARK),
+                                    );
+                                    ui.end_row();
 
-                                ui.label("绝热层厚(mm):");
-                                ui.add(egui::DragValue::new(&mut pspec.insulation_thickness_mm).range(0.0..=300.0).speed(10.0));
-                                ui.label("平台边缘包角(°):");
-                                ui.add(egui::DragValue::new(sweep_angle_deg).range(30.0..=360.0).speed(10.0));
-                                ui.end_row();
+                                    ui.label("进平台角 ain (°):");
+                                    ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
+                                    ui.end_row();
 
-                                ui.label("平台内半径 R1:");
-                                ui.label(format!("{plat_inner_r:.0} mm"));
-                                ui.label("铺板类型:");
-                                egui::ComboBox::from_id_salt("plat_deck_cb")
-                                    .selected_text(&pspec.deck_type)
-                                    .width(128.0)
-                                    .show_ui(ui, |ui| {
-                                        for dk in ["6mm花纹钢板", "钢格栅板(G325/30/100)"] {
-                                            if ui.selectable_label(pspec.deck_type == dk, dk).clicked() {
-                                                pspec.deck_type = dk.to_string();
+                                    ui.label("平台边缘包角 (°):");
+                                    ui.add(egui::DragValue::new(sweep_angle_deg).range(30.0..=360.0).speed(10.0));
+                                    ui.end_row();
+
+                                    ui.label("绝热层厚 (mm):");
+                                    ui.add(egui::DragValue::new(&mut pspec.insulation_thickness_mm).range(0.0..=300.0).speed(10.0));
+                                    ui.end_row();
+
+                                    ui.label("平台宽度 (必选):");
+                                    egui::ComboBox::from_id_salt("plat_w_cb")
+                                        .selected_text(format!("{:.0} mm", *width_mm))
+                                        .width(120.0)
+                                        .show_ui(ui, |ui| {
+                                            for &w in width_options {
+                                                if ui.selectable_label((*width_mm - w).abs() < 1.0, format!("{w:.0}")).clicked() {
+                                                    *width_mm = w;
+                                                }
                                             }
-                                        }
-                                    });
-                                ui.end_row();
+                                        });
+                                    ui.end_row();
 
-                                ui.label("平台宽度(必选):");
-                                egui::ComboBox::from_id_salt("plat_w_cb")
-                                    .selected_text(format!("{:.0} mm", *width_mm))
-                                    .width(96.0)
-                                    .show_ui(ui, |ui| {
-                                        for &w in width_options {
-                                            if ui.selectable_label((*width_mm - w).abs() < 1.0, format!("{w:.0}")).clicked() {
-                                                *width_mm = w;
-                                            }
-                                        }
+                                    ui.label("名称:");
+                                    ui.add(egui::TextEdit::singleline(name).desired_width(170.0));
+                                    ui.end_row();
+
+                                    ui.label("设备类型:");
+                                    ui.horizontal(|ui| {
+                                        ui.radio_value(is_horizontal_vessel, false, "塔器");
+                                        ui.radio_value(is_horizontal_vessel, true, "卧式");
                                     });
-                                ui.label("布置/预焊比例:");
-                                ui.horizontal(|ui| {
-                                    ui.add(egui::DragValue::new(&mut pspec.layout_scale).range(10..=100));
-                                    ui.label("/");
-                                    ui.add(egui::DragValue::new(&mut pspec.preweld_scale).range(10..=100));
+                                    ui.end_row();
                                 });
-                                ui.end_row();
-
-                                ui.label("平台载荷 kN/m²:");
-                                egui::ComboBox::from_id_salt("plat_load_cb")
-                                    .selected_text(format!("{:.1}", pspec.load_kn_m2))
-                                    .width(96.0)
-                                    .show_ui(ui, |ui| {
-                                        for &ld in load_options {
-                                            if ui.selectable_label((pspec.load_kn_m2 - ld).abs() < 0.1, format!("{ld:.1}")).clicked() {
-                                                pspec.load_kn_m2 = ld;
+                        });
+                    } else {
+                        gh_group_box(ui, "荷载、铺板、护栏与选材", |ui| {
+                            Grid::new("plat_load_mat_grid")
+                                .num_columns(2)
+                                .spacing([10.0, 5.0])
+                                .show(ui, |ui| {
+                                    ui.label("铺板类型:");
+                                    egui::ComboBox::from_id_salt("plat_deck_cb")
+                                        .selected_text(&pspec.deck_type)
+                                        .width(165.0)
+                                        .show_ui(ui, |ui| {
+                                            for dk in ["6mm花纹钢板", "钢格栅板(G325/30/100)"] {
+                                                if ui.selectable_label(pspec.deck_type == dk, dk).clicked() {
+                                                    pspec.deck_type = dk.to_string();
+                                                }
                                             }
-                                        }
-                                    });
-                                ui.label("护栏高(mm):");
-                                if std_hdr.lock_to_standard {
-                                    *guardrail_height_mm = std_guardrail_h;
-                                }
-                                ui.add_enabled(
-                                    !std_hdr.lock_to_standard,
-                                    egui::DragValue::new(guardrail_height_mm).range(1050.0..=1200.0).speed(10.0),
-                                )
-                                .on_disabled_hover_text("已按所选标准及标高锁定护栏高度（≥20m 或 SEI 按 1200mm）；取消锁定可非标覆写");
-                                ui.end_row();
+                                        });
+                                    ui.end_row();
 
-                                ui.label("垫板材料:");
-                                material_picker_ui(ui, "plat_pad_mat", &mut pspec.pad_material, shell_mat, 72.0);
-                                ui.label("相邻托架夹角°:");
-                                ui.add(egui::DragValue::new(&mut pspec.bracket_step_deg).range(15.0..=60.0).speed(1.0));
-                                ui.end_row();
+                                    ui.label("平台载荷 (kN/m²):");
+                                    egui::ComboBox::from_id_salt("plat_load_cb")
+                                        .selected_text(format!("{:.1}", pspec.load_kn_m2))
+                                        .width(110.0)
+                                        .show_ui(ui, |ui| {
+                                            for &ld in load_options {
+                                                if ui.selectable_label((pspec.load_kn_m2 - ld).abs() < 0.1, format!("{ld:.1}")).clicked() {
+                                                    pspec.load_kn_m2 = ld;
+                                                }
+                                            }
+                                        });
+                                    ui.end_row();
 
-                                ui.label("梁材料:");
-                                material_picker_ui(ui, "plat_beam_mat", &mut pspec.beam_material, Some("Q235B"), 72.0);
-                                ui.label("直梯与托架夹角°:");
-                                ui.add(egui::DragValue::new(&mut pspec.ladder_bracket_deg).range(10.0..=45.0).speed(1.0));
-                                ui.end_row();
-
-                                ui.label("名称 / 姿态:");
-                                ui.add(egui::TextEdit::singleline(name).desired_width(100.0));
-                                ui.label("设备类型:");
-                                ui.horizontal(|ui| {
-                                    ui.radio_value(is_horizontal_vessel, false, "塔器");
-                                    ui.radio_value(is_horizontal_vessel, true, "卧式");
-                                });
-                                ui.end_row();
-                            });
-                    });
-
-                    ui.add_space(4.0);
-                    gh_group_box(ui, "托架方位角与槽钢开口方向（* 分隔）", |ui| {
-                        Grid::new("plat_bracket_grid")
-                            .num_columns(2)
-                            .spacing([8.0, 4.0])
-                            .show(ui, |ui| {
-                                ui.label("托架角度1:");
-                                ui.add(egui::TextEdit::singleline(&mut pspec.bracket_angles).desired_width(370.0));
-                                ui.end_row();
-                                ui.label("槽钢开口方向1:");
-                                ui.horizontal(|ui| {
-                                    ui.add(egui::TextEdit::singleline(&mut pspec.channel_open_dirs).desired_width(295.0));
-                                    if ui
-                                        .add(
-                                            egui::Button::new(RichText::new("推荐").color(Color32::WHITE))
-                                                .fill(theme::ACCENT_BLUE),
-                                        )
-                                        .on_hover_text("按 HG/T 21543 自动计算托架角度与槽钢开口方向")
-                                        .clicked()
-                                    {
-                                        let (angs, dirs, _) = pspec.recommend_brackets(
-                                            shell_r,
-                                            *width_mm,
-                                            *start_angle_deg,
-                                            *sweep_angle_deg,
-                                        );
-                                        pspec.bracket_angles = angs;
-                                        pspec.channel_open_dirs = dirs;
+                                    ui.label("护栏高 (mm):");
+                                    if std_hdr.lock_to_standard {
+                                        *guardrail_height_mm = std_guardrail_h;
                                     }
+                                    ui.add_enabled(
+                                        !std_hdr.lock_to_standard,
+                                        egui::DragValue::new(guardrail_height_mm).range(1050.0..=1200.0).speed(10.0),
+                                    )
+                                    .on_disabled_hover_text("已按所选标准及标高锁定护栏高度（≥20m 或 SEI 按 1200mm）；取消锁定可非标覆写");
+                                    ui.end_row();
+
+                                    ui.label("垫板材料:");
+                                    material_picker_ui(ui, "plat_pad_mat", &mut pspec.pad_material, shell_mat, 120.0);
+                                    ui.end_row();
+
+                                    ui.label("梁材料:");
+                                    material_picker_ui(ui, "plat_beam_mat", &mut pspec.beam_material, Some("Q235B"), 120.0);
+                                    ui.end_row();
+
+                                    ui.label("布置 / 预焊比例:");
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::DragValue::new(&mut pspec.layout_scale).range(10..=100));
+                                        ui.label("/");
+                                        ui.add(egui::DragValue::new(&mut pspec.preweld_scale).range(10..=100));
+                                    });
+                                    ui.end_row();
+
+                                    ui.label("相邻托架 / 直梯夹角 (°):");
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::DragValue::new(&mut pspec.bracket_step_deg).range(15.0..=60.0).speed(1.0));
+                                        ui.label("/");
+                                        ui.add(egui::DragValue::new(&mut pspec.ladder_bracket_deg).range(10.0..=45.0).speed(1.0));
+                                    });
+                                    ui.end_row();
                                 });
-                                ui.end_row();
-                            });
-                        ui.horizontal(|ui| {
+                        });
+
+                        ui.add_space(4.0);
+                        gh_group_box(ui, "托架方位角与槽钢开口方向（* 分隔）", |ui| {
+                            Grid::new("plat_bracket_grid")
+                                .num_columns(2)
+                                .spacing([8.0, 4.0])
+                                .show(ui, |ui| {
+                                    ui.label("托架角度:");
+                                    ui.add(egui::TextEdit::singleline(&mut pspec.bracket_angles).desired_width(235.0));
+                                    ui.end_row();
+                                    ui.label("槽钢开口方向:");
+                                    ui.horizontal(|ui| {
+                                        ui.add(egui::TextEdit::singleline(&mut pspec.channel_open_dirs).desired_width(172.0));
+                                        if ui
+                                            .add(
+                                                egui::Button::new(RichText::new("推荐").color(Color32::WHITE))
+                                                    .fill(theme::ACCENT_BLUE),
+                                            )
+                                            .on_hover_text("按 HG/T 21543 自动计算托架角度与槽钢开口方向")
+                                            .clicked()
+                                        {
+                                            let (angs, dirs, _) = pspec.recommend_brackets(
+                                                shell_r,
+                                                *width_mm,
+                                                *start_angle_deg,
+                                                *sweep_angle_deg,
+                                            );
+                                            pspec.bracket_angles = angs;
+                                            pspec.channel_open_dirs = dirs;
+                                        }
+                                    });
+                                    ui.end_row();
+                                });
                             let chord_exceeded = max_chord_mm > max_chord_limit_mm;
                             let eff_insul_r_mm =
                                 shell_r + pspec.insulation_thickness_mm + pspec.thermal_block_mm;
@@ -891,8 +1034,7 @@ pub fn show_platform_dialog(
                             let total_live_kn = plat_area_m2 * pspec.load_kn_m2.max(0.0);
                             ui.label(
                                 RichText::new(format!(
-                                    "推荐相邻托架夹角: {:.0}° | 面积 {plat_area_m2:.2}m² · 活荷载 {total_live_kn:.1}kN (含绝热R1={eff_insul_r_mm:.0}mm, 垫板{}/梁{}) | 相邻托架最大间距: {max_chord_mm:.2}/{max_chord_limit_mm:.0}mm",
-                                    pspec.bracket_step_deg, pspec.pad_material, pspec.beam_material
+                                    "面积 {plat_area_m2:.2}m² · 活载 {total_live_kn:.1}kN | 最大弦距 {max_chord_mm:.1}/{max_chord_limit_mm:.0}mm"
                                 ))
                                 .size(10.5)
                                 .color(if chord_exceeded {
@@ -901,26 +1043,26 @@ pub fn show_platform_dialog(
                                     theme::ACCENT_DARK
                                 }),
                             );
+                            if let Some(std_item) = plat_std
+                                && !std_item.todo_fields.is_empty()
+                            {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "溯源注记（{}）：{} 项详图字段暂按经验取值，待对照原册核定",
+                                        std_item.standard,
+                                        std_item.todo_fields.len()
+                                    ))
+                                    .size(10.0)
+                                    .color(theme::TEXT_MUTED),
+                                );
+                            }
                         });
-                        if let Some(std_item) = plat_std
-                            && !std_item.todo_fields.is_empty()
-                        {
-                            ui.label(
-                                RichText::new(format!(
-                                    "溯源注记（{}）：{} 项详图字段暂按经验取值，待对照原册核定",
-                                    std_item.standard,
-                                    std_item.todo_fields.len()
-                                ))
-                                .size(10.0)
-                                .color(theme::TEXT_MUTED),
-                            );
-                        }
-                    });
+                    }
                 });
 
-                // 右区：CAD 实时平面布置图
+                // 右区：CAD 实时平面布置图（紧凑适配 720px 总宽）
                 ui.vertical(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(295.0, 395.0), egui::Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(265.0, 355.0), egui::Sense::hover());
                     diagrams::draw_platform_plan_preview(
                         ui.painter(),
                         rect,
@@ -942,9 +1084,11 @@ pub fn show_platform_dialog(
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<pv_model::PlatformDetailSpec>(spec_id));
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+        ctx.data_mut(|d| d.remove_temp::<usize>(tab_id));
     } else {
         ctx.data_mut(|d| d.insert_temp(spec_id, pspec.clone()));
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+        ctx.data_mut(|d| d.insert_temp(tab_id, plat_tab));
     }
 
     let submitted = matches!(
@@ -1025,9 +1169,9 @@ pub fn show_ladder_dialog(
         });
     let is_edit = edit_id.is_some();
     let btn = "确定";
-    let action = crate::dialog_helpers::cad_modal_dialog(
+    let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
-        "pv_dlg_supp_acc_4",
+        "ladder_param",
         "钢直梯 / 螺旋盘梯 · GB 4053.1 / HG/T 21543 / D-CV510901C",
         [680.0, 560.0],
         keep_open,

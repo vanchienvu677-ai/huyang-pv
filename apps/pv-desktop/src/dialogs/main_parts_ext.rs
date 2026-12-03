@@ -55,9 +55,9 @@ pub(super) fn try_show_main_part_ext_dialog(
                 + std::f64::consts::PI * r_m * r_m * sf_m;
             let sdh_rho = exact_gb150_material(material, *thickness_mm, design_t).density_kg_m3;
             let mass_kg = inner_area * (*thickness_mm / 1000.0) * sdh_rho;
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_main_ext_1",
+                "spherical_dished_head_param",
                 "球形 / 碟形 / 球冠形封头 · GB/T 25198-2023",
                 [640.0, 485.0],
                 &mut keep_open,
@@ -261,6 +261,55 @@ pub(super) fn try_show_main_part_ext_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let sdh_kind = MainComponentKind::SphericalDishedHead {
+                head_kind: *head_kind,
+                inner_diameter_mm: *di_mm,
+                thickness_mm: *thickness_mm,
+                crown_radius_mm: *crown_radius_mm,
+                knuckle_radius_mm: *knuckle_radius_mm,
+                straight_flange_mm: *straight_flange_mm,
+                flipped: *flipped,
+                standard: standard.clone(),
+            };
+            let sdh_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                (*head_kind as u8).hash(h);
+                di_mm.to_bits().hash(h);
+                thickness_mm.to_bits().hash(h);
+                crown_radius_mm.to_bits().hash(h);
+                knuckle_radius_mm.to_bits().hash(h);
+                straight_flange_mm.to_bits().hash(h);
+                flipped.hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "spherical_dished_head_param",
+                sdh_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: sdh_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: sdh_kind.clone(),
+                    visual: PartVisual::rgb(78, 158, 224),
+                },
+            );
         }
         ActiveDialog::ExpansionJoint {
             edit_id,
@@ -276,9 +325,9 @@ pub(super) fn try_show_main_part_ext_dialog(
             standard,
         } => {
             let is_edit = edit_id.is_some();
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_main_ext_2",
+                "expansion_joint_param",
                 "金属波纹膨胀节 · GB/T 16749-2018",
                 [605.0, 465.0],
                 &mut keep_open,
@@ -416,6 +465,55 @@ pub(super) fn try_show_main_part_ext_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let ej_kind = MainComponentKind::ExpansionJoint {
+                inner_diameter_mm: *di_mm,
+                thickness_mm: *thickness_mm,
+                length_mm: *length_mm,
+                wave_count: *wave_count,
+                wave_height_mm: *wave_height_mm,
+                wave_pitch_mm: *wave_pitch_mm,
+                ply_count: *ply_count,
+                standard: standard.clone(),
+            };
+            let ej_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                di_mm.to_bits().hash(h);
+                thickness_mm.to_bits().hash(h);
+                length_mm.to_bits().hash(h);
+                wave_count.hash(h);
+                wave_height_mm.to_bits().hash(h);
+                wave_pitch_mm.to_bits().hash(h);
+                ply_count.hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "expansion_joint_param",
+                ej_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: ej_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: ej_kind.clone(),
+                    visual: PartVisual::rgb(228, 138, 42),
+                },
+            );
         }
         ActiveDialog::Skirt {
             edit_id,
@@ -459,6 +557,62 @@ pub(super) fn try_show_main_part_ext_dialog(
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
                 close_clicked = true;
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let skirt_kind = MainComponentKind::Skirt {
+                top_diameter_mm: *top_diameter_mm,
+                bottom_diameter_mm: *bottom_diameter_mm,
+                thickness_mm: *thickness_mm,
+                height_mm: *height_mm,
+                overlap_bottom_head: *overlap_bottom_head,
+                base_ring_od_mm: *base_ring_od_mm,
+                base_ring_thickness_mm: *base_ring_thickness_mm,
+                anchor_bolt_count: *anchor_bolt_count,
+                anchor_bolt_size: anchor_bolt_size.clone(),
+                anchor_bolt_circle_mm: *anchor_bolt_circle_mm,
+                chair_spec: chair_spec.clone(),
+            };
+            let skirt_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                top_diameter_mm.to_bits().hash(h);
+                bottom_diameter_mm.to_bits().hash(h);
+                thickness_mm.to_bits().hash(h);
+                height_mm.to_bits().hash(h);
+                overlap_bottom_head.hash(h);
+                base_ring_od_mm.to_bits().hash(h);
+                base_ring_thickness_mm.to_bits().hash(h);
+                anchor_bolt_count.hash(h);
+                anchor_bolt_size.hash(h);
+                anchor_bolt_circle_mm.to_bits().hash(h);
+                chair_spec.rib_height_mm.to_bits().hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "skirt_param",
+                skirt_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: skirt_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: skirt_kind.clone(),
+                    visual: PartVisual::rgb(112, 148, 186),
+                },
+            );
         }
         ActiveDialog::Gasket {
             edit_id,
@@ -469,11 +623,6 @@ pub(super) fn try_show_main_part_ext_dialog(
             thickness_mm,
             radial_expand_mm,
         } => {
-            // 票 4 T4-B：编辑态开启轻悬浮实时预览撤销事务（取消回滚零污染 / 确定单步撤销）
-            let gasket_edit = edit_id.is_some();
-            if gasket_edit && app.dialogs.dialog_undo_token.is_none() {
-                app.dialogs.dialog_undo_token = app.engine.begin_undo_transaction();
-            }
             let (act, cmd) = show_gasket_dialog(
                 ctx,
                 &mut keep_open,
@@ -486,41 +635,52 @@ pub(super) fn try_show_main_part_ext_dialog(
                 thickness_mm,
                 radial_expand_mm,
             );
-            // 编辑态 80ms 防抖实时预览：参数签名稳定后即时派发更新命令刷新 3D（事务内不污染撤销栈）
-            if gasket_edit {
-                let params = sheet_params_hash(|h| {
-                    use std::hash::Hash;
-                    name.hash(h);
-                    material.hash(h);
-                    inner_diameter_mm.to_bits().hash(h);
-                    outer_diameter_mm.to_bits().hash(h);
-                    thickness_mm.to_bits().hash(h);
-                    radial_expand_mm.to_bits().hash(h);
-                });
-                let preview_node = *edit_id;
-                let preview_name = name.clone();
-                let preview_material = material.clone();
-                let preview_kind = MainComponentKind::Gasket {
-                    inner_diameter_mm: *inner_diameter_mm,
-                    outer_diameter_mm: (*outer_diameter_mm).max(*inner_diameter_mm + 10.0),
-                    thickness_mm: *thickness_mm,
-                    radial_expand_mm: *radial_expand_mm,
-                };
-                crate::dialog_helpers::live_preview_dispatch(ctx, "gasket_param", params, || {
-                    if let Some(id) = preview_node {
-                        app.dispatch_core_command(EngineCommand::UpdateMainComponent {
-                            node_id: id,
-                            name: preview_name,
-                            material: preview_material,
-                            kind: preview_kind,
-                        });
-                    }
-                });
-            }
             submit_cmd = cmd;
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
                 close_clicked = true;
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let gasket_kind = MainComponentKind::Gasket {
+                inner_diameter_mm: *inner_diameter_mm,
+                outer_diameter_mm: (*outer_diameter_mm).max(*inner_diameter_mm + 10.0),
+                thickness_mm: *thickness_mm,
+                radial_expand_mm: *radial_expand_mm,
+            };
+            let gasket_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                inner_diameter_mm.to_bits().hash(h);
+                outer_diameter_mm.to_bits().hash(h);
+                thickness_mm.to_bits().hash(h);
+                radial_expand_mm.to_bits().hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "gasket_param",
+                gasket_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: gasket_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: gasket_kind.clone(),
+                    visual: PartVisual::rgb(228, 76, 112),
+                },
+            );
         }
         ActiveDialog::Tubesheet {
             edit_id,
@@ -550,6 +710,50 @@ pub(super) fn try_show_main_part_ext_dialog(
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
                 close_clicked = true;
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let ts_kind = MainComponentKind::Tubesheet {
+                outer_diameter_mm: *outer_diameter_mm,
+                thickness_mm: *thickness_mm,
+                tube_od_mm: *tube_od_mm,
+                tube_pitch_mm: *tube_pitch_mm,
+                hole_count: *hole_count,
+            };
+            let ts_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                outer_diameter_mm.to_bits().hash(h);
+                thickness_mm.to_bits().hash(h);
+                tube_od_mm.to_bits().hash(h);
+                tube_pitch_mm.to_bits().hash(h);
+                hole_count.hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "tubesheet_param",
+                ts_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: ts_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: ts_kind.clone(),
+                    visual: PartVisual::rgb(212, 54, 98),
+                },
+            );
         }
         ActiveDialog::FlatCover {
             edit_id,
@@ -575,6 +779,44 @@ pub(super) fn try_show_main_part_ext_dialog(
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
                 close_clicked = true;
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let fc_kind = MainComponentKind::FlatCover {
+                outer_diameter_mm: *outer_diameter_mm,
+                thickness_mm: *thickness_mm,
+            };
+            let fc_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                outer_diameter_mm.to_bits().hash(h);
+                thickness_mm.to_bits().hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "flat_cover_param",
+                fc_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: fc_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: fc_kind.clone(),
+                    visual: PartVisual::rgb(138, 158, 186),
+                },
+            );
         }
         ActiveDialog::SphereShell {
             edit_id,
@@ -597,9 +839,9 @@ pub(super) fn try_show_main_part_ext_dialog(
             let thk_ok = *thickness_mm >= design_t_mm;
             let can_confirm_cell = std::cell::Cell::new(true);
 
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_main_ext_3",
+                "sphere_shell_param",
                 "球形储罐球壳 · GB/T 12337-2014",
                 [645.0, 415.0],
                 &mut keep_open,
@@ -714,6 +956,46 @@ pub(super) fn try_show_main_part_ext_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let sp_kind = MainComponentKind::SphereShell {
+                inner_diameter_mm: *inner_diameter_mm,
+                thickness_mm: *thickness_mm,
+                petal_bands: *petal_bands,
+            };
+            let sp_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                inner_diameter_mm.to_bits().hash(h);
+                thickness_mm.to_bits().hash(h);
+                petal_bands.hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "sphere_shell_param",
+                sp_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: sp_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: sp_kind.clone(),
+                    visual: PartVisual::rgb(78, 168, 224),
+                },
+            );
         }
         ActiveDialog::TankBottom {
             edit_id,
@@ -738,9 +1020,9 @@ pub(super) fn try_show_main_part_ext_dialog(
             let center_rise_mm = (*diameter_mm * 0.5) * *slope_ratio;
             let can_confirm_cell = std::cell::Cell::new(true);
 
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_main_ext_4",
+                "tank_bottom_param",
                 "立式常压储罐底板 · GB 50341-2014",
                 [640.0, 385.0],
                 &mut keep_open,
@@ -892,6 +1174,48 @@ pub(super) fn try_show_main_part_ext_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let tb_kind = MainComponentKind::TankBottom {
+                diameter_mm: *diameter_mm,
+                plate_thickness_mm: *plate_thickness_mm,
+                annular_ring_thickness_mm: *annular_ring_thickness_mm,
+                slope_ratio: *slope_ratio,
+            };
+            let tb_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                diameter_mm.to_bits().hash(h);
+                plate_thickness_mm.to_bits().hash(h);
+                annular_ring_thickness_mm.to_bits().hash(h);
+                slope_ratio.to_bits().hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "tank_bottom_param",
+                tb_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: tb_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: tb_kind.clone(),
+                    visual: PartVisual::rgb(138, 152, 168),
+                },
+            );
         }
         ActiveDialog::TankRoof {
             edit_id,
@@ -923,9 +1247,9 @@ pub(super) fn try_show_main_part_ext_dialog(
             };
             let can_confirm_cell = std::cell::Cell::new(true);
 
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_main_ext_5",
+                "tank_roof_param",
                 "立式常压储罐顶盖 · GB 50341-2014（自支撑拱顶 / 锥顶）",
                 [640.0, 385.0],
                 &mut keep_open,
@@ -1070,6 +1394,48 @@ pub(super) fn try_show_main_part_ext_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let tr_kind = MainComponentKind::TankRoof {
+                diameter_mm: *diameter_mm,
+                thickness_mm: *thickness_mm,
+                roof_kind: *roof_kind,
+                rise_height_mm: *rise_height_mm,
+            };
+            let tr_hash = sheet_params_hash(|h| {
+                use std::hash::Hash;
+                name.hash(h);
+                material.hash(h);
+                diameter_mm.to_bits().hash(h);
+                thickness_mm.to_bits().hash(h);
+                (*roof_kind as u8).hash(h);
+                rise_height_mm.to_bits().hash(h);
+            });
+            sync_live_preview_tx(
+                app,
+                ctx,
+                state,
+                "tank_roof_param",
+                tr_hash,
+                *edit_id,
+                |id| EngineCommand::UpdateMainComponent {
+                    node_id: id,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: tr_kind.clone(),
+                },
+                || EngineCommand::AppendMainComponent {
+                    assembly_index: active_ap_idx,
+                    name: name.clone(),
+                    material: material.clone(),
+                    kind: tr_kind.clone(),
+                    visual: PartVisual::rgb(198, 212, 226),
+                },
+            );
         }
         _ => {
             handled = false;

@@ -1,9 +1,11 @@
 //! 高惠风格主构件三段式弹窗：裙座（5 页签）、垫片、固定管板、平盖封头
 
 use super::{
-    DialogAction, StandardDrivenHeaderState, exact_gb150_material, gh_bottom_summary_bar,
+    DialogAction, DialogSheetPreviewSpec, StandardDrivenHeaderState, build_flat_cover_dialog_sheet,
+    build_skirt_dialog_sheet, build_tubesheet_dialog_sheet, clear_dialog_sheet_preview,
+    dialog_sheet_toggle_ui, exact_gb150_material, extra_view_kind, gh_bottom_summary_bar,
     gh_form_left_column_width, gh_group_box, gh_tab_bar, gh_validation_banner, material_picker_ui,
-    render_standard_driven_header,
+    render_dialog_sheet_preview, render_standard_driven_header, sheet_params_hash,
 };
 use egui::{Color32, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
 use pv_engine::EngineCommand;
@@ -416,9 +418,9 @@ pub fn show_skirt_dialog(
         is_edit,
         initial_conf.is_non_standard(),
     );
-    let action = crate::dialog_helpers::cad_modal_dialog(
+    let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
-        "pv_dlg_skirt_parts_1",
+        "skirt_param",
         "塔器裙座 · NB/T 47041-2014（5 页签完整配置）",
         [700.0, 535.0],
         keep_open,
@@ -862,18 +864,69 @@ pub fn show_skirt_dialog(
                 });
 
                 ui.vertical(|ui| {
-                    let (rect, _) = diagrams::adaptive_diagram_rect(ui, 255.0, 235.0);
-                    diagrams::draw_skirt_diagram(
-                        ui.painter(),
-                        rect,
-                        *top_diameter_mm,
-                        *bottom_diameter_mm,
-                        *thickness_mm,
-                        *height_mm,
-                        *anchor_bolt_circle_mm,
-                        *anchor_bolt_count,
-                        anchor_bolt_size,
-                    );
+                    let skirt_sheet_id =
+                        egui::Id::NULL.with(("pv_dlg_sheet_skirt", edit_id.unwrap_or(0)));
+                    let mut show_std_sheet = false;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("裙座简图 / 国标图")
+                                .size(10.5)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            show_std_sheet = dialog_sheet_toggle_ui(ui, ctx, skirt_sheet_id);
+                        });
+                    });
+                    if show_std_sheet {
+                        let params_hash = sheet_params_hash(|h| {
+                            use std::hash::Hash;
+                            top_diameter_mm.to_bits().hash(h);
+                            bottom_diameter_mm.to_bits().hash(h);
+                            height_mm.to_bits().hash(h);
+                            thickness_mm.to_bits().hash(h);
+                            base_ring_od_mm.to_bits().hash(h);
+                            base_ring_thickness_mm.to_bits().hash(h);
+                            anchor_bolt_count.hash(h);
+                            anchor_bolt_circle_mm.to_bits().hash(h);
+                        });
+                        render_dialog_sheet_preview(
+                            ui,
+                            ctx,
+                            &DialogSheetPreviewSpec {
+                                cache_id: skirt_sheet_id,
+                                tab_uid: 0,
+                                params_hash,
+                                view_kind: extra_view_kind::SKIRT,
+                                desired_size: Vec2::new(255.0, 220.0),
+                                enlarged_title: "塔器裙座国标工程图纸 (NB/T 47041)",
+                            },
+                            || {
+                                build_skirt_dialog_sheet(
+                                    *top_diameter_mm,
+                                    *bottom_diameter_mm,
+                                    *height_mm,
+                                    *thickness_mm,
+                                    *base_ring_od_mm,
+                                    *base_ring_thickness_mm,
+                                    *anchor_bolt_count,
+                                    *anchor_bolt_circle_mm,
+                                )
+                            },
+                        );
+                    } else {
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 255.0, 235.0);
+                        diagrams::draw_skirt_diagram(
+                            ui.painter(),
+                            rect,
+                            *top_diameter_mm,
+                            *bottom_diameter_mm,
+                            *thickness_mm,
+                            *height_mm,
+                            *anchor_bolt_circle_mm,
+                            *anchor_bolt_count,
+                            anchor_bolt_size,
+                        );
+                    }
                 });
             });
 
@@ -938,6 +991,10 @@ pub fn show_skirt_dialog(
     ctx.data_mut(|d| d.insert_temp(ui_id, ui_st));
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+        clear_dialog_sheet_preview(
+            ctx,
+            egui::Id::NULL.with(("pv_dlg_sheet_skirt", edit_id.unwrap_or(0))),
+        );
     } else {
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }
@@ -1347,6 +1404,10 @@ pub fn show_gasket_dialog(
     .unwrap_or(DialogAction::None);
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+        clear_dialog_sheet_preview(
+            ctx,
+            egui::Id::NULL.with(("pv_dlg_sheet_tubesheet", edit_id.unwrap_or(0))),
+        );
     } else {
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }
@@ -1403,9 +1464,9 @@ pub fn show_tubesheet_dialog(
     let init_tp = find_gb151_tube_pitch(*tube_od_mm);
     let init_ts_dev = init_tp.is_none_or(|tp| (*tube_pitch_mm - tp.min_pitch_mm).abs() > 0.1);
     let mut std_hdr = load_dialog_std_hdr(ctx, std_id, "GB/T 151-2014", is_edit, init_ts_dev);
-    let action = crate::dialog_helpers::cad_modal_dialog(
+    let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
-        "pv_dlg_skirt_parts_3",
+        "tubesheet_param",
         "固定管板 · GB/T 151-2014",
         [650.0, 445.0],
         keep_open,
@@ -1509,16 +1570,63 @@ pub fn show_tubesheet_dialog(
                             });
                     });
                 });
-                let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 185.0);
-                diagrams::draw_tubesheet_diagram(
-                    ui.painter(),
-                    rect,
-                    *outer_diameter_mm,
-                    *thickness_mm,
-                    *tube_od_mm,
-                    *tube_pitch_mm,
-                    *hole_count,
-                );
+                ui.vertical(|ui| {
+                    let ts_sheet_id =
+                        egui::Id::NULL.with(("pv_dlg_sheet_tubesheet", edit_id.unwrap_or(0)));
+                    let mut show_std_sheet = false;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("管板图示 / 国标图")
+                                .size(10.5)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            show_std_sheet = dialog_sheet_toggle_ui(ui, ctx, ts_sheet_id);
+                        });
+                    });
+                    if show_std_sheet {
+                        let params_hash = sheet_params_hash(|h| {
+                            use std::hash::Hash;
+                            name.hash(h);
+                            outer_diameter_mm.to_bits().hash(h);
+                            tube_od_mm.to_bits().hash(h);
+                            tube_pitch_mm.to_bits().hash(h);
+                            hole_count.hash(h);
+                        });
+                        render_dialog_sheet_preview(
+                            ui,
+                            ctx,
+                            &DialogSheetPreviewSpec {
+                                cache_id: ts_sheet_id,
+                                tab_uid: 0,
+                                params_hash,
+                                view_kind: extra_view_kind::TUBESHEET,
+                                desired_size: Vec2::new(235.0, 175.0),
+                                enlarged_title: "固定管板与布管国标工程图纸 (GB/T 151)",
+                            },
+                            || {
+                                build_tubesheet_dialog_sheet(
+                                    name,
+                                    *outer_diameter_mm,
+                                    *tube_od_mm,
+                                    *tube_pitch_mm,
+                                    *hole_count,
+                                )
+                            },
+                        );
+                    } else {
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 185.0);
+                        diagrams::draw_tubesheet_diagram(
+                            ui.painter(),
+                            rect,
+                            *outer_diameter_mm,
+                            *thickness_mm,
+                            *tube_od_mm,
+                            *tube_pitch_mm,
+                            *hole_count,
+                        );
+                    }
+                });
             });
 
             ui.add_space(4.0);
@@ -1557,6 +1665,10 @@ pub fn show_tubesheet_dialog(
     .unwrap_or(DialogAction::None);
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+        clear_dialog_sheet_preview(
+            ctx,
+            egui::Id::NULL.with(("pv_dlg_sheet_tubesheet", edit_id.unwrap_or(0))),
+        );
     } else {
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }
@@ -1627,9 +1739,9 @@ pub fn show_flat_cover_dialog(
         is_edit,
         (*thickness_mm - rec_std_thk).abs() > 0.1,
     );
-    let action = crate::dialog_helpers::cad_modal_dialog(
+    let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
-        "pv_dlg_skirt_parts_4",
+        "flat_cover_param",
         "平盖封头 · GB/T 150.3-2024",
         [655.0, 425.0],
         keep_open,
@@ -1720,15 +1832,61 @@ pub fn show_flat_cover_dialog(
                             });
                     });
                 });
-                let (rect, _) =
-                    ui.allocate_exact_size(Vec2::new(225.0, 160.0), egui::Sense::hover());
-                diagrams::draw_flat_cover_diagram(
-                    ui.painter(),
-                    rect,
-                    *outer_diameter_mm,
-                    *thickness_mm,
-                    ref_t_weld,
-                );
+                ui.vertical(|ui| {
+                    let fc_sheet_id =
+                        egui::Id::NULL.with(("pv_dlg_sheet_flat_cover", edit_id.unwrap_or(0)));
+                    let mut show_std_sheet = false;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("平盖简图 / 国标图")
+                                .size(10.5)
+                                .color(theme::TEXT_SECONDARY),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            show_std_sheet = dialog_sheet_toggle_ui(ui, ctx, fc_sheet_id);
+                        });
+                    });
+                    if show_std_sheet {
+                        let params_hash = sheet_params_hash(|h| {
+                            use std::hash::Hash;
+                            outer_diameter_mm.to_bits().hash(h);
+                            thickness_mm.to_bits().hash(h);
+                            rec_std_thk.to_bits().hash(h);
+                            material.hash(h);
+                        });
+                        render_dialog_sheet_preview(
+                            ui,
+                            ctx,
+                            &DialogSheetPreviewSpec {
+                                cache_id: fc_sheet_id,
+                                tab_uid: 0,
+                                params_hash,
+                                view_kind: extra_view_kind::FLAT_COVER,
+                                desired_size: Vec2::new(225.0, 150.0),
+                                enlarged_title: "平盖封头与坡口国标工程图纸 (GB/T 150.3)",
+                            },
+                            || {
+                                build_flat_cover_dialog_sheet(
+                                    *outer_diameter_mm,
+                                    *thickness_mm,
+                                    rec_std_thk,
+                                    "对接/焊接坡口",
+                                    material,
+                                )
+                            },
+                        );
+                    } else {
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(225.0, 160.0), egui::Sense::hover());
+                        diagrams::draw_flat_cover_diagram(
+                            ui.painter(),
+                            rect,
+                            *outer_diameter_mm,
+                            *thickness_mm,
+                            ref_t_weld,
+                        );
+                    }
+                });
             });
             ui.add_space(4.0);
             gh_bottom_summary_bar(
@@ -1768,6 +1926,10 @@ pub fn show_flat_cover_dialog(
     .unwrap_or(DialogAction::None);
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+        clear_dialog_sheet_preview(
+            ctx,
+            egui::Id::NULL.with(("pv_dlg_sheet_flat_cover", edit_id.unwrap_or(0))),
+        );
     } else {
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }

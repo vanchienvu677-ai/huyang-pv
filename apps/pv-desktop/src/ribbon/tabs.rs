@@ -180,17 +180,27 @@ pub(super) fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
             let dlg = ActiveDialog::new_nozzle_smart(app, true);
             app.open_new_dialog(dlg);
         }
-        if ribbon_large_btn(ui, CadIcon::BatchNozzle, "批量管口导入", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_batch_nozzles(di));
-        }
-        // SEC-21：管口表双向驱动（提取 → 编辑 → 回写并驱动图纸）
-        if ribbon_large_btn(ui, CadIcon::NozzleText, "管口表联动", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::BatchNozzle, "管口工作台", false, None)
+            .on_hover_text("管口表管理工作台：批量新增、CSV 导入预检与既有管口双向回写")
+            .clicked()
+        {
             let dlg = app
                 .engine
                 .current()
-                .map(|tab| ActiveDialog::new_nozzle_schedule_editor(&tab.doc))
+                .map(|tab| ActiveDialog::new_nozzle_workbench(&tab.doc, di, 1))
                 .unwrap_or_else(|| {
-                    ActiveDialog::new_nozzle_schedule_editor(&pv_model::presets::empty_document(0))
+                    ActiveDialog::new_nozzle_workbench(&pv_model::presets::empty_document(0), di, 1)
+                });
+            app.open_new_dialog(dlg);
+        }
+        // SEC-21：管口表双向驱动（同工作台直达管口总表编辑）
+        if ribbon_large_btn(ui, CadIcon::NozzleText, "管口总表", false, None).clicked() {
+            let dlg = app
+                .engine
+                .current()
+                .map(|tab| ActiveDialog::new_nozzle_workbench(&tab.doc, di, 0))
+                .unwrap_or_else(|| {
+                    ActiveDialog::new_nozzle_workbench(&pv_model::presets::empty_document(0), di, 0)
                 });
             app.open_new_dialog(dlg);
         }

@@ -1527,8 +1527,8 @@ impl PvStudioApp {
                 UiAction::SetContextMenu(menu) => {
                     self.ui.viewport_context_menu = menu;
                 }
-                UiAction::OpenTriClipDialog => {
-                    self.dialogs.active_dialog = Some(ActiveDialog::TriClip);
+                UiAction::OpenClipDrawer => {
+                    InspectorTab::open_clip_drawer(self, ctx);
                 }
                 UiAction::FitView => self.engine.fit_current_view(),
                 UiAction::ApplyStandardView(sv) => self.engine.apply_standard_view(sv),

@@ -367,7 +367,7 @@ pub enum UiAction {
     ClearSelection,
     SelectNode(pv_model::NodeId),
     SetContextMenu(Option<(Option<pv_model::NodeId>, egui::Pos2)>),
-    OpenTriClipDialog,
+    OpenClipDrawer,
     FitView,
     ApplyStandardView(pv_viewport::StandardView),
     ShowAllParts,

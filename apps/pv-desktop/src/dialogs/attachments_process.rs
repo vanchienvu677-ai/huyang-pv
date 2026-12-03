@@ -48,9 +48,9 @@ pub(super) fn try_show_process_attachment_dialog(
             let is_edit = edit_id.is_some();
             let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_proc_1",
+                "support_leg_param",
                 "立式腿式支座 · NB/T 47065.2-2018",
                 [695.0, 535.0],
                 &mut keep_open,
@@ -156,16 +156,69 @@ pub(super) fn try_show_process_attachment_dialog(
                                 });
                             });
                         });
-                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 215.0);
-                        diagrams::draw_support_leg_diagram(
-                            ui.painter(),
-                            rect,
-                            leg_type.label(),
-                            *count,
-                            *leg_height_mm,
-                            *section_size_mm,
-                            *has_repad,
-                        );
+                        ui.vertical(|ui| {
+                            let leg_sheet_id =
+                                egui::Id::NULL.with(("pv_dlg_sheet_support_leg", edit_id.unwrap_or(0)));
+                            let mut show_std_sheet = false;
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("支腿简图 / 国标图")
+                                        .size(10.5)
+                                        .color(theme::TEXT_SECONDARY),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        show_std_sheet =
+                                            dialog_sheet_toggle_ui(ui, ctx, leg_sheet_id);
+                                    },
+                                );
+                            });
+                            if show_std_sheet {
+                                let params_hash = sheet_params_hash(|h| {
+                                    use std::hash::Hash;
+                                    leg_height_mm.to_bits().hash(h);
+                                    section_size_mm.to_bits().hash(h);
+                                    count.hash(h);
+                                    material.hash(h);
+                                });
+                                let pad_d = (*section_size_mm * 1.6).max(200.0);
+                                render_dialog_sheet_preview(
+                                    ui,
+                                    ctx,
+                                    &DialogSheetPreviewSpec {
+                                        cache_id: leg_sheet_id,
+                                        tab_uid: 0,
+                                        params_hash,
+                                        view_kind:
+                                            crate::dialog_helpers::extra_view_kind::SUPPORT_LEG_LUG,
+                                        desired_size: Vec2::new(235.0, 200.0),
+                                        enlarged_title: "立式支柱腿国标工程图纸 (NB/T 47065.2)",
+                                    },
+                                    || {
+                                        crate::dialog_helpers::build_support_leg_lug_dialog_sheet(
+                                            false,
+                                            *section_size_mm,
+                                            *leg_height_mm,
+                                            pad_d,
+                                            *count,
+                                            material,
+                                        )
+                                    },
+                                );
+                            } else {
+                                let (rect, _) = diagrams::adaptive_diagram_rect(ui, 235.0, 215.0);
+                                diagrams::draw_support_leg_diagram(
+                                    ui.painter(),
+                                    rect,
+                                    leg_type.label(),
+                                    *count,
+                                    *leg_height_mm,
+                                    *section_size_mm,
+                                    *has_repad,
+                                );
+                            }
+                        });
                     });
                     ui.add_space(4.0);
                     if let Some(l) = std_leg {
@@ -253,8 +306,66 @@ pub(super) fn try_show_process_attachment_dialog(
             }
             if close_clicked || !keep_open {
                 ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
+                clear_dialog_sheet_preview(
+                    ctx,
+                    egui::Id::NULL.with(("pv_dlg_sheet_support_leg", edit_id.unwrap_or(0))),
+                );
             } else {
                 ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
+            }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let sleg_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || sleg_pid.is_some() {
+                let sleg_kind = AttachmentKind::SupportLeg {
+                    leg_type: *leg_type,
+                    count: *count,
+                    leg_height_mm: *leg_height_mm,
+                    section_size_mm: *section_size_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    start_angle_deg: *start_angle_deg,
+                    has_repad: *has_repad,
+                };
+                let sleg_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    (*leg_type as u8).hash(h);
+                    count.hash(h);
+                    leg_height_mm.to_bits().hash(h);
+                    section_size_mm.to_bits().hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    start_angle_deg.to_bits().hash(h);
+                    has_repad.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "support_leg_param",
+                    sleg_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: sleg_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: sleg_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: sleg_kind.clone(),
+                        visual: PartVisual::rgb(138, 178, 62),
+                    },
+                );
             }
         }
         ActiveDialog::LiftingLug {
@@ -290,9 +401,9 @@ pub(super) fn try_show_process_attachment_dialog(
             let is_edit = edit_id.is_some();
             let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_proc_2",
+                "lifting_lug_param",
                 "吊耳 / 轴耳 / 顶板吊耳 · HG/T 21574-2018",
                 [695.0, 495.0],
                 &mut keep_open,
@@ -635,6 +746,66 @@ pub(super) fn try_show_process_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            if open_formula_report.is_none() {
+                state.keep_open = keep_open;
+                state.close_clicked = close_clicked;
+                if submit_cmd.is_some() {
+                    state.submit_cmd = submit_cmd.take();
+                }
+                state.extra_cmds.append(&mut extra_cmds);
+                let ll_pid = pctx
+                    .as_ref()
+                    .map(|p| p.parent_id)
+                    .or_else(|| resolve_target_main_id(app));
+                if edit_id.is_some() || ll_pid.is_some() {
+                    let ll_kind = AttachmentKind::LiftingLug {
+                        lug_kind: *lug_kind,
+                        count: *count,
+                        rated_load_ton: *rated_load_ton,
+                        axial_offset_mm: *axial_offset_mm,
+                        start_angle_deg: *start_angle_deg,
+                        projection_mm: *projection_mm,
+                        sling_angle_deg: *sling_angle_deg,
+                        device_dn_mm: *device_dn_mm,
+                        head_thk_mm: *head_thk_mm,
+                        pin_shaft_dia_mm: *pin_shaft_dia_mm,
+                        head_kind_idx: *head_kind_idx,
+                    };
+                    let ll_hash = sheet_params_hash(|h| {
+                        use std::hash::Hash;
+                        name.hash(h);
+                        material.hash(h);
+                        (*lug_kind as u8).hash(h);
+                        count.hash(h);
+                        rated_load_ton.to_bits().hash(h);
+                        axial_offset_mm.to_bits().hash(h);
+                        start_angle_deg.to_bits().hash(h);
+                        projection_mm.to_bits().hash(h);
+                        sling_angle_deg.to_bits().hash(h);
+                    });
+                    sync_live_preview_tx(
+                        app,
+                        ctx,
+                        state,
+                        "lifting_lug_param",
+                        ll_hash,
+                        *edit_id,
+                        |id| EngineCommand::UpdateAttachment {
+                            node_id: id,
+                            name: name.clone(),
+                            material: material.clone(),
+                            kind: ll_kind.clone(),
+                        },
+                        || EngineCommand::AttachToMain {
+                            parent_main_id: ll_pid.unwrap_or(0),
+                            name: name.clone(),
+                            material: material.clone(),
+                            kind: ll_kind.clone(),
+                            visual: PartVisual::rgb(232, 162, 42),
+                        },
+                    );
+                }
+            }
         }
         ActiveDialog::SightGlass {
             edit_id,
@@ -660,9 +831,9 @@ pub(super) fn try_show_process_attachment_dialog(
             let is_edit = edit_id.is_some();
             let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_proc_3",
+                "sight_glass_param",
                 "压力容器视镜 · NB/T 47017-2011 / HG/T 21619~21620",
                 [685.0, 480.0],
                 &mut keep_open,
@@ -740,8 +911,18 @@ pub(super) fn try_show_process_attachment_dialog(
                                     ui.end_row();
                                     ui.label("法兰材质:");
                                     ui.horizontal(|ui| {
-                                        ui.text_edit_singleline(flange_material)
-                                            .on_hover_text("留空表示沿用元件材料（视镜座/压紧环法兰）");
+                                        let fallback_mat = if material.trim().is_empty() {
+                                            shell_mat.as_deref()
+                                        } else {
+                                            Some(material.as_str())
+                                        };
+                                        material_picker_ui(
+                                            ui,
+                                            "sg_flange_mat",
+                                            flange_material,
+                                            fallback_mat,
+                                            115.0,
+                                        );
                                         if !material.trim().is_empty()
                                             && ui.small_button("同元件材料").clicked()
                                         {
@@ -864,6 +1045,62 @@ pub(super) fn try_show_process_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let sg_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || sg_pid.is_some() {
+                let sg_kind = AttachmentKind::SightGlass {
+                    glass_kind: *glass_kind,
+                    dn_mm: *dn_mm,
+                    slot_length_mm: *slot_length_mm,
+                    projection_mm: *projection_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    pn_mpa: *pn_mpa,
+                    glass_material: glass_material.trim().to_string(),
+                    flange_material: flange_material.trim().to_string(),
+                };
+                let sg_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    (*glass_kind as u8).hash(h);
+                    dn_mm.to_bits().hash(h);
+                    slot_length_mm.to_bits().hash(h);
+                    projection_mm.to_bits().hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    angle_deg.to_bits().hash(h);
+                    pn_mpa.to_bits().hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "sight_glass_param",
+                    sg_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: sg_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: sg_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: sg_kind.clone(),
+                        visual: PartVisual::rgb(52, 186, 212),
+                    },
+                );
+            }
         }
         ActiveDialog::TowerInternal {
             edit_id,
@@ -887,9 +1124,9 @@ pub(super) fn try_show_process_attachment_dialog(
             let is_edit = edit_id.is_some();
             let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_proc_4",
+                "tower_internal_param",
                 "塔盘 / 填料层 / 丝网除沫器 · HG/T 21618-1998",
                 [680.0, 455.0],
                 &mut keep_open,
@@ -1103,6 +1340,65 @@ pub(super) fn try_show_process_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let ti_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || ti_pid.is_some() {
+                let ti_kind = AttachmentKind::TowerInternal {
+                    internal_kind: *internal_kind,
+                    axial_start_mm: *axial_start_mm,
+                    layer_count: *layer_count,
+                    tray_spacing_mm: *tray_spacing_mm,
+                    layer_thickness_mm: *layer_thickness_mm,
+                    diameter_mm: *diameter_mm,
+                    tray_start_no: *tray_start_no,
+                    tray_no_step: *tray_no_step,
+                    support_ring_width_mm: *support_ring_width_mm,
+                    support_ring_thickness_mm: *support_ring_thickness_mm,
+                    downcomer_thickness_mm: *downcomer_thickness_mm,
+                    packing_material: packing_material.trim().to_string(),
+                    packing_bulk_density_kg_m3: *packing_bulk_density_kg_m3,
+                };
+                let ti_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    (*internal_kind as u8).hash(h);
+                    axial_start_mm.to_bits().hash(h);
+                    layer_count.hash(h);
+                    tray_spacing_mm.to_bits().hash(h);
+                    layer_thickness_mm.to_bits().hash(h);
+                    diameter_mm.to_bits().hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "tower_internal_param",
+                    ti_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: ti_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: ti_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: ti_kind.clone(),
+                        visual: PartVisual::rgb(218, 178, 68),
+                    },
+                );
+            }
         }
         ActiveDialog::NameplateAndGround {
             edit_id,
@@ -1117,9 +1413,9 @@ pub(super) fn try_show_process_attachment_dialog(
             let is_edit = edit_id.is_some();
             let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_proc_5",
+                "nameplate_ground_param",
                 "铭牌座与静电接地极 · TSG 21-2016",
                 [640.0, 405.0],
                 &mut keep_open,
@@ -1267,6 +1563,54 @@ pub(super) fn try_show_process_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let np_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || np_pid.is_some() {
+                let np_kind = AttachmentKind::NameplateAndGround {
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    insulation_thickness_mm: *insulation_thickness_mm,
+                    has_ground_lug: *has_ground_lug,
+                };
+                let np_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    angle_deg.to_bits().hash(h);
+                    insulation_thickness_mm.to_bits().hash(h);
+                    has_ground_lug.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "nameplate_ground_param",
+                    np_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: np_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: np_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: np_kind.clone(),
+                        visual: PartVisual::rgb(218, 178, 62),
+                    },
+                );
+            }
         }
         ActiveDialog::LevelGauge {
             edit_id,
@@ -1297,9 +1641,9 @@ pub(super) fn try_show_process_attachment_dialog(
             let is_edit = edit_id.is_some();
             let btn = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_proc_6",
+                "level_gauge_param",
                 "磁翻板 / 玻璃板液位计 · HG/T 21584 / 21588-2016",
                 [680.0, 490.0],
                 &mut keep_open,
@@ -1493,6 +1837,63 @@ pub(super) fn try_show_process_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let lg_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || lg_pid.is_some() {
+                let lg_kind = AttachmentKind::LevelGauge {
+                    dn_mm: *dn_mm,
+                    center_distance_mm: *center_distance_mm,
+                    projection_mm: *projection_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    pn_mpa: *pn_mpa,
+                    is_magnetic: *is_magnetic,
+                    has_drain_valve: *has_drain_valve,
+                    has_heat_tracing: *has_heat_tracing,
+                    has_remote_transmitter: *has_remote_transmitter,
+                };
+                let lg_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    dn_mm.to_bits().hash(h);
+                    center_distance_mm.to_bits().hash(h);
+                    projection_mm.to_bits().hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    angle_deg.to_bits().hash(h);
+                    pn_mpa.to_bits().hash(h);
+                    is_magnetic.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "level_gauge_param",
+                    lg_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: lg_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: lg_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: lg_kind.clone(),
+                        visual: PartVisual::rgb(216, 74, 68),
+                    },
+                );
+            }
         }
         ActiveDialog::Handhole {
             edit_id,
@@ -1517,9 +1918,9 @@ pub(super) fn try_show_process_attachment_dialog(
                 *pn_mpa,
             );
             let can_confirm_cell = std::cell::Cell::new(true);
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_proc_7",
+                "handhole_param",
                 "手孔 / 回转盖快开手孔 · HG/T 21528~21535-2014",
                 [680.0, 470.0],
                 &mut keep_open,
@@ -1776,6 +2177,58 @@ pub(super) fn try_show_process_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let hh_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || hh_pid.is_some() {
+                let hh_kind = AttachmentKind::Handhole {
+                    dn_mm: *dn_mm,
+                    projection_mm: *projection_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    pn_mpa: *pn_mpa,
+                    is_quick_open: *is_quick_open,
+                };
+                let hh_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    dn_mm.to_bits().hash(h);
+                    projection_mm.to_bits().hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    angle_deg.to_bits().hash(h);
+                    pn_mpa.to_bits().hash(h);
+                    is_quick_open.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "handhole_param",
+                    hh_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: hh_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: hh_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: hh_kind.clone(),
+                        visual: PartVisual::rgb(78, 176, 132),
+                    },
+                );
+            }
         }
         _ => {
             handled = false;
@@ -1783,12 +2236,10 @@ pub(super) fn try_show_process_attachment_dialog(
     }
 
     if let Some(report) = open_formula_report {
-        *dlg = ActiveDialog::FormulaCalcView {
-            report,
-            math_mode: true,
-            decimals: 2,
-            export_hint: String::new(),
-        };
+        if let Some(token) = app.dialogs.dialog_undo_token.take() {
+            let _ = app.engine.rollback_undo_transaction(token);
+        }
+        *dlg = ActiveDialog::new_formula_calculator(report, 2);
         keep_open = true;
         close_clicked = false;
     }
