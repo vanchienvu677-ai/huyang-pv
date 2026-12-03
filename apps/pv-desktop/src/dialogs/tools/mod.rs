@@ -1828,7 +1828,7 @@ pub(super) fn try_show_tool_dialog(
             let close_now = crate::dialog_helpers::cad_modal_dialog(
                 ctx,
                 "pv_dlg_tools_mod_7",
-                "3D 干涉与 50mm 安全净距检查报告",
+                "3D 干涉与规范净距检查报告",
                 [650.0, 465.0],
                 &mut keep_open,
                 |ui| {

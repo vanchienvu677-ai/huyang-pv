@@ -49,19 +49,21 @@ pub use wizard::{
 };
 
 pub use pv_calc::{
-    ChamberPlotPoint, CoilNozzleConflict, ComponentStrengthCheck, FlangeMatGroup, FormulaReport,
-    FormulaSection, FormulaStep, InsulationPaintEstimate, IssueSeverity, LiftingLugCalcInput,
-    LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry, LugHeadKind, MAX_SLING_ANGLE_DEG,
+    BoltTorqueEstimate, ChamberPlotPoint, CoilNozzleConflict, ComponentStrengthCheck,
+    FlangeMatGroup, FlangeMawpAuditItem, FormulaReport, FormulaSection, FormulaStep,
+    InsulationPaintEstimate, IssueSeverity, LiftingLugCalcInput, LiftingLugCalcResult,
+    LiftingLugEngine, LiftingLugGeometry, LugHeadKind, MAX_SLING_ANGLE_DEG,
     MaterialPropertyQueryResult, MediumHazardGroup, MediumPhase, NozzleReinforcementCheck,
     PIPE_SCHEDULE_TABLE, PipeScheduleRecord, SiloDesignInput, SiloDetailedInput,
     SiloDetailedResult, SiloEngine, StrengthCalcReport, StrengthEstimator, StrengthReportEngine,
     TechReqCategory, TechReqClause, TechReqOptions, TowerPlatformBatchConfig,
     TowerWindSeismicEngine, TowerWindSeismicInput, TowerWindSeismicResult,
     Tsg21ClassificationResult, ValidationIssue, VesselCategory, assemble_document_tech_reqs,
-    check_coil_nozzle_avoidance, default_ladder_width_for_standard,
-    estimate_document_insulation_paint, format_tech_reqs_numbered, guardrail_height_for_standard,
-    list_gb150_materials, lookup_flange_mawp_20592, lookup_gb150_material, lookup_pipe_schedule,
-    recommend_nozzle_projection_mm,
+    audit_document_flange_mawp, calc_flange_bolt_torque_nm, check_coil_nozzle_avoidance,
+    default_ladder_width_for_standard, estimate_document_insulation_paint,
+    format_tech_reqs_numbered, guardrail_height_for_standard, list_gb150_materials,
+    lookup_flange_mawp_20592, lookup_flange_mawp_asme_class, lookup_gb150_material,
+    lookup_pipe_schedule, recommend_nozzle_projection_mm,
 };
 pub use pv_export::dxf::sheet::{DrawingSheet, Entity2D, TextAlign};
 pub use pv_export::{

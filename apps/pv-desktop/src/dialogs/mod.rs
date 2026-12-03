@@ -48,7 +48,10 @@ pub mod lug_standard_tables;
 mod main_parts;
 mod main_parts_ext;
 mod main_parts_flange_cone;
+mod modeling_context;
 mod tools;
+
+pub(crate) use modeling_context::resolve_target_main_id;
 
 #[cfg(test)]
 #[path = "roundtrip_tests.rs"]
@@ -1175,25 +1178,6 @@ impl ActiveDialog {
                 | Self::HelicalStrake { edit_id: None, .. }
         )
     }
-}
-
-pub(crate) fn resolve_target_main_id(app: &PvStudioApp) -> Option<NodeId> {
-    app.engine.current().and_then(|t| {
-        t.selected_node
-            .filter(|id| t.doc.find_main(*id).is_some())
-            .or_else(|| {
-                t.doc
-                    .assemblies
-                    .first()
-                    .and_then(|a| {
-                        a.main_chain
-                            .iter()
-                            .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
-                    })
-                    .or_else(|| t.doc.assemblies.first().and_then(|a| a.main_chain.first()))
-                    .map(|m| m.id)
-            })
-    })
 }
 
 /// 根据 NB/T 47021~47023 螺栓孔直径 L (mm) 反推标准螺柱规格 M (mm)

@@ -808,17 +808,17 @@ pub(super) fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHand
 
 pub(super) fn render_hx_tolerances_tab(ui: &mut egui::Ui) {
     ui.label(
-        RichText::new("GB/T 151-2014 管壳式热交换器关键制造公差与间隙速查")
+        RichText::new("一、GB/T 151-2014 管壳式热交换器关键制造公差与间隙速查")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
     );
-    ui.add_space(6.0);
-    ScrollArea::both().max_height(390.0).show(ui, |ui| {
+    ui.add_space(4.0);
+    ScrollArea::both().max_height(395.0).show(ui, |ui| {
         Grid::new("hb_hx_tol_grid")
             .striped(true)
             .num_columns(5)
-            .spacing([12.0, 5.0])
+            .spacing([12.0, 4.0])
             .show(ui, |ui| {
                 for h in [
                     "检验项目",
@@ -840,6 +840,113 @@ pub(super) fn render_hx_tolerances_tab(ui: &mut egui::Ui) {
                             .color(theme::ACCENT_DARK),
                     );
                     ui.label(r.note);
+                    ui.end_row();
+                }
+            });
+
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("二、TEMA Table RCB-7.41 管板管孔公差（标准配合 / 紧配合 / 96% / 4%）")
+                .size(12.0)
+                .strong()
+                .color(theme::ACCENT_DARK),
+        );
+        ui.add_space(4.0);
+        Grid::new("hb_tema_hole_grid")
+            .striped(true)
+            .num_columns(7)
+            .spacing([14.0, 4.0])
+            .show(ui, |ui| {
+                for h in [
+                    "管外径 d_o(mm)",
+                    "标准配合孔",
+                    "紧配合孔",
+                    "上偏差(+)",
+                    "下偏差(-)",
+                    "96%超差上限",
+                    "4%超差上限",
+                ] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for r in pv_standards::TEMA_TUBESHEET_HOLE_TOLERANCES {
+                    ui.label(RichText::new(format!("Φ{:.2}", r.tube_od_mm)).strong());
+                    ui.label(
+                        RichText::new(format!("{:.2}", r.standard_fit_hole_mm))
+                            .strong()
+                            .color(theme::ACCENT_DARK),
+                    );
+                    ui.label(format!("{:.2}", r.close_fit_hole_mm));
+                    ui.label(format!("+{:.2}", r.upper_tol_mm));
+                    ui.label(format!("-{:.2}", r.lower_tol_mm));
+                    ui.label(format!("{:.2}", r.over_tol_96pct_mm));
+                    ui.label(format!("{:.2}", r.over_tol_4pct_mm));
+                    ui.end_row();
+                }
+            });
+
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("三、GB/T 29465-2023 浮头外头盖侧配对法兰 & B 型对开钩圈参考系列")
+                .size(12.0)
+                .strong()
+                .color(theme::ACCENT_DARK),
+        );
+        ui.add_space(4.0);
+        Grid::new("hb_gb29465_sfl_grid")
+            .striped(true)
+            .num_columns(7)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                for h in [
+                    "PN(bar)",
+                    "壳体DN",
+                    "外头盖DN",
+                    "法兰外径D",
+                    "节圆K",
+                    "螺栓",
+                    "厚C / 总高H",
+                ] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for r in pv_standards::GB29465_SHELL_FLANGE_STANDARDS {
+                    ui.label(format!("PN{}", r.pn_bar));
+                    ui.label(RichText::new(format!("DN{}", r.shell_dn_mm)).strong());
+                    ui.label(format!("DN{}", r.outer_cover_dn_mm));
+                    ui.label(format!("{:.0}", r.flange_od_mm));
+                    ui.label(format!("{:.0}", r.bcd_mm));
+                    ui.label(format!("{}×{}", r.bolt_count, r.bolt_spec));
+                    ui.label(format!("{:.0} / {:.0}", r.flange_thk_mm, r.total_height_mm));
+                    ui.end_row();
+                }
+            });
+        ui.add_space(6.0);
+        Grid::new("hb_hook_ring_grid")
+            .striped(true)
+            .num_columns(7)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                for h in [
+                    "PN(bar)",
+                    "壳体DN",
+                    "浮头管板外径",
+                    "钩圈外径",
+                    "钩圈厚",
+                    "球冠SR",
+                    "钩圈螺栓",
+                ] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+                for r in pv_standards::FLOATING_HEAD_HOOK_RING_STANDARDS {
+                    ui.label(format!("PN{}", r.pn_bar));
+                    ui.label(RichText::new(format!("DN{}", r.shell_dn_mm)).strong());
+                    ui.label(format!("{:.0}", r.floating_tubesheet_od_mm));
+                    ui.label(format!("{:.0}", r.hook_ring_od_mm));
+                    ui.label(format!("{:.0}", r.hook_ring_thk_mm));
+                    ui.label(format!("{:.0}", r.crown_radius_sr_mm));
+                    ui.label(format!("{}×{}", r.bolt_count, r.bolt_spec));
                     ui.end_row();
                 }
             });

@@ -9,7 +9,7 @@ use pv_ui_kit::theme;
 use pv_viewport::{DisplayMode, StandardView};
 
 /// 平台化快捷键提示：macOS 使用 ⌘/⇧ 符号，其余平台使用 Ctrl/Shift。
-fn shortcut_label(keys: &str) -> String {
+pub(super) fn shortcut_label(keys: &str) -> String {
     #[cfg(target_os = "macos")]
     {
         format!("⌘{}", keys.replace("Shift+", "⇧").replace("Alt+", "⌥"))
@@ -175,6 +175,7 @@ pub(crate) fn render_shared_attachment_submenu(
 
 /// 渲染顶部 7 项一级菜单（文件 / 编辑 / 视图 / 元件 / 校核与工具 / 设置 / 帮助）
 pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
+    let can_edit = app.ui_work_mode() != crate::review_mode::UiWorkMode::Review;
     let has_sel = app.engine.current().and_then(|t| t.selected_node).is_some();
     let has_main = app
         .engine
@@ -258,7 +259,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             app.trigger_native_save_pvdoc(ui.ctx());
             ui.close();
         }
-        if ui.button("工作区管理与批量导入...").clicked() {
+        if ui.button("工作区与参考底模...").clicked() {
             app.open_project_file_io_dialog();
             ui.close();
         }
@@ -319,7 +320,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             format!("撤销 ({})", pv_engine::SHORTCUT_UNDO)
         };
         if ui
-            .add_enabled(undo_depth > 0, egui::Button::new(undo_lbl))
+            .add_enabled(can_edit && undo_depth > 0, egui::Button::new(undo_lbl))
             .clicked()
         {
             app.dispatch_core_command(EngineCommand::Undo);
@@ -331,7 +332,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             format!("重做 ({})", pv_engine::SHORTCUT_REDO)
         };
         if ui
-            .add_enabled(redo_depth > 0, egui::Button::new(redo_lbl))
+            .add_enabled(can_edit && redo_depth > 0, egui::Button::new(redo_lbl))
             .clicked()
         {
             app.dispatch_core_command(EngineCommand::Redo);
@@ -339,7 +340,10 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         ui.separator();
         if ui
-            .add_enabled(has_sel, egui::Button::new("编辑选中构件参数..."))
+            .add_enabled(
+                can_edit && has_sel,
+                egui::Button::new("编辑选中构件参数..."),
+            )
             .clicked()
         {
             app.open_edit_dialog_for_selected();
@@ -347,7 +351,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ui
             .add_enabled(
-                has_sel,
+                can_edit && has_sel,
                 egui::Button::new(format!("复制选中构件 ({})", shortcut_label("D"))),
             )
             .clicked()
@@ -358,7 +362,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         if ui
-            .add_enabled(has_sel, egui::Button::new("删除选中构件 (Del)"))
+            .add_enabled(can_edit && has_sel, egui::Button::new("删除选中构件 (Del)"))
             .clicked()
         {
             if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
@@ -367,22 +371,34 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         ui.separator();
-        if ui.button("立式 / 卧式姿态转换").clicked() {
+        if ui
+            .add_enabled(can_edit, egui::Button::new("立式 / 卧式姿态转换"))
+            .clicked()
+        {
             let ap_idx = crate::dialogs::resolve_active_assembly_index(app);
             app.dispatch_core_command(EngineCommand::ToggleOrientation {
                 assembly_index: ap_idx,
             });
             ui.close();
         }
-        if ui.button("批量换材...").clicked() {
+        if ui
+            .add_enabled(can_edit, egui::Button::new("批量换材..."))
+            .clicked()
+        {
             app.trigger_registered_command(ui.ctx(), "edit.batch_material");
             ui.close();
         }
-        if ui.button("液位与保温估算...").clicked() {
+        if ui.button("液位与保温涂装...").clicked() {
             app.trigger_registered_command(ui.ctx(), "edit.batch_liquid_insulation");
             ui.close();
         }
-        if ui.button("管口表管理工作台 (总表联动)...").clicked() {
+        if ui
+            .add_enabled(
+                can_edit,
+                egui::Button::new("管口表管理工作台 (总表联动)..."),
+            )
+            .clicked()
+        {
             let di = app.suggested_diameter_mm();
             if let Some(tab) = app.engine.current() {
                 let dlg = ActiveDialog::new_nozzle_workbench(&tab.doc, di, 0);
@@ -467,6 +483,27 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         }
         if ui.button("切换壳体半透明 (X)").clicked() {
             app.engine.toggle_xray();
+            ui.close();
+        }
+        if ui
+            .add_enabled(has_sel, egui::Button::new("隐藏选中构件 (H)"))
+            .clicked()
+        {
+            if let Some((sel_id, mut vis)) = app.engine.current().and_then(|t| {
+                let id = t.selected_node?;
+                let v = t
+                    .doc
+                    .find_main(id)
+                    .map(|m| m.visual)
+                    .or_else(|| t.doc.find_attachment(id).map(|a| a.visual))?;
+                Some((id, v))
+            }) {
+                vis.visible = false;
+                app.engine.dispatch(EngineCommand::SetPartVisual {
+                    node_id: sel_id,
+                    visual: vis,
+                });
+            }
             ui.close();
         }
         if ui
@@ -592,92 +629,101 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         });
     });
 
-    // 4. 元件（新增一级菜单）
+    // 4. 元件（审图只读模式下整体灰显锁定）
     ui.menu_button("元件", |ui| {
-        ui.menu_button("主构件", |ui| {
-            if ui.button("筒体...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_cylinder(di));
-                ui.close();
-            }
-            if ui.button("椭圆封头...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_elliptical_head(di));
-                ui.close();
-            }
-            if ui.button("锥壳...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_cone(di));
-                ui.close();
-            }
-            if ui.button("球 / 碟 / 球冠封头...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_spherical_dished_head(di));
-                ui.close();
-            }
-            if ui.button("平盖封头...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_flat_cover(di));
-                ui.close();
-            }
-            if ui.button("波形膨胀节...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_expansion_joint(di));
-                ui.close();
-            }
+        ui.add_enabled_ui(can_edit, |ui| {
+            ui.menu_button("主构件", |ui| {
+                if ui.button("筒体...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_cylinder(di));
+                    ui.close();
+                }
+                if ui.button("椭圆封头...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_elliptical_head(di));
+                    ui.close();
+                }
+                if ui.button("锥壳...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_cone(di));
+                    ui.close();
+                }
+                if ui.button("球 / 碟 / 球冠封头...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_spherical_dished_head(di));
+                    ui.close();
+                }
+                if ui.button("平盖封头...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_flat_cover(di));
+                    ui.close();
+                }
+                if ui.button("波形膨胀节...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_expansion_joint(di));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("设备法兰...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_flange(di));
+                    ui.close();
+                }
+                if ui.button("设备垫片...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_gasket(di));
+                    ui.close();
+                }
+                if ui.button("固定管板...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_tubesheet(di));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("塔器裙座...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_skirt(di));
+                    ui.close();
+                }
+            });
+
+            ui.add_enabled_ui(has_main, |ui| {
+                if let Some(dlg) = render_shared_attachment_submenu(app, ui, di) {
+                    app.open_new_dialog(dlg);
+                    ui.close();
+                }
+            });
+
             ui.separator();
-            if ui.button("设备法兰...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_flange(di));
-                ui.close();
-            }
-            if ui.button("设备垫片...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_gasket(di));
-                ui.close();
-            }
-            if ui.button("固定管板...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_tubesheet(di));
-                ui.close();
-            }
+            ui.menu_button("专有设备件", |ui| {
+                if ui.button("换热器 2D 布管...").clicked() {
+                    app.trigger_registered_command(ui.ctx(), "hx.tube_layout");
+                    ui.close();
+                }
+                if ui.button("球罐球壳...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_sphere_shell(di));
+                    ui.close();
+                }
+                if ui.button("球罐赤道支柱...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_sphere_columns(di));
+                    ui.close();
+                }
+                if ui.button("常压储罐罐底...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_tank_bottom(di));
+                    ui.close();
+                }
+                if ui.button("常压储罐拱顶...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_tank_roof(
+                        di,
+                        pv_model::TankRoofKind::Dome,
+                    ));
+                    ui.close();
+                }
+                if ui.button("常压储罐锥顶...").clicked() {
+                    app.open_new_dialog(ActiveDialog::new_tank_roof(
+                        di,
+                        pv_model::TankRoofKind::Cone,
+                    ));
+                    ui.close();
+                }
+            });
+
             ui.separator();
-            if ui.button("塔器裙座...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_skirt(di));
+            if ui.button("新增装配点...").clicked() {
+                crate::app_overlays::open_new_assembly_point_modal(app, ui.ctx());
                 ui.close();
             }
         });
-
-        ui.add_enabled_ui(has_main, |ui| {
-            if let Some(dlg) = render_shared_attachment_submenu(app, ui, di) {
-                app.open_new_dialog(dlg);
-                ui.close();
-            }
-        });
-
-        ui.separator();
-        ui.menu_button("专有设备件", |ui| {
-            if ui.button("换热器 2D 布管...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_tube_layout(di));
-                ui.close();
-            }
-            if ui.button("球罐球壳...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_sphere_shell(di));
-                ui.close();
-            }
-            if ui.button("球罐赤道支柱...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_sphere_columns(di));
-                ui.close();
-            }
-            if ui.button("常压储罐罐底...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_tank_bottom(di));
-                ui.close();
-            }
-            if ui.button("常压储罐拱顶...").clicked() {
-                app.open_new_dialog(ActiveDialog::new_tank_roof(
-                    di,
-                    pv_model::TankRoofKind::Dome,
-                ));
-                ui.close();
-            }
-        });
-
-        ui.separator();
-        if ui.button("新增装配点...").clicked() {
-            crate::app_overlays::open_new_assembly_point_modal(app, ui.ctx());
-            ui.close();
-        }
     });
 
     // 5. 校核与工具（新增一级菜单）
@@ -690,11 +736,11 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_strength_calc_dialog();
             ui.close();
         }
-        if ui.button("3D 干涉与安全净距检查...").clicked() {
+        if ui.button("3D 干涉与规范净距检查...").clicked() {
             app.trigger_registered_command(ui.ctx(), "inspect.clash");
             ui.close();
         }
-        if ui.button("工程规范速查工具箱...").clicked() {
+        if ui.button("工程规范速查...").clicked() {
             app.open_code_handbook_dialog();
             ui.close();
         }
@@ -780,11 +826,11 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             app.open_material_preset_dialog();
             ui.close();
         }
-        if ui.button("企业数据与图纸表头设置...").clicked() {
+        if ui.button("企业信息与图签设置...").clicked() {
             app.open_enterprise_settings_dialog();
             ui.close();
         }
-        if ui.button("导出默认参数选项...").clicked() {
+        if ui.button("导出配置...").clicked() {
             app.open_export_config_dialog();
             ui.close();
         }
