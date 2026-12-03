@@ -1062,7 +1062,7 @@ pub(super) fn try_show_nozzle_dialog(
                                         }
                                     });
                                     ui.add_space(4.0);
-                                    gh_group_box(ui, "VCAD 管口 5 类内附件伴随挂载", |ui| {
+                                    gh_group_box(ui, "管口 5 类内附件伴随挂载", |ui| {
                                         ui.checkbox(
                                             &mut noz_ui.attach_internal_baffle,
                                             "随管口同方位伴随挂载内附件（防涡/防冲/筋板/挡板/缓冲）",
