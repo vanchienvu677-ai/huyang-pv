@@ -1437,3 +1437,35 @@ fn batch_nozzles_preset_rows_carry_no_default_or_inferred_flags() -> Result<(), 
     }
     Ok(())
 }
+
+/// 回归测试：筒体与锥壳弹窗关闭/提交清理 `clear_dialog_sheet_preview` 不得在
+/// `ctx.data_mut` 闭包内重入 `ctx.data_mut` 锁导致主线程死锁
+#[test]
+fn closing_cylinder_and_cone_dialogs_never_deadlock_ctx_data_lock() -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    std::thread::spawn(move || {
+        let mut app = PvStudioApp::new_for_test();
+        let ctx = Context::default();
+        for (label, dlg) in [
+            ("cylinder", ActiveDialog::new_cylinder(1600.0)),
+            ("cone", ActiveDialog::new_cone(1600.0)),
+        ] {
+            app.dialogs.active_dialog = Some(dlg);
+            let mut out_open = ctx.run_ui(egui::RawInput::default(), |ui| {
+                show_active_dialog(&mut app, ui.ctx(), false);
+            });
+            out_open.textures_delta.clear();
+            let mut out_close = ctx.run_ui(egui::RawInput::default(), |ui| {
+                show_active_dialog(&mut app, ui.ctx(), true);
+            });
+            out_close.textures_delta.clear();
+            if app.dialogs.active_dialog.is_some() {
+                let _ = tx.send(Err(format!("{label} 弹窗按 Esc 后未能正常关闭")));
+                return;
+            }
+        }
+        let _ = tx.send(Ok(()));
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .map_err(|e| format!("弹窗关闭帧发生超时（疑似 ctx.data_mut 同线程重入死锁）: {e}"))?
+}

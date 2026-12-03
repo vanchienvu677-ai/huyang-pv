@@ -450,21 +450,23 @@ pub(super) fn try_show_cone_or_flange_dialog(
                     visual: PartVisual::rgba(198, 92, 205, 175),
                 },
             );
-            ctx.data_mut(|d| {
-                if !keep_open || close_clicked {
+            if !keep_open || close_clicked {
+                ctx.data_mut(|d| {
                     d.remove_temp::<usize>(cone_ui_id);
                     d.remove_temp::<u8>(cone_mode_id);
                     d.remove_temp::<f64>(cone_alpha_id);
-                    clear_dialog_sheet_preview(
-                        ctx,
-                        egui::Id::NULL.with(("pv_dlg_sheet_cone", edit_id.unwrap_or(0))),
-                    );
-                } else {
+                });
+                clear_dialog_sheet_preview(
+                    ctx,
+                    egui::Id::NULL.with(("pv_dlg_sheet_cone", edit_id.unwrap_or(0))),
+                );
+            } else {
+                ctx.data_mut(|d| {
                     d.insert_temp(cone_ui_id, cone_tab);
                     d.insert_temp(cone_mode_id, cone_calc_mode);
                     d.insert_temp(cone_alpha_id, locked_alpha_deg);
-                }
-            });
+                });
+            }
         }
         ActiveDialog::EquipmentFlange {
             edit_id,

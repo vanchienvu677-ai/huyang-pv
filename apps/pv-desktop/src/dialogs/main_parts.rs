@@ -1516,17 +1516,13 @@ pub(super) fn try_show_main_part_dialog(
                     }
                 },
             );
-            ctx.data_mut(|d| {
-                if !keep_open || close_clicked {
-                    d.remove_temp::<usize>(cyl_tab_id);
-                    clear_dialog_sheet_preview(
-                        ctx,
-                        egui::Id::NULL.with(("pv_dlg_sheet_cylinder", edit_id.unwrap_or(0))),
-                    );
-                } else {
-                    d.insert_temp(cyl_tab_id, cyl_tab);
-                }
-            });
+            if !keep_open || close_clicked {
+                ctx.data_mut(|d| d.remove_temp::<usize>(cyl_tab_id));
+                let sheet_id = egui::Id::NULL.with(("pv_dlg_sheet_cylinder", edit_id.unwrap_or(0)));
+                clear_dialog_sheet_preview(ctx, sheet_id);
+            } else {
+                ctx.data_mut(|d| d.insert_temp(cyl_tab_id, cyl_tab));
+            }
         }
         _ => {
             return main_parts_flange_cone::try_show_cone_or_flange_dialog(dlg, app, ctx, state);
