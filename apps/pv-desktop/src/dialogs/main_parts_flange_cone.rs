@@ -2,9 +2,10 @@
 
 use super::*;
 use crate::dialog_helpers::{
-    StandardDrivenHeaderState, gh_conformance_banner_ui, gh_validation_banner,
+    StandardDrivenHeaderState, TypeDiagramParams, gh_conformance_banner_ui, gh_validation_banner,
     render_material_mech_card, render_standard_driven_header, spec_field_row_ui,
     spec_form_align_standard, spec_form_notes_save, spec_form_session, spec_param_form_ui,
+    type_picker_button_ui, vessel_flange_type_options,
 };
 use pv_standards::{
     StandardConformance, VesselFlangeActual, VesselFlangeCurrentValues, VesselFlangeDetailDerived,
@@ -699,24 +700,35 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 render_material_mech_card(ui, material, (*height_mm * 0.4).max(20.0), design_t);
                             });
                             ui.end_row();
+                            // ③ 公共型式选择器：左列 NB/T 47021~47023 真源选项 + 右三视图示意图
                             ui.label("法兰标准型式:");
-                            egui::ComboBox::from_id_salt("eq_flange_type_cb")
-                                .selected_text(vessel_flange_type_label(*flange_type))
-                                .width(225.0)
-                                .show_ui(ui, |ui| {
-                                    for ft in [
-                                        VesselFlangeType::LongWeldNeck,
-                                        VesselFlangeType::TypeBFlatWeld,
-                                        VesselFlangeType::TypeAFlatWeld,
-                                    ] {
-                                        if ui
-                                            .selectable_value(flange_type, ft, vessel_flange_type_label(ft))
-                                            .changed()
-                                        {
-                                            std_key_changed = true;
-                                        }
-                                    }
-                                });
+                            {
+                                let tp_key = egui::Id::NULL.with(("pv_vf_type_picker", edit_id.unwrap_or(0)));
+                                let pn_bar_tp = (*pn_mpa * 10.0).round() as u32;
+                                let opts = vessel_flange_type_options(pn_bar_tp, di_mm.round() as u32);
+                                let mut sel = flange_type.as_code().to_string();
+                                let params = TypeDiagramParams {
+                                    dn_mm: *di_mm,
+                                    pn_mpa: *pn_mpa,
+                                    facing: facing.clone(),
+                                    flange_od_mm: *do_mm,
+                                    bolt_circle_mm: std_vf_top.map_or((*di_mm + *do_mm) * 0.5, |vf| vf.bolt_circle),
+                                    thickness_mm: *ring_thickness_mm,
+                                    total_height_mm: *height_mm,
+                                    bolt_count: *bolt_count,
+                                    bolt_label: format!("M{:.0}", *bolt_dia_mm),
+                                    stud_len_mm: *stud_length_mm,
+                                    ..TypeDiagramParams::default()
+                                };
+                                if type_picker_button_ui(ui, tp_key, &opts, &mut sel, &params) {
+                                    *flange_type = match sel.as_str() {
+                                        "A" => VesselFlangeType::TypeAFlatWeld,
+                                        "B" => VesselFlangeType::TypeBFlatWeld,
+                                        _ => VesselFlangeType::LongWeldNeck,
+                                    };
+                                    std_key_changed = true;
+                                }
+                            }
                             ui.end_row();
                             ui.label("压力 PN (MPa):");
                             ui.horizontal_wrapped(|ui| {

@@ -11,6 +11,7 @@ mod form_from_spec;
 mod sheet_preview;
 mod skirt_and_parts;
 mod supports_and_access;
+mod type_picker;
 
 pub use floating::{LivePreviewDebounce, gh_modal_body_max_height, gh_window_clamp_size};
 pub use form_from_spec::{
@@ -28,6 +29,10 @@ pub use skirt_and_parts::{
 };
 pub use supports_and_access::{
     show_ladder_dialog, show_platform_dialog, show_stiffening_ring_dialog, show_support_lug_dialog,
+};
+pub use type_picker::{
+    TypeDiagramParams, saddle_type_options, sight_glass_type_options, type_picker_button_ui,
+    vessel_flange_type_options,
 };
 
 use crate::PvStudioApp;

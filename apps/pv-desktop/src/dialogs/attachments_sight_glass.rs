@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::dialog_helpers::{
-    gh_validation_banner, spec_field_row_ui, spec_form_align_standard, spec_form_notes_save,
-    spec_form_session,
+    TypeDiagramParams, gh_validation_banner, sight_glass_type_options, spec_field_row_ui,
+    spec_form_align_standard, spec_form_notes_save, spec_form_session, type_picker_button_ui,
 };
 
 #[allow(unused_mut, unused_variables)]
@@ -79,14 +79,32 @@ pub(super) fn try_show_sight_glass_dialog(
                             ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "视镜选型与定位", |ui| {
                                 Grid::new("sg_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                    ui.label("视镜型式:");
+                                    // —— ③ 公共型式选择器：左列 NB/T 47017 / HG/T 21619~21620 真源选项
+                                    //    + 右侧正视/俯视/剖视参数化示意图，替换平铺 radio ——
                                     ui.horizontal(|ui| {
-                                        for gk in SightGlassKind::ALL {
-                                            if ui.radio_value(glass_kind, gk, gk.label()).clicked() {
-                                                // ② 型式变更 → 骨架联动待刷新（下一帧按新型式规格组重取标准默认值，
-                                                // 用户已覆盖字段保持并标注）
-                                                ctx.data_mut(|d| d.insert_temp(trig_key, true));
-                                            }
+                                        let tp_key = egui::Id::NULL.with(("pv_sg_type_picker", edit_id.unwrap_or(0)));
+                                        let opts = sight_glass_type_options(dn_mm.round() as u32, (*pn_mpa * 10.0).round() as u32);
+                                        let mut sel = if *glass_kind == SightGlassKind::Oblong {
+                                            "oblong".to_string()
+                                        } else {
+                                            "round".to_string()
+                                        };
+                                        let params = TypeDiagramParams {
+                                            dn_mm: *dn_mm,
+                                            slot_length_mm: *slot_length_mm,
+                                            projection_mm: *projection_mm,
+                                            angle_deg: *angle_deg,
+                                            pn_mpa: *pn_mpa,
+                                            ..TypeDiagramParams::default()
+                                        };
+                                        if type_picker_button_ui(ui, tp_key, &opts, &mut sel, &params) {
+                                            *glass_kind = if sel == "oblong" {
+                                                SightGlassKind::Oblong
+                                            } else {
+                                                SightGlassKind::Circular
+                                            };
+                                            // ③ 型式变更 → 骨架联动待刷新（下一帧按新型式规格组重取标准默认值）
+                                            ctx.data_mut(|d| d.insert_temp(trig_key, true));
                                         }
                                     });
                                     ui.end_row();
