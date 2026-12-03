@@ -345,7 +345,7 @@ impl PvStudioApp {
             }
             let mut dlg = ActiveDialog::from_main_component(mc);
             dlg.hydrate_from_doc(&tab.doc);
-            self.dialogs.active_dialog = Some(dlg);
+            self.open_active_dialog(dlg);
         } else if let Some(att) = tab.doc.find_attachment(sel) {
             if let pv_model::AttachmentKind::Nozzle { is_manhole, .. } = &att.kind
                 && let Some(sub) = sub_hint.filter(|s| !s.is_empty())
@@ -365,12 +365,27 @@ impl PvStudioApp {
             }
             if let Some(mut dlg) = ActiveDialog::from_attachment(att) {
                 dlg.hydrate_from_doc(&tab.doc);
-                self.dialogs.active_dialog = Some(dlg);
+                self.open_active_dialog(dlg);
             } else {
                 self.engine.status_message =
                     "该类型附属件可在右侧属性栏直接修改颜色、显隐与制造报工".to_string();
             }
         }
+    }
+
+    /// 统一打开/切换前端参数弹窗：打开新弹窗前先安全回滚任何挂起的实时预览事务并复原选区
+    pub fn open_active_dialog(&mut self, dlg: ActiveDialog) {
+        dialogs::rollback_pending_dialog_preview(self, None);
+        self.dialogs.active_dialog = Some(dlg);
+        self.dialogs.active_dialog_dirty = false;
+        self.dialogs.active_dialog_was_open = false;
+        self.dialogs.confirm_discard_active_dialog = false;
+    }
+
+    /// 统一关闭并清零全部文档弹窗（先回滚挂起的实时预览事务，保证原标签 Undo 栈零损失）
+    pub fn clear_document_dialogs_and_rollback(&mut self) {
+        dialogs::rollback_pending_dialog_preview(self, None);
+        self.dialogs.clear_document_dialogs();
     }
 
     /// 打开新建元件弹窗并自动向下继承当前文档的设备主材预设
@@ -390,7 +405,7 @@ impl PvStudioApp {
             dlg.apply_material_preset(&tab.doc.meta.material_preset);
             dlg.hydrate_from_doc(&tab.doc);
         }
-        self.dialogs.active_dialog = Some(dlg);
+        self.open_active_dialog(dlg);
     }
 
     /// 打开设备主材预设弹窗（借鉴 VCAD `mainmt`）
@@ -459,7 +474,7 @@ impl PvStudioApp {
         if let Some(tab) = self.engine.current_mut() {
             tab.viewport.highlight_clashes = true;
         }
-        self.dialogs.active_dialog = Some(ActiveDialog::ClashReport);
+        self.open_active_dialog(ActiveDialog::ClashReport);
     }
 
     /// 打开高惠风格 BOM 零部件明细弹窗
@@ -703,8 +718,8 @@ impl PvStudioApp {
         };
         match after_close {
             PendingCloseAction::CloseTab(idx) => {
+                self.clear_document_dialogs_and_rollback();
                 self.engine.close_tab(idx);
-                self.dialogs.clear_document_dialogs();
                 self.ui.clear_selection_and_drafts();
             }
             PendingCloseAction::ExitApp => {
@@ -1165,6 +1180,7 @@ impl PvStudioApp {
     }
 
     /// 桌面端核心引擎命令统一派发闸口：审图只读模式下（且非 AI 试改预览态）拦截全部写模型命令
+    /// 桌面端核心引擎命令统一派发闸口：带审图模式只读守卫与全局安全拦截
     pub fn dispatch_core_command(&mut self, cmd: EngineCommand) -> bool {
         if self.review.review_mode_active
             && self.review.ai_trial_preview.is_none()
@@ -1174,6 +1190,12 @@ impl PvStudioApp {
                 "当前处于审图批注只读模式，已拦截修改模型命令；如需试改请点击「AI 试改」或切换至三维建模设计"
                     .to_string();
             return false;
+        }
+        if matches!(
+            cmd,
+            EngineCommand::NewEmptyDocument | EngineCommand::OpenPreset { .. }
+        ) {
+            self.clear_document_dialogs_and_rollback();
         }
         self.engine.dispatch(cmd);
         true
@@ -1352,6 +1374,8 @@ impl PvStudioApp {
         if self.engine.tabs.len() <= 1 {
             return;
         }
+        // 先回滚任何尚未确认的轻悬浮预览事务，避免只开窗预览却误将原干净模型判成“未保存”或丢失原标签 Undo 栈
+        dialogs::rollback_pending_dialog_preview(self, None);
         if self.engine.tabs.get(idx).is_some_and(|t| t.doc.dirty) {
             self.dialogs.pending_close_action = Some(PendingCloseAction::CloseTab(idx));
         } else {
@@ -1361,8 +1385,8 @@ impl PvStudioApp {
             ) {
                 dialogs::rollback_mesh_precision(self);
             }
+            self.clear_document_dialogs_and_rollback();
             self.engine.close_tab(idx);
-            self.dialogs.clear_document_dialogs();
             self.ui.clear_selection_and_drafts();
         }
     }
@@ -1482,8 +1506,8 @@ impl PvStudioApp {
             match act {
                 UiAction::SwitchTab(i) => {
                     if i != self.engine.active_tab {
+                        self.clear_document_dialogs_and_rollback();
                         self.engine.active_tab = i;
-                        self.dialogs.clear_document_dialogs();
                         self.ui.clear_selection_and_drafts();
                     }
                 }
@@ -1527,8 +1551,8 @@ impl PvStudioApp {
                 UiAction::SetContextMenu(menu) => {
                     self.ui.viewport_context_menu = menu;
                 }
-                UiAction::OpenTriClipDialog => {
-                    self.dialogs.active_dialog = Some(ActiveDialog::TriClip);
+                UiAction::OpenClipDrawer => {
+                    InspectorTab::open_clip_drawer(self, ctx);
                 }
                 UiAction::FitView => self.engine.fit_current_view(),
                 UiAction::ApplyStandardView(sv) => self.engine.apply_standard_view(sv),

@@ -117,6 +117,81 @@ pub(crate) const SOURCE_CATEGORY: &str = "来源：TSG 21 划类（按真实工�
 pub(crate) const SOURCE_TEST: &str = "来源：GB/T 150.1 耐压试验核算";
 pub(crate) const SOURCE_WEIGHT: &str = "来源：几何求值快照（金属净重）";
 
+/// `ProjectMeta::extra_params` 中持久化「技术要求禁用条款 ID 列表」的键名
+pub(crate) const TECH_REQ_DISABLED_KEY: &str = "技术要求_禁用条目";
+/// `ProjectMeta::extra_params` 中持久化「技术要求项目自定义条款」的键名
+pub(crate) const TECH_REQ_CUSTOM_KEY: &str = "技术要求_自定义条目";
+
+/// 从 `ProjectMeta` 读取被用户取消勾选的技术要求条款编码列表
+#[must_use]
+pub(crate) fn load_tech_req_disabled_ids(meta: &ProjectMeta) -> Vec<String> {
+    meta.extra_params
+        .get(TECH_REQ_DISABLED_KEY)
+        .map(|raw| {
+            raw.split([',', ';', '\n'])
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 将禁用的技术要求条款编码列表写回 `ProjectMeta`
+pub(crate) fn save_tech_req_disabled_ids(meta: &mut ProjectMeta, ids: &[String]) {
+    let cleaned: Vec<&str> = ids
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if cleaned.is_empty() {
+        meta.extra_params.remove(TECH_REQ_DISABLED_KEY);
+    } else {
+        meta.extra_params
+            .insert(TECH_REQ_DISABLED_KEY.to_string(), cleaned.join(","));
+    }
+}
+
+/// 从 `ProjectMeta` 读取项目自定义技术要求条款列表
+#[must_use]
+pub(crate) fn load_tech_req_custom_clauses(meta: &ProjectMeta) -> Vec<String> {
+    meta.extra_params
+        .get(TECH_REQ_CUSTOM_KEY)
+        .map(|raw| {
+            raw.lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 将项目自定义技术要求条款列表写回 `ProjectMeta`
+pub(crate) fn save_tech_req_custom_clauses(meta: &mut ProjectMeta, clauses: &[String]) {
+    let cleaned: Vec<&str> = clauses
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if cleaned.is_empty() {
+        meta.extra_params.remove(TECH_REQ_CUSTOM_KEY);
+    } else {
+        meta.extra_params
+            .insert(TECH_REQ_CUSTOM_KEY.to_string(), cleaned.join("\n"));
+    }
+}
+
+/// 构造传给 `pv_engine::assemble_document_tech_reqs` 的拼装选项
+#[must_use]
+pub(crate) fn build_tech_req_options(meta: &ProjectMeta) -> pv_engine::TechReqOptions {
+    pv_engine::TechReqOptions {
+        disabled_clause_ids: load_tech_req_disabled_ids(meta),
+        custom_clauses: load_tech_req_custom_clauses(meta),
+        enforce_mandatory: true,
+    }
+}
+
 fn finite_positive(value: f64) -> Option<f64> {
     (value.is_finite() && value > 0.0).then_some(value)
 }
@@ -358,6 +433,38 @@ mod tests {
         assert_ne!(
             low.vessel_category, high.vessel_category,
             "草稿压力与温度大幅升高后，TSG 21 划类必须实时联动刷新：{low:?} vs {high:?}"
+        );
+    }
+
+    #[test]
+    fn tech_req_options_roundtrip_and_assembly_smoke() {
+        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
+        save_tech_req_disabled_ids(&mut doc.meta, &["GEN-01".to_string(), "GEN-03".to_string()]);
+        save_tech_req_custom_clauses(
+            &mut doc.meta,
+            &[
+                "所有管口配带镀锌铁保护盲盖。".to_string(),
+                "发货前附带衬里电火花检测报告。".to_string(),
+            ],
+        );
+
+        let opts = build_tech_req_options(&doc.meta);
+        assert_eq!(opts.disabled_clause_ids, vec!["GEN-01", "GEN-03"]);
+        assert_eq!(opts.custom_clauses.len(), 2);
+        assert!(opts.enforce_mandatory);
+
+        let clauses = pv_engine::assemble_document_tech_reqs(&doc, &opts);
+        // GEN-01 为 mandatory，不可被屏蔽；GEN-03 为非强制条款，应被剔除
+        assert!(clauses.iter().any(|c| c.id == "GEN-01"));
+        assert!(!clauses.iter().any(|c| c.id == "GEN-03"));
+        assert!(clauses.iter().any(|c| c.id == "PRJ-01"));
+        assert!(clauses.iter().any(|c| c.id == "PRJ-02"));
+
+        let numbered = pv_engine::format_tech_reqs_numbered(&clauses, false);
+        assert!(
+            numbered
+                .last()
+                .is_some_and(|s| s.contains("电火花检测报告"))
         );
     }
 }

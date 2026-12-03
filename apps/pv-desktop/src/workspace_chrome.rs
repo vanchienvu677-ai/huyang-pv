@@ -558,7 +558,7 @@ fn collect_viewport_actions(
         actions.push(UiAction::FitView);
     }
     if events.open_tri_clip {
-        actions.push(UiAction::OpenTriClipDialog);
+        actions.push(UiAction::OpenClipDrawer);
     }
     if events.show_all_clicked {
         actions.push(UiAction::ShowAllParts);

@@ -19,11 +19,12 @@ pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
 
     ribbon_group(ui, "新建与示例", |ui| {
         if ribbon_large_btn(ui, CadIcon::Wizard, "向导建模", false, None).clicked() {
-            app.dialogs.active_dialog = Some(ActiveDialog::EquipmentWizard(
+            app.open_active_dialog(ActiveDialog::EquipmentWizard(
                 pv_engine::EquipmentWizardSpec::default(),
             ));
         }
         if ribbon_large_btn(ui, CadIcon::NewDoc, "空白设备", false, None).clicked() {
+            app.clear_document_dialogs_and_rollback();
             app.engine.dispatch(EngineCommand::NewEmptyDocument);
         }
         ui.menu_button(
@@ -31,6 +32,7 @@ pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
             |ui| {
                 for (key, lbl) in super::DEMO_EQUIPMENT_PRESETS {
                     if ui.button(lbl).clicked() {
+                        app.clear_document_dialogs_and_rollback();
                         app.engine.dispatch(EngineCommand::OpenPreset {
                             key: key.to_string(),
                         });
@@ -180,17 +182,27 @@ pub(super) fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
             let dlg = ActiveDialog::new_nozzle_smart(app, true);
             app.open_new_dialog(dlg);
         }
-        if ribbon_large_btn(ui, CadIcon::BatchNozzle, "批量管口导入", false, None).clicked() {
-            app.open_new_dialog(ActiveDialog::new_batch_nozzles(di));
-        }
-        // SEC-21：管口表双向驱动（提取 → 编辑 → 回写并驱动图纸）
-        if ribbon_large_btn(ui, CadIcon::NozzleText, "管口表联动", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::BatchNozzle, "管口工作台", false, None)
+            .on_hover_text("管口表管理工作台：批量新增、CSV 导入预检与既有管口双向回写")
+            .clicked()
+        {
             let dlg = app
                 .engine
                 .current()
-                .map(|tab| ActiveDialog::new_nozzle_schedule_editor(&tab.doc))
+                .map(|tab| ActiveDialog::new_nozzle_workbench(&tab.doc, di, 1))
                 .unwrap_or_else(|| {
-                    ActiveDialog::new_nozzle_schedule_editor(&pv_model::presets::empty_document(0))
+                    ActiveDialog::new_nozzle_workbench(&pv_model::presets::empty_document(0), di, 1)
+                });
+            app.open_new_dialog(dlg);
+        }
+        // SEC-21：管口表双向驱动（同工作台直达管口总表编辑）
+        if ribbon_large_btn(ui, CadIcon::NozzleText, "管口总表", false, None).clicked() {
+            let dlg = app
+                .engine
+                .current()
+                .map(|tab| ActiveDialog::new_nozzle_workbench(&tab.doc, di, 0))
+                .unwrap_or_else(|| {
+                    ActiveDialog::new_nozzle_workbench(&pv_model::presets::empty_document(0), di, 0)
                 });
             app.open_new_dialog(dlg);
         }
@@ -380,12 +392,13 @@ pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
                     })
                     .and_then(ActiveDialog::from_attachment)
             });
-            app.dialogs.active_dialog = Some(
+            app.open_active_dialog(
                 existing
                     .unwrap_or_else(|| ActiveDialog::new_tube_layout(app.suggested_diameter_mm())),
             );
         }
         if ribbon_large_btn(ui, CadIcon::TubeBundle, "3E-128 示例", false, None).clicked() {
+            app.clear_document_dialogs_and_rollback();
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "3e128".to_string(),
             });
@@ -405,12 +418,14 @@ pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
     });
     ribbon_group(ui, "进阶换热器", |ui| {
         if ribbon_large_btn(ui, CadIcon::UTubeHx, "U 形管向导", false, None).clicked() {
+            app.clear_document_dialogs_and_rollback();
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "e205".to_string(),
             });
         }
         if ribbon_large_btn(ui, CadIcon::FloatingHeadHx, "浮头/填料函", false, None).clicked()
         {
+            app.clear_document_dialogs_and_rollback();
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "aes".to_string(),
             });
@@ -419,6 +434,7 @@ pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
             .on_hover_text("打开绕管示例模板，并按预填的壳体内径/缠绕高度确认缠绕计算")
             .clicked()
         {
+            app.clear_document_dialogs_and_rollback();
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "wound".to_string(),
             });
@@ -479,6 +495,7 @@ pub(super) fn render_tab_proprietary(app: &mut PvStudioApp, ui: &mut Ui) {
     let tank_di = app.suggested_diameter_mm().max(3000.0);
     ribbon_group(ui, "立式常压储罐 (GB 50341)", |ui| {
         if ribbon_large_btn(ui, CadIcon::StorageTank, "500 m³ 模板", false, None).clicked() {
+            app.clear_document_dialogs_and_rollback();
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "tank".to_string(),
             });
@@ -571,6 +588,7 @@ pub(super) fn render_tab_proprietary(app: &mut PvStudioApp, ui: &mut Ui) {
 
     ribbon_group(ui, "工业散料料仓 (Janssen)", |ui| {
         if ribbon_large_btn(ui, CadIcon::Silo, "200 m³ 模板", false, None).clicked() {
+            app.clear_document_dialogs_and_rollback();
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "silo".to_string(),
             });

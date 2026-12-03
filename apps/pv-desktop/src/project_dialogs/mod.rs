@@ -224,12 +224,15 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
                 }
             }
             ProjectDialog::CodeHandbook(state) => {
-                crate::handbook_dialog::show_code_handbook_window(
+                if crate::handbook_dialog::show_code_handbook_window(
                     app,
                     ctx,
                     &mut frame.keep_open,
                     state,
-                );
+                ) {
+                    frame.close_clicked = true;
+                    app.trigger_registered_command(ctx, "edit.batch_liquid_insulation");
+                }
             }
             ProjectDialog::EnterpriseDb(state) => {
                 if crate::enterprise_db_dialog::show_enterprise_db_window(
@@ -276,12 +279,9 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
         app.engine.status_message = msg;
     }
     if let Some(report) = frame.open_formula_report.take() {
-        app.dialogs.active_dialog = Some(crate::dialogs::ActiveDialog::FormulaCalcView {
-            report,
-            math_mode: true,
-            decimals: 2,
-            export_hint: String::new(),
-        });
+        app.open_active_dialog(crate::dialogs::ActiveDialog::new_formula_calculator(
+            report, 2,
+        ));
     }
     finalize_project_dialog_frame(app, ctx, dlg, &mut frame);
 }

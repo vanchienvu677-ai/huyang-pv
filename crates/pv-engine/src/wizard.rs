@@ -835,9 +835,8 @@ pub fn parse_nozzle_csv_text_outcome(
             flange_spec.class_rating = cl_clean.parse::<u32>().ok();
         }
         let tag = parts[0].to_string();
-        let (is_mh, mh_reason) = if dn >= 450.0 {
-            (true, "DN≥450")
-        } else if tag.starts_with('M') || tag.starts_with('m') {
+        // 票 4 T4-B：取消 dn >= 450 强转人孔；仅按明确人孔位号（M 开头或含“人孔”）识别
+        let (is_mh, mh_reason) = if tag.starts_with('M') || tag.starts_with('m') {
             (true, "位号以 M 开头")
         } else if tag.contains("人孔") {
             (true, "位号含「人孔」")

@@ -227,9 +227,9 @@ pub(super) fn try_show_attachment_dialog(
             };
             let can_confirm_cell = std::cell::Cell::new(true);
             let mut open_ent_capture = false;
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_saddle",
+                "saddle_param",
                 "卧式鞍座 (NB/T 47065.1-2018)",
                 [745.0, 580.0],
                 &mut keep_open,
@@ -668,6 +668,57 @@ pub(super) fn try_show_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let saddle_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || saddle_pid.is_some() {
+                let sad_kind = AttachmentKind::Saddle {
+                    axial_offset_mm: *axial_offset_mm,
+                    center_height_mm: *center_height_mm,
+                    wrap_angle_deg: *wrap_angle_deg,
+                    width_mm: *width_mm,
+                    spec: spec.clone(),
+                };
+                let sad_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    center_height_mm.to_bits().hash(h);
+                    wrap_angle_deg.to_bits().hash(h);
+                    width_mm.to_bits().hash(h);
+                    spec.saddle_type.hash(h);
+                    spec.is_sliding.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "saddle_param",
+                    sad_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: sad_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: saddle_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: sad_kind.clone(),
+                        visual: PartVisual::rgb(232, 166, 48),
+                    },
+                );
+            }
             if !keep_open || close_clicked {
                 ctx.data_mut(|d| {
                     d.remove_temp::<StandardDrivenHeaderState>(std_id);
@@ -711,6 +762,54 @@ pub(super) fn try_show_attachment_dialog(
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
                 close_clicked = true;
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let lug_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || lug_pid.is_some() {
+                let lug_kind = AttachmentKind::SupportLug {
+                    axial_offset_mm: *axial_offset_mm,
+                    count: *count,
+                    start_angle_deg: *start_angle_deg,
+                    slotted_hole: *slotted_hole,
+                };
+                let lug_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    count.hash(h);
+                    start_angle_deg.to_bits().hash(h);
+                    slotted_hole.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "support_lug_param",
+                    lug_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: lug_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: lug_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: lug_kind.clone(),
+                        visual: PartVisual::rgb(166, 186, 56),
+                    },
+                );
+            }
         }
         ActiveDialog::StiffeningRing {
             edit_id,
@@ -739,6 +838,55 @@ pub(super) fn try_show_attachment_dialog(
             submit_cmd = cmd;
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
                 close_clicked = true;
+            }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let sring_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || sring_pid.is_some() {
+                let sr_kind = AttachmentKind::StiffeningRing {
+                    axial_offset_mm: *axial_offset_mm,
+                    height_mm: *height_mm,
+                    thickness_mm: *thickness_mm,
+                    section: section.clone(),
+                };
+                let sr_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    height_mm.to_bits().hash(h);
+                    thickness_mm.to_bits().hash(h);
+                    section.profile_kind.hash(h);
+                    section.on_inside.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "stiffening_ring_param",
+                    sr_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: sr_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: sring_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: sr_kind.clone(),
+                        visual: PartVisual::rgb(138, 178, 224),
+                    },
+                );
             }
         }
         ActiveDialog::Platform {
@@ -776,6 +924,58 @@ pub(super) fn try_show_attachment_dialog(
             submit_cmd = cmd;
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
                 close_clicked = true;
+            }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let plat_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || plat_pid.is_some() {
+                let plat_kind = AttachmentKind::Platform {
+                    elevation_mm: *elevation_mm,
+                    start_angle_deg: *start_angle_deg,
+                    sweep_angle_deg: *sweep_angle_deg,
+                    width_mm: *width_mm,
+                    guardrail_height_mm: *guardrail_height_mm,
+                    is_horizontal_vessel: *is_horizontal_vessel,
+                };
+                let plat_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    elevation_mm.to_bits().hash(h);
+                    start_angle_deg.to_bits().hash(h);
+                    sweep_angle_deg.to_bits().hash(h);
+                    width_mm.to_bits().hash(h);
+                    guardrail_height_mm.to_bits().hash(h);
+                    is_horizontal_vessel.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "platform_param",
+                    plat_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: plat_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: plat_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: plat_kind.clone(),
+                        visual: PartVisual::rgb(78, 198, 178),
+                    },
+                );
             }
         }
         ActiveDialog::Ladder {
@@ -815,6 +1015,63 @@ pub(super) fn try_show_attachment_dialog(
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
                 close_clicked = true;
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let lad_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || lad_pid.is_some() {
+                let lad_kind = AttachmentKind::Ladder {
+                    start_elevation_mm: *start_elevation_mm,
+                    end_elevation_mm: *end_elevation_mm,
+                    angle_deg: *angle_deg,
+                    width_mm: *width_mm,
+                    is_spiral: *is_spiral,
+                    has_safety_cage: *has_safety_cage,
+                    has_fall_arrester: *has_fall_arrester,
+                    intermediate_platform_elevations_mm: intermediate_platform_elevations_mm
+                        .clone(),
+                    standard_code: standard_code.clone(),
+                };
+                let lad_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    start_elevation_mm.to_bits().hash(h);
+                    end_elevation_mm.to_bits().hash(h);
+                    angle_deg.to_bits().hash(h);
+                    width_mm.to_bits().hash(h);
+                    is_spiral.hash(h);
+                    has_safety_cage.hash(h);
+                    has_fall_arrester.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "ladder_param",
+                    lad_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: lad_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: lad_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: lad_kind.clone(),
+                        visual: PartVisual::rgb(232, 178, 48),
+                    },
+                );
+            }
         }
         ActiveDialog::SphereColumns {
             edit_id,
@@ -840,9 +1097,9 @@ pub(super) fn try_show_attachment_dialog(
             let total_kg = area_m2 * (*drop_height_mm / 1000.0) * rho * f64::from(*count);
             let can_confirm_cell = std::cell::Cell::new(true);
 
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_equatorial_col",
+                "sphere_columns_param",
                 "球罐赤道支柱组 (GB/T 12337-2014)",
                 [650.0, 395.0],
                 &mut keep_open,
@@ -972,6 +1229,52 @@ pub(super) fn try_show_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let sc_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || sc_pid.is_some() {
+                let sc_kind = AttachmentKind::SphereColumns {
+                    count: *count,
+                    column_od_mm: *column_od_mm,
+                    drop_height_mm: *drop_height_mm,
+                };
+                let sc_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    count.hash(h);
+                    column_od_mm.to_bits().hash(h);
+                    drop_height_mm.to_bits().hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "sphere_columns_param",
+                    sc_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: sc_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: sc_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: sc_kind.clone(),
+                        visual: PartVisual::rgb(138, 184, 62),
+                    },
+                );
+            }
         }
         ActiveDialog::PreWeldClip {
             edit_id,
@@ -1009,9 +1312,9 @@ pub(super) fn try_show_attachment_dialog(
             };
             let can_confirm_cell = std::cell::Cell::new(true);
 
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_preweld_clip",
+                "preweld_clip_param",
                 "外壁预焊件组（批量角度布置）",
                 [650.0, 450.0],
                 &mut keep_open,
@@ -1183,6 +1486,56 @@ pub(super) fn try_show_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let pwc_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || pwc_pid.is_some() {
+                let pwc_kind = AttachmentKind::PreWeldClip {
+                    count: eff_count,
+                    latitude_deg: *latitude_deg,
+                    clip_width_mm: *clip_width_mm,
+                    clip_height_mm: *clip_height_mm,
+                    azimuths_deg: az_preview.clone(),
+                };
+                let pwc_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    count.hash(h);
+                    latitude_deg.to_bits().hash(h);
+                    clip_width_mm.to_bits().hash(h);
+                    clip_height_mm.to_bits().hash(h);
+                    azimuth_expr.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "preweld_clip_param",
+                    pwc_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: pwc_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: pwc_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: pwc_kind.clone(),
+                        visual: PartVisual::rgb(218, 152, 58),
+                    },
+                );
+            }
         }
         ActiveDialog::HelicalStrake {
             edit_id,
@@ -1217,9 +1570,9 @@ pub(super) fn try_show_attachment_dialog(
                 * f64::from(*starts);
             let can_confirm_cell = std::cell::Cell::new(true);
 
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_helical_strake",
+                "helical_strake_param",
                 "塔器防风振螺旋破风板 (NB/T 47041)",
                 [685.0, 475.0],
                 &mut keep_open,
@@ -1376,6 +1729,60 @@ pub(super) fn try_show_attachment_dialog(
                 if act == DialogAction::ConfirmClose {
                     close_clicked = true;
                 }
+            }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let hs_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || hs_pid.is_some() {
+                let hs_kind = AttachmentKind::HelicalStrake {
+                    axial_start_mm: *axial_start_mm,
+                    height_mm: *height_mm,
+                    pitch_mm: *pitch_mm,
+                    starts: *starts,
+                    width_mm: *width_mm,
+                    thickness_mm: *thickness_mm,
+                    start_angle_deg: *start_angle_deg,
+                };
+                let hs_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    axial_start_mm.to_bits().hash(h);
+                    height_mm.to_bits().hash(h);
+                    pitch_mm.to_bits().hash(h);
+                    starts.hash(h);
+                    width_mm.to_bits().hash(h);
+                    thickness_mm.to_bits().hash(h);
+                    start_angle_deg.to_bits().hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "helical_strake_param",
+                    hs_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: hs_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: hs_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: hs_kind.clone(),
+                        visual: PartVisual::rgb(122, 162, 210),
+                    },
+                );
             }
         }
         _ => {

@@ -37,9 +37,9 @@ pub(super) fn try_show_special_attachment_dialog(
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
             let btn = "确定";
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_spec_1",
+                "insul_support_ring_param",
                 "保温支承圈 · HG/T 20583-2020",
                 [640.0, 415.0],
                 &mut keep_open,
@@ -188,6 +188,56 @@ pub(super) fn try_show_special_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let isr_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || isr_pid.is_some() {
+                let isr_kind = AttachmentKind::InsulationSupportRing {
+                    axial_start_mm: *axial_start_mm,
+                    ring_count: *ring_count,
+                    ring_spacing_mm: *ring_spacing_mm,
+                    ring_width_mm: *ring_width_mm,
+                    ring_thickness_mm: *ring_thickness_mm,
+                };
+                let isr_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    axial_start_mm.to_bits().hash(h);
+                    ring_count.hash(h);
+                    ring_spacing_mm.to_bits().hash(h);
+                    ring_width_mm.to_bits().hash(h);
+                    ring_thickness_mm.to_bits().hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "insul_support_ring_param",
+                    isr_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: isr_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: isr_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: isr_kind.clone(),
+                        visual: PartVisual::rgb(226, 152, 64),
+                    },
+                );
+            }
         }
         ActiveDialog::InternalBaffleOrPipe {
             edit_id,
@@ -203,9 +253,9 @@ pub(super) fn try_show_special_attachment_dialog(
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
             let btn = "确定";
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_spec_2",
+                "internal_baffle_pipe_param",
                 "入口防冲板 / 破涡器 / 液体分布管 · HG/T 20583-2020",
                 [665.0, 425.0],
                 &mut keep_open,
@@ -358,6 +408,56 @@ pub(super) fn try_show_special_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let ibp_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || ibp_pid.is_some() {
+                let ibp_kind = AttachmentKind::InternalBaffleOrPipe {
+                    baffle_kind: *baffle_kind,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    size_mm: *size_mm,
+                    thickness_mm: *thickness_mm,
+                };
+                let ibp_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    (*baffle_kind as u8).hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    angle_deg.to_bits().hash(h);
+                    size_mm.to_bits().hash(h);
+                    thickness_mm.to_bits().hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "internal_baffle_pipe_param",
+                    ibp_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: ibp_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: ibp_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: ibp_kind.clone(),
+                        visual: PartVisual::rgb(132, 168, 224),
+                    },
+                );
+            }
         }
         ActiveDialog::BracketSupport {
             edit_id,
@@ -381,9 +481,9 @@ pub(super) fn try_show_special_attachment_dialog(
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
             let btn = "确定";
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_spec_3",
+                "bracket_support_param",
                 "支承式支座 · NB/T 47065.4-2018",
                 [680.0, 480.0],
                 &mut keep_open,
@@ -534,6 +634,58 @@ pub(super) fn try_show_special_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let brk_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || brk_pid.is_some() {
+                let brk_kind = AttachmentKind::BracketSupport {
+                    count: *count,
+                    support_height_mm: *support_height_mm,
+                    base_width_mm: *base_width_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    start_angle_deg: *start_angle_deg,
+                    has_repad: *has_repad,
+                };
+                let brk_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    count.hash(h);
+                    support_height_mm.to_bits().hash(h);
+                    base_width_mm.to_bits().hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    start_angle_deg.to_bits().hash(h);
+                    has_repad.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "bracket_support_param",
+                    brk_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: brk_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: brk_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: brk_kind.clone(),
+                        visual: PartVisual::rgb(156, 184, 72),
+                    },
+                );
+            }
         }
         ActiveDialog::SafetyReliefDevice {
             edit_id,
@@ -568,9 +720,9 @@ pub(super) fn try_show_special_attachment_dialog(
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
             let btn = "确定";
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_spec_4",
+                "safety_relief_param",
                 "安全阀 / 爆破片 · GB/T 12243-2021 / GB/T 567-2012",
                 [680.0, 490.0],
                 &mut keep_open,
@@ -786,6 +938,61 @@ pub(super) fn try_show_special_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let srd_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || srd_pid.is_some() {
+                let srd_kind = AttachmentKind::SafetyReliefDevice {
+                    device_kind: *device_kind,
+                    dn_mm: *dn_mm,
+                    outlet_dn_mm: *outlet_dn_mm,
+                    set_pressure_mpa: *set_pressure_mpa,
+                    projection_mm: *projection_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    axial_datum: *axial_datum,
+                };
+                let srd_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    (*device_kind as u8).hash(h);
+                    dn_mm.to_bits().hash(h);
+                    outlet_dn_mm.to_bits().hash(h);
+                    set_pressure_mpa.to_bits().hash(h);
+                    projection_mm.to_bits().hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    angle_deg.to_bits().hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "safety_relief_param",
+                    srd_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: srd_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: srd_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: srd_kind.clone(),
+                        visual: PartVisual::rgb(228, 66, 62),
+                    },
+                );
+            }
         }
         ActiveDialog::ExternalJacketOrCoil {
             edit_id,
@@ -802,9 +1009,9 @@ pub(super) fn try_show_special_attachment_dialog(
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
             let btn = "确定";
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_spec_5",
+                "external_jacket_coil_param",
                 "整体夹套 / 外半管盘管 · NB/T 47003.1 / HG/T 20583",
                 [675.0, 450.0],
                 &mut keep_open,
@@ -979,6 +1186,58 @@ pub(super) fn try_show_special_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let ejc_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || ejc_pid.is_some() {
+                let ejc_kind = AttachmentKind::ExternalJacketOrCoil {
+                    jacket_kind: *jacket_kind,
+                    axial_start_mm: *axial_start_mm,
+                    jacket_length_mm: *jacket_length_mm,
+                    gap_or_pipe_dn_mm: *gap_or_pipe_dn_mm,
+                    wall_thickness_mm: *wall_thickness_mm,
+                    coil_pitch_mm: *coil_pitch_mm,
+                };
+                let ejc_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    (*jacket_kind as u8).hash(h);
+                    axial_start_mm.to_bits().hash(h);
+                    jacket_length_mm.to_bits().hash(h);
+                    gap_or_pipe_dn_mm.to_bits().hash(h);
+                    wall_thickness_mm.to_bits().hash(h);
+                    coil_pitch_mm.to_bits().hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "external_jacket_coil_param",
+                    ejc_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: ejc_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: ejc_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: ejc_kind.clone(),
+                        visual: PartVisual::rgba(232, 146, 56, 210),
+                    },
+                );
+            }
         }
         ActiveDialog::AgitatorAssembly {
             edit_id,
@@ -995,9 +1254,9 @@ pub(super) fn try_show_special_attachment_dialog(
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
             let btn = "确定";
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_spec_6",
+                "agitator_param",
                 "顶置搅拌器总成 · HG/T 20569-2013",
                 [660.0, 425.0],
                 &mut keep_open,
@@ -1113,6 +1372,58 @@ pub(super) fn try_show_special_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let agit_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || agit_pid.is_some() {
+                let agit_kind = AttachmentKind::AgitatorAssembly {
+                    shaft_diameter_mm: *shaft_diameter_mm,
+                    shaft_length_mm: *shaft_length_mm,
+                    impeller_diameter_mm: *impeller_diameter_mm,
+                    impeller_stages: *impeller_stages,
+                    motor_power_kw: *motor_power_kw,
+                    axial_mount_mm: *axial_mount_mm,
+                };
+                let agit_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    shaft_diameter_mm.to_bits().hash(h);
+                    shaft_length_mm.to_bits().hash(h);
+                    impeller_diameter_mm.to_bits().hash(h);
+                    impeller_stages.hash(h);
+                    motor_power_kw.to_bits().hash(h);
+                    axial_mount_mm.to_bits().hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "agitator_param",
+                    agit_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: agit_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: agit_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: agit_kind.clone(),
+                        visual: PartVisual::rgb(88, 128, 198),
+                    },
+                );
+            }
         }
         ActiveDialog::BreatherAndArrestor {
             edit_id,
@@ -1130,9 +1441,9 @@ pub(super) fn try_show_special_attachment_dialog(
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
             let btn = "确定";
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_spec_7",
+                "breather_arrestor_param",
                 "呼吸阀 + 阻火器 · GB/T 13347-2010 / SY/T 0511.1-2010",
                 [675.0, 455.0],
                 &mut keep_open,
@@ -1362,6 +1673,59 @@ pub(super) fn try_show_special_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let ba_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || ba_pid.is_some() {
+                let ba_kind = AttachmentKind::BreatherAndArrestor {
+                    dn_mm: *dn_mm,
+                    outlet_dn_mm: *outlet_dn_mm,
+                    projection_mm: *projection_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    has_flame_arrestor: *has_flame_arrestor,
+                    axial_datum: *axial_datum,
+                };
+                let ba_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    dn_mm.to_bits().hash(h);
+                    outlet_dn_mm.to_bits().hash(h);
+                    projection_mm.to_bits().hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    angle_deg.to_bits().hash(h);
+                    has_flame_arrestor.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "breather_arrestor_param",
+                    ba_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: ba_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: ba_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: ba_kind.clone(),
+                        visual: PartVisual::rgb(64, 178, 198),
+                    },
+                );
+            }
         }
         ActiveDialog::CathodicAnode {
             edit_id,
@@ -1377,9 +1741,9 @@ pub(super) fn try_show_special_attachment_dialog(
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
             let btn = "确定";
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_spec_8",
+                "cathodic_anode_param",
                 "牺牲阳极防腐块组 · GB/T 4948-2002",
                 [645.0, 410.0],
                 &mut keep_open,
@@ -1517,6 +1881,56 @@ pub(super) fn try_show_special_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let ca_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || ca_pid.is_some() {
+                let ca_kind = AttachmentKind::CathodicAnode {
+                    count: *count,
+                    anode_length_mm: *anode_length_mm,
+                    unit_weight_kg: *unit_weight_kg,
+                    axial_start_mm: *axial_start_mm,
+                    axial_spacing_mm: *axial_spacing_mm,
+                };
+                let ca_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    count.hash(h);
+                    anode_length_mm.to_bits().hash(h);
+                    unit_weight_kg.to_bits().hash(h);
+                    axial_start_mm.to_bits().hash(h);
+                    axial_spacing_mm.to_bits().hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "cathodic_anode_param",
+                    ca_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: ca_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: ca_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: ca_kind.clone(),
+                        visual: PartVisual::rgb(176, 186, 198),
+                    },
+                );
+            }
         }
         ActiveDialog::DrainAndVentSet {
             edit_id,
@@ -1537,9 +1951,9 @@ pub(super) fn try_show_special_attachment_dialog(
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
             let btn = "确定";
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_spec_9",
+                "drain_vent_param",
                 "排净口 / 放空口 / 虹吸弯管 · HG/T 20583-2020",
                 [675.0, 470.0],
                 &mut keep_open,
@@ -1770,6 +2184,65 @@ pub(super) fn try_show_special_attachment_dialog(
                     close_clicked = true;
                 }
             }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let dv_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || dv_pid.is_some() {
+                let dv_kind = AttachmentKind::DrainAndVentSet {
+                    dn_mm: *dn_mm,
+                    outlet_dn_mm: *outlet_dn_mm,
+                    projection_mm: *projection_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    pn_mpa: *pn_mpa,
+                    has_siphon_or_elbow: *has_siphon_or_elbow,
+                    elbow_drop_height_mm: *elbow_drop_height_mm,
+                    has_skirt_sleeve: *has_skirt_sleeve,
+                    axial_datum: *axial_datum,
+                };
+                let dv_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    dn_mm.to_bits().hash(h);
+                    outlet_dn_mm.to_bits().hash(h);
+                    projection_mm.to_bits().hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    angle_deg.to_bits().hash(h);
+                    pn_mpa.to_bits().hash(h);
+                    has_siphon_or_elbow.hash(h);
+                    elbow_drop_height_mm.to_bits().hash(h);
+                    has_skirt_sleeve.hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "drain_vent_param",
+                    dv_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: dv_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: dv_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: dv_kind.clone(),
+                        visual: PartVisual::rgb(72, 168, 186),
+                    },
+                );
+            }
         }
         ActiveDialog::CustomPart {
             edit_id,
@@ -1808,9 +2281,9 @@ pub(super) fn try_show_special_attachment_dialog(
             let is_edit = edit_id.is_some();
             let can_confirm_cell = std::cell::Cell::new(true);
             let btn = "确定";
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_att_spec_10",
+                "custom_part_param",
                 title,
                 [560.0, 535.0],
                 &mut keep_open,
@@ -2014,6 +2487,84 @@ pub(super) fn try_show_special_attachment_dialog(
                 } else if act == DialogAction::ConfirmClose {
                     close_clicked = true;
                 }
+            }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let cp_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || cp_pid.is_some() {
+                let cp_shape = custom_part_shape_from_dialog_fields(
+                    *shape_mode,
+                    *length_mm,
+                    *width_mm,
+                    *height_mm,
+                    *od_mm,
+                    *id_mm,
+                    profile_text,
+                    mesh_path,
+                    *mesh_scale,
+                    imported_brep.as_ref(),
+                    *add_cylindrical_cut,
+                    *cut_origin_mm,
+                    *cut_radius_mm,
+                    *cut_height_mm,
+                );
+                let cp_kind = AttachmentKind::CustomPart {
+                    part_no: part_no.trim().to_string(),
+                    shape: cp_shape,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    radial_offset_mm: *radial_offset_mm,
+                    rot_deg: *rot_deg,
+                    override_weight_kg: (*use_override_weight).then_some(*override_weight_kg),
+                    is_purchased: *is_purchased,
+                    remark: remark.trim().to_string(),
+                };
+                let cp_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    part_no.hash(h);
+                    material.hash(h);
+                    shape_mode.hash(h);
+                    length_mm.to_bits().hash(h);
+                    width_mm.to_bits().hash(h);
+                    height_mm.to_bits().hash(h);
+                    od_mm.to_bits().hash(h);
+                    id_mm.to_bits().hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    angle_deg.to_bits().hash(h);
+                    radial_offset_mm.to_bits().hash(h);
+                    for v in *rot_deg {
+                        v.to_bits().hash(h);
+                    }
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "custom_part_param",
+                    cp_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: cp_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: cp_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: cp_kind.clone(),
+                        visual: PartVisual::rgb(168, 122, 214),
+                    },
+                );
             }
         }
         _ => {

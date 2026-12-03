@@ -390,9 +390,9 @@ pub(super) fn try_show_nozzle_dialog(
             let btn_lbl = "确定";
             let can_confirm_cell = std::cell::Cell::new(true);
             let mut open_ent_capture = false;
-            let act = crate::dialog_helpers::cad_modal_dialog(
+            let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
-                "pv_dlg_nozzle",
+                "nozzle_param",
                 title,
                 [790.0, 600.0],
                 &mut keep_open,
@@ -2039,6 +2039,101 @@ pub(super) fn try_show_nozzle_dialog(
                 } else if act == DialogAction::ConfirmClose {
                     close_clicked = true;
                 }
+            }
+            state.keep_open = keep_open;
+            state.close_clicked = close_clicked;
+            if submit_cmd.is_some() {
+                state.submit_cmd = submit_cmd.take();
+            }
+            state.extra_cmds.append(&mut extra_cmds);
+            let noz_pid = pctx
+                .as_ref()
+                .map(|p| p.parent_id)
+                .or_else(|| resolve_target_main_id(app));
+            if edit_id.is_some() || noz_pid.is_some() {
+                let mut pv_flange_spec = flange_spec_from_dialog(
+                    *flange_standard,
+                    flange_standard_code,
+                    *flange_type,
+                    *class_rating,
+                    facing,
+                    flange_material,
+                    repad_material,
+                    *internal_projection_mm,
+                    *eccentricity_mm,
+                    *has_blind_flange,
+                    *has_mating_fasteners,
+                    *has_elbow,
+                    service_purpose,
+                    reinforce_type,
+                    *tilt_angle_deg,
+                    elbow_radius_kind,
+                    *elbow_orient_deg,
+                    manhole_open_dir,
+                    *manhole_open_angle_deg,
+                    manhole_standard,
+                    manhole_facing,
+                    is_manhole.then_some(noz_ui.manhole_h1_mm),
+                    Some(*generate_part_drawing),
+                );
+                if *has_elbow && !noz_ui.elbow_standard.trim().is_empty() {
+                    pv_flange_spec.elbow_standard = noz_ui.elbow_standard.clone();
+                }
+                let noz_kind = AttachmentKind::Nozzle {
+                    dn_mm: *dn_mm,
+                    projection_mm: *projection_mm,
+                    wall_thickness_mm: *wall_thickness_mm,
+                    axial_offset_mm: *axial_offset_mm,
+                    angle_deg: *angle_deg,
+                    has_repad: *has_repad,
+                    pn_mpa: *pn_mpa,
+                    is_manhole: *is_manhole,
+                    flange_spec: pv_flange_spec,
+                };
+                let noz_hash = sheet_params_hash(|h| {
+                    use std::hash::Hash;
+                    name.hash(h);
+                    material.hash(h);
+                    dn_mm.to_bits().hash(h);
+                    projection_mm.to_bits().hash(h);
+                    wall_thickness_mm.to_bits().hash(h);
+                    axial_offset_mm.to_bits().hash(h);
+                    angle_deg.to_bits().hash(h);
+                    has_repad.hash(h);
+                    pn_mpa.to_bits().hash(h);
+                    is_manhole.hash(h);
+                    (*flange_standard as u8).hash(h);
+                    (*flange_type as u8).hash(h);
+                    class_rating.hash(h);
+                    facing.hash(h);
+                    internal_projection_mm.to_bits().hash(h);
+                    eccentricity_mm.to_bits().hash(h);
+                    has_blind_flange.hash(h);
+                    has_elbow.hash(h);
+                    tilt_angle_deg.to_bits().hash(h);
+                    elbow_orient_deg.to_bits().hash(h);
+                });
+                sync_live_preview_tx(
+                    app,
+                    ctx,
+                    state,
+                    "nozzle_param",
+                    noz_hash,
+                    *edit_id,
+                    |id| EngineCommand::UpdateAttachment {
+                        node_id: id,
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: noz_kind.clone(),
+                    },
+                    || EngineCommand::AttachToMain {
+                        parent_main_id: noz_pid.unwrap_or(0),
+                        name: name.clone(),
+                        material: material.clone(),
+                        kind: noz_kind.clone(),
+                        visual: PartVisual::rgb(46, 198, 92),
+                    },
+                );
             }
             if !keep_open || close_clicked {
                 ctx.data_mut(|d| {
