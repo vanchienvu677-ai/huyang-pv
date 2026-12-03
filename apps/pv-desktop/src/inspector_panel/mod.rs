@@ -1072,16 +1072,24 @@ fn render_clip_advanced(tab: &mut pv_engine::DocumentTab, ui: &mut Ui, aabb: &pv
         }
     });
     if tab.viewport.custom_clip_planes.is_empty() {
-        tab.viewport
-            .custom_clip_planes
-            .push(pv_viewport::ArbitraryClipPlane {
-                enabled: false,
-                name: "自定义斜剖".to_string(),
-                origin: center,
-                normal: [0.707_106_77, 0.707_106_77, 0.0],
-            });
-    }
-    if let Some(cp) = tab.viewport.custom_clip_planes.first_mut() {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("当前无自定义斜剖面")
+                    .size(theme::FONT_CAPTION)
+                    .color(theme::TEXT_MUTED),
+            );
+            if ui.small_button("+ 添加自定义斜剖面").clicked() {
+                tab.viewport
+                    .custom_clip_planes
+                    .push(pv_viewport::ArbitraryClipPlane {
+                        enabled: true,
+                        name: "自定义斜剖".to_string(),
+                        origin: center,
+                        normal: [0.707_106_77, 0.707_106_77, 0.0],
+                    });
+            }
+        });
+    } else if let Some(cp) = tab.viewport.custom_clip_planes.first_mut() {
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(
                 &mut cp.enabled,

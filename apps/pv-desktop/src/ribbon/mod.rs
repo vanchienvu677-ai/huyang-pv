@@ -273,6 +273,10 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
     // 审图模式下已修改报价单价的常驻提示条（票4 X5：可改但需确认并在横幅注明）
     app.show_review_quote_price_banner(ui);
 
+    // 票4 T4-A：无论是否折叠/处于审图模式，均在提前返回前同帧刷新 3D 面包屑与异步原生文件选择结果
+    sync_viewport_breadcrumbs(app, ui.ctx());
+    tabs::poll_sw6_json_picker(app, ui.ctx());
+
     // 审图批注模式与车间制造看板模式下自动折叠重型建模 Ribbon（释放 3D 视口高度）
     if matches!(
         app.ui_work_mode(),

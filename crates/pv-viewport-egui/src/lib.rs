@@ -1884,11 +1884,24 @@ struct DesignHudChip {
 
 struct BreadcrumbChip {
     index: usize,
+    row: usize,
     rect: Rect,
     sep_pos: Option<Pos2>,
     label: String,
+    full_label: String,
     node_id: Option<NodeId>,
     is_last: bool,
+}
+
+/// 安全按字符数截断过长的面包屑标签，避免左右溢出遮挡分隔符
+fn truncate_breadcrumb_label(s: &str, max_chars: usize) -> String {
+    let char_count = s.chars().count();
+    if char_count <= max_chars {
+        s.to_string()
+    } else {
+        let prefix: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{prefix}…")
+    }
 }
 
 fn fallback_breadcrumbs_from_scene(
@@ -1929,16 +1942,20 @@ fn layout_design_breadcrumbs(
     let max_x = (vp_rect.right() - 136.0).max(vp_rect.left() + 140.0);
     let mut x = vp_rect.left() + 12.0;
     let mut y = vp_rect.top() + 10.0;
+    let mut row = 0usize;
     let chip_h = 21.0_f32;
     let mut chips = Vec::with_capacity(segments.len());
 
     for (idx, seg) in segments.iter().enumerate() {
         let sep_w = if idx == 0 { 0.0 } else { 12.0 };
-        let galley = painter.layout_no_wrap(seg.label.clone(), font.clone(), theme::TEXT_PRIMARY);
-        let w = (galley.size().x + 12.0).min(180.0);
+        let display_label = truncate_breadcrumb_label(&seg.label, 18);
+        let galley =
+            painter.layout_no_wrap(display_label.clone(), font.clone(), theme::TEXT_PRIMARY);
+        let w = (galley.size().x + 12.0).clamp(30.0, 176.0);
         if x + sep_w + w > max_x && x > vp_rect.left() + 14.0 {
             x = vp_rect.left() + 12.0;
             y += chip_h + 4.0;
+            row += 1;
         }
         let sep_pos = if idx > 0 {
             let p = pos2(x + sep_w * 0.5, y + chip_h * 0.5);
@@ -1950,9 +1967,11 @@ fn layout_design_breadcrumbs(
         let r = Rect::from_min_size(pos2(x, y), Vec2::new(w, chip_h));
         chips.push(BreadcrumbChip {
             index: idx,
+            row,
             rect: r,
             sep_pos,
-            label: seg.label.clone(),
+            label: display_label,
+            full_label: seg.label.clone(),
             node_id: seg.node_id,
             is_last: idx + 1 == segments.len(),
         });
@@ -1971,13 +1990,18 @@ fn draw_and_handle_design_breadcrumbs(
     if chips.is_empty() {
         return;
     }
-    // 先铺底一层轻量半透明条带底托，统一整合为面包屑视觉路径
-    if let (Some(first), Some(last)) = (chips.first(), chips.last()) {
-        let bg_rect = Rect::from_min_max(
-            pos2(first.rect.left() - 3.0, first.rect.top() - 2.0),
-            pos2(last.rect.right() + 3.0, last.rect.bottom() + 2.0),
-        );
-        if (bg_rect.bottom() - bg_rect.top()) <= 30.0 {
+    // 逐行铺设浅白半透明圆角条带底托，无论单行还是窄屏折行均清晰衬托文字不粘模型
+    let max_row = chips.iter().map(|c| c.row).max().unwrap_or(0);
+    for r in 0..=max_row {
+        let row_chips: Vec<&BreadcrumbChip> = chips.iter().filter(|c| c.row == r).collect();
+        if let (Some(first), Some(last)) = (row_chips.first(), row_chips.last()) {
+            let min_x = first.sep_pos.map_or(first.rect.left() - 3.0, |sp| {
+                (sp.x - 6.0).min(first.rect.left() - 3.0)
+            });
+            let bg_rect = Rect::from_min_max(
+                pos2(min_x, first.rect.top() - 2.0),
+                pos2(last.rect.right() + 3.0, last.rect.bottom() + 2.0),
+            );
             painter.rect(
                 bg_rect,
                 CornerRadius::same(11),
@@ -2011,9 +2035,9 @@ fn draw_and_handle_design_breadcrumbs(
         let resp = if clickable {
             resp.on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(if chip.node_id.is_some() {
-                    format!("点击直切选中「{}」", chip.label)
+                    format!("点击直切选中「{}」", chip.full_label)
                 } else {
-                    "点击取消构件子选中，返回整机视图".to_string()
+                    format!("{} · 点击取消构件子选中，返回整机视图", chip.full_label)
                 })
         } else {
             resp
@@ -2044,7 +2068,8 @@ fn draw_and_handle_design_breadcrumbs(
         } else {
             theme::TEXT_SECONDARY
         };
-        painter.text(
+        let clipped = painter.with_clip_rect(chip.rect.shrink2(Vec2::new(3.0, 0.0)));
+        clipped.text(
             chip.rect.center(),
             Align2::CENTER_CENTER,
             &chip.label,

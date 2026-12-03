@@ -517,62 +517,56 @@ pub(super) fn render_tab_proprietary(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::SphereColumn, "赤道支柱", false, None).clicked() {
             app.open_new_dialog(ActiveDialog::new_sphere_columns(sphere_di));
         }
-        ui.menu_button(
-            RichText::new("预焊件 ▾").size(theme::FONT_LABEL),
-            |ui| {
-                if ui.button("新增预焊件（指定方位角/纬度）...").clicked() {
-                    app.open_new_dialog(ActiveDialog::new_pre_weld_clip());
-                    ui.close();
-                }
-                if ui.button("一键挂载上下温带预焊件×16").clicked()
-                    && let Some(pid) = find_target_main_id(app)
-                {
-                    let cmds: Vec<EngineCommand> =
-                        [("上温带预焊件×16", 35.0), ("下温带预焊件×16", -35.0)]
-                            .into_iter()
-                            .map(|(label, lat)| EngineCommand::AttachToMain {
-                                parent_main_id: pid,
-                                name: label.to_string(),
-                                material: "Q345R".to_string(),
-                                kind: pv_model::AttachmentKind::PreWeldClip {
-                                    count: 16,
-                                    latitude_deg: lat,
-                                    clip_width_mm: 160.0,
-                                    clip_height_mm: 120.0,
-                                    azimuths_deg: Vec::new(),
-                                },
-                                visual: pv_model::PartVisual::rgb(228, 134, 52),
-                            })
-                            .collect();
-                    app.dispatch_core_command(EngineCommand::BatchTransaction {
-                        label: "批量挂载上下温带预焊件".to_string(),
-                        commands: cmds,
-                    });
-                    ui.close();
-                }
-            },
-        );
-        ui.menu_button(
-            RichText::new("球罐计算 ▾").size(theme::FONT_LABEL),
-            |ui| {
-                if ui
-                    .button("瓜瓣分带尺寸计算...")
-                    .on_hover_text("按预填的球壳内径/设计压力/分带数计算瓜瓣分带尺寸")
-                    .clicked()
-                {
-                    open_sphere_quick_calc(app, 0);
-                    ui.close();
-                }
-                if ui
-                    .button("球罐强度壁厚计算...")
-                    .on_hover_text("按预填的球壳内径/设计压力/分带数核算壁厚与球壳重量")
-                    .clicked()
-                {
-                    open_sphere_quick_calc(app, 1);
-                    ui.close();
-                }
-            },
-        );
+        ribbon_large_menu_btn(ui, CadIcon::PreWeld, "预焊件 ▾", |ui| {
+            if ui.button("新增预焊件（指定方位角/纬度）...").clicked() {
+                app.open_new_dialog(ActiveDialog::new_pre_weld_clip());
+                ui.close();
+            }
+            if ui.button("一键挂载上下温带预焊件×16").clicked()
+                && let Some(pid) = find_target_main_id(app)
+            {
+                let cmds: Vec<EngineCommand> =
+                    [("上温带预焊件×16", 35.0), ("下温带预焊件×16", -35.0)]
+                        .into_iter()
+                        .map(|(label, lat)| EngineCommand::AttachToMain {
+                            parent_main_id: pid,
+                            name: label.to_string(),
+                            material: "Q345R".to_string(),
+                            kind: pv_model::AttachmentKind::PreWeldClip {
+                                count: 16,
+                                latitude_deg: lat,
+                                clip_width_mm: 160.0,
+                                clip_height_mm: 120.0,
+                                azimuths_deg: Vec::new(),
+                            },
+                            visual: pv_model::PartVisual::rgb(228, 134, 52),
+                        })
+                        .collect();
+                app.dispatch_core_command(EngineCommand::BatchTransaction {
+                    label: "批量挂载上下温带预焊件".to_string(),
+                    commands: cmds,
+                });
+                ui.close();
+            }
+        });
+        ribbon_large_menu_btn(ui, CadIcon::CalcTool, "球罐计算 ▾", |ui| {
+            if ui
+                .button("瓜瓣分带尺寸计算...")
+                .on_hover_text("按预填的球壳内径/设计压力/分带数计算瓜瓣分带尺寸")
+                .clicked()
+            {
+                open_sphere_quick_calc(app, 0);
+                ui.close();
+            }
+            if ui
+                .button("球罐强度壁厚计算...")
+                .on_hover_text("按预填的球壳内径/设计压力/分带数核算壁厚与球壳重量")
+                .clicked()
+            {
+                open_sphere_quick_calc(app, 1);
+                ui.close();
+            }
+        });
     });
 
     ribbon_group(ui, "工业散料料仓 (Janssen)", |ui| {
@@ -625,101 +619,104 @@ fn doc_equipment_tag(app: &PvStudioApp) -> String {
         .unwrap_or_else(|| "vessel".to_string())
 }
 
-/// 票4 T4-A：「输出」页签收拢为 4 组 11 个主/下拉按钮（~760px，1440px 屏幕零溢出）
+/// 统一体量的 48px 带 SVG 图标 Ribbon 大下拉按钮（避免纯文字小 `menu_button` 与大按钮混排高矮不齐）
+fn ribbon_large_menu_btn(
+    ui: &mut Ui,
+    icon: CadIcon,
+    label: &str,
+    add_contents: impl FnOnce(&mut Ui),
+) {
+    let resp = ribbon_large_btn(ui, icon, label, false, None);
+    egui::Popup::menu(&resp).show(|ui| {
+        ui.set_min_width(210.0);
+        add_contents(ui);
+    });
+}
+
+/// 票4 T4-A：「输出」页签收拢为 4 组 11 个等高 48px 主/下拉按钮（~760px，1440px 屏幕零溢出）
 pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
     ribbon_group(ui, "2D 图纸与预览", |ui| {
         if ribbon_large_btn(ui, CadIcon::DxfPreview, "2D 图预览", false, None).clicked() {
             app.open_dxf_preview_dialog();
         }
-        ui.menu_button(
-            RichText::new("排板与提资 ▾").size(theme::FONT_LABEL),
-            |ui| {
-                if ui.button("环纵焊缝展开与排板预览...").clicked() {
-                    app.open_fab_unfold_preview_dialog();
-                    ui.close();
-                }
-                if ui
-                    .button("批量导出独立部件图集 (DXF + 原生 DWG)...")
-                    .clicked()
-                {
-                    app.trigger_registered_command(ui.ctx(), "export.part_drawings");
-                    ui.close();
-                }
-                if ui.button("导出当前可见轮廓 DXF...").clicked() {
-                    app.trigger_registered_command(ui.ctx(), "export.visible_projection_dxf");
-                    ui.close();
-                }
-                ui.separator();
-                if ui
-                    .button("土建基础提资包 (1:1 螺栓孔 DXF + 载荷 CSV)")
-                    .clicked()
-                {
-                    let tag = doc_equipment_tag(app);
-                    let dxf_path = app.export_file_path(&format!("{tag}_基础条件图.dxf"));
-                    let csv_path = app.export_file_path(&format!("{tag}_基础载荷表.csv"));
-                    app.dispatch_or_confirm_export(
-                        pv_engine::ExportCommand::ExportFoundationPackage {
-                            dxf_path,
-                            csv_path,
-                            encoding: pv_engine::DxfTextEncoding::AutoCadUnicode,
-                        },
-                    );
-                    ui.close();
-                }
-            },
-        );
-        ui.menu_button(
-            RichText::new("2D 出图 ▾").size(theme::FONT_LABEL),
-            |ui| {
-                if ui.button("导出 2D 工程施工图 (.dxf)").clicked() {
-                    let tag = doc_equipment_tag(app);
-                    let path = app.export_file_path(&format!("{tag}.dxf"));
-                    app.dispatch_or_confirm_export(pv_engine::ExportCommand::ExportDxf {
-                        path,
-                        options: pv_engine::DxfExportOptions::default(),
-                    });
-                    ui.close();
-                }
-                if ui.button("导出原生二进制 AutoCAD 2018 (.dwg)").clicked() {
-                    app.trigger_registered_command(ui.ctx(), "export.dwg");
-                    ui.close();
-                }
-            },
-        );
+        ribbon_large_menu_btn(ui, CadIcon::ExportDxf, "排板与提资 ▾", |ui| {
+            if ui.button("环纵焊缝展开与排板预览...").clicked() {
+                app.open_fab_unfold_preview_dialog();
+                ui.close();
+            }
+            if ui
+                .button("批量导出独立部件图集 (DXF + 原生 DWG)...")
+                .clicked()
+            {
+                app.trigger_registered_command(ui.ctx(), "export.part_drawings");
+                ui.close();
+            }
+            if ui.button("导出当前可见轮廓 DXF...").clicked() {
+                app.trigger_registered_command(ui.ctx(), "export.visible_projection_dxf");
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .button("土建基础提资包 (1:1 螺栓孔 DXF + 载荷 CSV)")
+                .clicked()
+            {
+                let tag = doc_equipment_tag(app);
+                let dxf_path = app.export_file_path(&format!("{tag}_基础条件图.dxf"));
+                let csv_path = app.export_file_path(&format!("{tag}_基础载荷表.csv"));
+                app.dispatch_or_confirm_export(pv_engine::ExportCommand::ExportFoundationPackage {
+                    dxf_path,
+                    csv_path,
+                    encoding: pv_engine::DxfTextEncoding::AutoCadUnicode,
+                });
+                ui.close();
+            }
+        });
+        ribbon_large_menu_btn(ui, CadIcon::ExportDxf, "2D 出图 ▾", |ui| {
+            if ui.button("导出 2D 工程施工图 (.dxf)").clicked() {
+                let tag = doc_equipment_tag(app);
+                let path = app.export_file_path(&format!("{tag}.dxf"));
+                app.dispatch_or_confirm_export(pv_engine::ExportCommand::ExportDxf {
+                    path,
+                    options: pv_engine::DxfExportOptions::default(),
+                });
+                ui.close();
+            }
+            if ui.button("导出原生二进制 AutoCAD 2018 (.dwg)").clicked() {
+                app.trigger_registered_command(ui.ctx(), "export.dwg");
+                ui.close();
+            }
+        });
     });
 
     ribbon_group(ui, "3D 模型与 FEA", |ui| {
-        ui.menu_button(
-            RichText::new("STEP 导出 ▾").size(theme::FONT_LABEL),
-            |ui| {
-                if ui.button("导出完整 3D STEP AP214 (.stp)").clicked() {
-                    let tag = doc_equipment_tag(app);
-                    let path = app.export_file_path(&format!("{tag}.stp"));
-                    app.dispatch_or_confirm_export(pv_engine::ExportCommand::ExportStep {
-                        path,
-                        options: pv_engine::StepExportOptions::default(),
-                    });
-                    ui.close();
-                }
-                if ui.button("导出配管简化提资 STEP (.stp)").clicked() {
-                    let tag = doc_equipment_tag(app);
-                    let path = app.export_file_path(&format!("{tag}_简化提资.stp"));
-                    app.dispatch_or_confirm_export(pv_engine::ExportCommand::ExportStep {
-                        path,
-                        options: pv_engine::StepExportOptions {
-                            mode: pv_engine::StepExportMode::PipingSimplified,
-                            ..Default::default()
-                        },
-                    });
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("导出标准兼容归档包 (.ghpv)...").clicked() {
-                    app.trigger_native_export_ghpv(ui.ctx());
-                    ui.close();
-                }
-            },
-        );
+        ribbon_large_menu_btn(ui, CadIcon::ExportStep, "STEP 导出 ▾", |ui| {
+            if ui.button("导出完整 3D STEP AP214 (.stp)").clicked() {
+                let tag = doc_equipment_tag(app);
+                let path = app.export_file_path(&format!("{tag}.stp"));
+                app.dispatch_or_confirm_export(pv_engine::ExportCommand::ExportStep {
+                    path,
+                    options: pv_engine::StepExportOptions::default(),
+                });
+                ui.close();
+            }
+            if ui.button("导出配管简化提资 STEP (.stp)").clicked() {
+                let tag = doc_equipment_tag(app);
+                let path = app.export_file_path(&format!("{tag}_简化提资.stp"));
+                app.dispatch_or_confirm_export(pv_engine::ExportCommand::ExportStep {
+                    path,
+                    options: pv_engine::StepExportOptions {
+                        mode: pv_engine::StepExportMode::PipingSimplified,
+                        ..Default::default()
+                    },
+                });
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("导出标准兼容归档包 (.ghpv)...").clicked() {
+                app.trigger_native_export_ghpv(ui.ctx());
+                ui.close();
+            }
+        });
         if ribbon_large_btn(ui, CadIcon::FeaMesh, "有限元 FEA", false, None).clicked() {
             let tag = doc_equipment_tag(app);
             let path = app.export_file_path(&format!("{tag}_midsurface.inp"));
@@ -728,97 +725,141 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
                 options: pv_engine::FeaExportOptions::default(),
             });
         }
-        ui.menu_button(
-            RichText::new("PDMS / 提资 ▾").size(theme::FONT_LABEL),
-            |ui| {
-                if ui.button("导出 PDMS / E3D 宏 (.mac)").clicked() {
-                    let tag = doc_equipment_tag(app);
-                    let path = app.export_file_path(&format!("{tag}.mac"));
-                    app.dispatch_or_confirm_export(pv_engine::ExportCommand::ExportPdmsMacro {
-                        path,
-                        options: pv_engine::PdmsExportOptions::default(),
-                    });
-                    ui.close();
-                }
-                if ui.button("导出配管管口提资表 CSV...").clicked() {
-                    app.trigger_registered_command(ui.ctx(), "export.nozzle_data_csv");
-                    ui.close();
-                }
-            },
-        );
+        ribbon_large_menu_btn(ui, CadIcon::ServerSync, "PDMS / 提资 ▾", |ui| {
+            if ui.button("导出 PDMS / E3D 宏 (.mac)").clicked() {
+                let tag = doc_equipment_tag(app);
+                let path = app.export_file_path(&format!("{tag}.mac"));
+                app.dispatch_or_confirm_export(pv_engine::ExportCommand::ExportPdmsMacro {
+                    path,
+                    options: pv_engine::PdmsExportOptions::default(),
+                });
+                ui.close();
+            }
+            if ui.button("导出配管管口提资表 CSV...").clicked() {
+                app.trigger_registered_command(ui.ctx(), "export.nozzle_data_csv");
+                ui.close();
+            }
+        });
     });
 
     ribbon_group(ui, "校核与清单报价", |ui| {
         if ribbon_large_btn(ui, CadIcon::BomExcel, "材料 BOM", false, None).clicked() {
             app.open_bom_dialog();
         }
-        ui.menu_button(
-            RichText::new("报价与工艺 ▾").size(theme::FONT_LABEL),
-            |ui| {
-                if ui.button("14 列精细报价表...").clicked() {
-                    app.open_quote14_dialog();
-                    ui.close();
-                }
-                if ui.button("CAPP 工艺过程卡...").clicked() {
-                    app.open_capp_dialog();
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("3D 干涉与安全净距检查...").clicked() {
-                    app.open_clash_check_dialog();
-                    ui.close();
-                }
-            },
-        );
-        ui.menu_button(
-            RichText::new("SW6 联动 ▾").size(theme::FONT_LABEL),
-            |ui| {
-                if ui.button("导出 SW6 数据桥 (.json)").clicked() {
-                    let tag = doc_equipment_tag(app);
-                    let path = app.export_file_path(&format!("{tag}_sw6_transfer.json"));
-                    app.dispatch_or_confirm_export(pv_engine::ExportCommand::ExportSw6Transfer {
-                        path,
-                    });
-                    ui.close();
-                }
-                if ui
-                    .button("SW6 核对单（选择计算书 JSON...）")
-                    .on_hover_text("通过系统原生文件框选择 SW6 计算结果 .json 并逐字段核对")
-                    .clicked()
-                {
-                    if let Some(sw6_json_path) = pick_sw6_json_native() {
-                        app.engine
-                            .dispatch(EngineCommand::CrossCheckSw6 { sw6_json_path });
-                    } else {
-                        app.engine.status_message = "已取消选择 SW6 核对 JSON 文件".to_string();
-                    }
-                    ui.close();
-                }
-            },
-        );
+        ribbon_large_menu_btn(ui, CadIcon::QuotePrice, "报价与工艺 ▾", |ui| {
+            if ui.button("14 列精细报价表...").clicked() {
+                app.open_quote14_dialog();
+                ui.close();
+            }
+            if ui.button("CAPP 工艺过程卡...").clicked() {
+                app.open_capp_dialog();
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("3D 干涉与安全净距检查...").clicked() {
+                app.open_clash_check_dialog();
+                ui.close();
+            }
+        });
+        ribbon_large_menu_btn(ui, CadIcon::CalcTool, "SW6 联动 ▾", |ui| {
+            if ui.button("导出 SW6 数据桥 (.json)").clicked() {
+                let tag = doc_equipment_tag(app);
+                let path = app.export_file_path(&format!("{tag}_sw6_transfer.json"));
+                app.dispatch_or_confirm_export(pv_engine::ExportCommand::ExportSw6Transfer {
+                    path,
+                });
+                ui.close();
+            }
+            if ui
+                .button("SW6 核对单（选择计算书 JSON...）")
+                .on_hover_text("后台异步呼出系统原生文件框选择 SW6 计算结果 .json（不阻塞界面）")
+                .clicked()
+            {
+                start_sw6_json_picker_async(app, ui.ctx());
+                ui.close();
+            }
+        });
     });
 
     ribbon_group(ui, "交付与配置", |ui| {
-        ui.menu_button(
-            RichText::new("一键交付包 ▾").size(theme::FONT_LABEL),
-            |ui| {
-                if ui.button("生成工程综合交付包 (ZIP)...").clicked() {
-                    app.trigger_registered_command(ui.ctx(), "export.delivery_bundle");
-                    ui.close();
-                }
-                if ui.button("生成离线 3D HTML 看图包...").clicked() {
-                    app.trigger_registered_command(ui.ctx(), "export.html_delivery");
-                    ui.close();
-                }
-            },
-        );
+        ribbon_large_menu_btn(ui, CadIcon::DeliveryBundle, "一键交付包 ▾", |ui| {
+            if ui.button("生成工程综合交付包 (ZIP)...").clicked() {
+                app.trigger_registered_command(ui.ctx(), "export.delivery_bundle");
+                ui.close();
+            }
+            if ui.button("生成离线 3D HTML 看图包...").clicked() {
+                app.trigger_registered_command(ui.ctx(), "export.html_delivery");
+                ui.close();
+            }
+        });
         if ribbon_large_btn(ui, CadIcon::Settings, "导出配置", false, None).clicked() {
             app.open_export_config_dialog();
         }
     });
 }
 
-/// 票4 T4-A：呼起系统原生文件选择器选取 SW6 计算结果 `.json` 文件（对齐宿主跨平台原生弹窗，零额外 crate 依赖）
+type Sw6PickerSlot =
+    std::sync::Arc<std::sync::Mutex<Option<std::sync::mpsc::Receiver<Option<String>>>>>;
+
+fn sw6_picker_slot(ctx: &egui::Context) -> Sw6PickerSlot {
+    let slot_id = egui::Id::NULL.with("pv_sw6_json_picker_slot");
+    ctx.data_mut(|d| {
+        if let Some(existing) = d.get_temp::<Sw6PickerSlot>(slot_id) {
+            existing
+        } else {
+            let fresh: Sw6PickerSlot = std::sync::Arc::new(std::sync::Mutex::new(None));
+            d.insert_temp(slot_id, std::sync::Arc::clone(&fresh));
+            fresh
+        }
+    })
+}
+
+fn start_sw6_json_picker_async(app: &mut PvStudioApp, ctx: &egui::Context) {
+    let slot = sw6_picker_slot(ctx);
+    let Ok(mut guard) = slot.lock() else {
+        return;
+    };
+    if guard.is_some() {
+        app.engine.status_message = "系统文件选择框已打开，请先完成或取消当前选择".to_string();
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    *guard = Some(rx);
+    drop(guard);
+
+    let ctx_wake = ctx.clone();
+    std::thread::spawn(move || {
+        let picked = pick_sw6_json_native();
+        let _ = tx.send(picked);
+        ctx_wake.request_repaint();
+    });
+    app.engine.status_message = "正在打开系统原生文件选择框选取 SW6 计算结果 JSON...".to_string();
+}
+
+/// 票4 T4-A：非阻塞轮询后台 SW6 原生文件框结果（确保切换页签或关闭弹窗后仍可接收）
+pub(super) fn poll_sw6_json_picker(app: &mut PvStudioApp, ctx: &egui::Context) {
+    let slot = sw6_picker_slot(ctx);
+    let Ok(mut guard) = slot.lock() else {
+        return;
+    };
+    let outcome = guard.as_ref().map(|rx| rx.try_recv());
+    match outcome {
+        Some(Ok(Some(sw6_json_path))) => {
+            *guard = None;
+            drop(guard);
+            app.engine
+                .dispatch(EngineCommand::CrossCheckSw6 { sw6_json_path });
+        }
+        Some(Ok(None)) | Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+            *guard = None;
+            drop(guard);
+            app.engine.status_message = "已取消选择 SW6 核对 JSON 文件".to_string();
+        }
+        Some(Err(std::sync::mpsc::TryRecvError::Empty)) | None => {}
+    }
+}
+
+/// 票4 T4-A：呼起系统原生文件选择器选取 SW6 计算结果 `.json` 文件（于后台线程执行，Windows 下禁用黑框）
 fn pick_sw6_json_native() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
@@ -835,12 +876,15 @@ fn pick_sw6_json_native() -> Option<String> {
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let script = "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '选择 SW6 计算书输出 JSON 文件'; $d.Filter = 'SW6 JSON (*.json)|*.json|所有文件 (*.*)|*.*'; if($d.ShowDialog() -eq 'OK'){ Write-Output $d.FileName }";
         let full = format!(
             "Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; {script}"
         );
         let out = std::process::Command::new("powershell")
             .args(["-NoProfile", "-STA", "-Command", &full])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .ok()?;
         if !out.status.success() {

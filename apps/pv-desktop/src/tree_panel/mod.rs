@@ -1329,7 +1329,16 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                 app.request_delete_assembly(assembly_index);
             }
             other => {
-                app.dispatch_core_command(other);
+                let mutates_geometry = !matches!(
+                    other,
+                    EngineCommand::IsolatePart { .. }
+                        | EngineCommand::ShowAllParts
+                        | EngineCommand::SetPartVisual { .. }
+                        | EngineCommand::SetMfgStage { .. }
+                );
+                if !mutates_geometry || app.can_mutate_geometry("左树右键修改构件") {
+                    app.dispatch_core_command(other);
+                }
             }
         }
     }
