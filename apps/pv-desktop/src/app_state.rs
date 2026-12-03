@@ -245,6 +245,8 @@ impl WorkspaceUiState {
 pub struct DialogManager {
     pub active_dialog: Option<ActiveDialog>,
     pub project_dialog: Option<ProjectDialog>,
+    pub step_import: crate::step_import_dialog::StepImportDialogState,
+    pub ref_canvas: crate::ref_canvas_dialog::RefCanvasDialogState,
     pub show_palette: bool,
     pub palette_query: String,
     pub show_about_dialog: bool,
@@ -356,6 +358,8 @@ pub struct AgentBridgeState {
     pub control_bridge: Option<ControlBridge>,
     pub agent_activity: AgentActivityState,
     pub workspace_root: PathBuf,
+    /// 是否允许 AI 工具执行磁盘读写（如读取图纸文件、保存检查点/截图导出）
+    pub allow_ai_disk_write: bool,
 }
 
 /// 子状态 5：审图只读批注与 AI 试改预览态

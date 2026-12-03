@@ -253,6 +253,7 @@ mod tests {
                 custom_command: "my-agent".to_string(),
                 custom_args: "--trace 1".to_string(),
                 attach_mcp_server: false,
+                auto_approve_readonly_tools: true,
                 auto_approve_mcp_tools: true,
                 auto_approve_all: true,
             },

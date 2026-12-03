@@ -128,6 +128,12 @@ impl Drop for ControlBridge {
 }
 
 impl ControlBridge {
+    /// 获取会话签发的随机 Bearer Token 文件路径（仅用于展示保护状态，绝不读出明文）
+    #[must_use]
+    pub fn token_path(&self) -> Option<&Path> {
+        self.token_path.as_deref()
+    }
+
     /// 启动本地回环监听线程（仅绑 `127.0.0.1`，并签发 256-bit 随机 Bearer Token）
     pub fn start(port: u16, repaint_ctx: egui::Context) -> Result<Self, String> {
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -207,12 +213,19 @@ impl ControlBridge {
         activity: &mut AgentActivityState,
         ws_root: Option<&PathBuf>,
         read_only_review: bool,
+        allow_disk_io: bool,
     ) -> bool {
         let mut processed_any = false;
         while let Ok(item) = self.rx.try_recv() {
             processed_any = true;
-            let resp =
-                execute_rpc_on_desktop(engine, activity, &item.request, ws_root, read_only_review);
+            let resp = execute_rpc_on_desktop(
+                engine,
+                activity,
+                &item.request,
+                ws_root,
+                read_only_review,
+                allow_disk_io,
+            );
             let _ = item.reply_tx.send(resp);
         }
         processed_any
@@ -247,6 +260,7 @@ pub(crate) fn execute_rpc_on_desktop(
     req: &Value,
     ws_root: Option<&PathBuf>,
     read_only_review: bool,
+    allow_disk_io: bool,
 ) -> Option<Value> {
     let req_id = req.get("id")?.clone();
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
@@ -309,7 +323,7 @@ pub(crate) fn execute_rpc_on_desktop(
             } else {
                 let ctx = AiToolContext {
                     workspace_root: ws_root.map(PathBuf::as_path),
-                    allow_disk_io: true,
+                    allow_disk_io,
                 };
                 match dispatch_ai_tool(engine, tool_name, &args, &ctx) {
                     Ok(res) => {

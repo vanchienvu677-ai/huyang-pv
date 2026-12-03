@@ -84,10 +84,12 @@ pub fn show_ai_settings_modal(app: &mut PvStudioApp, ctx: &egui::Context, allow_
         ctx,
         "pv_dlg_ai_settings",
         "AI 建模与 Agent 设置 · 引擎、权限与桥接偏好",
-        [530.0, 510.0],
+        [560.0, 560.0],
         &mut keep_open,
         |ui| {
             render_tab_bar(app, ui);
+            ui.add_space(5.0);
+            render_quick_preset_strip(app, ui);
             ui.add_space(6.0);
             match app.agent.ai_modeling.settings_tab {
                 AiSettingsTab::Engine => render_engine_tab(app, ui),
@@ -165,6 +167,100 @@ fn render_tab_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                         ));
                     if ui.add(btn).clicked() {
                         app.agent.ai_modeling.settings_tab = tab;
+                    }
+                }
+            });
+        });
+}
+
+/// 场景预设模式（对标 SolidCraft 一键协同档位）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiScenePreset {
+    ReviewSafe,
+    FastCollab,
+    OfflineDeterministic,
+}
+
+impl AiScenePreset {
+    const ALL: [(Self, &'static str, &'static str); 3] = [
+        (
+            Self::ReviewSafe,
+            "审图安全档",
+            "仅只读/测距免审批，修改模型与写盘均需人工确认",
+        ),
+        (
+            Self::FastCollab,
+            "高效协同档",
+            "只读与画布可逆建模自动放行，并开启视口高亮跟随",
+        ),
+        (
+            Self::OfflineDeterministic,
+            "离线确定性",
+            "切至离线指令引擎，不走外网 API 与自动审批",
+        ),
+    ];
+}
+
+/// 应用一套 AI 协同场景预设
+pub(crate) fn apply_ai_scene_preset(app: &mut PvStudioApp, preset: AiScenePreset) {
+    match preset {
+        AiScenePreset::ReviewSafe => {
+            app.agent.ai_modeling.acp_config.auto_approve_readonly_tools = true;
+            app.agent.ai_modeling.acp_config.auto_approve_mcp_tools = false;
+            app.agent.ai_modeling.acp_config.auto_approve_all = false;
+            app.agent.allow_ai_disk_write = false;
+            app.agent.agent_activity.auto_focus_touched = true;
+            app.agent.ai_modeling.agent_config.temperature = 0.05;
+            app.engine.status_message =
+                "已应用「审图安全档」：仅只读查图免审批，写盘已锁".to_string();
+        }
+        AiScenePreset::FastCollab => {
+            app.agent.ai_modeling.acp_config.attach_mcp_server = true;
+            app.agent.ai_modeling.acp_config.auto_approve_readonly_tools = true;
+            app.agent.ai_modeling.acp_config.auto_approve_mcp_tools = true;
+            app.agent.ai_modeling.acp_config.auto_approve_all = false;
+            app.agent.allow_ai_disk_write = true;
+            app.agent.agent_activity.auto_focus_touched = true;
+            app.agent.ai_modeling.agent_config.temperature = 0.1;
+            app.engine.status_message =
+                "已应用「高效协同档」：画布可逆建模自动放行并高亮聚焦".to_string();
+        }
+        AiScenePreset::OfflineDeterministic => {
+            app.agent.ai_modeling.run_mode = AiRunMode::Offline;
+            app.agent.ai_modeling.agent_config.enabled_llm = false;
+            app.agent.ai_modeling.acp_config.auto_approve_readonly_tools = true;
+            app.agent.ai_modeling.acp_config.auto_approve_mcp_tools = false;
+            app.agent.ai_modeling.acp_config.auto_approve_all = false;
+            app.agent.allow_ai_disk_write = false;
+            app.engine.status_message = "已应用「离线确定性」：纯本地工程指令解析".to_string();
+        }
+    }
+}
+
+/// 顶部场景预设条
+fn render_quick_preset_strip(app: &mut PvStudioApp, ui: &mut Ui) {
+    Frame::new()
+        .fill(theme::SURFACE_WHITE)
+        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                ui.label(
+                    RichText::new("快捷场景:")
+                        .size(10.5)
+                        .strong()
+                        .color(theme::TEXT_SECONDARY),
+                );
+                for (preset, title, hint) in AiScenePreset::ALL {
+                    if ui
+                        .small_button(RichText::new(title).size(10.3))
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        apply_ai_scene_preset(app, preset);
                     }
                 }
             });
@@ -520,6 +616,46 @@ fn render_api_engine_section(app: &mut PvStudioApp, ui: &mut Ui) {
             }));
         }
     });
+
+    ui.add_space(6.0);
+    egui::CollapsingHeader::new(RichText::new("高级推理参数与视觉自检").size(10.8))
+        .default_open(false)
+        .show(ui, |ui| {
+            Grid::new("ai_cfg_api_adv_grid")
+                .num_columns(2)
+                .spacing([10.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("采样温度 (Temperature):");
+                    ui.add(
+                        egui::Slider::new(
+                            &mut app.agent.ai_modeling.agent_config.temperature,
+                            0.0..=1.0,
+                        )
+                        .step_by(0.05)
+                        .fixed_decimals(2),
+                    );
+                    ui.end_row();
+
+                    ui.label("单次请求超时:");
+                    ui.add(
+                        egui::DragValue::new(
+                            &mut app.agent.ai_modeling.agent_config.request_timeout_secs,
+                        )
+                        .range(15..=300)
+                        .suffix(" 秒"),
+                    );
+                    ui.end_row();
+                });
+            ui.add_space(3.0);
+            ui.checkbox(
+                &mut app
+                    .agent
+                    .ai_modeling
+                    .agent_config
+                    .attach_viewport_screenshot,
+                RichText::new("建模变更后允许附带 3D 视口截图供多模态模型视觉复核").size(10.3),
+            );
+        });
 }
 
 /// 离线指令模式说明卡片
@@ -558,31 +694,106 @@ fn render_security_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(
-                RichText::new("安全持久化边界：自动授权开关仅对本次程序运行有效，重启软件后自动恢复谨慎默认策略，绝不写入偏好文件。")
-                    .size(10.3)
+                RichText::new("安全持久化边界：自动授权开关与读写放行仅对本次会话有效，重启自动复位，绝不写入偏好快照。")
+                    .size(10.2)
                     .color(theme::ACCENT_DARK),
             );
         });
 
     ui.add_space(8.0);
-    ui.label(RichText::new("1. ACP 代理工具权限分级").strong().size(11.5));
+    ui.label(
+        RichText::new("1. 工作区沙盒与磁盘读写边界")
+            .strong()
+            .size(11.5),
+    );
+    ui.add_space(3.0);
+    Frame::new()
+        .fill(theme::SURFACE_WHITE)
+        .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new(format!(
+                    "沙盒根目录：{}",
+                    app.agent.workspace_root.display()
+                ))
+                .size(10.2)
+                .color(theme::TEXT_SECONDARY),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let busy = app.agent.ai_modeling.picker.is_busy();
+                if ui
+                    .add_enabled(!busy, egui::Button::new("浏览更改目录…").small())
+                    .clicked()
+                {
+                    app.agent.ai_modeling.picker.start(
+                        crate::project_dialogs::NativePickTarget::AiWorkspaceDir,
+                        ui.ctx().clone(),
+                    );
+                }
+                if ui.small_button("还原启动目录").clicked() {
+                    app.agent.workspace_root =
+                        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+                    app.engine.status_message = format!(
+                        "已还原 AI 工作区根目录：{}",
+                        app.agent.workspace_root.display()
+                    );
+                }
+            });
+        });
     ui.add_space(3.0);
     ui.checkbox(
-        &mut app.agent.ai_modeling.acp_config.auto_approve_mcp_tools,
-        RichText::new("自动放行 PVStudio 建模 / 测距 / 门禁自检工具").size(10.8),
+        &mut app.agent.allow_ai_disk_write,
+        RichText::new("允许 AI 工具在沙盒根目录内执行本地暂存版本写盘与文件解析").size(10.6),
     );
     ui.label(
-        RichText::new(
-            "   所有建模操作均通过单事务撤销栈提交，可在对话卡片或主界面随时 Ctrl+Z 撤销。",
-        )
-        .size(10.0)
-        .color(theme::TEXT_MUTED),
+        RichText::new("   关闭后仅允许纯内存参数查询与画布建模，严格拦截本地文件读写工具。")
+            .size(9.9)
+            .color(theme::TEXT_MUTED),
     );
 
-    ui.add_space(5.0);
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("2. 分域授权与临时权限收回")
+                .strong()
+                .size(11.5),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new("一键收回全部临时授权")
+                            .size(10.2)
+                            .color(Color32::from_rgb(168, 48, 42)),
+                    )
+                    .small(),
+                )
+                .on_hover_text("立即关闭三项自动放行开关并锁定磁盘写入，退回人工逐项审批")
+                .clicked()
+            {
+                revoke_all_ai_permissions(app);
+            }
+        });
+    });
+    ui.add_space(3.0);
+    ui.checkbox(
+        &mut app.agent.ai_modeling.acp_config.auto_approve_readonly_tools,
+        RichText::new("档位 1 · 自动放行只读查询 / 净距校核 / 报价测算 / 视口截图工具").size(10.6),
+    );
+    ui.checkbox(
+        &mut app.agent.ai_modeling.acp_config.auto_approve_mcp_tools,
+        RichText::new("档位 2 · 自动放行 PVStudio 画布可逆建模与撤销操作（支持 Ctrl+Z 撤销）")
+            .size(10.6),
+    );
     ui.checkbox(
         &mut app.agent.ai_modeling.acp_config.auto_approve_all,
-        RichText::new("全部非高危本地操作免审批（当前会话临时生效）").size(10.8),
+        RichText::new("档位 3 · 全部非高危本地操作免审批（高危词硬拦截始终生效）").size(10.6),
     );
     if app.agent.ai_modeling.acp_config.auto_approve_all {
         ui.add_space(3.0);
@@ -590,23 +801,23 @@ fn render_security_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             .fill(Color32::from_rgb(255, 248, 232))
             .stroke(Stroke::new(0.8, Color32::from_rgb(230, 178, 86)))
             .corner_radius(CornerRadius::same(4))
-            .inner_margin(Margin::symmetric(8, 6))
+            .inner_margin(Margin::symmetric(8, 5))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(
                     RichText::new(
-                        "⚠ 高危硬拦截保障：即使开启免审批，涉及文件写入/删除、终端 Shell 执行及外部网络请求仍强制弹窗由工程师确认。",
+                        "⚠ 高危硬拦截保障：即使开启免审批，涉及 write/delete/bash/shell/curl 等操作仍强制弹窗人工确认。",
                     )
-                    .size(10.1)
+                    .size(10.0)
                     .color(Color32::from_rgb(168, 92, 16)),
                 );
             });
     }
 
-    ui.add_space(10.0);
+    ui.add_space(8.0);
     ui.separator();
     ui.add_space(6.0);
-    ui.label(RichText::new("2. API 智能体推理护栏").strong().size(11.5));
+    ui.label(RichText::new("3. API 智能体推理护栏").strong().size(11.5));
     ui.add_space(3.0);
     ui.horizontal(|ui| {
         ui.label("单轮最大自动工具调用次数:");
@@ -615,14 +826,33 @@ fn render_security_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 .range(1..=16)
                 .suffix(" 轮"),
         );
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new(format!(
+                "温度 {:.2} · 超时 {}s",
+                app.agent.ai_modeling.agent_config.temperature,
+                app.agent.ai_modeling.agent_config.request_timeout_secs
+            ))
+            .size(10.0)
+            .color(theme::TEXT_MUTED),
+        );
     });
     ui.label(
         RichText::new(
-            "超过设定轮次后自动暂停，并在回复卡片提示工程师确认是否继续追问（默认 8 轮）。",
+            "超过设定轮次后自动暂停，并在对话区提示工程师确认是否继续追问（默认 8 轮）。",
         )
-        .size(10.0)
+        .size(9.9)
         .color(theme::TEXT_MUTED),
     );
+}
+
+/// 立即收回所有临时 AI 自动授权与磁盘写入能力
+pub(crate) fn revoke_all_ai_permissions(app: &mut PvStudioApp) {
+    app.agent.ai_modeling.acp_config.auto_approve_readonly_tools = false;
+    app.agent.ai_modeling.acp_config.auto_approve_mcp_tools = false;
+    app.agent.ai_modeling.acp_config.auto_approve_all = false;
+    app.agent.allow_ai_disk_write = false;
+    app.engine.status_message = "已收回全部 AI 自动放行与磁盘写入授权".to_string();
 }
 
 /// 标签页 3：MCP 实时桥接与视口联动
@@ -649,7 +879,7 @@ fn render_bridge_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     ui.separator();
     ui.add_space(6.0);
     ui.label(
-        RichText::new("2. 本机控制桥监听状态与外部接入")
+        RichText::new("2. 本机控制桥监听状态、鉴权与调用统计")
             .strong()
             .size(11.5),
     );
@@ -679,10 +909,40 @@ fn render_bridge_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                         .strong()
                         .color(theme::WORKSHOP_GREEN),
                 );
-                ui.add_space(4.0);
+                let token_status = app
+                    .agent
+                    .control_bridge
+                    .as_ref()
+                    .and_then(|b| b.token_path())
+                    .map(|p| {
+                        format!(
+                            "Bearer Token 安全保护：已签发 256-bit 随机令牌（0600 仅本机用户可读：{:?}）",
+                            p.file_name().unwrap_or_default()
+                        )
+                    })
+                    .unwrap_or_else(|| "Bearer Token 安全保护：当前未生成令牌文件".to_string());
+                ui.label(
+                    RichText::new(token_status)
+                        .size(10.0)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                let last_tool_lbl = if app.agent.agent_activity.last_tool.trim().is_empty() {
+                    "暂无调用".to_string()
+                } else {
+                    app.agent.agent_activity.last_tool.clone()
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "累计调用次数：{} 次 · 最近工具：{last_tool_lbl}",
+                        app.agent.agent_activity.call_count
+                    ))
+                    .size(10.0)
+                    .color(theme::TEXT_MUTED),
+                );
+                ui.add_space(3.0);
                 ui.label(
                     RichText::new(format!("接入命令：{cli_cmd}"))
-                        .size(10.2)
+                        .size(10.1)
                         .color(theme::TEXT_SECONDARY),
                 );
                 ui.add_space(4.0);
@@ -695,6 +955,11 @@ fn render_bridge_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                         ui.ctx().copy_text(json_cfg);
                         app.engine.status_message =
                             "已复制 mcpServers JSON 配置到剪贴板".to_string();
+                    }
+                    if app.agent.agent_activity.call_count > 0 && ui.small_button("清零计数").clicked()
+                    {
+                        app.agent.agent_activity.call_count = 0;
+                        app.agent.agent_activity.last_tool.clear();
                     }
                 });
             } else {
@@ -717,6 +982,10 @@ fn render_bridge_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     ui.checkbox(
         &mut app.agent.agent_activity.cursor_visible,
         RichText::new("在 3D 视口右上角显示 AI 协同活动徽标").size(10.8),
+    );
+    ui.checkbox(
+        &mut app.agent.agent_activity.auto_focus_touched,
+        RichText::new("AI 创建、修改或检查构件后在 3D 视口自动高亮并选中对应节点").size(10.8),
     );
 }
 
@@ -813,7 +1082,10 @@ pub(crate) fn reset_ai_non_sensitive_defaults(
     state.quick_chips_mode = AiQuickChipsMode::AutoEmptyOnly;
     state.collapse_history_steps = true;
     activity.cursor_visible = true;
+    activity.auto_focus_touched = true;
     activity.is_busy = false;
+    activity.call_count = 0;
+    activity.last_tool.clear();
 }
 
 #[cfg(test)]
@@ -824,6 +1096,7 @@ mod tests {
     fn settings_tabs_and_quick_chips_cover_all_variants() {
         assert_eq!(AiSettingsTab::ALL.len(), 4);
         assert_eq!(AiQuickChipsMode::ALL.len(), 3);
+        assert_eq!(AiScenePreset::ALL.len(), 3);
     }
 
     #[test]
@@ -831,16 +1104,44 @@ mod tests {
         let mut st = AiModelingState::default();
         let mut act = crate::control_bridge::AgentActivityState::default();
         st.agent_config.api_key = "secret-key".to_string();
+        st.agent_config.temperature = 0.85;
+        st.agent_config.request_timeout_secs = 240;
         st.acp_config.auto_approve_all = true;
         st.quick_chips_mode = AiQuickChipsMode::AlwaysShow;
         st.collapse_history_steps = false;
         act.cursor_visible = false;
+        act.auto_focus_touched = false;
+        act.call_count = 7;
 
         reset_ai_non_sensitive_defaults(&mut st, &mut act);
         assert!(st.agent_config.api_key.is_empty());
         assert!(!st.acp_config.auto_approve_all);
+        assert!(st.acp_config.auto_approve_readonly_tools);
         assert_eq!(st.quick_chips_mode, AiQuickChipsMode::AutoEmptyOnly);
         assert!(st.collapse_history_steps);
         assert!(act.cursor_visible);
+        assert!(act.auto_focus_touched);
+        assert_eq!(act.call_count, 0);
+        assert_eq!(st.agent_config.request_timeout_secs, 90);
+    }
+
+    #[test]
+    fn scene_presets_and_revoke_all_update_permissions_accurately() {
+        let mut app = PvStudioApp::new_for_test();
+        apply_ai_scene_preset(&mut app, AiScenePreset::FastCollab);
+        assert!(app.agent.ai_modeling.acp_config.auto_approve_readonly_tools);
+        assert!(app.agent.ai_modeling.acp_config.auto_approve_mcp_tools);
+        assert!(app.agent.allow_ai_disk_write);
+
+        apply_ai_scene_preset(&mut app, AiScenePreset::ReviewSafe);
+        assert!(app.agent.ai_modeling.acp_config.auto_approve_readonly_tools);
+        assert!(!app.agent.ai_modeling.acp_config.auto_approve_mcp_tools);
+        assert!(!app.agent.allow_ai_disk_write);
+
+        revoke_all_ai_permissions(&mut app);
+        assert!(!app.agent.ai_modeling.acp_config.auto_approve_readonly_tools);
+        assert!(!app.agent.ai_modeling.acp_config.auto_approve_mcp_tools);
+        assert!(!app.agent.ai_modeling.acp_config.auto_approve_all);
+        assert!(!app.agent.allow_ai_disk_write);
     }
 }

@@ -68,7 +68,9 @@ pub struct AcpConfig {
     pub custom_args: String,
     /// 创建会话时是否自动注入 `huyang-pv` 实时 MCP Server
     pub attach_mcp_server: bool,
-    /// 是否自动批准涉及 `huyang-pv` 建模/读取的工具权限请求
+    /// 是否自动批准涉及 `huyang-pv` 只读查询、测距与截图的工具权限请求
+    pub auto_approve_readonly_tools: bool,
+    /// 是否自动批准涉及 `huyang-pv` 画布可逆建模/修改的工具权限请求
     pub auto_approve_mcp_tools: bool,
     /// 是否自动批准该 Agent 发起的其余本地操作权限（审核 P1-S3：高危类别
     /// 永不自动放行，见 `permission_is_dangerous`；本配置仅驻内存、不跨会话持久化）
@@ -86,6 +88,7 @@ impl Default for AcpConfig {
             custom_command: String::new(),
             custom_args: String::new(),
             attach_mcp_server: true,
+            auto_approve_readonly_tools: true,
             auto_approve_mcp_tools: true,
             auto_approve_all: false,
         }
@@ -958,36 +961,61 @@ fn parse_permission_request(request_id: Value, params: &Value) -> AcpPendingPerm
     }
 }
 
+fn is_readonly_permission_title(lower: &str) -> bool {
+    const READONLY_TOOLS: [&str; 15] = [
+        "inspect_design",
+        "inspect_tree",
+        "skill_reference",
+        "list_commands",
+        "describe_command",
+        "measure",
+        "check_parameters",
+        "check_clash",
+        "compute_quote",
+        "screenshot",
+        "extract_spec",
+        "selfcheck",
+        "export_designspec_schema",
+        "list_templates",
+        "agent_cursor",
+    ];
+    READONLY_TOOLS.iter().any(|k| lower.contains(k))
+}
+
+fn is_modeling_write_permission_title(lower: &str) -> bool {
+    const WRITE_TOOLS: [&str; 9] = [
+        "batch",
+        "execute",
+        "build_from_spec",
+        "undo",
+        "redo",
+        "save_check",
+        "restore_check",
+        "new_design",
+        "pvstudio",
+    ];
+    WRITE_TOOLS.iter().any(|k| lower.contains(k))
+        || lower.contains("huyang-pv")
+        || lower.contains("huyang_pv")
+}
+
 fn should_auto_approve_permission(config: &AcpConfig, req: &AcpPendingPermission) -> bool {
     // 审核 P1-S3：文件写删/终端子进程/网络外发类权限无论何种免审批开关都永不放行，
-    // 自动批准仅限画布内可逆建模操作
+    // 自动批准仅限画布内只读查询或可逆建模操作
     if permission_is_dangerous(&req.title) {
         return false;
     }
     if config.auto_approve_all {
         return true;
     }
-    if !config.auto_approve_mcp_tools {
-        return false;
-    }
     let lower = req.title.to_ascii_lowercase();
-    lower.contains("huyang-pv")
-        || lower.contains("huyang_pv")
-        || lower.contains("inspect_design")
-        || lower.contains("inspect_tree")
-        || lower.contains("skill_reference")
-        || lower.contains("list_commands")
-        || lower.contains("describe_command")
-        || lower.contains("measure")
-        || lower.contains("check_parameters")
-        || lower.contains("check_clash")
-        || lower.contains("batch")
-        || lower.contains("execute")
-        || lower.contains("build_from_spec")
-        || lower.contains("selfcheck")
-        || lower.contains("screenshot")
-        || lower.contains("undo")
-        || lower.contains("redo")
+    if is_readonly_permission_title(&lower) {
+        return config.auto_approve_readonly_tools || config.auto_approve_mcp_tools;
+    }
+    if is_modeling_write_permission_title(&lower) {
+        return config.auto_approve_mcp_tools;
+    }
+    false
 }
 
 /// 审核 P1-S3：高危权限关键词（文件写入/删除/终端/网络外发）——命中即禁止自动批准。
@@ -1262,6 +1290,7 @@ done
             custom_command: script_path.display().to_string(),
             custom_args: String::new(),
             attach_mcp_server: false,
+            auto_approve_readonly_tools: true,
             auto_approve_mcp_tools: true,
             auto_approve_all: false,
         };
@@ -1306,5 +1335,44 @@ done
         assert_eq!(got_text, "已检查容器");
         assert!(got_finished, "应收到 ACP PromptFinished 事件");
         Ok(())
+    }
+
+    #[test]
+    fn permission_scopes_isolate_readonly_write_and_dangerous_ops() {
+        let ro_req = AcpPendingPermission {
+            request_id: json!(1),
+            title: "huyang-pv inspect_design".to_string(),
+            kind: "mcp".to_string(),
+            options: Vec::new(),
+        };
+        let wr_req = AcpPendingPermission {
+            request_id: json!(2),
+            title: "huyang-pv batch".to_string(),
+            kind: "mcp".to_string(),
+            options: Vec::new(),
+        };
+        let danger_req = AcpPendingPermission {
+            request_id: json!(3),
+            title: "run bash command rm".to_string(),
+            kind: "shell".to_string(),
+            options: Vec::new(),
+        };
+
+        let mut cfg = AcpConfig {
+            auto_approve_readonly_tools: true,
+            auto_approve_mcp_tools: false,
+            auto_approve_all: false,
+            ..AcpConfig::default()
+        };
+        assert!(should_auto_approve_permission(&cfg, &ro_req));
+        assert!(!should_auto_approve_permission(&cfg, &wr_req));
+        assert!(!should_auto_approve_permission(&cfg, &danger_req));
+
+        cfg.auto_approve_readonly_tools = false;
+        assert!(!should_auto_approve_permission(&cfg, &ro_req));
+
+        cfg.auto_approve_all = true;
+        assert!(should_auto_approve_permission(&cfg, &wr_req));
+        assert!(!should_auto_approve_permission(&cfg, &danger_req));
     }
 }
