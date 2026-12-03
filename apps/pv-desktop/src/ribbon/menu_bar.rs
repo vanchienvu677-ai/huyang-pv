@@ -185,7 +185,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
     // 1. 文件
     ui.menu_button("文件", |ui| {
         if ui.button("设备建模向导...").clicked() {
-            app.dialogs.active_dialog = Some(ActiveDialog::EquipmentWizard(
+            app.open_active_dialog(ActiveDialog::EquipmentWizard(
                 pv_engine::EquipmentWizardSpec::default(),
             ));
             ui.close();
@@ -527,17 +527,18 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 .on_hover_text("调整参考底模 XYZ 偏移与单位缩放（1×=毫米 / 1000×=米→毫米）")
                 .clicked()
             {
-                if let Some(layer) = app
+                if let Some(pose_dlg) = app
                     .engine
                     .current()
                     .and_then(|t| t.reference_meshes.first())
-                {
-                    app.dialogs.active_dialog = Some(ActiveDialog::ReferenceMeshPose {
+                    .map(|layer| ActiveDialog::ReferenceMeshPose {
                         index: 0,
                         name: layer.name.clone(),
                         offset_mm: layer.offset_mm,
                         scale: layer.scale,
-                    });
+                    })
+                {
+                    app.open_active_dialog(pose_dlg);
                 }
                 ui.close();
             }

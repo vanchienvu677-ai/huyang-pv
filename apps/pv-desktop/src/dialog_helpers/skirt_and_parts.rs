@@ -1404,10 +1404,6 @@ pub fn show_gasket_dialog(
     .unwrap_or(DialogAction::None);
     if matches!(action, DialogAction::Cancel | DialogAction::ConfirmClose) || !*keep_open {
         ctx.data_mut(|d| d.remove_temp::<StandardDrivenHeaderState>(std_id));
-        clear_dialog_sheet_preview(
-            ctx,
-            egui::Id::NULL.with(("pv_dlg_sheet_tubesheet", edit_id.unwrap_or(0))),
-        );
     } else {
         ctx.data_mut(|d| d.insert_temp(std_id, std_hdr));
     }

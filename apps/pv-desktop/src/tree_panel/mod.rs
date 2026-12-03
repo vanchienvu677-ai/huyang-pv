@@ -1359,7 +1359,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         {
             let (orientation_mode, yaw_deg, pitch_deg) =
                 crate::dialogs::ApOrientationMode::from_orientation(ap.orientation);
-            app.dialogs.active_dialog = Some(crate::dialogs::ActiveDialog::AssemblyPointEditor {
+            app.open_active_dialog(crate::dialogs::ActiveDialog::AssemblyPointEditor {
                 assembly_index: ap_idx,
                 name: ap.name.clone(),
                 origin_mm: ap.origin_mm,

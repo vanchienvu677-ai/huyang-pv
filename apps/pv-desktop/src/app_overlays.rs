@@ -337,9 +337,8 @@ impl PvStudioApp {
                     PendingCloseAction::CloseTab(idx) => {
                         self.engine.active_tab = idx.min(self.engine.tabs.len().saturating_sub(1));
                         if self.quick_save_current_document(ctx) {
+                            self.clear_document_dialogs_and_rollback();
                             self.engine.close_tab(idx);
-                            self.dialogs.active_dialog = None;
-                            self.dialogs.project_dialog = None;
                             self.ui.viewport_context_menu = None;
                         } else {
                             self.dialogs.pending_after_save_close =
@@ -355,9 +354,8 @@ impl PvStudioApp {
             CloseModalBtn::DiscardAndProceed => {
                 match action {
                     PendingCloseAction::CloseTab(idx) => {
+                        self.clear_document_dialogs_and_rollback();
                         self.engine.close_tab(idx);
-                        self.dialogs.active_dialog = None;
-                        self.dialogs.project_dialog = None;
                         self.ui.viewport_context_menu = None;
                     }
                     PendingCloseAction::ExitApp => {

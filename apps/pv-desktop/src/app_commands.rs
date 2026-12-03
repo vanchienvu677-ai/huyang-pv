@@ -51,8 +51,9 @@ impl PvStudioApp {
             "view.xray" => self.engine.toggle_xray(),
             "view.config_bg" => {
                 if let Some(tab) = self.engine.current() {
-                    self.dialogs.active_dialog = Some(ActiveDialog::ViewportConfig {
-                        scheme: tab.viewport.export_color_scheme("当前视口方案"),
+                    let scheme = tab.viewport.export_color_scheme("当前视口方案");
+                    self.open_active_dialog(ActiveDialog::ViewportConfig {
+                        scheme,
                         scheme_path: crate::default_config_file_path("viewport_scheme.json"),
                     });
                 }
@@ -278,7 +279,7 @@ impl PvStudioApp {
                 });
             }
             "model.wizard" => {
-                self.dialogs.active_dialog = Some(ActiveDialog::EquipmentWizard(
+                self.open_active_dialog(ActiveDialog::EquipmentWizard(
                     pv_engine::EquipmentWizardSpec::default(),
                 ));
             }
@@ -338,7 +339,7 @@ impl PvStudioApp {
             "attach.nozzle_schedule" => {
                 if let Some(tab) = self.engine.current() {
                     let dlg = ActiveDialog::new_nozzle_workbench(&tab.doc, di, 0);
-                    self.dialogs.active_dialog = Some(dlg);
+                    self.open_active_dialog(dlg);
                 }
             }
             "ai.modeling_panel" => {
@@ -348,7 +349,7 @@ impl PvStudioApp {
             "edit.batch_material" => {
                 let default_mat = dialog_helpers::primary_shell_material(self)
                     .unwrap_or_else(|| "Q345R".to_string());
-                self.dialogs.active_dialog = Some(ActiveDialog::BatchMaterialEdit {
+                self.open_active_dialog(ActiveDialog::BatchMaterialEdit {
                     scope: 1,
                     target_material: default_mat,
                     last_result: String::new(),
@@ -360,7 +361,7 @@ impl PvStudioApp {
                     .current()
                     .map(|t| t.viewport.liquid_level)
                     .unwrap_or(0.0);
-                self.dialogs.active_dialog = Some(ActiveDialog::BatchLiquidInsulation {
+                self.open_active_dialog(ActiveDialog::BatchLiquidInsulation {
                     liquid_ratio: cur_liq,
                     insulation_thk_mm: 80.0,
                     insulation_density_kg_m3: 120.0,
@@ -382,7 +383,7 @@ impl PvStudioApp {
                     .unwrap_or((1.6, 2.8, 0.85, 0.0));
                 let s_t = if shell_st > 0.0 { shell_st } else { 170.0 };
                 let di = self.suggested_diameter_mm();
-                self.dialogs.active_dialog = Some(ActiveDialog::new_custom_calculator(
+                self.open_active_dialog(ActiveDialog::new_custom_calculator(
                     "圆筒内压计算厚度".to_string(),
                     "P * D / (2 * S * phi - P) + C".to_string(),
                     "mm".to_string(),

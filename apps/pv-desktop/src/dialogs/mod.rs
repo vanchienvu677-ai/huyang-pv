@@ -884,6 +884,9 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: boo
         && !attachments_process::try_show_process_attachment_dialog(&mut dlg, app, ctx, &mut state)
         && !attachments_special::try_show_special_attachment_dialog(&mut dlg, app, ctx, &mut state)
     {
+        if app.dialogs.dialog_undo_token.is_some() {
+            rollback_pending_dialog_preview(app, Some(ctx));
+        }
         let _ = tools::try_show_tool_dialog(&mut dlg, app, ctx, &mut state);
     }
 
@@ -985,46 +988,55 @@ pub(crate) fn finalize_active_dialog_frame(
             app.dialogs.dialog_undo_token = Some(token);
         } else {
             let _ = app.engine.rollback_undo_transaction(token);
-            clear_active_live_preview_and_restore_selection(app, ctx);
+            clear_active_live_preview_and_restore_selection(app, Some(ctx));
         }
     }
     if state.keep_open && !state.close_clicked {
         app.dialogs.active_dialog = Some(dlg);
     } else {
-        clear_active_live_preview_and_restore_selection(app, ctx);
+        clear_active_live_preview_and_restore_selection(app, Some(ctx));
         app.dialogs.active_dialog_dirty = false;
         app.dialogs.active_dialog_was_open = false;
         app.dialogs.confirm_discard_active_dialog = false;
     }
 }
 
-/// 轻悬浮实时 3D 预览状态记录键（登记当前正在使用事务预览的弹窗种类）
-const LIVE_PREVIEW_ACTIVE_KIND_KEY: &str = "pv_live_preview_active_kind";
-
-fn clear_live_preview_temp(ctx: &Context, kind_key: &str) {
-    let preview_key = egui::Id::NULL.with(("pv_live_preview_node", kind_key));
-    let sel_key = egui::Id::NULL.with(("pv_live_preview_saved_sel", kind_key));
-    let active_key = egui::Id::NULL.with(LIVE_PREVIEW_ACTIVE_KIND_KEY);
-    ctx.data_mut(|d| {
-        d.remove_temp::<NodeId>(preview_key);
-        d.remove_temp::<Option<NodeId>>(sel_key);
-        d.remove_temp::<&'static str>(active_key);
-    });
+/// 统一回滚任何尚未结算的轻悬浮实时预览事务，复原对应文档标签页选区、销毁临时预建状态并递增防抖代次。
+///
+/// 供跨弹窗切换、跳转无预览弹窗（如计算器）、切换/关闭文档标签页等场景直接调用。
+pub(crate) fn rollback_pending_dialog_preview(app: &mut PvStudioApp, ctx: Option<&Context>) {
+    if let Some(token) = app.dialogs.dialog_undo_token.take() {
+        let _ = app.engine.rollback_undo_transaction(token);
+    }
+    clear_active_live_preview_and_restore_selection(app, ctx);
 }
 
-fn clear_active_live_preview_and_restore_selection(app: &mut PvStudioApp, ctx: &Context) {
-    let active_key = egui::Id::NULL.with(LIVE_PREVIEW_ACTIVE_KIND_KEY);
-    let kind_opt = ctx.data_mut(|d| d.get_temp::<&'static str>(active_key));
-    if let Some(kind_key) = kind_opt {
-        let sel_key = egui::Id::NULL.with(("pv_live_preview_saved_sel", kind_key));
-        let saved_sel = ctx.data_mut(|d| d.get_temp::<Option<NodeId>>(sel_key));
-        if let Some(orig_sel) = saved_sel
-            && let Some(tab) = app.engine.current_mut()
-        {
+fn finish_live_preview_session(app: &mut PvStudioApp, ctx: Option<&Context>) {
+    let old_epoch = app.dialogs.live_preview_epoch;
+    let old_kind = app.dialogs.live_preview_kind.take();
+    app.dialogs.live_preview_node = None;
+    app.dialogs.live_preview_saved_sel = None;
+    app.dialogs.live_preview_tab_idx = None;
+    if let (Some(c), Some(kind_key)) = (ctx, old_kind) {
+        crate::dialog_helpers::clear_live_preview_debounce(c, kind_key, old_epoch);
+    }
+    app.dialogs.live_preview_epoch = old_epoch.wrapping_add(1);
+}
+
+fn clear_active_live_preview_and_restore_selection(app: &mut PvStudioApp, ctx: Option<&Context>) {
+    let saved_sel = app.dialogs.live_preview_saved_sel.take();
+    let tab_idx = app.dialogs.live_preview_tab_idx.take();
+    if let Some(orig_sel) = saved_sel {
+        let target_idx = tab_idx.filter(|&idx| idx < app.engine.tabs.len());
+        let tab_opt = match target_idx {
+            Some(idx) => app.engine.tabs.get_mut(idx),
+            None => app.engine.current_mut(),
+        };
+        if let Some(tab) = tab_opt {
             tab.selected_node = orig_sel;
         }
-        clear_live_preview_temp(ctx, kind_key);
     }
+    finish_live_preview_session(app, ctx);
 }
 
 /// 将 `extra_cmds` 中使用占位符 `node_id: 0`（表示当前选中节点）的扩展命令绑定到实际预建节点 `pid`
@@ -1045,11 +1057,12 @@ pub(super) fn remap_zero_node_id_in_cmds(cmds: &mut [EngineCommand], pid: NodeId
 }
 
 /// 轻悬浮元件参数弹窗双态（编辑 + 新建）80ms 防抖实时 3D 预览闭环助手：
-/// - 首次进入弹窗自动开启原子撤销事务并记录初始选区；
+/// - 若发现之前挂着另一类弹窗未结清的预览事务，立即先回滚再为本弹窗开新事务；
+/// - 首次进入弹窗自动开启原子撤销事务并记录初始标签页索引与选区；
 /// - 调参停顿满 80ms 且未按下鼠标按键时：编辑态直接刷新 3D，新建态首次预追加并记录临时节点 ID，后续就地刷新；
 /// - 点击「确定 / 确定并继续」时：若新建态已预追加，自动把 `submit_cmd` 改写为对应 `Update*(pid)` 防止重复创建，
-///   由 `finalize_active_dialog_frame` 统一合并为单步 Undo；
-/// - 点击「取消 / Esc」时：`finalize_active_dialog_frame` 自动整体回滚，零 Undo 污染。
+///   清理会话并递增防抖代次，由 `finalize_active_dialog_frame` 统一合并为单步 Undo；
+/// - 点击「取消 / Esc / 切换弹窗 / 切换或关闭 Tab」时：整体回滚零 Undo 污染并复原选区。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sync_live_preview_tx(
     app: &mut PvStudioApp,
@@ -1061,27 +1074,33 @@ pub(super) fn sync_live_preview_tx(
     make_update: impl FnOnce(NodeId) -> EngineCommand,
     make_create: impl FnOnce() -> EngineCommand,
 ) {
-    let active_key = egui::Id::NULL.with(LIVE_PREVIEW_ACTIVE_KIND_KEY);
-    let preview_key = egui::Id::NULL.with(("pv_live_preview_node", kind_key));
-    let sel_key = egui::Id::NULL.with(("pv_live_preview_saved_sel", kind_key));
+    if app.dialogs.dialog_undo_token.is_some()
+        && app
+            .dialogs
+            .live_preview_kind
+            .is_some_and(|prev| prev != kind_key)
+    {
+        rollback_pending_dialog_preview(app, Some(ctx));
+    }
 
     if app.dialogs.dialog_undo_token.is_none() {
         app.dialogs.dialog_undo_token = app.engine.begin_undo_transaction();
         let saved_sel = app.engine.current().and_then(|t| t.selected_node);
-        ctx.data_mut(|d| {
-            d.insert_temp(sel_key, saved_sel);
-            d.insert_temp(active_key, kind_key);
-        });
-    } else {
-        ctx.data_mut(|d| d.insert_temp(active_key, kind_key));
+        app.dialogs.live_preview_kind = Some(kind_key);
+        app.dialogs.live_preview_node = None;
+        app.dialogs.live_preview_saved_sel = Some(saved_sel);
+        app.dialogs.live_preview_tab_idx = Some(app.engine.active_tab);
+    } else if app.dialogs.live_preview_kind.is_none() {
+        app.dialogs.live_preview_kind = Some(kind_key);
     }
 
-    let spawned_id = ctx.data_mut(|d| d.get_temp::<NodeId>(preview_key));
+    let spawned_id = app.dialogs.live_preview_node;
     let active_node_id = edit_id.or(spawned_id);
     let submitted_now = state.submit_cmd.is_some();
 
     if !submitted_now && state.keep_open && !state.close_clicked {
-        crate::dialog_helpers::live_preview_dispatch(ctx, kind_key, params_hash, || {
+        let epoch = app.dialogs.live_preview_epoch;
+        crate::dialog_helpers::live_preview_dispatch(ctx, kind_key, epoch, params_hash, || {
             if let Some(id) = active_node_id {
                 let _ = app.try_dispatch_core_command(make_update(id));
             } else {
@@ -1091,11 +1110,11 @@ pub(super) fn sync_live_preview_tx(
                     && let Some(new_id) = app.engine.current().and_then(|t| t.selected_node)
                     && Some(new_id) != pre_sel
                 {
-                    ctx.data_mut(|d| d.insert_temp(preview_key, new_id));
+                    app.dialogs.live_preview_node = Some(new_id);
                 }
             }
         });
-        if let Some(pid) = ctx.data_mut(|d| d.get_temp::<NodeId>(preview_key)) {
+        if let Some(pid) = app.dialogs.live_preview_node {
             remap_zero_node_id_in_cmds(&mut state.extra_cmds, pid);
         }
     } else if submitted_now {
@@ -1118,7 +1137,7 @@ pub(super) fn sync_live_preview_tx(
             }
             remap_zero_node_id_in_cmds(&mut state.extra_cmds, pid);
         }
-        clear_live_preview_temp(ctx, kind_key);
+        finish_live_preview_session(app, Some(ctx));
     }
 }
 
@@ -2082,6 +2101,316 @@ mod t4b_live_preview_tx_tests {
                 .len(),
             orig_count,
             "一次 Undo 必须整件撤回新建构件"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cancel_then_reopen_same_params_still_dispatches_live_preview() -> Result<(), String> {
+        let mut app = PvStudioApp::new_for_test();
+        let tab = app
+            .engine
+            .current()
+            .ok_or_else(|| "测试初始化应有默认文档".to_string())?;
+        let orig_count = tab.doc.assemblies[0].main_chain.len();
+        let orig_undo_len = tab.undo_depth();
+
+        let ctx = Context::default();
+        let dlg = ActiveDialog::new_cylinder(1400.0);
+        let k = MainComponentKind::Cylinder {
+            inner_diameter_mm: 1400.0,
+            thickness_mm: 14.0,
+            length_mm: 2000.0,
+        };
+        let same_hash = sheet_params_hash(|hs| {
+            use std::hash::Hash;
+            1400.0_f64.to_bits().hash(hs);
+        });
+
+        // 1) 首轮新建：走过 80ms 防抖预追加 1 个节点后取消
+        for t in [0.0, 0.15] {
+            let mut st = base_frame_state(true, false);
+            let mut out = ctx.run_ui(raw_input_at(t), |ui| {
+                sync_live_preview_tx(
+                    &mut app,
+                    ui.ctx(),
+                    &mut st,
+                    "test_reopen_cyl",
+                    same_hash,
+                    None,
+                    |id| EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: "同参重开筒体".to_string(),
+                        material: "Q345R".to_string(),
+                        kind: k.clone(),
+                    },
+                    || EngineCommand::AppendMainComponent {
+                        assembly_index: 0,
+                        name: "同参重开筒体".to_string(),
+                        material: "Q345R".to_string(),
+                        kind: k.clone(),
+                        visual: PartVisual::default(),
+                    },
+                );
+                finalize_active_dialog_frame(&mut app, ui.ctx(), dlg.clone(), &mut st);
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(
+            app.engine
+                .current()
+                .ok_or_else(|| "应有文档".to_string())?
+                .doc
+                .assemblies[0]
+                .main_chain
+                .len(),
+            orig_count + 1
+        );
+
+        let mut cancel_st = base_frame_state(false, true);
+        let mut out_cancel = ctx.run_ui(raw_input_at(0.25), |ui| {
+            finalize_active_dialog_frame(&mut app, ui.ctx(), dlg.clone(), &mut cancel_st);
+        });
+        out_cancel.textures_delta.clear();
+        assert_eq!(
+            app.engine
+                .current()
+                .ok_or_else(|| "应有文档".to_string())?
+                .doc
+                .assemblies[0]
+                .main_chain
+                .len(),
+            orig_count
+        );
+
+        // 2) 以完全相同参数签名 same_hash 再次新建并经过 80ms：绝不可被旧防抖 last_dispatched 拦截
+        for t in [0.40, 0.55] {
+            let mut st = base_frame_state(true, false);
+            let mut out = ctx.run_ui(raw_input_at(t), |ui| {
+                sync_live_preview_tx(
+                    &mut app,
+                    ui.ctx(),
+                    &mut st,
+                    "test_reopen_cyl",
+                    same_hash,
+                    None,
+                    |id| EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: "同参重开筒体".to_string(),
+                        material: "Q345R".to_string(),
+                        kind: k.clone(),
+                    },
+                    || EngineCommand::AppendMainComponent {
+                        assembly_index: 0,
+                        name: "同参重开筒体".to_string(),
+                        material: "Q345R".to_string(),
+                        kind: k.clone(),
+                        visual: PartVisual::default(),
+                    },
+                );
+                finalize_active_dialog_frame(&mut app, ui.ctx(), dlg.clone(), &mut st);
+            });
+            out.textures_delta.clear();
+        }
+        let after_reopen = app.engine.current().ok_or_else(|| "应有文档".to_string())?;
+        assert_eq!(
+            after_reopen.doc.assemblies[0].main_chain.len(),
+            orig_count + 1,
+            "取消后以完全相同参数重开必须重新触发 80ms 实时预追加"
+        );
+        rollback_pending_dialog_preview(&mut app, Some(&ctx));
+        let cleaned = app.engine.current().ok_or_else(|| "应有文档".to_string())?;
+        assert_eq!(cleaned.undo_depth(), orig_undo_len);
+        Ok(())
+    }
+
+    #[test]
+    fn open_new_dialog_or_switch_tab_rollbacks_pending_preview_and_preserves_undo_stack()
+    -> Result<(), String> {
+        let mut app = PvStudioApp::new_for_test();
+        // 先在 Tab 0 产生 1 条真实历史记录，再开第 2 个 Tab 并切回 Tab 0
+        let first_id = app
+            .engine
+            .current()
+            .and_then(|t| t.doc.assemblies[0].main_chain.first().map(|m| m.id))
+            .ok_or_else(|| "默认文档应有主构件".to_string())?;
+        app.dispatch_core_command(EngineCommand::UpdateMainComponent {
+            node_id: first_id,
+            name: "历史基线筒体".to_string(),
+            material: "Q345R".to_string(),
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: 1200.0,
+                thickness_mm: 12.0,
+                length_mm: 1500.0,
+            },
+        });
+        let tab0_undo_before = app
+            .engine
+            .tabs
+            .first()
+            .map(pv_engine::DocumentTab::undo_depth)
+            .unwrap_or(0);
+        assert_eq!(tab0_undo_before, 1);
+
+        // 打开第二个空标签页并切回 Tab 0
+        let tabs_before = app.engine.tabs.len();
+        app.dispatch_core_command(EngineCommand::NewEmptyDocument);
+        assert_eq!(app.engine.tabs.len(), tabs_before + 1);
+        app.engine.active_tab = 0;
+
+        let tab0_count_before = app.engine.tabs[0].doc.assemblies[0].main_chain.len();
+        app.engine.tabs[0].selected_node = Some(first_id);
+
+        let ctx = Context::default();
+        let dlg = ActiveDialog::new_cylinder(1500.0);
+        let k = MainComponentKind::Cylinder {
+            inner_diameter_mm: 1500.0,
+            thickness_mm: 14.0,
+            length_mm: 2000.0,
+        };
+        let h = sheet_params_hash(|hs| {
+            use std::hash::Hash;
+            1500.0_f64.to_bits().hash(hs);
+        });
+
+        // 场景 A：Tab 0 新建态实时预览出临时节点 -> 未取消直接打开干涉报告弹窗（切换弹窗）
+        for t in [0.0, 0.15] {
+            let mut st = base_frame_state(true, false);
+            let mut out = ctx.run_ui(raw_input_at(t), |ui| {
+                sync_live_preview_tx(
+                    &mut app,
+                    ui.ctx(),
+                    &mut st,
+                    "test_switch_dlg",
+                    h,
+                    None,
+                    |id| EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: "切换打断预览筒体".to_string(),
+                        material: "Q345R".to_string(),
+                        kind: k.clone(),
+                    },
+                    || EngineCommand::AppendMainComponent {
+                        assembly_index: 0,
+                        name: "切换打断预览筒体".to_string(),
+                        material: "Q345R".to_string(),
+                        kind: k.clone(),
+                        visual: PartVisual::default(),
+                    },
+                );
+                finalize_active_dialog_frame(&mut app, ui.ctx(), dlg.clone(), &mut st);
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(
+            app.engine.tabs[0].doc.assemblies[0].main_chain.len(),
+            tab0_count_before + 1
+        );
+        app.open_clash_check_dialog();
+        assert!(
+            app.dialogs.dialog_undo_token.is_none(),
+            "切换弹窗必须回滚旧事务"
+        );
+        assert!(app.dialogs.live_preview_node.is_none());
+        assert_eq!(
+            app.engine.tabs[0].doc.assemblies[0].main_chain.len(),
+            tab0_count_before,
+            "直接打开新弹窗必须彻底回滚未确认的新增预览节点"
+        );
+        assert_eq!(
+            app.engine.tabs[0].selected_node,
+            Some(first_id),
+            "直接打开新弹窗回滚后应复原开窗前选区"
+        );
+        assert_eq!(app.engine.tabs[0].undo_depth(), tab0_undo_before);
+
+        // 场景 B：再次在 Tab 0 触发预览 -> 不关窗直接点击 SwitchTab(1) 切换文档标签页
+        app.dialogs.active_dialog = None;
+        for t in [0.30, 0.45] {
+            let mut st = base_frame_state(true, false);
+            let mut out = ctx.run_ui(raw_input_at(t), |ui| {
+                sync_live_preview_tx(
+                    &mut app,
+                    ui.ctx(),
+                    &mut st,
+                    "test_switch_tab",
+                    h,
+                    None,
+                    |id| EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: "切页打断预览筒体".to_string(),
+                        material: "Q345R".to_string(),
+                        kind: k.clone(),
+                    },
+                    || EngineCommand::AppendMainComponent {
+                        assembly_index: 0,
+                        name: "切页打断预览筒体".to_string(),
+                        material: "Q345R".to_string(),
+                        kind: k.clone(),
+                        visual: PartVisual::default(),
+                    },
+                );
+                finalize_active_dialog_frame(&mut app, ui.ctx(), dlg.clone(), &mut st);
+            });
+            out.textures_delta.clear();
+        }
+        assert!(app.dialogs.dialog_undo_token.is_some());
+        assert_eq!(
+            app.engine.tabs[0].doc.assemblies[0].main_chain.len(),
+            tab0_count_before + 1
+        );
+
+        app.clear_document_dialogs_and_rollback();
+        app.engine.active_tab = 1;
+        assert_eq!(
+            app.engine.tabs[0].doc.assemblies[0].main_chain.len(),
+            tab0_count_before,
+            "预览期切换 Tab 必须回滚原 Tab 临时预览节点"
+        );
+        assert_eq!(
+            app.engine.tabs[0].undo_depth(),
+            tab0_undo_before,
+            "预览期切换 Tab 绝不能丢失原 Tab 的已有 Undo 历史栈"
+        );
+        assert_eq!(app.engine.tabs[0].selected_node, Some(first_id));
+
+        // 场景 C：验证 rollback_pending_dialog_preview (供 LiftingLug 跳转计算书使用) 一并清除选区与节点状态
+        app.engine.active_tab = 0;
+        for t in [0.60, 0.75] {
+            let mut st = base_frame_state(true, false);
+            let mut out = ctx.run_ui(raw_input_at(t), |ui| {
+                sync_live_preview_tx(
+                    &mut app,
+                    ui.ctx(),
+                    &mut st,
+                    "test_calc_jump",
+                    h,
+                    None,
+                    |id| EngineCommand::UpdateMainComponent {
+                        node_id: id,
+                        name: "跳转计算书前预览".to_string(),
+                        material: "Q345R".to_string(),
+                        kind: k.clone(),
+                    },
+                    || EngineCommand::AppendMainComponent {
+                        assembly_index: 0,
+                        name: "跳转计算书前预览".to_string(),
+                        material: "Q345R".to_string(),
+                        kind: k.clone(),
+                        visual: PartVisual::default(),
+                    },
+                );
+                finalize_active_dialog_frame(&mut app, ui.ctx(), dlg.clone(), &mut st);
+            });
+            out.textures_delta.clear();
+        }
+        rollback_pending_dialog_preview(&mut app, Some(&ctx));
+        assert!(app.dialogs.live_preview_node.is_none());
+        assert!(app.dialogs.dialog_undo_token.is_none());
+        assert_eq!(app.engine.tabs[0].selected_node, Some(first_id));
+        assert_eq!(
+            app.engine.tabs[0].doc.assemblies[0].main_chain.len(),
+            tab0_count_before
         );
         Ok(())
     }

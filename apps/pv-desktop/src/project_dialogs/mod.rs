@@ -279,7 +279,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
         app.engine.status_message = msg;
     }
     if let Some(report) = frame.open_formula_report.take() {
-        app.dialogs.active_dialog = Some(crate::dialogs::ActiveDialog::new_formula_calculator(
+        app.open_active_dialog(crate::dialogs::ActiveDialog::new_formula_calculator(
             report, 2,
         ));
     }

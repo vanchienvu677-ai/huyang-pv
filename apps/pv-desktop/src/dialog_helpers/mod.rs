@@ -1136,18 +1136,18 @@ pub fn cad_floating_param_dialog<R>(
 
 /// 轻悬浮实时 3D 预览统一派发口（80ms 防抖 + 指针释放判定）。
 ///
-/// 弹窗调参期间调用方每帧以 `kind`（与 [`cad_floating_param_dialog`] 同键）与
-/// `params_hash`（参数签名）调用本函数：签名变化即登记，指针释放且签名稳定满
-/// [`LIVE_PREVIEW_DEBOUNCE_MS`] 后才执行 `dispatch`（拖动滑杆期间绝不逐帧派发）。
-/// 防抖状态按 `kind` 会话级存放，配合调用方开启的撤销事务实现
-/// 「取消回滚零 Undo 污染、确定只记 1 步 Undo」。
+/// 弹窗调参期间调用方每帧以 `kind`（与 [`cad_floating_param_dialog`] 同键）、
+/// `epoch`（预览会话代次，按次递增隔离防抖缓存）与 `params_hash`（参数签名）调用本函数：
+/// 签名变化即登记，指针释放且签名稳定满 [`LIVE_PREVIEW_DEBOUNCE_MS`] 后才执行 `dispatch`
+/// （拖动滑杆期间绝不逐帧派发）。
 pub fn live_preview_dispatch(
     ctx: &egui::Context,
     kind: &str,
+    epoch: u64,
     params_hash: u64,
     dispatch: impl FnOnce(),
 ) {
-    let key = egui::Id::NULL.with(("pv_live_preview_debounce", kind));
+    let key = egui::Id::NULL.with(("pv_live_preview_debounce", kind, epoch));
     let mut state = ctx
         .data_mut(|d| d.get_temp::<LivePreviewDebounce>(key))
         .unwrap_or_default();
@@ -1159,6 +1159,12 @@ pub fn live_preview_dispatch(
     if due.is_some() {
         dispatch();
     }
+}
+
+/// 清理指定 `kind` 与 `epoch` 的实时 3D 预览防抖缓存（关闭/取消/提交后调用，防止同参数二次开窗被吞）
+pub fn clear_live_preview_debounce(ctx: &egui::Context, kind: &str, epoch: u64) {
+    let key = egui::Id::NULL.with(("pv_live_preview_debounce", kind, epoch));
+    ctx.data_mut(|d| d.remove_temp::<LivePreviewDebounce>(key));
 }
 
 /// 大画布 / 大表格弹窗的固定 Footer 变体：正文由外壳提供唯一一条纵向滚动条，底部操作条钉在

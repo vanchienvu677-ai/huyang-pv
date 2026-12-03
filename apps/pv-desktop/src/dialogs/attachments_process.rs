@@ -2236,9 +2236,7 @@ pub(super) fn try_show_process_attachment_dialog(
     }
 
     if let Some(report) = open_formula_report {
-        if let Some(token) = app.dialogs.dialog_undo_token.take() {
-            let _ = app.engine.rollback_undo_transaction(token);
-        }
+        rollback_pending_dialog_preview(app, Some(ctx));
         *dlg = ActiveDialog::new_formula_calculator(report, 2);
         keep_open = true;
         close_clicked = false;
