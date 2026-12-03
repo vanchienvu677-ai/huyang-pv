@@ -9,6 +9,7 @@ pub mod hatch;
 mod overlays;
 mod raster;
 mod raster_tri;
+pub mod ref_canvas;
 #[cfg(test)]
 mod tests;
 
@@ -18,6 +19,7 @@ pub use overlays::{
     part_clash_level,
 };
 pub use raster::{render_headless_image, render_headless_png_bytes, save_headless_png};
+pub use ref_canvas::{CanvasPlane, ReferenceCanvasState};
 
 use glam::{Mat4, Vec3, Vec4};
 use pv_geom::Aabb;
@@ -699,6 +701,8 @@ pub struct ViewportState {
     pub saved_sections: Vec<SavedSectionPreset>,
     /// 可逆的构件隔离查看状态（不修改文档节点可见性）
     pub isolate: IsolateState,
+    /// 3D 视口可校准平面参考底图（默认 None）
+    pub reference_canvas: Option<ReferenceCanvasState>,
 }
 
 /// 右上角 3D ViewCube 导航组件视觉风格（6 款可切换）
@@ -980,6 +984,7 @@ impl Default for ViewportState {
             show_silhouettes: true,
             saved_sections: Vec::new(),
             isolate: IsolateState::default(),
+            reference_canvas: None,
         }
     }
 }

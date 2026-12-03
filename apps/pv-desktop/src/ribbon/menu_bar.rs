@@ -549,6 +549,22 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 app.dispatch_core_command(EngineCommand::ClearReferenceMeshes);
                 ui.close();
             }
+            ui.separator();
+            if ui.button("3D 参考底图与比例校准...").clicked() {
+                app.dialogs.ref_canvas.open = true;
+                ui.close();
+            }
+            if ui
+                .button("导入 STEP 装配体识别...")
+                .on_hover_text("选取 .step / .stp 识别多实体零件并一键收编进设备树")
+                .clicked()
+            {
+                app.io.native_picker.start(
+                    crate::project_dialogs::NativePickTarget::ModelFile,
+                    ui.ctx().clone(),
+                );
+                ui.close();
+            }
         });
         ui.menu_button("2D 预览", |ui| {
             if ui.button("2D 总装施工图预览...").clicked() {

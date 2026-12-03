@@ -9,9 +9,11 @@
 #![recursion_limit = "256"]
 #![allow(clippy::collapsible_if)]
 
+pub mod history;
 pub mod nozzle_schedule;
 pub mod selfcheck;
 pub mod spec_builder;
+pub mod step_adopt;
 
 mod commands;
 mod delivery_bundle;
@@ -20,6 +22,7 @@ mod dispatch_modeling;
 mod document_tab;
 mod engine_error;
 mod export_commands;
+pub mod ref_mesh_loader;
 mod registry;
 mod wizard;
 
@@ -32,6 +35,7 @@ pub use engine_error::EngineError;
 pub use export_commands::{
     ExportCommand, apply_export_command_target, command_path_fields, export_command_path_fields,
 };
+pub use history::{OperationHistoryEntry, UndoTransactionToken};
 pub use registry::{
     RegisteredCommand, SHORTCUT_NEW, SHORTCUT_OPEN, SHORTCUT_REDO, SHORTCUT_SAVE, SHORTCUT_SAVE_AS,
     SHORTCUT_UNDO, format_shortcut_for_platform, platform_shortcut,
@@ -79,7 +83,7 @@ pub use pv_kernel::{
 };
 use pv_model::{
     AssemblyPoint, Attachment, AttachmentKind, MainComponent, MainComponentKind, MfgStatus,
-    NamedCheckpoint, Orientation, PartVisual, PvDocument, ReviewNote, WorkMode, presets,
+    NamedCheckpoint, Orientation, PartVisual, ReviewNote, WorkMode, presets,
 };
 pub use pv_storage::{
     XlsxSheetRows, extract_doc_plain_text, extract_docx_plain_text, extract_image_plain_text,
@@ -152,15 +156,7 @@ fn attachment_nominal_thickness_mm(kind: &AttachmentKind) -> Option<f64> {
 use pv_viewport::{DisplayMode, StandardView};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 use std::sync::Arc;
-
-/// 多步顺序修改的原子撤销事务令牌（由 `PvEngine::begin_undo_transaction` 创建并交由 `commit_undo_transaction` 提交）
-pub struct UndoTransactionToken {
-    tab_index: usize,
-    pre_doc: Arc<PvDocument>,
-    saved_undo: VecDeque<Arc<PvDocument>>,
-}
 
 /// 结构化命令执行结果（供 CLI / MCP / Server 可靠判断执行状态与场景版本）
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -189,6 +185,8 @@ pub struct PvEngine {
     untitled_counter: usize,
     /// 批量事务子命令派发嵌套深度（>0 时触顶提示只在最外层统一结算）
     batch_dispatch_depth: usize,
+    /// AI 来源历史标记嵌套深度（>0 时记为 `[AI]`，否则记为 `[手工]`）
+    ai_history_depth: usize,
 }
 
 impl Default for PvEngine {
@@ -216,7 +214,23 @@ impl PvEngine {
                     .to_string(),
             untitled_counter: 1,
             batch_dispatch_depth: 0,
+            ai_history_depth: 0,
         }
+    }
+
+    /// 设定后续引擎命令的建模步骤历史来源标记（`true` = `AI`，`false` = `手工`）
+    pub fn set_ai_history_scope(&mut self, active: bool) {
+        if active {
+            self.ai_history_depth += 1;
+        } else {
+            self.ai_history_depth = self.ai_history_depth.saturating_sub(1);
+        }
+    }
+
+    /// 当前是否处于 AI 操作来源作用域
+    #[must_use]
+    pub fn is_ai_history_active(&self) -> bool {
+        self.ai_history_depth > 0
     }
 
     /// 列出全部已注册命令（供命令面板搜索与未来 MCP `list_commands`）
@@ -343,52 +357,33 @@ impl PvEngine {
     /// 开启多步顺序修改的原子撤销事务（供多行 AI 指令等需逐行读取最新模型状态的场景使用）
     #[must_use]
     pub fn begin_undo_transaction(&mut self) -> Option<UndoTransactionToken> {
-        let tab_index = self.active_tab;
-        let tab = self.tabs.get_mut(tab_index)?;
-        let pre_doc = Arc::new(tab.doc.clone());
-        let saved_undo = std::mem::take(&mut tab.undo_stack);
-        Some(UndoTransactionToken {
-            tab_index,
-            pre_doc,
-            saved_undo,
-        })
+        history::begin_tx_impl(&mut self.tabs, self.active_tab)
     }
 
     /// 提交原子撤销事务：仅在 `mutated == true` 时将事务前快照入栈 1 次，否则原样恢复历史撤销栈
     pub fn commit_undo_transaction(&mut self, token: UndoTransactionToken, mutated: bool) {
-        let UndoTransactionToken {
-            tab_index,
-            pre_doc,
-            mut saved_undo,
-        } = token;
-        if let Some(tab) = self.tabs.get_mut(tab_index) {
-            if mutated {
-                if saved_undo.len() >= 64 {
-                    let _ = saved_undo.pop_front();
-                    tab.undo_cap_dropped = true;
-                }
-                saved_undo.push_back(pre_doc);
-                tab.redo_stack.clear();
-            }
-            tab.undo_stack = saved_undo;
-        }
+        let source = if self.ai_history_depth > 0 {
+            "AI"
+        } else {
+            "手工"
+        };
+        history::commit_tx_impl(
+            &mut self.tabs,
+            token,
+            mutated,
+            source,
+            self.status_message.clone(),
+        );
     }
 
     /// 回滚原子撤销事务：恢复文档至事务开启前快照并重建场景（供 `batch` 回滚与 `check_parameters` 试算使用）
     pub fn rollback_undo_transaction(&mut self, token: UndoTransactionToken) -> bool {
-        let UndoTransactionToken {
-            tab_index,
-            pre_doc,
-            saved_undo,
-        } = token;
-        let Some(tab) = self.tabs.get_mut(tab_index) else {
-            return false;
-        };
-        tab.doc = (*pre_doc).clone();
-        tab.undo_stack = saved_undo;
-        tab.rebuild_scene();
-        self.status_message = "已回滚事务，模型已恢复至操作前状态".to_string();
-        true
+        if let Some(msg) = history::rollback_tx_impl(&mut self.tabs, token) {
+            self.status_message = msg.to_string();
+            true
+        } else {
+            false
+        }
     }
 
     /// 开启滑块微调撤销合并窗口（Coalescing）：窗口期内同一 `key` 的连续
@@ -422,7 +417,24 @@ impl PvEngine {
     /// 一致的失败文案写入 `status_message`。调用方按错误变体分流，**不得**再以
     /// 中文子串猜测失败原因。
     pub fn try_dispatch(&mut self, cmd: EngineCommand) -> Result<CommandOutcome, EngineError> {
+        let (label, summary, touched) = history::command_history_meta(&cmd);
+        let tab_idx_before = self.active_tab;
+        let epoch_before = self
+            .tabs
+            .get(tab_idx_before)
+            .map_or(0, |t| t.undo_push_epoch);
         let result = self.try_dispatch_inner(cmd);
+        if result.is_ok()
+            && self.batch_dispatch_depth == 0
+            && let Some(tab) = self.tabs.get_mut(tab_idx_before)
+        {
+            let source = if self.ai_history_depth > 0 {
+                "AI"
+            } else {
+                "手工"
+            };
+            history::sync_after_dispatch(tab, epoch_before, label, summary, source, touched);
+        }
         if self.batch_dispatch_depth == 0 {
             self.report_undo_cap_hint();
         }
@@ -1731,6 +1743,7 @@ impl PvEngine {
                     let prev_doc = Arc::unwrap_or_clone(prev);
                     let cur_doc = std::mem::replace(&mut tab.doc, prev_doc);
                     tab.redo_stack.push_back(Arc::new(cur_doc));
+                    history::sync_on_undo(tab);
                     tab.rebuild_scene();
                     let msg = "已撤销上一步操作".to_string();
                     self.status_message = msg.clone();
@@ -1747,6 +1760,7 @@ impl PvEngine {
                     let next_doc = Arc::unwrap_or_clone(next);
                     let cur_doc = std::mem::replace(&mut tab.doc, next_doc);
                     tab.undo_stack.push_back(Arc::new(cur_doc));
+                    history::sync_on_redo(tab);
                     tab.rebuild_scene();
                     let msg = "已重做操作".to_string();
                     self.status_message = msg.clone();
@@ -1854,14 +1868,8 @@ impl PvEngine {
         let Some(tab) = self.tabs.get_mut(tab_index) else {
             return Err(EngineError::NoActiveDocument);
         };
-        let tab_uid = tab.tab_uid;
-        let pre_doc = Arc::new(tab.doc.clone());
-        let pre_scene = Arc::clone(&tab.scene);
-        let pre_quote_cache = tab.quote_cache.clone();
-        let pre_coalesce = tab.undo_coalesce.clone();
-        let saved_undo = std::mem::take(&mut tab.undo_stack);
-        let saved_redo = std::mem::take(&mut tab.redo_stack);
-        tab.suspend_rebuild();
+        let saved = history::begin_batch_cow(tab);
+        let tab_uid = saved.tab_uid;
         let mut first_failure: Option<(usize, EngineError)> = None;
         // 嵌套派发期间不结算触顶提示（由最外层 try_dispatch 统一提示一次）
         self.batch_dispatch_depth += 1;
@@ -1876,11 +1884,10 @@ impl PvEngine {
         let Some(tab) = self
             .tabs
             .get_mut(tab_index)
-            .filter(|tab| tab.tab_uid == tab_uid)
+            .filter(|t| t.tab_uid == tab_uid)
         else {
-            // 子命令派发产生的触顶标记无效：事务最终撤销栈以下方合并/还原结果为准
-            if let Some(tab) = self.tabs.get_mut(tab_index) {
-                tab.undo_cap_dropped = false;
+            if let Some(t) = self.tabs.get_mut(tab_index) {
+                t.undo_cap_dropped = false;
             }
             let msg = "批量事务执行期间标签页身份发生变化，已拒绝提交".to_string();
             self.status_message = msg.clone();
@@ -1889,43 +1896,18 @@ impl PvEngine {
         tab.undo_cap_dropped = false;
         tab.resume_rebuild();
         if let Some((idx, err)) = first_failure {
-            // CoW 丢弃：只还原事务开始时的标签页，不读写其他标签页。
-            if let Some(tab) = self.tabs.get_mut(tab_index) {
-                tab.doc = (*pre_doc).clone();
-                tab.scene = pre_scene;
-                tab.quote_cache = pre_quote_cache;
-                tab.undo_coalesce = pre_coalesce;
-                tab.undo_stack = saved_undo;
-                tab.redo_stack = saved_redo;
-            }
+            history::restore_batch_cow(tab, saved);
             let msg = format!("批量事务第 {} 步失败已整体丢弃：{err}", idx + 1);
             self.status_message = msg.clone();
             return Err(EngineError::ValidationFailed { message: msg });
         }
-        let changed = self
-            .tabs
-            .get(tab_index)
-            .is_some_and(|tab| tab.doc != *pre_doc);
-        if changed {
-            if let Some(tab) = self.tabs.get_mut(tab_index) {
-                let mut merged_undo = saved_undo;
-                if merged_undo.len() >= 64 {
-                    let _ = merged_undo.pop_front();
-                    tab.undo_cap_dropped = true;
-                }
-                merged_undo.push_back(pre_doc);
-                tab.undo_stack = merged_undo;
-                tab.redo_stack.clear();
-                tab.undo_coalesce = None;
-                // 全部 Ok 一次性提交：仅触发 1 次 rebuild_scene
-                tab.rebuild_scene();
-            }
-        } else if let Some(tab) = self.tabs.get_mut(tab_index) {
-            tab.undo_stack = saved_undo;
-            tab.redo_stack = saved_redo;
-            tab.undo_coalesce = pre_coalesce;
-        }
+        let source = if self.ai_history_depth > 0 {
+            "AI"
+        } else {
+            "手工"
+        };
         let count = commands.len();
+        history::commit_batch_cow(tab, saved, &label, source, count);
         let msg = if label.trim().is_empty() {
             format!("已原子执行 {count} 项批量操作（支持单次 Ctrl+Z 撤销）")
         } else {

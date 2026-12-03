@@ -13,6 +13,33 @@ pub struct ImportedStepSolid {
     pub notes: Vec<String>,
 }
 
+/// 单个 STEP 实体的包围盒、面数与持久化 JSON 摘要
+#[derive(Debug, Clone)]
+pub struct StepSolidSummary {
+    pub face_count: usize,
+    pub min_mm: [f64; 3],
+    pub max_mm: [f64; 3],
+    pub brep_record_json: String,
+}
+
+/// 统计 STEP 实体的 B-Rep 包围盒、面数并生成可持久化 B-Rep JSON
+pub fn summarize_step_solid(solid: &ImportedStepSolid) -> Result<StepSolidSummary, String> {
+    let (body, _) = solidcore_ops::Body::from_record(&solid.brep, false)
+        .map_err(|error| format!("校验 STEP 实体 {} 失败：{error}", solid.name))?;
+    let (min_mm, max_mm) = body
+        .bounds()
+        .map_err(|error| format!("计算 STEP 实体 {} 包围盒失败：{error}", solid.name))?;
+    let face_count = body.kernel().faces().len();
+    let brep_record_json = serde_json::to_string(&solid.brep)
+        .map_err(|error| format!("编码 STEP B-Rep 记录失败：{error}"))?;
+    Ok(StepSolidSummary {
+        face_count,
+        min_mm,
+        max_mm,
+        brep_record_json,
+    })
+}
+
 /// 将 STEP 文本解析为 SolidCore B-Rep 实体，并保留被拒绝实体的诊断明细。
 pub fn import_step_text(text: &str) -> Result<(Vec<ImportedStepSolid>, Vec<String>), String> {
     let exchange = solidcore_step::p21::parse(text)
@@ -86,8 +113,8 @@ pub fn replay_custom_part_features(
         .map_err(|error| format!("保存重建后的 B-Rep 记录失败：{error}"))
 }
 
-#[cfg(test)]
-pub(crate) fn write_test_step_cube(path: &Path, edge_mm: f64) -> Result<(), String> {
+#[doc(hidden)]
+pub fn write_test_step_cube(path: &Path, edge_mm: f64) -> Result<(), String> {
     let box_body = solidcore_ops::make_box([0.0, 0.0, 0.0], [edge_mm, edge_mm, edge_mm])
         .map_err(|error| format!("生成测试 B-Rep 立方体失败：{error}"))?;
     let (record, _) = box_body

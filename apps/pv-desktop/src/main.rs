@@ -5,6 +5,7 @@
 mod acp_client;
 mod ai_agent;
 mod ai_file_ingest;
+mod ai_micro_form;
 mod ai_modeling_panel;
 mod ai_prefs;
 mod ai_settings_dialog;
@@ -23,8 +24,10 @@ mod inspector_panel;
 mod plugins;
 mod project_dialogs;
 mod quick_calc_prefill;
+mod ref_canvas_dialog;
 mod review_mode;
 mod ribbon;
+mod step_import_dialog;
 mod tree_panel;
 mod tube_layout_dialog;
 mod workspace_chrome;
@@ -137,6 +140,7 @@ impl PvStudioApp {
                 control_bridge,
                 agent_activity,
                 workspace_root,
+                allow_ai_disk_write: true,
             },
             review: ReviewOverlayState::default(),
             diag: DiagnosticsRuntime::new(),
@@ -780,7 +784,7 @@ impl PvStudioApp {
                 let path = std::path::Path::new(chosen.trim());
                 if !project_dialogs::is_reference_mesh_file(path) {
                     self.engine.status_message =
-                        format!("导入底模失败：仅支持 .stl / .obj 格式（{chosen}）");
+                        format!("导入底模失败：支持 .stl/.obj/.3mf/.glb/.gltf（{chosen}）");
                 } else {
                     let scale =
                         if let Some(ProjectDialog::ProjectFileIo { ref_mesh_scale, .. }) =
@@ -875,7 +879,7 @@ impl PvStudioApp {
             ) => {
                 self.engine.status_message = "已取消文件或目录选择".to_string();
             }
-            (NativePickTarget::AiConditionFile, _) => {}
+            (NativePickTarget::AiConditionFile | NativePickTarget::AiWorkspaceDir, _) => {}
         }
     }
 
@@ -2024,6 +2028,7 @@ impl PvStudioApp {
                 control_bridge: None,
                 agent_activity: control_bridge::AgentActivityState::default(),
                 workspace_root: std::path::PathBuf::from("."),
+                allow_ai_disk_write: true,
             },
             review: ReviewOverlayState::default(),
             diag: DiagnosticsRuntime::new_in_memory(),
@@ -2053,6 +2058,7 @@ impl eframe::App for PvStudioApp {
                 &mut self.agent.agent_activity,
                 Some(&self.agent.workspace_root),
                 read_only_review,
+                self.agent.allow_ai_disk_write,
             )
         {
             ctx.request_repaint();
@@ -2175,6 +2181,8 @@ impl eframe::App for PvStudioApp {
         show_active_dialog(self, &ctx, active_esc);
         ai_modeling_panel::show_detached_ai_window(self, &ctx);
         ai_settings_dialog::show_ai_settings_modal(self, &ctx, esc_pressed && !top_modal_open);
+        step_import_dialog::show_step_import_modal(self, &ctx);
+        ref_canvas_dialog::show_ref_canvas_window(self, &ctx);
         show_project_dialog(self, &ctx, project_esc);
         show_command_palette(self, &ctx);
         self.show_about_window(&ctx);
@@ -2381,13 +2389,9 @@ mod tests {
         assert!(!app.dispatch_core_command(EngineCommand::ToggleOrientation { assembly_index: 0 }));
 
         // ApiAgent 底层工具执行入口在审图只读模式下同样强制拦截写工具
-        let (tool_reply, _, _, tool_mut) = ai_agent::run_tool_on_engine(
-            &mut app.engine,
-            "undo",
-            &json!({}),
-            &app.agent.workspace_root,
-            true,
-        );
+        let ws_ro = app.agent.workspace_root.clone();
+        let (tool_reply, _, _, tool_mut) =
+            ai_agent::run_tool_on_engine(&mut app.engine, "undo", &json!({}), &ws_ro, true, true);
         assert!(!tool_mut);
         assert!(tool_reply.contains("\"ok\":false"));
 
@@ -2404,9 +2408,7 @@ mod tests {
 
         // 4. ControlBridge 在审图只读态拦截写模型工具，放行只读工具
         let blocked_req = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": { "name": "undo", "arguments": {} }
         });
         let blocked_resp = control_bridge::execute_rpc_on_desktop(
@@ -2414,6 +2416,7 @@ mod tests {
             &mut app.agent.agent_activity,
             &blocked_req,
             None,
+            true,
             true,
         );
         assert_eq!(
@@ -2425,9 +2428,7 @@ mod tests {
             Some(-32000)
         );
         let readonly_req = json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
             "params": { "name": "inspect_tree", "arguments": {} }
         });
         let readonly_resp = control_bridge::execute_rpc_on_desktop(
@@ -2435,6 +2436,7 @@ mod tests {
             &mut app.agent.agent_activity,
             &readonly_req,
             None,
+            true,
             true,
         );
         assert!(
@@ -2711,17 +2713,17 @@ mod tests {
                 );
                 assert!(
                     !trimmed.contains("HuyangPV"),
-                    "{rel}:{} 不得保留内部品牌名 HuyangPV",
+                    "{rel}:{} 不得保留内部品牌名",
                     idx + 1
                 );
                 assert!(
                     !trimmed.contains("vcad_tables"),
-                    "{rel}:{} 不得保留内部表模块名 vcad_tables",
+                    "{rel}:{} 不得保留内部表名",
                     idx + 1
                 );
                 assert!(
                     !trimmed.contains("高惠"),
-                    "{rel}:{} 非注释生产代码不得含品牌词高惠",
+                    "{rel}:{} 不得含品牌词高惠",
                     idx + 1
                 );
                 if trimmed.contains("GHPV") {
@@ -2742,13 +2744,7 @@ mod tests {
                 }
             }
         }
-        assert!(
-            !include_str!("ribbon/tabs.rs").contains("\"保存快照\""),
-            "ribbon/tabs.rs 应改为 保存方案快照"
-        );
-        assert!(
-            !include_str!("inspector_panel/tabs.rs").contains("\"保存快照\""),
-            "inspector_panel/tabs.rs 应改为 保存方案快照"
-        );
+        assert!(!include_str!("ribbon/tabs.rs").contains("\"保存快照\""));
+        assert!(!include_str!("inspector_panel/tabs.rs").contains("\"保存快照\""));
     }
 }

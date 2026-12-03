@@ -7,6 +7,8 @@
 //! - 测量模式单击：表面两点精准测距（mm 虚线标注）
 //! - 右上角可点击 3D 中文 ViewCube（前/后/左/右/上/下）+ 左下角 XYZ 三轴坐标
 
+mod ref_canvas_overlay;
+
 use egui::{
     Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2,
 };
@@ -220,20 +222,29 @@ pub fn show_cad_viewport(
             (f.explode_factors_by_stage, f.bundle_pull_factor)
         };
 
-        let pick_at = |vp: &ViewportState, pos: Pos2| {
+        let ray_at = |pos: Pos2| {
             let ndc_x = ((pos.x - rect.left()) / rect.width().max(1.0)) * 2.0 - 1.0;
             let ndc_y = 1.0 - ((pos.y - rect.top()) / rect.height().max(1.0)) * 2.0;
-            let aspect = rect.width() / rect.height().max(1.0);
-            let (ray_o, ray_d) = pick_camera.screen_ray(ndc_x, ndc_y, aspect);
+            pick_camera.screen_ray(ndc_x, ndc_y, rect.width() / rect.height().max(1.0))
+        };
+        let pick_at = |vp: &ViewportState, pos: Pos2| {
+            let (ray_o, ray_d) = ray_at(pos);
             let filter = build_pick_filter(vp);
             pick_ray_with_filter(&scene, ray_o, ray_d, &pick_clip_eqs, &filter)
         };
 
-        // 左键单击：测量模式记录表面点，常规模式执行 CPU 射线精确拾取（点空白区清空选中）
+        // 左键单击：底图校准 / 测量模式记录表面点 / 常规 CPU 射线精确拾取
         if response.clicked_by(PointerButton::Primary)
             && let Some(pos) = response.interact_pointer_pos()
         {
-            if let Some(hit) = pick_at(vp_state, pos) {
+            let (ray_o, ray_d) = ray_at(pos);
+            if ref_canvas_overlay::handle_calibration_click(
+                vp_state,
+                ray_o,
+                ray_d,
+                &mut events.measure_toast,
+            ) {
+            } else if let Some(hit) = pick_at(vp_state, pos) {
                 if vp_state.measure_mode {
                     if let Some(start) = vp_state.pending_measure_start.take() {
                         let pair = MeasurementPair {
@@ -532,33 +543,16 @@ pub fn show_cad_viewport(
         }
     }
 
-    // 5. 绘制整机重心坐标球（高惠 V1.9 设备重心显示）
+    // 4.5 绘制 3D 视口可校准平面参考底图 + 5. 整机重心坐标球
+    ref_canvas_overlay::paint_reference_canvas(vp_state, &painter, vp_origin, vp_size);
     if vp_state.show_cg_marker {
-        let cg = Vec3::new(
-            scene.summary.cg_world_mm[0] as f32,
-            scene.summary.cg_world_mm[1] as f32,
-            scene.summary.cg_world_mm[2] as f32,
+        ref_canvas_overlay::paint_cg_marker(
+            vp_state,
+            scene.summary.cg_world_mm,
+            &painter,
+            vp_origin,
+            vp_size,
         );
-        if let Some([sx, sy]) = vp_state.camera.project_to_screen(cg, vp_origin, vp_size) {
-            let p = pos2(sx, sy);
-            painter.circle_filled(p, 7.0, Color32::from_rgb(245, 166, 35));
-            painter.circle_stroke(p, 7.0, Stroke::new(2.0, Color32::from_rgb(185, 32, 32)));
-            painter.line_segment(
-                [pos2(p.x - 11.0, p.y), pos2(p.x + 11.0, p.y)],
-                Stroke::new(1.5, Color32::BLACK),
-            );
-            painter.line_segment(
-                [pos2(p.x, p.y - 11.0), pos2(p.x, p.y + 11.0)],
-                Stroke::new(1.5, Color32::BLACK),
-            );
-            painter.text(
-                pos2(p.x + 12.0, p.y - 10.0),
-                Align2::LEFT_CENTER,
-                format!("CG ({:.0}, {:.0}, {:.0})", cg.x, cg.y, cg.z),
-                FontId::proportional(11.0),
-                Color32::from_rgb(152, 24, 24),
-            );
-        }
     }
 
     // 6. 绘制两点表面测量线段与 L / ΔX / ΔY / ΔZ 分量读数（含悬停实时预览线）

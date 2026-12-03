@@ -1402,6 +1402,7 @@ pub enum NativePickTarget {
     ModelFile,
     Folder,
     AiConditionFile,
+    AiWorkspaceDir,
     ReferenceMesh,
     SavePvdoc,
     SaveGhpv,
@@ -1450,7 +1451,7 @@ impl AsyncNativePicker {
         self.start_with_runner(target, move || {
             let res = match target {
                 NativePickTarget::ModelFile => pick_model_file_native(),
-                NativePickTarget::Folder => pick_folder_native(),
+                NativePickTarget::Folder | NativePickTarget::AiWorkspaceDir => pick_folder_native(),
                 NativePickTarget::AiConditionFile => pick_ai_condition_file_native(),
                 NativePickTarget::ReferenceMesh => pick_reference_mesh_native(),
                 NativePickTarget::SavePvdoc => {
@@ -1644,7 +1645,7 @@ pub fn pick_reference_mesh_native() -> Option<String> {
     {
         let out = std::process::Command::new("osascript")
             .arg("-e")
-            .arg("POSIX path of (choose file with prompt \"选择只读三维参考底模 (.stl / .obj)\")")
+            .arg("POSIX path of (choose file with prompt \"选择只读三维参考底模 (.stl/.obj/.3mf/.glb/.gltf)\")")
             .output()
             .ok()?;
         if !out.status.success() {
@@ -1839,24 +1840,14 @@ fn save_file_native_impl(
 
 /// 判断路径是否为本系统可导入的模型文件（`.pvdoc`、`.ghpv` 或 SolidCraft `.sc`）
 pub fn is_supported_model_file(path: &std::path::Path) -> bool {
-    path.is_file()
-        && path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("pvdoc")
-                    || ext.eq_ignore_ascii_case("ghpv")
-                    || ext.eq_ignore_ascii_case("sc")
-            })
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    path.is_file() && matches!(ext.to_ascii_lowercase().as_str(), "pvdoc" | "ghpv" | "sc")
 }
 
-/// 判断路径是否为支持的外部只读参考底模文件（`.stl` 或 `.obj`）
+/// 判断路径是否为支持的外部只读参考底模文件（`.stl`/`.obj`/`.3mf`/`.glb`/`.gltf`）
 pub fn is_reference_mesh_file(path: &std::path::Path) -> bool {
-    path.is_file()
-        && path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("stl") || ext.eq_ignore_ascii_case("obj"))
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    path.is_file() && pv_engine::ref_mesh_loader::is_supported_reference_mesh_ext(ext)
 }
 
 /// 递归扫描指定目录下的 `.stl` 与 `.obj` 只读参考底模（上限 200 条）
@@ -2084,6 +2075,11 @@ pub fn open_or_route_local_file(app: &mut PvStudioApp, raw_path: &str) -> bool {
             record_recent_file(&mut app.io.recent_files, trimmed);
         }
         return outcome.ok;
+    }
+    if pv_engine::step_adopt::is_step_file(p) {
+        crate::step_import_dialog::open_step_import_dialog(app, trimmed);
+        record_recent_file(&mut app.io.recent_files, trimmed);
+        return true;
     }
     if crate::ai_file_ingest::is_ai_condition_file(p) {
         app.ui.show_inspector_panel = true;

@@ -249,40 +249,46 @@ fn render_background_and_palette_tab(
         }
     });
     ui.horizontal(|ui| {
-        ui.label("方案文件:");
-        ui.add(egui::TextEdit::singleline(scheme_path).desired_width(240.0));
-        if ui.small_button("保存").clicked() {
-            match serde_json::to_string_pretty(scheme) {
+        ui.label("工作区方案:");
+        ui.add(egui::TextEdit::singleline(scheme_path).desired_width(230.0));
+        if ui.small_button("保存全套").clicked() {
+            let bundle = collect_workspace_profile(app, scheme);
+            match serde_json::to_string_pretty(&bundle) {
                 Ok(json) => {
                     app.request_export_text_file(
-                        "视口配色与显示方案 (JSON)",
+                        "完整工作区显示与交互方案 (JSON)",
                         scheme_path.trim().to_string(),
                         json,
                     );
                 }
                 Err(e) => {
-                    app.engine.status_message = format!("序列化配色方案失败：{e}");
+                    app.engine.status_message = format!("序列化工作区方案失败：{e}");
                 }
             }
         }
-        if ui.small_button("加载").clicked() {
+        if ui.small_button("加载方案").clicked() {
             match std::fs::read_to_string(scheme_path.trim()) {
-                Ok(raw) => match serde_json::from_str::<ViewportColorScheme>(&raw) {
-                    Ok(loaded) => {
+                Ok(raw) => {
+                    if let Ok(bundle) = serde_json::from_str::<WorkspaceProfileBundle>(&raw) {
+                        apply_workspace_profile(app, scheme, &bundle);
+                        app.engine.status_message =
+                            format!("已加载完整工作区 Profile：{scheme_path}");
+                    } else if let Ok(loaded) = serde_json::from_str::<ViewportColorScheme>(&raw) {
                         *scheme = loaded;
                         if pv_engine::set_mesh_precision(scheme.display_precision)
                             && let Some(tab) = app.engine.current_mut()
                         {
                             tab.rebuild_scene();
                         }
-                        app.engine.status_message = format!("已加载配色与显示方案：{scheme_path}");
+                        app.engine.status_message =
+                            format!("已加载兼容视口配色方案：{scheme_path}");
+                    } else {
+                        app.engine.status_message =
+                            "解析工作区 Profile JSON 失败：格式不匹配".to_string();
                     }
-                    Err(e) => {
-                        app.engine.status_message = format!("解析配色方案失败：{e}");
-                    }
-                },
+                }
                 Err(e) => {
-                    app.engine.status_message = format!("读取配色方案失败：{e}");
+                    app.engine.status_message = format!("读取工作区方案失败：{e}");
                 }
             }
         }
@@ -389,5 +395,102 @@ fn render_navigation_and_trackpad_tab(app: &mut PvStudioApp, ui: &mut Ui) {
             RichText::new("当前无激活工程标签页，打开模型后可调整视口导航方案。")
                 .color(theme::TEXT_MUTED),
         );
+    }
+}
+
+/// 完整工作区配置方案 Profile（统一背景配色、标注精度、导航手势与 AI 界面偏好）
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct WorkspaceProfileBundle {
+    pub version: u32,
+    pub scheme: ViewportColorScheme,
+    pub nav_preset: pv_viewport::NavigationPreset,
+    pub trackpad_two_finger_orbit: bool,
+    pub show_silhouettes: bool,
+    pub ai_detached_window: bool,
+    pub ai_collapse_history: bool,
+    pub ai_quick_chips_idx: usize,
+}
+
+pub(crate) fn collect_workspace_profile(
+    app: &PvStudioApp,
+    scheme: &ViewportColorScheme,
+) -> WorkspaceProfileBundle {
+    let (nav_preset, trackpad, sil) = app
+        .engine
+        .current()
+        .map(|t| {
+            (
+                t.viewport.nav_preset,
+                t.viewport.trackpad_two_finger_orbit,
+                t.viewport.show_silhouettes,
+            )
+        })
+        .unwrap_or((pv_viewport::NavigationPreset::Classic, true, true));
+    let chips_idx = crate::ai_settings_dialog::AiQuickChipsMode::ALL
+        .iter()
+        .position(|&m| m == app.agent.ai_modeling.quick_chips_mode)
+        .unwrap_or(0);
+    WorkspaceProfileBundle {
+        version: 1,
+        scheme: scheme.clone(),
+        nav_preset,
+        trackpad_two_finger_orbit: trackpad,
+        show_silhouettes: sil,
+        ai_detached_window: app.agent.ai_modeling.detached_window,
+        ai_collapse_history: app.agent.ai_modeling.collapse_history_steps,
+        ai_quick_chips_idx: chips_idx,
+    }
+}
+
+pub(crate) fn apply_workspace_profile(
+    app: &mut PvStudioApp,
+    scheme: &mut ViewportColorScheme,
+    bundle: &WorkspaceProfileBundle,
+) {
+    *scheme = bundle.scheme.clone();
+    let precision_changed = pv_engine::set_mesh_precision(scheme.display_precision);
+    for tab in &mut app.engine.tabs {
+        tab.viewport.apply_color_scheme(scheme);
+        tab.viewport.nav_preset = bundle.nav_preset;
+        tab.viewport.trackpad_two_finger_orbit = bundle.trackpad_two_finger_orbit;
+        tab.viewport.show_silhouettes = bundle.show_silhouettes;
+        if precision_changed {
+            tab.rebuild_scene();
+        }
+    }
+    app.agent.ai_modeling.detached_window = bundle.ai_detached_window;
+    app.agent.ai_modeling.collapse_history_steps = bundle.ai_collapse_history;
+    if let Some(&mode) =
+        crate::ai_settings_dialog::AiQuickChipsMode::ALL.get(bundle.ai_quick_chips_idx)
+    {
+        app.agent.ai_modeling.quick_chips_mode = mode;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_profile_bundle_roundtrips_viewport_and_ai_prefs() -> Result<(), String> {
+        let mut app = PvStudioApp::new_for_test();
+        let scheme = ViewportColorScheme {
+            display_precision: 5,
+            ..ViewportColorScheme::default()
+        };
+        app.agent.ai_modeling.detached_window = true;
+        app.agent.ai_modeling.collapse_history_steps = false;
+        let bundle = collect_workspace_profile(&app, &scheme);
+        let raw = serde_json::to_string(&bundle).map_err(|e| e.to_string())?;
+        let parsed: WorkspaceProfileBundle =
+            serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+
+        let mut app2 = PvStudioApp::new_for_test();
+        let mut scheme2 = ViewportColorScheme::default();
+        apply_workspace_profile(&mut app2, &mut scheme2, &parsed);
+        assert_eq!(scheme2.display_precision, 5);
+        assert!(app2.agent.ai_modeling.detached_window);
+        assert!(!app2.agent.ai_modeling.collapse_history_steps);
+        Ok(())
     }
 }

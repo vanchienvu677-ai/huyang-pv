@@ -14,6 +14,7 @@ pub mod enterprise_store;
 pub mod error;
 pub mod ghpv;
 pub mod legacy_office;
+pub mod mesh_3mf;
 pub mod pvdoc;
 pub mod repository;
 pub mod safe_zip;
@@ -36,6 +37,10 @@ pub use ghpv::{
 pub use legacy_office::{
     extract_doc_plain_text, extract_doc_text_from_bytes, extract_xls_sheets,
     extract_xls_sheets_from_bytes,
+};
+pub use mesh_3mf::{
+    LoadedTriangleMesh, load_extended_reference_mesh, parse_3mf_bytes, parse_glb_bytes,
+    parse_gltf_bytes,
 };
 pub use pvdoc::{
     MAX_SUPPORTED_SCHEMA_VERSION, load_document, load_pvdoc, save_document, save_pvdoc,

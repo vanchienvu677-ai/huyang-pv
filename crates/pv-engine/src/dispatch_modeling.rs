@@ -572,7 +572,7 @@ impl PvEngine {
         scale: f32,
     ) -> Result<CommandOutcome, EngineError> {
         let p = std::path::Path::new(&path);
-        let raw_mesh = match pv_geom::load_reference_mesh_file(p) {
+        let raw_mesh = match crate::ref_mesh_loader::load_any_reference_mesh(p) {
             Ok(raw_mesh) => raw_mesh,
             Err(err) => {
                 let msg = format!("加载参考底模失败：{err}");
