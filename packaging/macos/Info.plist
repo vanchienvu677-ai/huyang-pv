@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  PVStudio macOS bundle 清单模板（票4 泳道 T4-D）。
+  版本字段（CFBundleShortVersionString / CFBundleVersion）由
+  package-macos-app.sh 用 PlistBuddy 从 Cargo.toml [workspace.package] 实读
+  后写入，模板中的 0.0.0 仅为占位，严禁在模板里硬编码发版版本号。
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>PVStudio</string>
+	<key>CFBundleDisplayName</key>
+	<string>PVStudio</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.pvstudio.desktop</string>
+	<key>CFBundleExecutable</key>
+	<string>pv-desktop</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>0</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>10.15</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+</dict>
+</plist>

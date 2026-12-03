@@ -1,0 +1,14 @@
+# PVStudio 依赖供应链审计策略（cargo-deny，票4 泳道 T4-D）
+# 配合 .github/workflows/ci.yml 的 `cargo deny check advisories sources` 使用
+
+[advisories]
+version = 2
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+    "https://github.com/tangency-labs/solidcore.git",
+]

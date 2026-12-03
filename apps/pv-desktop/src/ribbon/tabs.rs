@@ -800,7 +800,7 @@ pub(super) fn render_tab_export(app: &mut PvStudioApp, ui: &mut Ui) {
     });
 
     ribbon_group(ui, "交付与配置", |ui| {
-        ribbon_large_menu_btn(ui, CadIcon::DeliveryBundle, "一键交付包 ▾", |ui| {
+        ribbon_large_menu_btn(ui, CadIcon::DeliveryBundle, "交付包 ▾", |ui| {
             if ui.button("生成工程综合交付包 (ZIP)...").clicked() {
                 app.trigger_registered_command(ui.ctx(), "export.delivery_bundle");
                 ui.close();

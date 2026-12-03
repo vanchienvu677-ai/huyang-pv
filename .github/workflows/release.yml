@@ -1,0 +1,191 @@
+name: Release
+
+# 发版产物工作流（票4 泳道 T4-D）：
+# - 手动触发（可显式传版本）或推送 v* 标签触发；
+# - 三平台构建产物：macOS .app（旁装 zip）、Windows Inno Setup 安装包、
+#   Linux 无头 server/cli 二进制包；
+# - 版本号一律实读根 Cargo.toml [workspace.package]（或与显式输入/标签一致），
+#   工作流内零硬编码版本，且所有 cargo build 均锁定 --locked；
+# - 签名为占位实现：macOS 有 PVSTUDIO_SIGN_IDENTITY secret 时走正式签名、
+#   否则 ad-hoc；Windows 接入代码签名证书后按 packaging/windows/README.md
+#   打开 PVStudio.iss 的 SignTool 注释并注入 secrets。未公证/未签名的产物
+#   仅用于内测分发。
+#
+# 红线：本工作流只产出构建物，绝不写入 /Applications/PVStudio.app。
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "发版版本号（例如 2.5.0，留空则实读 Cargo.toml）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------
+  # 统一解析与校验发版版本号（去 v 前缀 + X.Y.Z 校验 + tag 对齐 Cargo.toml）。
+  # ---------------------------------------------------------------------
+  resolve-version:
+    name: 解析与校验发版版本
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 解析并校验版本号
+        id: ver
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          cargo_ver="$(awk '/^\[workspace\.package\]/ { in_sec = 1; next } /^\[/ { in_sec = 0 } in_sec && /^version[[:space:]]*=/ { sub(/^version[[:space:]]*=[[:space:]]*"/, ""); sub(/".*$/, ""); print; exit }' Cargo.toml)"
+          if [ -z "$cargo_ver" ]; then
+            echo "❌ 无法从 Cargo.toml 读取 [workspace.package] version" >&2
+            exit 1
+          fi
+
+          raw_ver="$INPUT_VERSION"
+          if [ -z "$raw_ver" ]; then
+            if [ "$REF_TYPE" = "tag" ]; then
+              raw_ver="$REF_NAME"
+            else
+              raw_ver="$cargo_ver"
+            fi
+          fi
+          version="${raw_ver#v}"
+
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "❌ 非法语义化版本号: '$raw_ver'（期望 X.Y.Z 或 vX.Y.Z）" >&2
+            exit 1
+          fi
+
+          if [ "$REF_TYPE" = "tag" ] && [ "$version" != "$cargo_ver" ]; then
+            echo "❌ 标签版本 ($version) 与 Cargo.toml ($cargo_ver) 不一致，请先运行 xtask bump $version" >&2
+            exit 1
+          fi
+
+          echo "✅ 发版版本号校验通过: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------
+  # macOS：release 构建 → .app 旁装组装 → 签名 → zip 产物。
+  # ---------------------------------------------------------------------
+  build-macos:
+    name: macOS .app 产物
+    needs: resolve-version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo 缓存
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo build --locked --release
+        run: cargo build --locked --release -p pv-desktop
+
+      - name: 组装 .app（旁装目录 dist/，含签名占位逻辑）
+        env:
+          PVSTUDIO_SIGN_IDENTITY: ${{ secrets.PVSTUDIO_SIGN_IDENTITY }}
+        run: |
+          ./packaging/macos/package-macos-app.sh \
+            --skip-build --no-smoke \
+            --out "$PWD/dist" \
+            --name "PVStudio-v${{ needs.resolve-version.outputs.version }}.app"
+
+      - name: zip .app（保留符号结构与可执行位）
+        run: |
+          cd dist
+          ditto -c -k --keepParent "PVStudio-v${{ needs.resolve-version.outputs.version }}.app" \
+            "PVStudio-v${{ needs.resolve-version.outputs.version }}-macos.zip"
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: PVStudio-v${{ needs.resolve-version.outputs.version }}-macos
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------
+  # Windows：release 构建 → Inno Setup 安装包（版本经 /D 传入，pwsh 避免 MSYS2 路径篡改）。
+  # ---------------------------------------------------------------------
+  build-windows:
+    name: Windows 安装包
+    needs: resolve-version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo 缓存
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo build --locked --release
+        run: cargo build --locked --release -p pv-desktop
+
+      - name: 安装 Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: ISCC 生成安装包（签名占位见 packaging/windows/README.md）
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          $binDir = Join-Path $PWD "target\release"
+          & $iscc "packaging\windows\PVStudio.iss" "/DAppVersion=${{ needs.resolve-version.outputs.version }}" "/DBinDir=$binDir"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: PVStudio-v${{ needs.resolve-version.outputs.version }}-windows
+          path: packaging/windows/installers/*.exe
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------
+  # Linux：无头 server / cli 二进制包（服务器部署产物，无 GUI 链接依赖）。
+  # ---------------------------------------------------------------------
+  build-linux:
+    name: Linux 无头二进制包
+    needs: resolve-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo 缓存
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo build --locked --release（无头成员）
+        run: cargo build --locked --release -p pv-server -p pv-cli
+
+      - name: 打 tar.gz
+        run: |
+          mkdir -p dist
+          tar -czf "dist/PVStudio-v${{ needs.resolve-version.outputs.version }}-linux-headless.tar.gz" \
+            -C target/release pv-server pv-cli
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: PVStudio-v${{ needs.resolve-version.outputs.version }}-linux-headless
+          path: dist/*.tar.gz
+          if-no-files-found: error
