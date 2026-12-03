@@ -442,6 +442,9 @@ fn flatten_visible_rows(
     expand_override: Option<bool>,
 ) -> Vec<FlatTreeRow> {
     let query_empty = query_key.is_empty();
+    // P1-2 修复：空搜索词（如清空搜索框后 reuse 既有 TreeSearchIndex）绝不查询索引，
+    // 否则 `str::contains("")` 恒为 true 会强行展开全部附属件并锁死折叠。
+    let active_index = (!query_empty).then_some(tree_index).flatten();
     let mut rows = Vec::new();
     for (ap_idx, ap) in doc.assemblies.iter().enumerate() {
         let ap_att_cnt: usize = ap.main_chain.iter().map(|m| m.attachments.len()).sum();
@@ -506,7 +509,7 @@ fn flatten_visible_rows(
         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
             let mc_has_fasteners = fastener_node_ids.contains(&mc.id);
             let mc_sub_parts = main_component_sub_parts(mc, mc_has_fasteners);
-            if tree_index.is_some_and(|index| !index.main_matches(mc.id, query_key)) {
+            if active_index.is_some_and(|index| !index.main_matches(mc.id, query_key)) {
                 continue;
             }
             let mut mc_open = expand_override.unwrap_or_else(|| fold_probe(FOLD_TAG_MC, mc.id));
@@ -547,11 +550,12 @@ fn flatten_visible_rows(
             // 直接平铺主构件下挂附属件（去掉中间虚拟「附属件(N)」夹）
             for att in &mc.attachments {
                 let att_subs = attachment_sub_parts(att);
-                if tree_index.is_some_and(|index| !index.attachment_matches(att.id, query_key)) {
+                if active_index.is_some_and(|index| !index.attachment_matches(att.id, query_key)) {
                     continue;
                 }
-                let sub_hit =
-                    tree_index.is_some_and(|index| index.attachment_sub_matches(att.id, query_key));
+                let sub_hit = !query_empty
+                    && active_index
+                        .is_some_and(|index| index.attachment_sub_matches(att.id, query_key));
                 let mut att_open =
                     expand_override.unwrap_or_else(|| fold_probe(FOLD_TAG_ATT, att.id));
                 if sub_hit {
@@ -838,5 +842,58 @@ mod tests {
         assert!(index.get(&7).is_some_and(|keys| keys.contains("垫片")));
         assert!(!index.contains_key(&8), "无子件 key 的构件不入索引");
         assert!(index.get(&9).is_some_and(|keys| keys.contains("垫板")));
+    }
+
+    #[test]
+    fn clearing_search_does_not_force_expand_collapsed_attachments() {
+        let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let probe_collapsed_atts = |tag: u8, _id: NodeId| tag != FOLD_TAG_ATT;
+
+        // 1. 先执行非空搜索，惰性构造 `tree_index`
+        let searched = TreeViewCache::refresh(
+            None,
+            1,
+            10,
+            "管板",
+            Some(&doc),
+            &HashMap::new(),
+            &HashSet::new(),
+            &probe_collapsed_atts,
+            None,
+            0,
+        );
+        assert!(searched.tree_index.is_some(), "非空搜索后应保留惰性索引");
+
+        // 2. 清空搜索框（沿用既有缓存的 Some(tree_index)）：附属件绝不能因空串命中而强制展开
+        let cleared = TreeViewCache::refresh(
+            Some(searched),
+            1,
+            10,
+            "",
+            Some(&doc),
+            &HashMap::new(),
+            &HashSet::new(),
+            &probe_collapsed_atts,
+            None,
+            1,
+        );
+        assert!(cleared.tree_index.is_some());
+        let att_rows: Vec<&FlatTreeRow> = cleared
+            .rows
+            .iter()
+            .filter(|r| r.kind == FlatRowKind::Attachment)
+            .collect();
+        assert!(!att_rows.is_empty(), "应包含附属件行");
+        assert!(
+            att_rows.iter().all(|r| !r.expanded),
+            "清空搜索后附属件必须遵守 fold_probe 默认折叠态，绝不得被 str::contains(\"\") 锁死展开"
+        );
+        assert!(
+            !cleared.rows.iter().any(|r| r.kind
+                == FlatRowKind::SubPart {
+                    parent_is_main: false
+                }),
+            "已折叠附属件的子件行不应展示"
+        );
     }
 }

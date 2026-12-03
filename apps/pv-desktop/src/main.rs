@@ -964,14 +964,15 @@ impl PvStudioApp {
             ai_file_ingest::ingest_batch_files_into_ai_chat(self, &ai_cond_paths);
         }
 
-        if let Some(dir) = dir_paths.first() {
-            self.spawn_async_dir_scan(dir.clone(), true);
+        if !dir_paths.is_empty() {
+            let has_only_dirs = model_paths.is_empty() && ref_mesh_paths.is_empty();
+            self.spawn_async_dirs_scan(dir_paths, true);
+            if has_only_dirs {
+                return;
+            }
         }
 
         if model_paths.is_empty() && ref_mesh_paths.is_empty() {
-            if !dir_paths.is_empty() {
-                return;
-            }
             if !ai_cond_paths.is_empty() {
                 self.engine.status_message = format!(
                     "已通过拖放将 {} 个工程条件文件送入「AI 工艺建模」解析",
@@ -1491,27 +1492,49 @@ impl PvStudioApp {
         }
     }
 
-    /// 后台线程递归扫描目录下的模型与 `.stl/.obj` 底模文件
-    pub fn spawn_async_dir_scan(&mut self, dir_path: String, open_loaded_batch: bool) {
-        let scan_dir = dir_path.clone();
+    /// 后台线程递归扫描单/多个目录下的模型、`.stl/.obj` 底模与 AI 条件文件
+    pub fn spawn_async_dirs_scan(&mut self, dir_paths: Vec<String>, open_loaded_batch: bool) {
+        if dir_paths.is_empty() {
+            return;
+        }
+        let primary_dir = dir_paths.first().cloned().unwrap_or_default();
+        let primary_dir_display = primary_dir.clone();
+        let dir_count = dir_paths.len();
         self.io.bg_pipeline.spawn_job_with_payload(
             TaskKind::DirScan,
             0,
             0,
-            "扫描项目目录".to_string(),
+            if dir_count > 1 {
+                format!("扫描 {dir_count} 个目录")
+            } else {
+                "扫描项目目录".to_string()
+            },
             Box::new(move |token, progress| {
                 if token.is_cancelled() {
                     return Err("目录扫描已取消".to_string());
                 }
-                progress.set_pct(20);
-                let root = std::path::Path::new(&scan_dir);
-                let models = project_dialogs::scan_model_files_in_dir(root, 6);
-                if token.is_cancelled() {
-                    return Err("目录扫描已取消".to_string());
+                let mut models = Vec::new();
+                let mut ref_meshes = Vec::new();
+                let mut ai_conds = Vec::new();
+                for (idx, dp) in dir_paths.iter().enumerate() {
+                    if token.is_cancelled() {
+                        return Err("目录扫描已取消".to_string());
+                    }
+                    let root = std::path::Path::new(dp);
+                    models.extend(project_dialogs::scan_model_files_in_dir(root, 6));
+                    ref_meshes.extend(project_dialogs::scan_reference_mesh_files_in_dir(root, 6));
+                    for c in pv_ai::planner::batch_build::collect_batch_spec_files(root, 4) {
+                        ai_conds.push(c.to_string_lossy().into_owned());
+                    }
+                    let pct = (((idx + 1) * 100) / dir_count.max(1)).min(100) as u8;
+                    progress.set_pct(pct);
                 }
-                progress.set_pct(70);
-                let ref_meshes = project_dialogs::scan_reference_mesh_files_in_dir(root, 6);
-                progress.set_pct(100);
+                models.sort();
+                models.dedup();
+                ref_meshes.sort();
+                ref_meshes.dedup();
+                ai_conds.sort();
+                ai_conds.dedup();
                 let msg = format!(
                     "目录扫描完成：{} 个模型，{} 个 .stl/.obj 底模",
                     models.len(),
@@ -1520,15 +1543,25 @@ impl PvStudioApp {
                 Ok((
                     msg,
                     Box::new(AsyncDirScanPayload {
-                        dir_path: scan_dir,
+                        dir_path: primary_dir,
                         models,
                         ref_meshes,
+                        ai_conds,
                         open_loaded_batch,
                     }),
                 ))
             }),
         );
-        self.engine.status_message = format!("正在后台扫描目录：{dir_path}…");
+        self.engine.status_message = if dir_count > 1 {
+            format!("正在后台扫描 {dir_count} 个目录…")
+        } else {
+            format!("正在后台扫描目录：{primary_dir_display}…")
+        };
+    }
+
+    /// 后台线程递归扫描单个目录下的模型与 `.stl/.obj` 底模文件
+    pub fn spawn_async_dir_scan(&mut self, dir_path: String, open_loaded_batch: bool) {
+        self.spawn_async_dirs_scan(vec![dir_path], open_loaded_batch);
     }
 
     /// 后台线程异步重算 14 列设备报价与 BOM（过期 revision 自动作废）
@@ -1679,16 +1712,37 @@ impl PvStudioApp {
                         if payload.open_loaded_batch {
                             const MAX_BATCH: usize = 12;
                             const MAX_REF: usize = 6;
+                            if !payload.ai_conds.is_empty() {
+                                self.ui.show_inspector_panel = true;
+                                self.ui.inspector_tab = InspectorTab::AiModeling;
+                                ai_file_ingest::ingest_batch_files_into_ai_chat(
+                                    self,
+                                    &payload.ai_conds,
+                                );
+                            }
                             let m_batch: Vec<String> =
                                 payload.models.into_iter().take(MAX_BATCH).collect();
+                            let m_cnt = m_batch.len();
                             if !m_batch.is_empty() {
                                 self.spawn_async_load_files(m_batch);
                             }
+                            let mut ref_cnt = 0_usize;
                             for mp in payload.ref_meshes.into_iter().take(MAX_REF) {
                                 self.dispatch_core_command(EngineCommand::LoadReferenceMesh {
                                     path: mp,
                                     scale: 1.0,
                                 });
+                                ref_cnt += 1;
+                            }
+                            if m_cnt == 0 && ref_cnt == 0 && !payload.ai_conds.is_empty() {
+                                self.engine.status_message = format!(
+                                    "已从拖放目录解析 {} 个 AI 工程条件文件",
+                                    payload.ai_conds.len()
+                                );
+                            } else if m_cnt == 0 && ref_cnt == 0 && payload.ai_conds.is_empty() {
+                                self.engine.status_message =
+                                    "拖入的文件夹中未找到支持的模型、底模或工艺条件文件"
+                                        .to_string();
                             }
                         } else {
                             let m_cnt = payload.models.len();
@@ -1721,32 +1775,54 @@ impl PvStudioApp {
                     }
                 }
                 TaskKind::Preview2DRebuild => {
-                    if let Some(payload) = ev.take_payload::<AsyncPreview2DPayload>()
-                        && let Some(ProjectDialog::Drawing2DPreview(state)) =
-                            &mut self.dialogs.project_dialog
-                        && self.engine.current().is_some_and(|t| {
-                            t.tab_uid == payload.cache.key.tab_uid
-                                && t.scene.revision == payload.cache.key.scene_revision
-                        })
-                    {
-                        if !payload.part_nos.is_empty() {
-                            let active_nos: std::collections::BTreeSet<&str> =
-                                payload.part_nos.iter().map(String::as_str).collect();
-                            state
-                                .checked_parts
-                                .retain(|p| active_nos.contains(p.as_str()));
-                            state
-                                .known_parts
-                                .retain(|p| active_nos.contains(p.as_str()));
-                            for pno in payload.part_nos {
-                                if state.known_parts.insert(pno.clone()) {
-                                    state.checked_parts.insert(pno);
+                    let payload = ev.take_payload::<AsyncPreview2DPayload>();
+                    match (ev.outcome, payload) {
+                        (Ok(_), Some(payload)) => {
+                            if let Some(ProjectDialog::Drawing2DPreview(state)) =
+                                &mut self.dialogs.project_dialog
+                            {
+                                state.pending_key = None;
+                                state.rebuild_deferred = false;
+                                if self.engine.current().is_some_and(|t| {
+                                    t.tab_uid == payload.cache.key.tab_uid
+                                        && t.scene.revision == payload.cache.key.scene_revision
+                                }) {
+                                    if !payload.part_nos.is_empty() {
+                                        let active_nos: std::collections::BTreeSet<&str> =
+                                            payload.part_nos.iter().map(String::as_str).collect();
+                                        state
+                                            .checked_parts
+                                            .retain(|p| active_nos.contains(p.as_str()));
+                                        state
+                                            .known_parts
+                                            .retain(|p| active_nos.contains(p.as_str()));
+                                        for pno in payload.part_nos {
+                                            if state.known_parts.insert(pno.clone()) {
+                                                state.checked_parts.insert(pno);
+                                            }
+                                        }
+                                    }
+                                    state.cache = Some(payload.cache);
+                                    state.cancelled_key = None;
                                 }
                             }
                         }
-                        state.cache = Some(payload.cache);
-                        state.pending_key = None;
-                        state.rebuild_deferred = false;
+                        (Err(err), _) => {
+                            if let Some(ProjectDialog::Drawing2DPreview(state)) =
+                                &mut self.dialogs.project_dialog
+                            {
+                                state.cancelled_key = state.pending_key.take();
+                                state.rebuild_deferred = false;
+                            }
+                            self.engine.status_message = err;
+                        }
+                        _ => {
+                            if let Some(ProjectDialog::Drawing2DPreview(state)) =
+                                &mut self.dialogs.project_dialog
+                            {
+                                state.pending_key = None;
+                            }
+                        }
                     }
                 }
                 TaskKind::BomRecalc => {
@@ -1762,27 +1838,37 @@ impl PvStudioApp {
                     }
                 }
                 TaskKind::StrengthRecalc => {
-                    self.io.pending_strength_key = None;
-                    if let Some(payload) = ev.take_payload::<AsyncStrengthPayload>()
-                        && let Some(ProjectDialog::StrengthCalc {
-                            hazard_group,
-                            check_full_vacuum,
-                            cache,
-                        }) = &mut self.dialogs.project_dialog
-                        && *hazard_group == payload.hazard_group
-                        && *check_full_vacuum == payload.check_full_vacuum
-                        && self.engine.current().is_some_and(|t| {
-                            t.tab_uid == payload.tab_uid
-                                && t.scene.revision == payload.scene_revision
-                        })
-                    {
-                        *cache = Some(Box::new(project_dialogs::StrengthCalcCache {
-                            tab_uid: payload.tab_uid,
-                            scene_revision: payload.scene_revision,
-                            hazard_group: payload.hazard_group,
-                            check_full_vacuum: payload.check_full_vacuum,
-                            report: payload.report,
-                        }));
+                    let prev_pending = self.io.pending_strength_key.take();
+                    let payload = ev.take_payload::<AsyncStrengthPayload>();
+                    match (ev.outcome, payload) {
+                        (Ok(_), Some(payload)) => {
+                            if let Some(ProjectDialog::StrengthCalc {
+                                hazard_group,
+                                check_full_vacuum,
+                                cache,
+                            }) = &mut self.dialogs.project_dialog
+                                && *hazard_group == payload.hazard_group
+                                && *check_full_vacuum == payload.check_full_vacuum
+                                && self.engine.current().is_some_and(|t| {
+                                    t.tab_uid == payload.tab_uid
+                                        && t.scene.revision == payload.scene_revision
+                                })
+                            {
+                                *cache = Some(Box::new(project_dialogs::StrengthCalcCache {
+                                    tab_uid: payload.tab_uid,
+                                    scene_revision: payload.scene_revision,
+                                    hazard_group: payload.hazard_group,
+                                    check_full_vacuum: payload.check_full_vacuum,
+                                    report: payload.report,
+                                }));
+                                self.io.cancelled_strength_key = None;
+                            }
+                        }
+                        (Err(err), _) => {
+                            self.io.cancelled_strength_key = prev_pending;
+                            self.engine.status_message = err;
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -1858,8 +1944,19 @@ impl PvStudioApp {
                 }
                 UiAction::CancelBackgroundJob(kind) => {
                     self.io.bg_pipeline.cancel_job(kind);
-                    if kind == TaskKind::StrengthRecalc {
-                        self.io.pending_strength_key = None;
+                    match kind {
+                        TaskKind::StrengthRecalc => {
+                            self.io.cancelled_strength_key = self.io.pending_strength_key.take();
+                        }
+                        TaskKind::Preview2DRebuild => {
+                            if let Some(ProjectDialog::Drawing2DPreview(state)) =
+                                &mut self.dialogs.project_dialog
+                            {
+                                state.cancelled_key = state.pending_key.take();
+                                state.rebuild_deferred = false;
+                            }
+                        }
+                        _ => {}
                     }
                     self.engine.status_message = format!("已取消后台任务：{}", kind.display_name());
                 }

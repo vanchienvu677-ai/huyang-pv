@@ -577,8 +577,12 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
     let expand_override = app.ui.tree_expand_override.take();
     let active_sub_part = app.ui.selected_sub_part.clone();
     let active_ap_idx = app.ui.selected_assembly_idx;
-    // 全局展开/收起覆盖时推进折叠代次，驱动可见行列表按新折叠状态重算
-    if expand_override.is_some() {
+    // P1-3 修复：全局展开/收起覆盖时先把全部 AP/MC/Att 折叠键值持久化回 ctx.data 并推进折叠代次，
+    // 防止用户后续单点节点或触发建模（revision 推进）时折叠状态回弹。
+    if let Some(ov) = expand_override {
+        if let Some(tab) = app.engine.current() {
+            persist_expand_override_to_ctx(ui.ctx(), &tab.doc, ov);
+        }
         bump_fold_epoch(ui.ctx());
     }
     let fold_epoch: u64 = ui.ctx().data(|d| d.get_temp(fold_epoch_id())).unwrap_or(0);
@@ -643,7 +647,8 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         .id_salt("ghpv_tree_scroll")
         .auto_shrink([false, false])
         .show_rows(ui, TREE_ROW_H, cache.rows.len(), |ui, range| {
-            ui.spacing_mut().item_spacing.y = 1.0;
+            // P2 修复：闭合内部与外部一致保持 0 纵向间距，消除长树滚动每行 1px 累计高度错位
+            ui.spacing_mut().item_spacing.y = 0.0;
             let Some(tab) = app.engine.current() else {
                 return;
             };
@@ -783,6 +788,21 @@ fn bump_fold_epoch(ctx: &egui::Context) {
         let key = fold_epoch_id();
         let cur: u64 = d.get_temp(key).unwrap_or(0);
         d.insert_temp(key, cur.wrapping_add(1));
+    });
+}
+
+/// 将全局「全部展开 / 全部收起」落盘写入每个节点对应的折叠状态持久化键
+fn persist_expand_override_to_ctx(ctx: &egui::Context, doc: &pv_model::PvDocument, open: bool) {
+    ctx.data_mut(|d| {
+        for ap in &doc.assemblies {
+            d.insert_temp(egui::Id::NULL.with(("ap_fold", ap.id)), open);
+            for mc in &ap.main_chain {
+                d.insert_temp(egui::Id::NULL.with(("mc_fold", mc.id)), open);
+                for att in &mc.attachments {
+                    d.insert_temp(egui::Id::NULL.with(("att_sub", att.id)), open);
+                }
+            }
+        }
     });
 }
 
@@ -1417,5 +1437,33 @@ mod tests {
             "相邻装配点应至少按包络外径与安全通道拉开间距，实际增量={}",
             multi[1][1] - multi[0][1]
         );
+    }
+
+    #[test]
+    fn persist_expand_override_survives_subsequent_probe() {
+        let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let ctx = egui::Context::default();
+        persist_expand_override_to_ctx(&ctx, &doc, false);
+        let probe = fold_probe(&ctx);
+        for ap in &doc.assemblies {
+            assert!(!probe(view_cache::FOLD_TAG_AP, ap.id));
+            for mc in &ap.main_chain {
+                assert!(!probe(view_cache::FOLD_TAG_MC, mc.id));
+                for att in &mc.attachments {
+                    assert!(!probe(view_cache::FOLD_TAG_ATT, att.id));
+                }
+            }
+        }
+        persist_expand_override_to_ctx(&ctx, &doc, true);
+        let probe_open = fold_probe(&ctx);
+        for ap in &doc.assemblies {
+            assert!(probe_open(view_cache::FOLD_TAG_AP, ap.id));
+            for mc in &ap.main_chain {
+                assert!(probe_open(view_cache::FOLD_TAG_MC, mc.id));
+                for att in &mc.attachments {
+                    assert!(probe_open(view_cache::FOLD_TAG_ATT, att.id));
+                }
+            }
+        }
     }
 }

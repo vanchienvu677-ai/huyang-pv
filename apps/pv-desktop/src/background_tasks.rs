@@ -212,6 +212,7 @@ pub struct AsyncDirScanPayload {
     pub dir_path: String,
     pub models: Vec<String>,
     pub ref_meshes: Vec<String>,
+    pub ai_conds: Vec<String>,
     pub open_loaded_batch: bool,
 }
 
@@ -544,8 +545,22 @@ impl BackgroundTaskPipeline {
         let mut done_kinds: Vec<TaskKind> = Vec::new();
         let mut events = Vec::new();
         for (kind, job) in &self.jobs {
-            let Ok(msg) = job.rx.try_recv() else {
-                continue;
+            let msg = match job.rx.try_recv() {
+                Ok(msg) => msg,
+                Err(mpsc::TryRecvError::Empty) => continue,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    done_kinds.push(*kind);
+                    events.push(JobFinishedEvent {
+                        kind: *kind,
+                        key: job.key,
+                        label: job.label.clone(),
+                        outcome: Err(format!("{} 后台工作线程意外中断", kind.display_name())),
+                        cancelled: false,
+                        backup: None,
+                        payload: None,
+                    });
+                    continue;
+                }
             };
             done_kinds.push(*kind);
             let expected_gen = job.key.generation;
@@ -801,6 +816,7 @@ mod tests {
                         dir_path: "/tmp".to_string(),
                         models: vec!["a.pvdoc".to_string()],
                         ref_meshes: Vec::new(),
+                        ai_conds: Vec::new(),
                         open_loaded_batch: false,
                     }),
                 ))
