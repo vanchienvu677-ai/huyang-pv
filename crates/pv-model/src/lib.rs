@@ -408,7 +408,7 @@ impl Default for LiningSpec {
     }
 }
 
-/// 设备主材预设（借鉴 VCAD `mainmt`：先设定主壳体/接管/锻件/紧固件/垫片/支座默认材质，后续所有新建弹窗自动继承）
+/// 设备主材预设（借鉴参考底模`mainmt`：先设定主壳体/接管/锻件/紧固件/垫片/支座默认材质，后续所有新建弹窗自动继承）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct MaterialPreset {
@@ -656,7 +656,7 @@ impl Default for ProjectMeta {
 }
 
 impl ProjectMeta {
-    /// 返回吸收自高惠 V2.1 行业实践的标准制造检验与环境载荷默认参数（标准中文键）
+    /// 返回吸收自参考底模 V2.1 行业实践的标准制造检验与环境载荷默认参数（标准中文键）
     #[must_use]
     pub fn default_engineering_extra_params() -> BTreeMap<String, String> {
         let mut map = BTreeMap::new();
@@ -683,7 +683,7 @@ impl ProjectMeta {
         map
     }
 
-    /// 一键套用高惠 V2.1 工业项目高频推荐工程规范（C=3mm / φ=1.0 / 100% RT II级合格）
+    /// 一键套用参考底模 V2.1 工业项目高频推荐工程规范（C=3mm / φ=1.0 / 100% RT II级合格）
     pub fn apply_ghpv_industry_defaults(&mut self) {
         self.design_code = "GB/T 150.1~150.4-2024 《压力容器》".to_string();
         self.design_life_years = 20;
@@ -848,7 +848,7 @@ pub enum MainComponentKind {
         /// 地脚螺栓孔中心圆直径 BCD（mm）
         #[serde(default)]
         anchor_bolt_circle_mm: f64,
-        /// 螺栓座结构细部（NB/T 47041 / VCAD qzlsz.dat，持久化至 .pvdoc）
+        /// 螺栓座结构细部（NB/T 47041 / 参考底模 qzlsz.dat，持久化至 .pvdoc）
         #[serde(default)]
         chair_spec: SkirtChairSpec,
     },
@@ -1514,7 +1514,7 @@ impl PvDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// 高惠「角度表达式」：`*`/逗号分隔、空串表示均布、越界/重复/非数值报错、可回写
+    /// 参考底模「角度表达式」：`*`/逗号分隔、空串表示均布、越界/重复/非数值报错、可回写
     #[test]
     fn azimuth_expression_parses_validates_and_round_trips() {
         assert_eq!(
@@ -1533,7 +1533,7 @@ mod tests {
         assert_eq!(format_azimuth_expression(&[160.0, 200.5]), "160*200.5");
     }
 
-    /// 高惠「起始编号 + 编号增加值」：正向递增、反向递减与下限钳位
+    /// 参考底模「起始编号 + 编号增加值」：正向递增、反向递减与下限钳位
     #[test]
     fn tray_number_supports_ascending_descending_and_clamps_at_zero() {
         assert_eq!(tray_number(1, 1, 0), 1);
@@ -1767,7 +1767,7 @@ mod tests {
             meta.extra_params.get("基本风压Po(Pa)").map(String::as_str),
             Some("850")
         );
-        // 第二阶段高惠新增默认工程配置键完整到位
+        // 第二阶段参考底模新增默认工程配置键完整到位
         assert_eq!(
             meta.extra_params.get("场地类别").map(String::as_str),
             Some("Ⅱ类")

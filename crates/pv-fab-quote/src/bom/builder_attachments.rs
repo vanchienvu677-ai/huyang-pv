@@ -324,7 +324,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     pipe_series_b,
                 );
 
-                // 法兰独立锻件材料分类（高惠 PV 风格：接管与法兰支持独立分材）
+                // 法兰独立锻件材料分类（参考底模 PV 风格：接管与法兰支持独立分材）
                 let flg_mat_raw = flange_spec.effective_flange_material(&att.material);
                 let flg_cls = if flg_mat_raw == att.material {
                     att_cls.clone()

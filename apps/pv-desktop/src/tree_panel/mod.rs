@@ -3,7 +3,7 @@
 use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_engine::EngineCommand;
-use pv_model::{MainComponentKind, MfgStage, NodeId, Orientation, PvDocument, WorkMode};
+use pv_model::{MfgStage, NodeId, PvDocument, WorkMode};
 use pv_ui_kit::icons::{CadIcon, paint_icon};
 use pv_ui_kit::theme;
 use std::collections::{HashMap, HashSet};
@@ -473,15 +473,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                     );
                 }
                 if add_resp.clicked() {
-                    let count = app
-                        .engine
-                        .current()
-                        .map(|t| t.doc.assemblies.len())
-                        .unwrap_or(0);
-                    app.dispatch_core_command(EngineCommand::AddAssemblyPoint {
-                        origin_mm: [0.0, (count as f64) * 2600.0, 0.0],
-                        orientation: Orientation::Horizontal,
-                    });
+                    crate::app_overlays::open_new_assembly_point_modal(app, ui.ctx());
                 }
 
                 let (ap_count, undo_depth) = app
@@ -804,14 +796,25 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                         ui.close();
                                     }
                                 });
-                                if ui.button("在此之前插入筒节...").clicked() {
-                                    open_insert_before = Some((
+                                ui.menu_button("在此之前插入主构件 ▸", |ui| {
+                                    match crate::app_overlays::render_insert_main_component_submenu(
+                                        ui,
                                         ap_idx,
                                         mc_idx,
                                         mc.kind.end_diameter_mm(),
-                                    ));
-                                    ui.close();
-                                }
+                                        &mc.material,
+                                    ) {
+                                        Some(crate::app_overlays::InsertBeforeAction::CylinderDialog(loc)) => {
+                                            open_insert_before = Some(loc);
+                                            ui.close();
+                                        }
+                                        Some(crate::app_overlays::InsertBeforeAction::Command(cmd)) => {
+                                            pending_cmds.push(*cmd);
+                                            ui.close();
+                                        }
+                                        None => {}
+                                    }
+                                });
                                 if mc_idx > 0 && ui.button("前移一位 (↑)").clicked() {
                                     pending_cmds.push(EngineCommand::MoveMainComponent {
                                         node_id: mc.id,
@@ -832,19 +835,11 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                     });
                                     ui.close();
                                 }
-                                if mc.kind.is_flippable_head() && ui.button("翻转封头朝向").clicked() {
-                                    if matches!(mc.kind, MainComponentKind::EllipticalHead { .. }) {
-                                        pending_cmds.push(EngineCommand::FlipEllipticalHead {
-                                            node_id: mc.id,
-                                        });
-                                    } else if let Some(flipped_kind) = mc.kind.with_flipped_head() {
-                                        pending_cmds.push(EngineCommand::UpdateMainComponent {
-                                            node_id: mc.id,
-                                            name: mc.name.clone(),
-                                            material: mc.material.clone(),
-                                            kind: flipped_kind,
-                                        });
-                                    }
+                                if let Some((flip_label, flip_cmd)) =
+                                    crate::app_overlays::flip_main_component_action(mc)
+                                    && ui.button(flip_label).clicked()
+                                {
+                                    pending_cmds.push(flip_cmd);
                                     ui.close();
                                 }
                                 ui.separator();
@@ -963,9 +958,62 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                         open_edit_node = Some((att.id, None));
                                         ui.close();
                                     }
+                                    if ui.button("缩放到选中构件").clicked() {
+                                        pending_select = Some(att.id);
+                                        pending_fit_node = true;
+                                        ui.close();
+                                    }
                                     if ui.button("复制附属件").clicked() {
                                         pending_cmds.push(EngineCommand::DuplicateNode {
                                             node_id: att.id,
+                                        });
+                                        ui.close();
+                                    }
+                                    let circ_mirror = crate::app_overlays::derive_mirrored_attachment(
+                                        att,
+                                        mc.kind.axial_advance_mm(),
+                                        crate::app_overlays::AttachmentMirrorMode::CircumferentialOpposite,
+                                    );
+                                    let axial_mirror = crate::app_overlays::derive_mirrored_attachment(
+                                        att,
+                                        mc.kind.axial_advance_mm(),
+                                        crate::app_overlays::AttachmentMirrorMode::AxialOpposite,
+                                    );
+                                    if circ_mirror.is_some() || axial_mirror.is_some() {
+                                        ui.menu_button("对称 / 镜像复制 ▸", |ui| {
+                                            if let Some((new_name, new_kind)) = circ_mirror
+                                                && ui.button("周向镜像 (+180°)").clicked()
+                                            {
+                                                pending_cmds.push(EngineCommand::AttachToMain {
+                                                    parent_main_id: mc.id,
+                                                    name: new_name,
+                                                    material: att.material.clone(),
+                                                    kind: new_kind,
+                                                    visual: att.visual,
+                                                });
+                                                ui.close();
+                                            }
+                                            if let Some((new_name, new_kind)) = axial_mirror
+                                                && ui.button("轴向镜像 (L - offset)").clicked()
+                                            {
+                                                pending_cmds.push(EngineCommand::AttachToMain {
+                                                    parent_main_id: mc.id,
+                                                    name: new_name,
+                                                    material: att.material.clone(),
+                                                    kind: new_kind,
+                                                    visual: att.visual,
+                                                });
+                                                ui.close();
+                                            }
+                                        });
+                                    }
+                                    ui.separator();
+                                    if ui.button("隐藏此构件 (H)").clicked() {
+                                        let mut vis = att.visual;
+                                        vis.visible = false;
+                                        pending_cmds.push(EngineCommand::SetPartVisual {
+                                            node_id: att.id,
+                                            visual: vis,
                                         });
                                         ui.close();
                                     }
@@ -1281,7 +1329,16 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                 app.request_delete_assembly(assembly_index);
             }
             other => {
-                app.dispatch_core_command(other);
+                let mutates_geometry = !matches!(
+                    other,
+                    EngineCommand::IsolatePart { .. }
+                        | EngineCommand::ShowAllParts
+                        | EngineCommand::SetPartVisual { .. }
+                        | EngineCommand::SetMfgStage { .. }
+                );
+                if !mutates_geometry || app.can_mutate_geometry("左树右键修改构件") {
+                    app.dispatch_core_command(other);
+                }
             }
         }
     }
