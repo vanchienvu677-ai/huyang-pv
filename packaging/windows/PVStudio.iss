@@ -3,7 +3,7 @@
 ; 版本号由调用方（CI 或本机 ISCC 命令行）经 /D 传入，脚本内零硬编码版本：
 ;   iscc packaging\windows\PVStudio.iss ^
 ;     /DAppVersion=2.5.0 ^
-;     /DBinDir=..\target\release
+;     /DBinDir=..\..\target\release
 ; 产物输出 packaging\windows\installers\PVStudio-v<版本>-setup.exe。
 ;
 ; 产物要求：BinDir 下须已有 pv-desktop.exe（cargo build --release -p pv-desktop）。
@@ -42,7 +42,8 @@ PrivilegesRequired=admin
 WizardStyle=modern
 
 [Languages]
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+; 使用 Inno Setup 6 官方安装包内建 Default.isl，确保 CI / 本地环境无需额外语言包即可编译
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
 Source: "{#BinDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion

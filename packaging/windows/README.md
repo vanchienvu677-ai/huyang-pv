@@ -9,8 +9,8 @@
 ## 本机构建（仅示例，不自动执行）
 
 ```bat
-cargo build --release -p pv-desktop
-iscc packaging\windows\PVStudio.iss /DAppVersion=2.5.0 /DBinDir=..\target\release
+cargo build --locked --release -p pv-desktop
+iscc packaging\windows\PVStudio.iss /DAppVersion=2.5.0 /DBinDir=..\..\target\release
 ```
 
 产物：`packaging\windows\installers\PVStudio-v<版本>-setup.exe`。

@@ -160,10 +160,22 @@ fn update_changelog_text(text: &str, new_version: &str, date_str: &str) -> Resul
             lines.insert(pos + 1, String::new());
             lines.insert(pos + 2, heading);
         } else {
-            lines.insert(0, "## [Unreleased]".to_string());
-            lines.insert(1, String::new());
-            lines.insert(2, heading);
-            lines.insert(3, String::new());
+            let insert_at = if lines
+                .first()
+                .is_some_and(|l| l.trim_start().starts_with("# "))
+            {
+                let mut pos = 1;
+                while lines.get(pos).is_some_and(|l| l.trim().is_empty()) {
+                    pos += 1;
+                }
+                pos
+            } else {
+                0
+            };
+            lines.insert(insert_at, "## [Unreleased]".to_string());
+            lines.insert(insert_at + 1, String::new());
+            lines.insert(insert_at + 2, heading);
+            lines.insert(insert_at + 3, String::new());
         }
     }
 
@@ -198,9 +210,10 @@ fn verify_packaging_templates(root: &Path) -> Result<(), String> {
 }
 
 /// 分析 Git 提交决定升版级别
-fn analyze_git_commits() -> Result<(BumpLevel, Vec<String>), String> {
+fn analyze_git_commits(root: &Path) -> Result<(BumpLevel, Vec<String>), String> {
     let last_tag_output = Command::new("git")
         .args(["describe", "--tags", "--abbrev=0"])
+        .current_dir(root)
         .output();
     let git_log_range = match last_tag_output {
         Ok(out) if out.status.success() => {
@@ -218,6 +231,7 @@ fn analyze_git_commits() -> Result<(BumpLevel, Vec<String>), String> {
 
     let output = Command::new("git")
         .args(&log_args)
+        .current_dir(root)
         .output()
         .map_err(|e| format!("执行 git log 失败: {e}"))?;
 
@@ -249,33 +263,81 @@ fn analyze_git_commits() -> Result<(BumpLevel, Vec<String>), String> {
     Ok((max_level, commit_summaries))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BumpCliOptions {
+    dry_run: bool,
+    explicit_semver: Option<String>,
+    explicit_level: Option<BumpLevel>,
+}
+
+/// 严格校验 `xtask bump` 命令行参数：拒绝畸形版本号、未知选项与互相冲突的升级目标
+fn parse_bump_cli_options(args: &[String]) -> Result<BumpCliOptions, String> {
+    let mut dry_run = false;
+    let mut explicit_semver: Option<String> = None;
+    let mut explicit_level: Option<BumpLevel> = None;
+
+    for arg in args.iter().skip(1) {
+        match arg.as_str() {
+            "--dry-run" => dry_run = true,
+            "--major" => {
+                if explicit_level.is_some() {
+                    return Err("--major/--minor/--patch 至多指定一个".to_string());
+                }
+                explicit_level = Some(BumpLevel::Major);
+            }
+            "--minor" => {
+                if explicit_level.is_some() {
+                    return Err("--major/--minor/--patch 至多指定一个".to_string());
+                }
+                explicit_level = Some(BumpLevel::Minor);
+            }
+            "--patch" => {
+                if explicit_level.is_some() {
+                    return Err("--major/--minor/--patch 至多指定一个".to_string());
+                }
+                explicit_level = Some(BumpLevel::Patch);
+            }
+            other if other.starts_with('-') => {
+                return Err(format!("未知参数: {other}"));
+            }
+            other => {
+                if explicit_semver.is_some() {
+                    return Err(format!("不允许同时传入多个显式版本号: `{other}`"));
+                }
+                if parse_semver(other).is_none() {
+                    return Err(format!(
+                        "无效的版本号参数 `{other}`，期望 X.Y.Z（如 2.5.0）"
+                    ));
+                }
+                explicit_semver = Some(other.trim().trim_start_matches('v').to_string());
+            }
+        }
+    }
+
+    if explicit_semver.is_some() && explicit_level.is_some() {
+        return Err("显式版本号与 --major/--minor/--patch 互斥，请勿同时指定".to_string());
+    }
+
+    Ok(BumpCliOptions {
+        dry_run,
+        explicit_semver,
+        explicit_level,
+    })
+}
+
 /// 自动或显式升版执行逻辑（`xtask bump [<X.Y.Z> | --major | --minor | --patch] [--dry-run]`）
 pub(crate) fn run_bump(root: &Path, args: &[String]) -> Result<(), String> {
     let cur_ver_str = read_workspace_version(root)?;
     let (major, minor, patch) =
         parse_semver(&cur_ver_str).ok_or_else(|| format!("无法解析当前版本号: {cur_ver_str}"))?;
 
-    let dry_run = args.iter().any(|a| a == "--dry-run");
-    let explicit_semver = args
-        .iter()
-        .skip(1)
-        .find(|a| !a.starts_with('-'))
-        .and_then(|s| parse_semver(s).map(|v| (s.trim().trim_start_matches('v').to_string(), v)));
+    let opts = parse_bump_cli_options(args)?;
+    let dry_run = opts.dry_run;
 
-    let (new_ver_str, mode_label) = if let Some((ver_str, _)) = explicit_semver {
+    let (new_ver_str, mode_label) = if let Some(ver_str) = opts.explicit_semver {
         (ver_str, "ExplicitSemver".to_string())
     } else {
-        let explicit_level = if args.iter().any(|a| a == "--major") {
-            Some(BumpLevel::Major)
-        } else if args.iter().any(|a| a == "--minor") {
-            Some(BumpLevel::Minor)
-        } else if args.iter().any(|a| a == "--patch") {
-            Some(BumpLevel::Patch)
-        } else {
-            None
-        };
-
-        let (analyzed_level, commits) = analyze_git_commits()?;
+        let (analyzed_level, commits) = analyze_git_commits(root)?;
         println!(
             "🔍 PVStudio 自动版本分析（已扫描近 {} 条提交）...",
             commits.len()
@@ -287,11 +349,13 @@ pub(crate) fn run_bump(root: &Path, args: &[String]) -> Result<(), String> {
             println!("   • ... 及其余 {} 条提交", commits.len() - 5);
         }
 
-        let final_level = explicit_level.unwrap_or(if analyzed_level == BumpLevel::None {
-            BumpLevel::Patch
-        } else {
-            analyzed_level
-        });
+        let final_level = opts
+            .explicit_level
+            .unwrap_or(if analyzed_level == BumpLevel::None {
+                BumpLevel::Patch
+            } else {
+                analyzed_level
+            });
         let (new_major, new_minor, new_patch) = match final_level {
             BumpLevel::Major => (major + 1, 0, 0),
             BumpLevel::Minor => (major, minor + 1, 0),
@@ -335,7 +399,7 @@ pub(crate) fn run_bump(root: &Path, args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_semver, update_changelog_text};
+    use super::{BumpLevel, parse_bump_cli_options, parse_semver, update_changelog_text};
 
     #[test]
     fn explicit_semver_rejects_malformed_strings() {
@@ -343,6 +407,23 @@ mod tests {
         assert_eq!(parse_semver("v2.5.0"), Some((2, 5, 0)));
         assert_eq!(parse_semver("2.5"), None);
         assert_eq!(parse_semver("2.5.0.1"), None);
+    }
+
+    #[test]
+    fn bump_cli_rejects_malformed_or_conflicting_args() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        assert!(parse_bump_cli_options(&s(&["bump", "2.5"])).is_err());
+        assert!(parse_bump_cli_options(&s(&["bump", "2.5.0", "--minor"])).is_err());
+        assert!(parse_bump_cli_options(&s(&["bump", "--major", "--minor"])).is_err());
+        assert!(parse_bump_cli_options(&s(&["bump", "--unknown"])).is_err());
+
+        let ok = parse_bump_cli_options(&s(&["bump", "v2.5.0", "--dry-run"]));
+        assert!(ok.is_ok());
+        let ok = parse_bump_cli_options(&s(&["bump", "--minor", "--dry-run"]));
+        assert!(matches!(
+            ok.as_ref().map(|o| (o.dry_run, o.explicit_level)),
+            Ok((true, Some(BumpLevel::Minor)))
+        ));
     }
 
     #[test]
@@ -365,6 +446,11 @@ mod tests {
 
         let twice = update_changelog_text(&once, "2.5.0", "2026-12-03")?;
         assert_eq!(twice.matches("## [2.5.0]").count(), 1);
+
+        let no_unreleased = "# 变更日志\n\n## [2.4.0] - 2026-12-02\n";
+        let inserted = update_changelog_text(no_unreleased, "2.5.0", "2026-12-03")?;
+        assert!(inserted.starts_with("# 变更日志\n"));
+        assert!(inserted.contains("## [Unreleased]\n\n## [2.5.0] - 2026-12-03"));
         Ok(())
     }
 }

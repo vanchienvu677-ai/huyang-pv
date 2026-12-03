@@ -1252,11 +1252,9 @@ mod ci_pruning_tests {
 
     /// 取源文件的「非测试正文」：截到第一个 `#[cfg(test)]` 之前
     /// （测试模块按仓库惯例置于文件末尾，门禁只扫用户可见实现区）
-    fn non_test_source(text: &str) -> &str {
-        match text.find("#[cfg(test)]") {
-            Some(idx) => &text[..idx],
-            None => text,
-        }
+    /// 从源码文本中剥除全部 `#[cfg(test)]` 语法项，保留生产代码（不因文件前部声明测试模块而截断）
+    fn non_test_source(text: &str) -> String {
+        crate::audit_gates::strip_test_items(text)
     }
 
     /// 干涉检查入口统一门禁（票4 杂项）：Ribbon「干涉净距」按钮与 `inspect.clash`

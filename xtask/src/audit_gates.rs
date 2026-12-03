@@ -32,12 +32,11 @@ const AUDIT_BANNED_TERMS_LOWER: &[&str] = &[
 /// 新文件行数硬上限
 pub(crate) const FILE_LEN_HARD_LIMIT: usize = 1500;
 
-/// `#[allow(clippy::too_many_arguments)]` 全仓基线（v2.5.0 全泳道合入实测 157，只降不升）
-const TOO_MANY_ARGS_BASELINE: usize = 157;
+/// `clippy::too_many_arguments` 放行声明全仓非注释行基线（含 crate 级 `#![allow(...)]` 与复合属性，实测 160，只降不升）
+const TOO_MANY_ARGS_BASELINE: usize = 160;
 
-/// 桌面端硬编码相对路径基线（apps/pv-desktop/src，测试模块与 tests/ 豁免），只降不升
-const HARDCODED_PATH_BASELINE: &[(&str, usize)] =
-    &[("project_dialogs/file_io.rs", 2), ("plugins.rs", 1)];
+/// 桌面端硬编码相对路径基线（apps/pv-desktop/src，剔除 `#[cfg(test)]` 语法项与 tests/，只降不升）
+const HARDCODED_PATH_BASELINE: &[(&str, usize)] = &[("project_dialogs/file_io.rs", 2)];
 
 /// 禁用词命中行数基线（rs 源码，路径相对仓库根）：64 个文件共 346 行，只降不升
 const AUDIT_RS_BASELINE: &[(&str, usize)] = &[
@@ -218,13 +217,195 @@ fn line_hits_banned_term(line: &str) -> bool {
     AUDIT_BANNED_TERMS_LOWER.iter().any(|t| low.contains(t))
 }
 
-/// 截掉 `#[cfg(test)]` 起始之后的内容（测试模块按仓库惯例置于文件末尾）
-#[must_use]
-fn strip_test_module(text: &str) -> &str {
-    match text.find("#[cfg(test)]") {
-        Some(idx) => &text[..idx],
-        None => text,
+/// 跳过字面量（普通/原始/字节字符串、字符字面量）或注释（行/嵌套块注释）；
+/// 若当前位置属于上述词法单元则推进 `idx` 并返回 `true`，否则返回 `false`。
+fn skip_comment_or_literal(bytes: &[u8], idx: &mut usize) -> bool {
+    let n = bytes.len();
+    let i = *idx;
+    if i >= n {
+        return false;
     }
+    // 行注释 // ...
+    if i + 1 < n && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+        let mut j = i + 2;
+        while j < n && bytes[j] != b'\n' {
+            j += 1;
+        }
+        *idx = j;
+        return true;
+    }
+    // 嵌套块注释 /* ... */
+    if i + 1 < n && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+        let mut depth = 1usize;
+        let mut j = i + 2;
+        while j + 1 < n && depth > 0 {
+            if bytes[j] == b'/' && bytes[j + 1] == b'*' {
+                depth += 1;
+                j += 2;
+            } else if bytes[j] == b'*' && bytes[j + 1] == b'/' {
+                depth -= 1;
+                j += 2;
+            } else {
+                j += 1;
+            }
+        }
+        *idx = if depth == 0 { j } else { n };
+        return true;
+    }
+    // 原始字符串 r"..." / r#"..."# / br"..." / br#"..."#
+    let raw_start = if bytes[i] == b'r' {
+        Some(i + 1)
+    } else if i + 1 < n && bytes[i] == b'b' && bytes[i + 1] == b'r' {
+        Some(i + 2)
+    } else {
+        None
+    };
+    if let Some(mut j) = raw_start {
+        let mut hashes = 0usize;
+        while j < n && bytes[j] == b'#' {
+            hashes += 1;
+            j += 1;
+        }
+        if j < n && bytes[j] == b'"' {
+            j += 1;
+            while j < n {
+                if bytes[j] == b'"' {
+                    let mut matched = 0usize;
+                    while matched < hashes && j + 1 + matched < n && bytes[j + 1 + matched] == b'#'
+                    {
+                        matched += 1;
+                    }
+                    if matched == hashes {
+                        *idx = j + 1 + hashes;
+                        return true;
+                    }
+                }
+                j += 1;
+            }
+            *idx = n;
+            return true;
+        }
+    }
+    // 普通字符串 "..." / b"..."
+    let str_quote = if bytes[i] == b'"' {
+        Some(i)
+    } else if i + 1 < n && bytes[i] == b'b' && bytes[i + 1] == b'"' {
+        Some(i + 1)
+    } else {
+        None
+    };
+    if let Some(mut j) = str_quote {
+        j += 1;
+        while j < n {
+            if bytes[j] == b'\\' && j + 1 < n {
+                j += 2;
+            } else if bytes[j] == b'"' {
+                *idx = j + 1;
+                return true;
+            } else {
+                j += 1;
+            }
+        }
+        *idx = n;
+        return true;
+    }
+    // 字符字面量 '\x' / 'a'（注意区分 Rust 生命周期 'a）
+    if bytes[i] == b'\'' && i + 1 < n {
+        if bytes[i + 1] == b'\\' {
+            let mut j = i + 2;
+            while j < n && bytes[j] != b'\'' && bytes[j] != b'\n' {
+                j += if bytes[j] == b'\\' && j + 1 < n { 2 } else { 1 };
+            }
+            if j < n && bytes[j] == b'\'' {
+                *idx = j + 1;
+                return true;
+            }
+        } else if let Some(ch) = bytes.get(i + 1..)
+            && let Ok(s) = std::str::from_utf8(ch)
+            && let Some(c) = s.chars().next()
+            && ch.get(c.len_utf8()) == Some(&b'\'')
+        {
+            *idx = i + 1 + c.len_utf8() + 1;
+            return true;
+        }
+    }
+    false
+}
+
+/// 精准剔除被 `#[cfg(test)]` 修饰的各个语法项（无论位于文件开头 `mod foo;`、
+/// 中间 `#[cfg(test)] fn helper() { ... }` 还是末尾 `mod tests { ... }`），
+/// 并保留被剔除区间的换行数以便排查行号对齐，不误截断后续生产代码。
+#[must_use]
+pub(crate) fn strip_test_items(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    let needle = b"#[cfg(test)]";
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut kept_from = 0usize;
+
+    while i < n {
+        if skip_comment_or_literal(bytes, &mut i) {
+            continue;
+        }
+        if bytes[i..].starts_with(needle) {
+            out.push_str(&text[kept_from..i]);
+            let mut j = i + needle.len();
+            let mut paren = 0usize;
+            let mut bracket = 0usize;
+            let mut brace = 0usize;
+            let mut seen_brace = false;
+            while j < n {
+                let before = j;
+                if skip_comment_or_literal(bytes, &mut j) {
+                    for &b in &bytes[before..j] {
+                        if b == b'\n' {
+                            out.push('\n');
+                        }
+                    }
+                    continue;
+                }
+                if bytes[j] == b'\n' {
+                    out.push('\n');
+                }
+                match bytes[j] {
+                    b'(' => paren += 1,
+                    b')' => paren = paren.saturating_sub(1),
+                    b'[' => bracket += 1,
+                    b']' => bracket = bracket.saturating_sub(1),
+                    b'{' => {
+                        seen_brace = true;
+                        brace += 1;
+                    }
+                    b'}' => {
+                        if brace > 0 {
+                            brace -= 1;
+                            if seen_brace && brace == 0 {
+                                j += 1;
+                                break;
+                            }
+                        }
+                    }
+                    b';' if !seen_brace && brace == 0 && paren == 0 && bracket == 0 => {
+                        j += 1;
+                        break;
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            i = j;
+            kept_from = j;
+            continue;
+        }
+        let step = text[i..].chars().next().map_or(1, char::len_utf8);
+        i += step;
+    }
+
+    if kept_from < n {
+        out.push_str(&text[kept_from..]);
+    }
+    out
 }
 
 /// 递归收集指定扩展名的文件（跳过 target/.git）
@@ -396,12 +577,13 @@ fn check_file_lengths(root: &Path) -> Vec<String> {
     violations
 }
 
-/// 统计文本中非注释行的 `#[allow(clippy::too_many_arguments)]` 出现行数
+/// 统计文本中非注释行出现 `clippy::too_many_arguments` 的行数
+/// （覆盖 `#[allow(clippy::too_many_arguments)]`、复合属性及 `#![allow(...)]` crate 级放行）
 #[must_use]
 fn count_too_many_arguments_lines(text: &str) -> usize {
     text.lines()
         .filter(|l| !is_comment_line(l))
-        .filter(|l| l.contains("#[allow(clippy::too_many_arguments)]"))
+        .filter(|l| l.contains("clippy::too_many_arguments"))
         .count()
 }
 
@@ -490,7 +672,8 @@ fn check_hardcoded_paths(root: &Path) -> Vec<String> {
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
         };
-        let n = strip_test_module(&text)
+        let stripped = strip_test_items(&text);
+        let n = stripped
             .lines()
             .filter(|l| !is_comment_line(l))
             .filter(|l| HARDCODED_PATH_PREFIXES.iter().any(|p| l.contains(p)))
@@ -550,7 +733,7 @@ mod audit_gates_tests {
     use super::{
         FILE_LEN_BASELINE, FILE_LEN_HARD_LIMIT, check_file_length_counts, check_hardcoded_paths,
         check_zero_test_crates, compare_counts_to_baseline, count_too_many_arguments_lines,
-        is_comment_line, line_hits_banned_term, strip_test_module,
+        is_comment_line, line_hits_banned_term, strip_test_items,
     };
     use std::env;
     use std::fs;
@@ -644,9 +827,11 @@ mod audit_gates_tests {
     #[test]
     fn too_many_arguments_counter_skips_comments() {
         let src = "#[allow(clippy::too_many_arguments)]\n\
+                   #![allow(clippy::too_many_arguments, clippy::needless_range_loop)]\n\
+                   #[allow(clippy::too_many_arguments, unused_variables)]\n\
                    fn f(a: u8, b: u8) {}\n\
                    // #[allow(clippy::too_many_arguments)] 注释不计\n";
-        assert_eq!(count_too_many_arguments_lines(src), 1);
+        assert_eq!(count_too_many_arguments_lines(src), 3);
         assert_eq!(count_too_many_arguments_lines("fn g() {}"), 0);
     }
 
@@ -668,17 +853,21 @@ mod audit_gates_tests {
 
     #[test]
     fn hardcoded_paths_scan_skips_test_regions() {
-        assert_eq!(
-            strip_test_module("a\n#[cfg(test)]\n\"config/x\"\n")
-                .lines()
-                .count(),
-            1
-        );
+        // 文件前部外部测试模块声明与中间 #[cfg(test)] 函数不得遮蔽后续生产代码
+        let sample = "#[cfg(test)]\n#[path = \"roundtrip_tests.rs\"]\nmod roundtrip_tests;\n\
+                      pub fn prod_ok() {}\n\
+                      #[cfg(test)]\nfn helper() { let _ = \"config/x\"; }\n\
+                      pub fn prod_bad() { let _ = \"output/leak.csv\"; }\n";
+        let stripped = strip_test_items(sample);
+        assert!(stripped.contains("prod_ok"));
+        assert!(stripped.contains("output/leak.csv"));
+        assert!(!stripped.contains("config/x"));
+        assert_eq!(stripped.lines().count(), sample.lines().count());
 
         let root = temp_workspace("hardpath");
         write_file(
             &root.join("apps/pv-desktop/src/feature.rs"),
-            "let p = \"output/a.csv\";\n",
+            "#[cfg(test)]\nmod sub_tests;\npub fn prod() { let p = \"output/a.csv\"; }\n",
         );
         write_file(
             &root.join("apps/pv-desktop/src/tests_only.rs"),

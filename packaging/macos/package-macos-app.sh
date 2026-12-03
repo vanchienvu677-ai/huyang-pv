@@ -105,6 +105,12 @@ case "$app_name" in
   *) die "拒绝：--name 须以字母或数字开头（当前：${app_name}）" ;;
 esac
 
+case "$out_dir" in
+  /Applications|/Applications/*)
+    die "拒绝：--out 指向 /Applications 子树（生产安装位红线，试用包一律旁装）"
+    ;;
+esac
+
 mkdir -p "$out_dir"
 resolved_out="$(cd "$out_dir" && pwd -P)"
 if [ "$resolved_out" = "/Applications" ]; then
@@ -119,11 +125,11 @@ app_dir="$out_dir/$app_name"
 if [ "$skip_build" = true ]; then
   log "跳过构建，复用已有 release 产物（${CARGO_TARGET_DIR}/release/${APP_EXECUTABLE}）"
 else
-  log "cargo build --release -p ${APP_EXECUTABLE}（CARGO_TARGET_DIR=${CARGO_TARGET_DIR}）"
+  log "cargo build --locked --release -p ${APP_EXECUTABLE}（CARGO_TARGET_DIR=${CARGO_TARGET_DIR}）"
   if command -v caffeinate >/dev/null 2>&1; then
-    caffeinate -i cargo build --release -p "$APP_EXECUTABLE"
+    caffeinate -i cargo build --locked --release -p "$APP_EXECUTABLE"
   else
-    cargo build --release -p "$APP_EXECUTABLE"
+    cargo build --locked --release -p "$APP_EXECUTABLE"
   fi
 fi
 
@@ -247,6 +253,7 @@ kill "$app_pid" 2>/dev/null || true
 wait "$app_pid" 2>/dev/null || true
 
 if [ "$smoke_ok" = true ]; then
+  rm -f "$smoke_log"
   echo "✅ 冒烟通过：/health 在 10 秒窗口内返回 JSON（http://127.0.0.1:$smoke_port/health，进程已退出）"
   exit 0
 else
