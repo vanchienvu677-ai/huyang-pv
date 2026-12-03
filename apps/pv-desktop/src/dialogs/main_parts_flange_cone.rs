@@ -3,9 +3,9 @@
 use super::*;
 use crate::dialog_helpers::{
     StandardDrivenHeaderState, TypeDiagramParams, gh_conformance_banner_ui, gh_validation_banner,
-    render_material_mech_card, render_standard_driven_header, spec_field_row_ui,
-    spec_form_align_standard, spec_form_notes_save, spec_form_session, spec_param_form_ui,
-    type_picker_button_ui, vessel_flange_type_options,
+    override_banner_ui, render_material_mech_card, render_standard_driven_header,
+    spec_field_row_ui, spec_form_align_standard, spec_form_notes_save, spec_form_session,
+    spec_param_form_ui, type_picker_button_ui, vessel_flange_type_options,
 };
 use pv_standards::{
     StandardConformance, VesselFlangeActual, VesselFlangeCurrentValues, VesselFlangeDetailDerived,
@@ -1247,6 +1247,8 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 }
                             }
                         });
+                    // —— ④ 非标覆盖横幅：列出用户手动覆盖并偏离标准联动值的字段（纯前端反馈） ——
+                    override_banner_ui(ui, &spec_group, &spec_form);
                     // —— ② 参数范围校验横幅 + 备注/状态持久化（共享收尾接入件） ——
                     let _ = gh_validation_banner(ui, &spec_group.validate(&spec_form.values), &[]);
                     spec_form_notes_save(ui, ctx, spec_key, &spec_group, &spec_form);

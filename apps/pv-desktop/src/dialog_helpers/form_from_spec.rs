@@ -9,11 +9,14 @@
 //! - 联动刷新：联动触发键变更后 [`SpecFormState::apply_linkage_refresh`] 仅刷新
 //!   「未被用户非标覆盖」的字段，覆盖字段保持用户值。
 //!
-//! 非标覆盖可视化（橙色高亮 / 行尾角标 / 底部横幅）见任务④增量提交。
+//! 非标覆盖可视化：被手动编辑且偏离标准联动值的字段行橙色高亮（#e67e22 系）+
+//! 行尾「非标」角标，恢复与标准值一致自动退回；弹窗底部
+//! [`override_banner_ui`] 列出全部覆盖字段（无覆盖不显示）。纯前端反馈，
+//! 不改动 `StandardConformance` 判定逻辑（其黄牌照常并存）。
 
 use std::collections::BTreeSet;
 
-use egui::{RichText, Ui};
+use egui::{RichText, Stroke, Ui};
 use pv_standards::{FieldRange, FieldSpec, FieldSpecGroup, FieldValue, FieldValues};
 use pv_ui_kit::theme;
 
@@ -24,6 +27,19 @@ pub struct SpecFormState {
     pub values: FieldValues,
     /// 用户本会话手动编辑过的字段编码（触控记录，与非标覆盖判定配合）
     pub touched: BTreeSet<String>,
+}
+
+/// 单字段非标覆盖差异（标准联动值 → 用户当前值）
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverrideDiff {
+    /// 字段编码
+    pub code: String,
+    /// 显示名
+    pub label: String,
+    /// 标准联动值（当前规格组默认值）
+    pub standard: FieldValue,
+    /// 用户当前值
+    pub current: FieldValue,
 }
 
 /// 骨架表单渲染结果
@@ -56,27 +72,52 @@ impl SpecFormState {
         self.values.get_text(code)
     }
 
-    /// 非标覆盖字段编码集合：用户触控且偏离当前规格组默认值（恢复标准值自动退回）
-    fn override_codes(&self, group: &FieldSpecGroup) -> BTreeSet<String> {
+    /// 非标覆盖清单：用户触控且偏离当前规格组默认值的字段（恢复标准值自动退回）
+    #[must_use]
+    pub fn overrides(&self, group: &FieldSpecGroup) -> Vec<OverrideDiff> {
         group
             .fields
             .iter()
             .filter(|f| self.touched.contains(&f.code))
-            .filter(|f| {
-                self.values
-                    .0
-                    .get(&f.code)
-                    .is_none_or(|cur| !value_eq(cur, &f.default))
+            .filter_map(|f| {
+                let cur = self.values.0.get(&f.code)?;
+                if value_eq(cur, &f.default) {
+                    None
+                } else {
+                    Some(OverrideDiff {
+                        code: f.code.clone(),
+                        label: f.label.clone(),
+                        standard: f.default.clone(),
+                        current: cur.clone(),
+                    })
+                }
             })
-            .map(|f| f.code.clone())
             .collect()
+    }
+
+    /// 覆盖横幅文案：存在覆盖时返回「本件将按非标件出 BOM（改动：…）」
+    #[must_use]
+    pub fn override_banner_text(&self, group: &FieldSpecGroup) -> Option<String> {
+        let diffs = self.overrides(group);
+        if diffs.is_empty() {
+            return None;
+        }
+        let items: Vec<String> = diffs
+            .iter()
+            .map(|d| format!("{} {}→{}", d.label, d.standard.render(), d.current.render()))
+            .collect();
+        Some(format!(
+            "本件将按非标件出 BOM（改动：{}）",
+            items.join("；")
+        ))
     }
 
     /// 联动刷新：联动组（`std`）内未被覆盖的字段重取规格组标准默认值，返回刷新的字段编码。
     ///
     /// 覆盖字段（触控且偏离默认值）保持用户值不动；触控但已恢复标准值的字段重新参与联动。
     pub fn apply_linkage_refresh(&mut self, group: &FieldSpecGroup) -> Vec<String> {
-        let overridden = self.override_codes(group);
+        let overridden: BTreeSet<String> =
+            self.overrides(group).into_iter().map(|d| d.code).collect();
         let mut refreshed = Vec::new();
         for f in &group.fields {
             if f.linkage_group.is_empty() || overridden.contains(&f.code) {
@@ -157,7 +198,15 @@ pub fn spec_param_form_ui(
     outcome
 }
 
-/// 单字段行渲染（可嵌入既有网格；返回是否被用户编辑）
+/// 非标覆盖行橙（任务④锁定色 #e67e22 系）
+const OVERRIDE_ORANGE: egui::Color32 = egui::Color32::from_rgb(230, 126, 34);
+/// 非标覆盖行浅橙底
+const OVERRIDE_ROW_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(230, 126, 34, 26);
+
+/// 单字段行渲染（可嵌入既有网格；返回是否被用户编辑）。
+///
+/// 非标覆盖行（触控且偏离标准联动值）：显示名橙色加粗 + 整行浅橙底 + 行尾「非标」
+/// 角标；恢复与标准值一致后自动退回普通形态。
 pub fn spec_field_row_ui(
     ui: &mut Ui,
     group: &FieldSpecGroup,
@@ -168,16 +217,26 @@ pub fn spec_field_row_ui(
     let Some(spec) = group.spec(code) else {
         return false;
     };
-    ui.label(
+    let is_override = state.overrides(group).iter().any(|d| d.code == code);
+    let row_top = ui.cursor().top();
+    let label_rt = if is_override {
         RichText::new(format!("{}:", spec.label))
             .size(10.8)
-            .color(theme::TEXT_SECONDARY),
-    )
-    .on_hover_text(&spec.default_source);
+            .strong()
+            .color(OVERRIDE_ORANGE)
+    } else {
+        RichText::new(format!("{}:", spec.label))
+            .size(10.8)
+            .color(theme::TEXT_SECONDARY)
+    };
+    ui.label(label_rt).on_hover_text(&spec.default_source);
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         changed = render_field_control(ui, spec, state, editable);
+        if is_override {
+            badge_nonstandard(ui);
+        }
         if !spec.unit_label.is_empty() {
             ui.label(
                 RichText::new(&spec.unit_label)
@@ -186,7 +245,55 @@ pub fn spec_field_row_ui(
             );
         }
     });
+    if is_override {
+        // 整行浅橙底（跨显示名与控件两格）
+        let row_rect = egui::Rect::from_min_max(
+            egui::pos2(ui.cursor().left(), row_top),
+            egui::pos2(ui.cursor().left() + ui.available_width(), ui.cursor().top()),
+        );
+        ui.painter().rect_filled(row_rect, 2.0, OVERRIDE_ROW_FILL);
+    }
     changed
+}
+
+/// 「非标」角标（橙色描边小徽章）
+fn badge_nonstandard(ui: &mut Ui) {
+    egui::Frame::new()
+        .fill(OVERRIDE_ROW_FILL)
+        .stroke(Stroke::new(0.9, OVERRIDE_ORANGE))
+        .corner_radius(egui::CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(3, 0))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new("非标")
+                    .size(9.5)
+                    .strong()
+                    .color(OVERRIDE_ORANGE),
+            );
+        });
+}
+
+/// 非标覆盖底部横幅：列出全部覆盖字段（如「本件将按非标件出 BOM（改动：H 700→850）」）；
+/// 无覆盖时不渲染，返回是否显示。纯前端反馈，不改 `StandardConformance` 判定逻辑。
+pub fn override_banner_ui(ui: &mut Ui, group: &FieldSpecGroup, state: &SpecFormState) -> bool {
+    let Some(text) = state.override_banner_text(group) else {
+        return false;
+    };
+    egui::Frame::new()
+        .fill(egui::Color32::from_rgb(255, 243, 232))
+        .stroke(Stroke::new(1.0, OVERRIDE_ORANGE))
+        .corner_radius(egui::CornerRadius::same(2))
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new(format!("⚠ {text}"))
+                    .size(10.8)
+                    .color(egui::Color32::from_rgb(178, 96, 18)),
+            );
+        });
+    ui.add_space(3.0);
+    true
 }
 
 /// 按字段类型渲染编辑控件（数值 DragValue / 枚举集快选 / 自由文本）
@@ -511,7 +618,116 @@ mod tests {
         );
         assert!((st.num("base_width_b1").unwrap_or(0.0) - b1_std).abs() < 1e-6);
         assert!(!st.touched.contains("base_width_b1"), "覆盖标记应解除");
-        assert!(st.override_codes(&g).is_empty(), "无覆盖残留");
+        assert!(st.overrides(&g).is_empty(), "无覆盖残留");
+        Ok(())
+    }
+
+    /// 非标覆盖判定：触控且偏离默认值 → 覆盖；恢复标准值 → 自动退回
+    #[test]
+    fn override_detected_then_cleared_on_restore() -> Result<(), String> {
+        let g = saddle_field_spec_group("BI", 120, 1000, 1000.0);
+        let mut st = SpecFormState::new(&g);
+        st.values.set_num("base_width_b1", 400.0);
+        st.touched.insert("base_width_b1".to_string());
+        let diffs = st.overrides(&g);
+        assert_eq!(diffs.len(), 1, "偏离标准值的触控字段应判为非标覆盖");
+        assert_eq!(diffs[0].code, "base_width_b1");
+        assert_eq!(diffs[0].label, "底板宽 b1");
+        assert!(
+            st.override_banner_text(&g).is_some(),
+            "存在覆盖时横幅应显示"
+        );
+        // 恢复为标准默认值 → 覆盖自动退回
+        let b1_std = num_default(&g, "base_width_b1").ok_or("缺底板宽默认值")?;
+        st.values.set_num("base_width_b1", b1_std);
+        assert!(st.overrides(&g).is_empty(), "恢复标准值后覆盖应自动退回");
+        assert!(st.override_banner_text(&g).is_none(), "无覆盖时横幅不显示");
+        Ok(())
+    }
+
+    /// 覆盖横幅文案：列出全部覆盖字段「标签 标准值→当前值」
+    #[test]
+    fn override_banner_text_lists_all_deviations() -> Result<(), String> {
+        let g =
+            vessel_flange_field_spec_group(pv_standards::VesselFlangeType::TypeAFlatWeld, 16, 1000)
+                .ok_or("NB/T 47021 应收录 DN1000/PN16")?;
+        let do_std = num_default(&g, "do_mm").ok_or("缺外径默认值")?;
+        let h_std = num_default(&g, "height_mm").ok_or("缺总高默认值")?;
+        let mut st = SpecFormState::new(&g);
+        st.values.set_num("do_mm", do_std + 20.0);
+        st.touched.insert("do_mm".to_string());
+        st.values.set_num("height_mm", h_std + 5.0);
+        st.touched.insert("height_mm".to_string());
+        let text = st.override_banner_text(&g).ok_or("应生成横幅文案")?;
+        assert!(text.contains("本件将按非标件出 BOM"), "横幅文案: {text}");
+        assert!(text.contains("外径 Do"), "应含外径标签: {text}");
+        assert!(text.contains("总高 H"), "应含总高标签: {text}");
+        assert!(text.contains('→'), "应含标准值→当前值箭头: {text}");
+        assert!(text.contains(&FieldValue::Num(do_std).render()));
+        assert!(
+            text.contains(&FieldValue::Num(do_std + 20.0).render()),
+            "当前值应在文案: {text}"
+        );
+        Ok(())
+    }
+
+    /// 覆盖横幅 UI：无覆盖不渲染、有覆盖渲染提示（纯前端反馈，不触判定逻辑）
+    #[test]
+    fn override_banner_ui_shown_only_when_overridden() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let g = saddle_field_spec_group("BI", 120, 1000, 1000.0);
+        let mut st = SpecFormState::new(&g);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(900.0, 620.0),
+            )),
+            ..Default::default()
+        };
+        let mut shown = false;
+        let mut out = ctx.run_ui(raw, |ui| {
+            shown = override_banner_ui(ui, &g, &st);
+        });
+        out.textures_delta.clear();
+        assert!(!shown, "无覆盖时横幅不显示");
+        // 构造覆盖后再渲染
+        st.values.set_num("base_width_b1", 400.0);
+        st.touched.insert("base_width_b1".to_string());
+        let raw2 = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(900.0, 620.0),
+            )),
+            ..Default::default()
+        };
+        let mut shown2 = false;
+        let mut out2 = ctx.run_ui(raw2, |ui| {
+            shown2 = override_banner_ui(ui, &g, &st);
+        });
+        out2.textures_delta.clear();
+        assert!(shown2, "存在覆盖时横幅应显示");
+        Ok(())
+    }
+
+    /// 覆盖行渲染：整组网格含触控偏离字段时橙色高亮路径渲染不 panic
+    #[test]
+    fn spec_param_form_ui_renders_overridden_rows() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let g = saddle_field_spec_group("BI", 120, 1000, 1000.0);
+        let mut st = SpecFormState::new(&g);
+        st.values.set_num("base_width_b1", 400.0);
+        st.touched.insert("base_width_b1".to_string());
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(900.0, 620.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let _ = spec_param_form_ui(ui, &g, &mut st, true);
+        });
+        out.textures_delta.clear();
         Ok(())
     }
 

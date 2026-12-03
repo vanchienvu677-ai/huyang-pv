@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::dialog_helpers::{
-    TypeDiagramParams, gh_validation_banner, sight_glass_type_options, spec_field_row_ui,
-    spec_form_align_standard, spec_form_notes_save, spec_form_session, type_picker_button_ui,
+    TypeDiagramParams, gh_validation_banner, override_banner_ui, sight_glass_type_options,
+    spec_field_row_ui, spec_form_align_standard, spec_form_notes_save, spec_form_session,
+    type_picker_button_ui,
 };
 
 #[allow(unused_mut, unused_variables)]
@@ -251,6 +252,8 @@ pub(super) fn try_show_sight_glass_dialog(
                                 });
                             });
                     }
+                    // —— ④ 非标覆盖横幅：列出用户手动覆盖并偏离标准联动值的字段（纯前端反馈） ——
+                    override_banner_ui(ui, &spec_group, &spec_form);
                     // —— ② 参数范围校验（骨架规格组 + 位号非空）+ 备注/状态持久化 ——
                     let mut errors = spec_group.validate(&spec_form.values);
                     if name.trim().is_empty() {

@@ -15,8 +15,8 @@ mod type_picker;
 
 pub use floating::{LivePreviewDebounce, gh_modal_body_max_height, gh_window_clamp_size};
 pub use form_from_spec::{
-    SpecFormState, spec_field_row_ui, spec_form_align_standard, spec_form_notes_save,
-    spec_form_session, spec_param_form_ui,
+    SpecFormState, override_banner_ui, spec_field_row_ui, spec_form_align_standard,
+    spec_form_notes_save, spec_form_session, spec_param_form_ui,
 };
 pub use sheet_preview::{
     DialogSheetPreviewSpec, build_cone_dialog_sheet, build_cylinder_dialog_sheet,

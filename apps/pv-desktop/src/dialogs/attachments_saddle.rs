@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::dialog_helpers::{
-    TypeDiagramParams, gh_conformance_banner_ui, gh_validation_banner, saddle_type_options,
-    spec_field_row_ui, spec_form_notes_save, spec_form_session, type_picker_button_ui,
+    TypeDiagramParams, gh_conformance_banner_ui, gh_validation_banner, override_banner_ui,
+    saddle_type_options, spec_field_row_ui, spec_form_notes_save, spec_form_session,
+    type_picker_button_ui,
 };
 use pv_standards::{SaddleActual, check_saddle_conformance, saddle_field_spec_group};
 
@@ -604,9 +605,10 @@ pub(super) fn try_show_saddle_dialog(
                             }
                         });
                     });
-                    // —— ② 骨架写回 + 参数范围校验 + 备注/状态持久化 ——
+                    // —— ② 骨架写回 + ④ 非标覆盖横幅 + 参数范围校验 + 备注/状态持久化 ——
                     *center_height_mm = spec_form.num("center_height_h").unwrap_or(*center_height_mm);
                     *width_mm = spec_form.num("base_width_b1").unwrap_or(*width_mm);
+                    override_banner_ui(ui, &spec_group, &spec_form);
                     let _ = gh_validation_banner(ui, &spec_group.validate(&spec_form.values), &[]);
                     spec_form_notes_save(ui, ctx, spec_key, &spec_group, &spec_form);
                 },
