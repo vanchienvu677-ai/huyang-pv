@@ -239,3 +239,70 @@ fn execute_rejects_parent_traversal_and_symlink_escape() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn inspect_history_compact_and_batch_dry_run_optimistic_lock_work() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let (tab_uid, rev0) = engine
+        .current()
+        .map(|t| (t.tab_uid, t.scene.revision))
+        .ok_or_else(|| "no active tab".to_string())?;
+    let ctx = AiToolContext {
+        workspace_root: None,
+        allow_disk_io: false,
+    };
+
+    // 1. 乐观锁不匹配应立即拒绝
+    let wrong_lock = crate::runtime::ai_tools::dispatch_ai_tool(
+        &mut engine,
+        "batch",
+        &json!({
+            "expected_tab_uid": tab_uid + 999,
+            "commands": [{ "command": "AutoAssignColors" }]
+        }),
+        &ctx,
+    );
+    assert!(wrong_lock.is_err());
+
+    // 2. dry_run=true 执行并评估 expect 后无痕回滚，revision 与撤销深度不变
+    let dry = crate::runtime::ai_tools::dispatch_ai_tool(
+        &mut engine,
+        "batch",
+        &json!({
+            "dry_run": true,
+            "expected_tab_uid": tab_uid,
+            "expected_revision": rev0,
+            "commands": [{ "command": "AutoAssignColors" }]
+        }),
+        &ctx,
+    )
+    .map_err(|(_, m)| m)?;
+    assert_eq!(dry.payload["dry_run"], json!(true));
+    assert_eq!(dry.payload["rolled_back"], json!(true));
+    assert_eq!(
+        engine.current().map(|t| (t.scene.revision, t.undo_depth())),
+        Some((rev0, 0))
+    );
+
+    // 3. 正式 batch 写入步骤并查 inspect_design(history=true, compact_summary=true)
+    let _ = crate::runtime::ai_tools::dispatch_ai_tool(
+        &mut engine,
+        "batch",
+        &json!({
+            "commands": [{ "command": "AutoAssignColors" }]
+        }),
+        &ctx,
+    )
+    .map_err(|(_, m)| m)?;
+    let insp = crate::runtime::ai_tools::dispatch_ai_tool(
+        &mut engine,
+        "inspect_design",
+        &json!({ "bodies": false, "history": true, "compact_summary": true }),
+        &ctx,
+    )
+    .map_err(|(_, m)| m)?;
+    assert_eq!(insp.payload["tab_uid"], json!(tab_uid));
+    assert_eq!(insp.payload["history"]["undo_depth"], json!(1));
+    assert!(insp.payload["compact_summary"]["main_parts"].is_array());
+    Ok(())
+}

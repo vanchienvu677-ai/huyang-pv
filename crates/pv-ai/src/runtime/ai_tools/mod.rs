@@ -38,7 +38,10 @@ pub fn dispatch_ai_tool(
     args: &Value,
     ctx: &AiToolContext<'_>,
 ) -> Result<AiToolResult, (i32, String)> {
-    handlers::dispatch_inner(engine, name, args, ctx)
+    engine.set_ai_history_scope(true);
+    let res = handlers::dispatch_inner(engine, name, args, ctx);
+    engine.set_ai_history_scope(false);
+    res
 }
 
 /// 解析并校验工作区白名单路径：拒绝 `..` 逃逸、根外绝对路径与经符号链接逃逸（含目标尚不存在的场景）
@@ -157,14 +160,16 @@ pub fn ai_tool_definitions() -> Value {
         },
         {
             "name": "inspect_design",
-            "description": "全面查看当前设备状态：工况参数、装配点、主/附属件参数与测量、当前选中构件(selection)、撤销深度、DRC 门禁问题与碰撞告警",
+            "description": "全面查看当前设备状态：工况参数、装配点、主/附属件参数与测量、当前选中构件(selection)、操作历史(history)、紧凑布局摘要(compact_summary)、DRC 门禁问题与碰撞告警",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "bodies": { "description": "true(默认) | \"names\" | false" },
                     "measure": { "type": "boolean" },
                     "include_drc": { "type": "boolean" },
-                    "include_clashes": { "type": "boolean" }
+                    "include_clashes": { "type": "boolean" },
+                    "history": { "type": "boolean", "description": "是否附带最近 20 条建模步骤流水及 Undo 标签" },
+                    "compact_summary": { "type": "boolean", "description": "是否返回精简拓扑与接管轴向坐标摘要" }
                 }
             }
         },
@@ -193,6 +198,9 @@ pub fn ai_tool_definitions() -> Value {
                         "description": "每项为 {command, params} 或直接是 EngineCommand JSON"
                     },
                     "rollback": { "type": "boolean", "description": "任一步骤报错时是否自动回滚，默认 true" },
+                    "dry_run": { "type": "boolean", "description": "设为 true 时在完成每步执行与 expect 校验后无条件回滚，做无痕全流程推演" },
+                    "expected_tab_uid": { "type": "integer", "description": "可选乐观锁：预期激活标签页 UID" },
+                    "expected_revision": { "type": "integer", "description": "可选乐观锁：预期模型场景版本号" },
                     "timings": { "type": "boolean" },
                     "expect": {
                         "type": "object",

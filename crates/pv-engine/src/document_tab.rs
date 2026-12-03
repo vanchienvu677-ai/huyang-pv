@@ -98,6 +98,14 @@ pub struct DocumentTab {
     pub(crate) undo_stack: VecDeque<Arc<PvDocument>>,
     /// 重做栈
     pub(crate) redo_stack: VecDeque<Arc<PvDocument>>,
+    /// 建模操作步骤流水（与 `undo_stack` 严格等长同步）
+    pub(crate) undo_labels: VecDeque<crate::history::OperationHistoryEntry>,
+    /// 已撤销步骤标签（与 `redo_stack` 严格等长同步）
+    pub(crate) redo_labels: VecDeque<crate::history::OperationHistoryEntry>,
+    /// 单文档递增步骤序号生成器
+    history_seq_next: u64,
+    /// 实际执行了 `push_undo` 入栈的次数（区分滑动合并或只读命令）
+    pub(crate) undo_push_epoch: u64,
     /// CoW 批量事务 staged 期间的场景重建挂起计数（>0 时 `rebuild_scene` 直接返回）
     rebuild_suspend: u32,
     /// 滑块微调撤销合并（Coalescing）状态：`(key, 窗口起点, 窗口毫秒)`；
@@ -203,6 +211,10 @@ impl DocumentTab {
             geom_cache,
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
+            undo_labels: VecDeque::new(),
+            redo_labels: VecDeque::new(),
+            history_seq_next: 1,
+            undo_push_epoch: 0,
             rebuild_suspend: 0,
             undo_coalesce: None,
             undo_cap_dropped: false,
@@ -526,6 +538,10 @@ impl DocumentTab {
             geom_cache: GeometryCache::default(),
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
+            undo_labels: VecDeque::new(),
+            redo_labels: VecDeque::new(),
+            history_seq_next: 1,
+            undo_push_epoch: 0,
             rebuild_suspend: 0,
             undo_coalesce: None,
             undo_cap_dropped: false,
@@ -793,7 +809,9 @@ impl DocumentTab {
             self.undo_cap_dropped = true;
         }
         self.undo_stack.push_back(Arc::new(self.doc.clone()));
+        self.undo_push_epoch = self.undo_push_epoch.wrapping_add(1);
         self.redo_stack.clear();
+        self.redo_labels.clear();
     }
 
     /// 武装滑块微调撤销合并窗口（同一 key 在 window_ms 内的连续 push_undo 合并为一次撤销）
@@ -837,6 +855,67 @@ impl DocumentTab {
     #[must_use]
     pub fn redo_depth(&self) -> usize {
         self.redo_stack.len()
+    }
+
+    /// 分配下一条步骤流水序号
+    pub(crate) fn next_history_seq(&mut self) -> u64 {
+        let s = self.history_seq_next.max(1);
+        self.history_seq_next = s.wrapping_add(1);
+        s
+    }
+
+    /// 记录一条同步步骤流水
+    pub(crate) fn push_history_entry(
+        &mut self,
+        label: &str,
+        summary: String,
+        source: &str,
+        touched_node: Option<NodeId>,
+    ) {
+        if self.undo_labels.len() >= 64 {
+            let _ = self.undo_labels.pop_front();
+        }
+        let seq = self.next_history_seq();
+        self.undo_labels
+            .push_back(crate::history::OperationHistoryEntry {
+                seq,
+                label: label.to_string(),
+                summary,
+                source: source.to_string(),
+                touched_node,
+            });
+    }
+
+    /// 按从早到晚顺序迭代可撤销操作步骤流水
+    pub fn operation_history(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &crate::history::OperationHistoryEntry> {
+        self.undo_labels.iter()
+    }
+
+    /// 按时间顺序列出可重做操作步骤流水
+    pub fn redo_history(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &crate::history::OperationHistoryEntry> {
+        self.redo_labels.iter()
+    }
+
+    /// 可撤销步骤条数
+    #[must_use]
+    pub fn history_count(&self) -> usize {
+        self.undo_labels.len()
+    }
+
+    /// 最近一步可撤销操作名称（供撤销按钮悬停展示）
+    #[must_use]
+    pub fn last_undo_label(&self) -> Option<&str> {
+        self.undo_labels.back().map(|e| e.label.as_str())
+    }
+
+    /// 最近一步可重做操作名称（供重做按钮悬停展示）
+    #[must_use]
+    pub fn last_redo_label(&self) -> Option<&str> {
+        self.redo_labels.back().map(|e| e.label.as_str())
     }
 
     /// 执行当前文档的工程、内衬制造与 3D 建模几何完整性门禁校验

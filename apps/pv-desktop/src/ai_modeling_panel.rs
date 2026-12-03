@@ -83,6 +83,16 @@ pub struct AiModelingState {
     pub test_conn_status: Option<(bool, String)>,
     /// 可撤销 AI 对话卡片索引 -> 生效时绑定的 `(tab_uid, scene_revision)`（防标签重排或模型推进后误撤最新修改）
     pub undoable_msg_revisions: HashMap<usize, (u64, u64)>,
+    /// 对话卡片索引 -> 本轮受影响/触及构件节点列表（用于卡片「定位高亮」一键联动视口）
+    pub msg_touched_nodes: HashMap<usize, Vec<pv_model::NodeId>>,
+    /// 正在执行中的工具所触及构件列表
+    pub pending_touched_nodes: Vec<pv_model::NodeId>,
+    /// 发起后台推理时锚定的 `(tab_uid, scene_revision)`（防止切页后写错文档）
+    pub pending_origin_lock: Option<(u64, u64)>,
+    /// 近期附带的图片 Base64 DataURL（供下一次 API 多模态请求消费后清空）
+    pub pending_vision_images: Vec<String>,
+    /// 缺失参数内联微确认表单状态
+    pub clarify_form: crate::ai_micro_form::AiClarifyFormState,
     pub picker: crate::project_dialogs::AsyncNativePicker,
     pub pending_file_ingest: Option<crate::ai_file_ingest::AsyncFileIngestJob>,
     /// AI 非敏感偏好加载与指纹/快照变更检测（`crate::ai_prefs`）
@@ -148,6 +158,11 @@ impl Default for AiModelingState {
             pending_mutated: false,
             test_conn_status: None,
             undoable_msg_revisions: HashMap::new(),
+            msg_touched_nodes: HashMap::new(),
+            pending_touched_nodes: Vec::new(),
+            pending_origin_lock: None,
+            pending_vision_images: Vec::new(),
+            clarify_form: crate::ai_micro_form::AiClarifyFormState::default(),
             picker: crate::project_dialogs::AsyncNativePicker::default(),
             pending_file_ingest: None,
             prefs_loaded: false,
@@ -481,6 +496,7 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
     // 对话记录区
     let mut logged_feedback: Option<String> = None;
     let mut undo_msg_idx: Option<usize> = None;
+    let mut highlight_nodes: Option<Vec<pv_model::NodeId>> = None;
     let total_msgs = app.agent.ai_modeling.messages.len();
     let collapse_history = app.agent.ai_modeling.collapse_history_steps;
     // 输入栈实测高度缓存：条件状态条 / 权限卡出现或消失时消息区下一帧自动让位，
@@ -547,6 +563,22 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                                         if rev_matches && resp.clicked() {
                                             undo_msg_idx = Some(idx);
                                         }
+                                    }
+                                    if let Some(nodes) = app.agent.ai_modeling.msg_touched_nodes.get(&idx)
+                                        && !nodes.is_empty()
+                                        && ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(format!("定位({})", nodes.len()))
+                                                        .size(9.6)
+                                                        .color(theme::ACCENT_DARK),
+                                                )
+                                                .frame(false),
+                                            )
+                                            .on_hover_text("在 3D 视口选中并聚焦本轮改动构件")
+                                            .clicked()
+                                    {
+                                        highlight_nodes = Some(nodes.clone());
                                     }
                                     if ui
                                         .add(
@@ -624,7 +656,10 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                 ui.add_space(5.0);
             }
 
-            if app.agent.ai_modeling.acp_busy || !app.agent.ai_modeling.acp_streaming_reply.is_empty() {
+            let live_busy = app.agent.ai_modeling.acp_busy
+                || !app.agent.ai_modeling.acp_streaming_reply.is_empty()
+                || app.agent.ai_modeling.agent_runner.is_some();
+            if live_busy {
                 Frame::new()
                     .fill(theme::SURFACE_TOP)
                     .stroke(Stroke::new(0.9, theme::ACCENT_BLUE))
@@ -634,8 +669,14 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.spinner();
+                            let stage_txt = app
+                                .agent
+                                .ai_modeling
+                                .pending_progress
+                                .as_deref()
+                                .unwrap_or("AI 工艺建模 · 实时生成中");
                             ui.label(
-                                RichText::new("AI 工艺建模 · 实时生成中")
+                                RichText::new(stage_txt)
                                     .size(10.2)
                                     .strong()
                                     .color(theme::ACCENT_BLUE),
@@ -660,7 +701,22 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
                     });
                 ui.add_space(5.0);
             }
+            crate::ai_micro_form::render_clarify_micro_form(app, ui);
         });
+
+    if let Some(nodes) = highlight_nodes
+        && let Some(first) = nodes.first().copied()
+    {
+        if let Some(tab) = app.engine.current_mut() {
+            tab.selected_node = Some(first);
+        }
+        app.ui.selected_assembly_idx = None;
+        app.engine.fit_selected_node();
+        app.engine.status_message = format!(
+            "已在视口高亮并定位构件 #{first}（共 {} 项关联）",
+            nodes.len()
+        );
+    }
 
     if let Some(detail) = logged_feedback {
         match crate::ai_file_ingest::append_ai_failure_log(
@@ -734,12 +790,20 @@ fn render_ai_modeling_body(app: &mut PvStudioApp, ui: &mut Ui, is_detached: bool
             );
         });
 
-    if let Some((_, picked)) = app.agent.ai_modeling.picker.poll()
+    if let Some((target, picked)) = app.agent.ai_modeling.picker.poll()
         && let Some(chosen) = picked
     {
-        app.agent.ai_modeling.attach_path_draft = chosen.clone();
-        crate::ai_file_ingest::ingest_file_into_ai_chat(app, &chosen);
-        app.agent.ai_modeling.show_attach_bar = false;
+        if target == crate::project_dialogs::NativePickTarget::AiWorkspaceDir {
+            let p = std::path::PathBuf::from(chosen.trim());
+            if p.is_dir() {
+                app.engine.status_message = format!("已切换 AI 工作区沙盒目录：{}", p.display());
+                app.agent.workspace_root = p;
+            }
+        } else {
+            app.agent.ai_modeling.attach_path_draft = chosen.clone();
+            crate::ai_file_ingest::ingest_file_into_ai_chat(app, &chosen);
+            app.agent.ai_modeling.show_attach_bar = false;
+        }
     }
     let ai_picker_busy = app.agent.ai_modeling.picker.is_busy();
     if ai_picker_busy {
@@ -1500,9 +1564,18 @@ pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &st
             continue;
         }
 
-        review.push(format!(
-            "暂未识别指令「{line}」（支持：平移/旋转管口、改壁厚/口径/长度、增删鞍座/接管、换材、设液位、门禁自检）"
-        ));
+        if crate::ai_micro_form::try_seed_clarify_form_from_prompt(
+            &mut app.agent.ai_modeling.clarify_form,
+            line,
+        ) {
+            review.push(format!(
+                "检测到建机需求「{line}」，已展开下方微确认卡片，请补全参数后一键生成"
+            ));
+        } else {
+            review.push(format!(
+                "暂未识别指令「{line}」（支持：平移/旋转管口、改壁厚/口径/长度、增删鞍座/接管、换材、设液位、门禁自检）"
+            ));
+        }
     }
 
     if let Some(tx) = undo_tx {
@@ -1608,11 +1681,24 @@ fn start_llm_agent_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Conte
         review_items: Vec::new(),
     });
 
+    let origin_lock = app.engine.current().map(|t| (t.tab_uid, t.scene.revision));
+    let mut vision_images = std::mem::take(&mut app.agent.ai_modeling.pending_vision_images);
+    if app
+        .agent
+        .ai_modeling
+        .agent_config
+        .attach_viewport_screenshot
+        && let Some(snap_url) = crate::ai_micro_form::render_viewport_snapshot_data_url(&app.engine)
+    {
+        vision_images.push(snap_url);
+    }
+
     let sys_prompt = build_agent_system_prompt(&app.engine);
     match AiAgentRunner::start_chat_session(
         &app.agent.ai_modeling.agent_config,
         sys_prompt,
         trimmed.to_string(),
+        vision_images,
         ctx.clone(),
     ) {
         Ok(runner) => {
@@ -1620,6 +1706,8 @@ fn start_llm_agent_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Conte
             app.agent.ai_modeling.pending_progress =
                 Some("正在联系大模型规划工艺工具调用...".to_string());
             app.agent.ai_modeling.pending_steps.clear();
+            app.agent.ai_modeling.pending_touched_nodes.clear();
+            app.agent.ai_modeling.pending_origin_lock = origin_lock;
             app.agent.ai_modeling.pending_mutated = false;
             app.agent.agent_activity.is_busy = true;
             app.agent.agent_activity.record_activity(
@@ -1687,15 +1775,40 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
             } => {
                 let read_only_review =
                     app.review.review_mode_active && app.review.ai_trial_preview.is_none();
-                let (reply_json, touched, step_desc, mutated) = run_tool_on_engine(
-                    &mut app.engine,
-                    &tool_name,
-                    &arguments,
-                    &app.agent.workspace_root,
-                    read_only_review,
-                );
+                let tab_switched = app
+                    .agent
+                    .ai_modeling
+                    .pending_origin_lock
+                    .is_some_and(|(uid, _)| app.engine.current().is_none_or(|t| t.tab_uid != uid));
+                let (reply_json, touched, step_desc, mutated) = if tab_switched
+                    && !crate::control_bridge::is_readonly_mcp_tool(&tool_name)
+                {
+                    let msg = format!(
+                        "当前激活文档已切换，已拦截跨页写工具「{tool_name}」，请切回原标签页后重发"
+                    );
+                    (
+                        json!({ "ok": false, "error": msg }).to_string(),
+                        None,
+                        msg,
+                        false,
+                    )
+                } else {
+                    run_tool_on_engine(
+                        &mut app.engine,
+                        &tool_name,
+                        &arguments,
+                        &app.agent.workspace_root,
+                        read_only_review,
+                        app.agent.allow_ai_disk_write,
+                    )
+                };
                 app.agent.ai_modeling.pending_steps.push(step_desc.clone());
                 app.agent.ai_modeling.pending_mutated |= mutated;
+                if let Some(nid) = touched
+                    && !app.agent.ai_modeling.pending_touched_nodes.contains(&nid)
+                {
+                    app.agent.ai_modeling.pending_touched_nodes.push(nid);
+                }
                 if app.agent.agent_activity.auto_focus_touched
                     && let Some(nid) = touched
                     && let Some(tab) = app.engine.current_mut()
@@ -1720,7 +1833,9 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                 review_items,
             } => {
                 let steps = std::mem::take(&mut app.agent.ai_modeling.pending_steps);
+                let touched_list = std::mem::take(&mut app.agent.ai_modeling.pending_touched_nodes);
                 let mutated = std::mem::take(&mut app.agent.ai_modeling.pending_mutated);
+                app.agent.ai_modeling.pending_origin_lock = None;
                 let msg_idx = app.agent.ai_modeling.messages.len();
                 app.agent.ai_modeling.messages.push(AiChatMessage {
                     is_user: false,
@@ -1728,6 +1843,12 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items,
                 });
+                if !touched_list.is_empty() {
+                    app.agent
+                        .ai_modeling
+                        .msg_touched_nodes
+                        .insert(msg_idx, touched_list);
+                }
                 if mutated && let Some(tab) = app.engine.current() {
                     app.agent
                         .ai_modeling
@@ -1743,7 +1864,9 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
             }
             AgentEvent::Failed(err) => {
                 let steps = std::mem::take(&mut app.agent.ai_modeling.pending_steps);
+                let touched_list = std::mem::take(&mut app.agent.ai_modeling.pending_touched_nodes);
                 let mutated = std::mem::take(&mut app.agent.ai_modeling.pending_mutated);
+                app.agent.ai_modeling.pending_origin_lock = None;
                 let msg_idx = app.agent.ai_modeling.messages.len();
                 app.agent.ai_modeling.messages.push(AiChatMessage {
                     is_user: false,
@@ -1751,6 +1874,12 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items: Vec::new(),
                 });
+                if !touched_list.is_empty() {
+                    app.agent
+                        .ai_modeling
+                        .msg_touched_nodes
+                        .insert(msg_idx, touched_list);
+                }
                 if mutated && let Some(tab) = app.engine.current() {
                     app.agent
                         .ai_modeling
@@ -2022,6 +2151,11 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                 {
                     app.agent.ai_modeling.pending_mutated = true;
                 }
+                if let Some(nid) = app.agent.agent_activity.last_touched_node
+                    && !app.agent.ai_modeling.pending_touched_nodes.contains(&nid)
+                {
+                    app.agent.ai_modeling.pending_touched_nodes.push(nid);
+                }
                 app.agent
                     .agent_activity
                     .record_activity("acp_tool", line, None);
@@ -2037,6 +2171,7 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     reply = format!("ACP 会话轮次已结束（stopReason: {stop_reason}）。");
                 }
                 let steps = std::mem::take(&mut app.agent.ai_modeling.pending_steps);
+                let touched_list = std::mem::take(&mut app.agent.ai_modeling.pending_touched_nodes);
                 let mutated = std::mem::take(&mut app.agent.ai_modeling.pending_mutated);
                 let msg_idx = app.agent.ai_modeling.messages.len();
                 app.agent.ai_modeling.messages.push(AiChatMessage {
@@ -2045,6 +2180,12 @@ fn poll_acp_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                     executed_steps: steps,
                     review_items: Vec::new(),
                 });
+                if !touched_list.is_empty() {
+                    app.agent
+                        .ai_modeling
+                        .msg_touched_nodes
+                        .insert(msg_idx, touched_list);
+                }
                 if mutated && let Some(tab) = app.engine.current() {
                     app.agent
                         .ai_modeling

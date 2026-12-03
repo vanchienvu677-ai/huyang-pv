@@ -138,12 +138,21 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 {
                     let _ = app.quick_save_current_document(ui.ctx());
                 }
-                let (undo_depth, redo_depth) = app
+                let (undo_depth, redo_depth, undo_name, redo_name) = app
                     .engine
                     .current()
-                    .map(|t| (t.undo_depth(), t.redo_depth()))
-                    .unwrap_or((0, 0));
-                let undo_tip = if undo_depth > 0 {
+                    .map(|t| {
+                        (
+                            t.undo_depth(),
+                            t.redo_depth(),
+                            t.last_undo_label().map(str::to_string),
+                            t.last_redo_label().map(str::to_string),
+                        )
+                    })
+                    .unwrap_or((0, 0, None, None));
+                let undo_tip = if let Some(name) = undo_name {
+                    format!("撤销：{name} ({}，共 {undo_depth} 步)", pv_engine::SHORTCUT_UNDO)
+                } else if undo_depth > 0 {
                     format!("撤销 ({}，可撤销 {undo_depth} 步)", pv_engine::SHORTCUT_UNDO)
                 } else {
                     format!("撤销 ({}，暂无可撤销步骤)", pv_engine::SHORTCUT_UNDO)
@@ -153,7 +162,9 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                 {
                     app.dispatch_core_command(EngineCommand::Undo);
                 }
-                let redo_tip = if redo_depth > 0 {
+                let redo_tip = if let Some(name) = redo_name {
+                    format!("重做：{name} ({}，共 {redo_depth} 步)", pv_engine::SHORTCUT_REDO)
+                } else if redo_depth > 0 {
                     format!("重做 ({}，可重做 {redo_depth} 步)", pv_engine::SHORTCUT_REDO)
                 } else {
                     format!("重做 ({}，暂无可重做步骤)", pv_engine::SHORTCUT_REDO)

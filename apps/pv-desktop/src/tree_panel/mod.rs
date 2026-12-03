@@ -7,6 +7,7 @@ use pv_model::{MfgStage, NodeId};
 use pv_ui_kit::icons::{CadIcon, paint_icon};
 use pv_ui_kit::theme;
 
+mod history_drawer;
 mod sub_parts;
 mod view_cache;
 use std::collections::{HashMap, HashSet};
@@ -528,6 +529,12 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                         } else {
                             "撤销".to_string()
                         };
+                        let undo_step_hint = app
+                            .engine
+                            .current()
+                            .and_then(|t| t.last_undo_label())
+                            .map(|lbl| format!("撤销：{lbl}"))
+                            .unwrap_or_else(|| "撤销上一步建模/重排操作".to_string());
                         let undo_resp = ui
                             .add_enabled(
                                 undo_depth > 0,
@@ -535,10 +542,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
                                     .min_size(egui::vec2(undo_w, 22.0))
                                     .corner_radius(CornerRadius::same(2)),
                             )
-                            .on_hover_text(format!(
-                                "撤销上一步建模/重排操作 ({})",
-                                pv_engine::SHORTCUT_UNDO
-                            ));
+                            .on_hover_text(format!("{undo_step_hint} ({})", pv_engine::SHORTCUT_UNDO));
                         if undo_resp.clicked() {
                             app.dispatch_core_command(EngineCommand::Undo);
                         }
@@ -645,6 +649,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
 
     ScrollArea::vertical()
         .id_salt("ghpv_tree_scroll")
+        .max_height((ui.available_height() - 34.0).max(120.0))
         .auto_shrink([false, false])
         .show_rows(ui, TREE_ROW_H, cache.rows.len(), |ui, range| {
             // P2 修复：闭合内部与外部一致保持 0 纵向间距，消除长树滚动每行 1px 累计高度错位
@@ -756,6 +761,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
     } else if let Some((_id, sub_hint)) = actions.open_edit_node {
         app.open_edit_dialog_for_selected_with_sub_hint(sub_hint.as_deref());
     }
+    history_drawer::render_history_drawer(app, ui);
 }
 
 /// 单帧行渲染上下文（选中态与帧级开关，渲染阶段动态判定）

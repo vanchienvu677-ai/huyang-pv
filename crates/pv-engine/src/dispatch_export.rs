@@ -55,6 +55,7 @@ impl PvEngine {
             status_message: String::new(),
             untitled_counter: 1,
             batch_dispatch_depth: 0,
+            ai_history_depth: 0,
         }
     }
 

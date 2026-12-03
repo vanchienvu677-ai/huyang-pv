@@ -63,13 +63,19 @@ pub(crate) fn ingest_file_into_ai_chat(app: &mut PvStudioApp, raw_path: &str) {
             "未识别出有效文字（若为加密 PDF，请先解除打开密码）",
             |p| pv_engine::extract_pdf_plain_text(p).map_err(|e| e.to_string()),
         ),
-        other if pv_engine::is_supported_image_ext(other) => start_async_text_extract(
-            app,
-            path,
-            "图片 OCR 识别",
-            "请确保图片文字清晰；非 macOS 平台需本机安装 tesseract OCR",
-            |p| pv_engine::extract_image_plain_text(p).map_err(|e| e.to_string()),
-        ),
+        other if pv_engine::is_supported_image_ext(other) => {
+            if let Some(data_url) = crate::ai_micro_form::image_file_to_data_url(Path::new(path)) {
+                app.agent.ai_modeling.pending_vision_images.truncate(2);
+                app.agent.ai_modeling.pending_vision_images.push(data_url);
+            }
+            start_async_text_extract(
+                app,
+                path,
+                "图片 OCR 识别",
+                "请确保图片文字清晰；非 macOS 平台需本机安装 tesseract OCR",
+                |p| pv_engine::extract_image_plain_text(p).map_err(|e| e.to_string()),
+            );
+        }
         "txt" | "md" => ingest_text_condition_file(app, path),
         _ => ingest_csv_or_spec_csv(app, path),
     }
