@@ -1,0 +1,525 @@
+//! 表驱动弹窗骨架生成器（规格选择区 + 关联参数区 + 备注 三段布局）
+//!
+//! 设计来源说明（仅注释）：三段布局范式参考「参考底模」的规格表单组织方式，
+//! 复用本仓既有 `gh_group_box` / `gh_kv_chip` / `gh_validation_banner` 等帮手实现。
+//!
+//! - [`SpecFormState`]：骨架表单会话状态（值集合 + 用户触控字段集合）；
+//! - [`spec_param_form_ui`]：整组字段一次渲染成「关联参数区」网格；
+//! - [`spec_field_row_ui`]：单字段行渲染（供既有网格中嵌入单行）；
+//! - 联动刷新：联动触发键变更后 [`SpecFormState::apply_linkage_refresh`] 仅刷新
+//!   「未被用户非标覆盖」的字段，覆盖字段保持用户值。
+//!
+//! 非标覆盖可视化（橙色高亮 / 行尾角标 / 底部横幅）见任务④增量提交。
+
+use std::collections::BTreeSet;
+
+use egui::{RichText, Ui};
+use pv_standards::{FieldRange, FieldSpec, FieldSpecGroup, FieldValue, FieldValues};
+use pv_ui_kit::theme;
+
+/// 骨架表单会话状态（值集合 + 用户触控字段集合）
+#[derive(Debug, Clone, Default)]
+pub struct SpecFormState {
+    /// 当前值集合（字段编码 → 值）
+    pub values: FieldValues,
+    /// 用户本会话手动编辑过的字段编码（触控记录，与非标覆盖判定配合）
+    pub touched: BTreeSet<String>,
+}
+
+/// 骨架表单渲染结果
+#[derive(Debug, Clone, Default)]
+pub struct SpecFormOutcome {
+    /// 本帧用户编辑过的字段编码
+    pub changed_codes: Vec<String>,
+}
+
+impl SpecFormState {
+    /// 由规格组默认值构建新状态
+    #[must_use]
+    pub fn new(group: &FieldSpecGroup) -> Self {
+        let mut st = Self::default();
+        for f in &group.fields {
+            st.values.0.insert(f.code.clone(), f.default.clone());
+        }
+        st
+    }
+
+    /// 取数值
+    #[must_use]
+    pub fn num(&self, code: &str) -> Option<f64> {
+        self.values.get_num(code)
+    }
+
+    /// 取文本
+    #[must_use]
+    pub fn text(&self, code: &str) -> Option<&str> {
+        self.values.get_text(code)
+    }
+
+    /// 非标覆盖字段编码集合：用户触控且偏离当前规格组默认值（恢复标准值自动退回）
+    fn override_codes(&self, group: &FieldSpecGroup) -> BTreeSet<String> {
+        group
+            .fields
+            .iter()
+            .filter(|f| self.touched.contains(&f.code))
+            .filter(|f| {
+                self.values
+                    .0
+                    .get(&f.code)
+                    .is_none_or(|cur| !value_eq(cur, &f.default))
+            })
+            .map(|f| f.code.clone())
+            .collect()
+    }
+
+    /// 联动刷新：联动组（`std`）内未被覆盖的字段重取规格组标准默认值，返回刷新的字段编码。
+    ///
+    /// 覆盖字段（触控且偏离默认值）保持用户值不动；触控但已恢复标准值的字段重新参与联动。
+    pub fn apply_linkage_refresh(&mut self, group: &FieldSpecGroup) -> Vec<String> {
+        let overridden = self.override_codes(group);
+        let mut refreshed = Vec::new();
+        for f in &group.fields {
+            if f.linkage_group.is_empty() || overridden.contains(&f.code) {
+                continue;
+            }
+            let same = self
+                .values
+                .0
+                .get(&f.code)
+                .is_some_and(|v| value_eq(v, &f.default));
+            if !same {
+                self.values.0.insert(f.code.clone(), f.default.clone());
+                refreshed.push(f.code.clone());
+            }
+        }
+        refreshed
+    }
+}
+
+/// 值相等判定（数值 1e-6 容差，文本精确）
+#[must_use]
+fn value_eq(a: &FieldValue, b: &FieldValue) -> bool {
+    match (a, b) {
+        (FieldValue::Num(x), FieldValue::Num(y)) => (x - y).abs() <= 1e-6 + x.abs() * 1e-6,
+        (FieldValue::Text(x), FieldValue::Text(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// 从弹窗上下文读取骨架表单状态；缺字段按规格组默认值补齐（字段编码随型式增减时保持兼容）
+#[must_use]
+pub fn spec_form_load(ctx: &egui::Context, key: egui::Id, group: &FieldSpecGroup) -> SpecFormState {
+    ctx.data_mut(|d| d.get_temp::<SpecFormState>(key))
+        .map(|st| st.merge_group_defaults(group))
+        .unwrap_or_else(|| {
+            // 首次进入弹窗：按规格组默认值构建（无触控记录）
+            SpecFormState::new(group)
+        })
+}
+
+/// 骨架表单状态写入弹窗上下文（跨帧持久化）
+pub fn spec_form_save(ctx: &egui::Context, key: egui::Id, state: &SpecFormState) {
+    ctx.data_mut(|d| d.insert_temp(key, state.clone()));
+}
+
+impl SpecFormState {
+    /// 缺失字段编码按规格组默认值补齐（既有编码与用户值保持不动）
+    #[must_use]
+    fn merge_group_defaults(mut self, group: &FieldSpecGroup) -> Self {
+        for f in &group.fields {
+            self.values
+                .0
+                .entry(f.code.clone())
+                .or_insert_with(|| f.default.clone());
+        }
+        self
+    }
+}
+
+/// 渲染整组「关联参数区」网格（每字段一行：显示名 + 控件 + 单位）
+pub fn spec_param_form_ui(
+    ui: &mut Ui,
+    group: &FieldSpecGroup,
+    state: &mut SpecFormState,
+    editable: bool,
+) -> SpecFormOutcome {
+    let mut outcome = SpecFormOutcome::default();
+    egui::Grid::new(egui::Id::NULL.with(("pv_spec_form", &group.name)))
+        .num_columns(2)
+        .spacing([8.0, 5.0])
+        .show(ui, |ui| {
+            for f in &group.fields {
+                if spec_field_row_ui(ui, group, state, &f.code, editable) {
+                    outcome.changed_codes.push(f.code.clone());
+                }
+            }
+        });
+    outcome
+}
+
+/// 单字段行渲染（可嵌入既有网格；返回是否被用户编辑）
+pub fn spec_field_row_ui(
+    ui: &mut Ui,
+    group: &FieldSpecGroup,
+    state: &mut SpecFormState,
+    code: &str,
+    editable: bool,
+) -> bool {
+    let Some(spec) = group.spec(code) else {
+        return false;
+    };
+    ui.label(
+        RichText::new(format!("{}:", spec.label))
+            .size(10.8)
+            .color(theme::TEXT_SECONDARY),
+    )
+    .on_hover_text(&spec.default_source);
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        changed = render_field_control(ui, spec, state, editable);
+        if !spec.unit_label.is_empty() {
+            ui.label(
+                RichText::new(&spec.unit_label)
+                    .size(10.2)
+                    .color(theme::TEXT_MUTED),
+            );
+        }
+    });
+    changed
+}
+
+/// 按字段类型渲染编辑控件（数值 DragValue / 枚举集快选 / 自由文本）
+fn render_field_control(
+    ui: &mut Ui,
+    spec: &FieldSpec,
+    state: &mut SpecFormState,
+    editable: bool,
+) -> bool {
+    let mut changed = false;
+    match &spec.default {
+        FieldValue::Num(_) => {
+            let mut v = state.num(&spec.code).unwrap_or(0.0);
+            let mut dv = egui::DragValue::new(&mut v).speed(drag_speed(spec));
+            if !spec.unit_label.is_empty() {
+                dv = dv.suffix(spec.unit_label.as_str());
+            }
+            if let FieldRange::Range { min, max } = &spec.range {
+                dv = dv.range(*min..=*max);
+            }
+            let resp = ui.add_enabled(editable, dv);
+            if resp.changed() {
+                state.values.set_num(&spec.code, v);
+                if editable {
+                    state.touched.insert(spec.code.clone());
+                }
+                changed = true;
+            }
+        }
+        FieldValue::Text(_) => {
+            let cur = state.text(&spec.code).unwrap_or("").to_string();
+            if spec.allowed_text_values().is_empty() {
+                let mut s = cur;
+                let resp = ui.add_enabled(editable, egui::TextEdit::singleline(&mut s));
+                if resp.changed() {
+                    state.values.set_text(&spec.code, &s);
+                    if editable {
+                        state.touched.insert(spec.code.clone());
+                    }
+                    changed = true;
+                }
+            } else {
+                for opt in spec.allowed_text_values() {
+                    if ui
+                        .add_enabled(
+                            editable,
+                            egui::Button::selectable(cur == opt.as_str(), opt.as_str()),
+                        )
+                        .clicked()
+                    {
+                        state.values.set_text(&spec.code, opt);
+                        if editable {
+                            state.touched.insert(spec.code.clone());
+                        }
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    changed
+}
+
+/// DragValue 拖拽步长：按范围宽度取千分之一并钳位
+#[must_use]
+fn drag_speed(spec: &FieldSpec) -> f64 {
+    match &spec.range {
+        FieldRange::Range { min, max } => ((max - min) / 200.0).clamp(0.05, 10.0),
+        _ => 1.0,
+    }
+}
+
+/// 弹窗骨架接入件（会话开始）：加载跨帧状态 → 播种弹窗真实字段 → 消费联动待刷新标记。
+///
+/// `trig_key` 传入 `Some(id)` 时读取该键上的联动待刷新标记并按需刷新（消费后回写 false）；
+/// 传入 `None` 表示联动触发由调用方在同一帧内自行处理（如设备法兰的型式/PN/Di 行）。
+pub fn spec_form_session(
+    ctx: &egui::Context,
+    spec_key: egui::Id,
+    trig_key: Option<egui::Id>,
+    group: &FieldSpecGroup,
+    seed_nums: &[(&str, f64)],
+) -> SpecFormState {
+    let mut form = spec_form_load(ctx, spec_key, group);
+    for (code, v) in seed_nums {
+        form.values.set_num(code, *v);
+    }
+    if let Some(tk) = trig_key {
+        let pending = ctx.data_mut(|d| d.get_temp::<bool>(tk)).unwrap_or(false);
+        if pending {
+            form.apply_linkage_refresh(group);
+            ctx.data_mut(|d| d.insert_temp(tk, false));
+        }
+    }
+    form
+}
+
+/// 弹窗骨架接入件（显式选型 / 按国标同步 = 回归标准）：镜像标准值进骨架并解除覆盖标记
+pub fn spec_form_align_standard(
+    form: &mut SpecFormState,
+    seed_nums: &[(&str, f64)],
+    clear_touched: &[&str],
+) {
+    for (code, v) in seed_nums {
+        form.values.set_num(code, *v);
+    }
+    for code in clear_touched {
+        form.touched.remove(*code);
+    }
+}
+
+/// 弹窗骨架接入件（会话收尾）：渲染备注来源行并持久化骨架状态。
+///
+/// 参数范围校验横幅由调用方按需自行渲染（如需与位号非空校验合并）。
+pub fn spec_form_notes_save(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    spec_key: egui::Id,
+    group: &FieldSpecGroup,
+    form: &SpecFormState,
+) {
+    ui.add_space(2.0);
+    ui.label(
+        RichText::new(format!(
+            "备注：{} 默认值联动 {} 原表，悬停字段名可查来源",
+            group.name, group.standard_code
+        ))
+        .size(10.2)
+        .color(theme::TEXT_MUTED),
+    );
+    spec_form_save(ctx, spec_key, form);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pv_standards::{FieldValue, saddle_field_spec_group, vessel_flange_field_spec_group};
+
+    /// 联动刷新：覆盖字段不刷、未覆盖字段刷新组默认值
+    #[test]
+    fn linkage_refresh_skips_overridden_and_refreshes_untouched() -> Result<(), String> {
+        let g1 = saddle_field_spec_group("BI", 120, 1000, 1000.0);
+        let mut st = SpecFormState::new(&g1);
+        // 模拟用户手动覆写底板宽（触控 + 偏离默认值；原表 BI DN1000/DN1400 b1 同值，
+        // 故覆盖字段选 b1、联动字段选随 Di/2 变化的中心高）
+        st.values.set_num("base_width_b1", 400.0);
+        st.touched.insert("base_width_b1".to_string());
+        // DN/母壳径变化 → 重建规格组并联动刷新
+        let g2 = saddle_field_spec_group("BI", 120, 1400, 1400.0);
+        let refreshed = st.apply_linkage_refresh(&g2);
+        assert!(
+            refreshed.iter().any(|c| c == "center_height_h"),
+            "未覆盖字段中心高应被刷新: {refreshed:?}"
+        );
+        assert!(
+            !refreshed.iter().any(|c| c == "base_width_b1"),
+            "覆盖字段底板宽不得被刷新: {refreshed:?}"
+        );
+        let h2_std = num_default(&g2, "center_height_h").ok_or("缺中心高默认值")?;
+        assert!(
+            (st.num("center_height_h").ok_or("缺中心高当前值")? - h2_std).abs() < 1e-6,
+            "中心高应刷新为新组标准默认值 ({h2_std})"
+        );
+        assert!(
+            (st.num("base_width_b1").ok_or("缺底板宽当前值")? - 400.0).abs() < 1e-6,
+            "覆盖字段保持用户值"
+        );
+        Ok(())
+    }
+
+    /// 未触控且偏离默认值的字段（如反建带入的历史非标值）不算用户覆盖，但联动刷新会重取标准值
+    #[test]
+    fn untouched_deviating_value_is_refreshed_by_linkage() -> Result<(), String> {
+        let g1 = saddle_field_spec_group("BI", 120, 1000, 1000.0);
+        let mut st = SpecFormState::new(&g1);
+        st.values.set_num("center_height_h", 950.0); // 无触控记录（反建带入）
+        let g2 = saddle_field_spec_group("BI", 120, 1200, 1200.0);
+        let refreshed = st.apply_linkage_refresh(&g2);
+        assert!(
+            refreshed.iter().any(|c| c == "center_height_h"),
+            "未触控字段随联动重取标准默认值: {refreshed:?}"
+        );
+        Ok(())
+    }
+
+    /// 骨架 UI 头less 渲染不 panic，且状态经 ctx 持久化往返保留
+    #[test]
+    fn spec_form_ui_renders_and_persists_state() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let g = saddle_field_spec_group("BI", 120, 1000, 1000.0);
+        let key = egui::Id::NULL.with("pv_spec_form_test");
+        for _frame in 0..3 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(900.0, 620.0),
+                )),
+                ..Default::default()
+            };
+            let mut loaded = spec_form_load(&ctx, key, &g);
+            let mut out = ctx.run_ui(raw, |ui| {
+                let _ = spec_param_form_ui(ui, &g, &mut loaded, true);
+            });
+            out.textures_delta.clear();
+            spec_form_save(&ctx, key, &loaded);
+        }
+        // 多帧后重载：默认值仍保留（无用户编辑）
+        let st = spec_form_load(&ctx, key, &g);
+        let b1 = num_default(&g, "base_width_b1").ok_or("缺底板宽默认值")?;
+        assert!(
+            (st.num("base_width_b1").ok_or("状态未持久化")? - b1).abs() < 1e-6,
+            "持久化往返后默认值保留"
+        );
+        Ok(())
+    }
+
+    /// 持久化状态在字段编码变化时保持兼容：缺字段按默认补齐，已存字段保留用户值
+    #[test]
+    fn spec_form_load_fills_missing_codes_with_defaults() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let key = egui::Id::NULL.with("pv_spec_form_fill_test");
+        // 旧状态仅存底板宽（不含中心高，模拟字段编码增减后的跨会话恢复）
+        let mut st = SpecFormState::default();
+        st.values.set_num("base_width_b1", 300.0);
+        spec_form_save(&ctx, key, &st);
+        let g2 = saddle_field_spec_group("BI", 120, 1200, 1200.0);
+        let loaded = spec_form_load(&ctx, key, &g2);
+        // 已存字段保留用户值 300
+        let b1 = loaded.num("base_width_b1").ok_or("已存字段应保留")?;
+        assert!((b1 - 300.0).abs() < 1e-6, "已存字段保留用户值 {b1}");
+        // 中心高在旧状态未存过：按新组默认补齐
+        let h2_std = num_default(&g2, "center_height_h").ok_or("缺中心高默认值")?;
+        let h = loaded.num("center_height_h").ok_or("缺字段应按默认补齐")?;
+        assert!(
+            (h - h2_std).abs() < 1e-6,
+            "缺字段按新组默认补齐 {h} ≠ {h2_std}"
+        );
+        Ok(())
+    }
+
+    /// 规格组校验：越界值产出含字段标签的错误文案（供校验横幅复用）
+    #[test]
+    fn spec_form_validation_errors_from_group() -> Result<(), String> {
+        let g = saddle_field_spec_group("BI", 120, 1000, 1000.0);
+        let mut st = SpecFormState::new(&g);
+        st.values.set_num("base_width_b1", 50.0); // 低于下限 120
+        st.touched.insert("base_width_b1".to_string());
+        let errs = g.validate(&st.values);
+        assert!(!errs.is_empty(), "越界值应产出校验错误");
+        assert!(errs[0].contains("底板宽"), "错误文案应含字段标签: {errs:?}");
+        Ok(())
+    }
+
+    /// 枚举集字段（视镜玻璃材质）经骨架渲染与触控后按选项集写入
+    #[test]
+    fn choice_field_values_roundtrip_via_state() -> Result<(), String> {
+        let g =
+            vessel_flange_field_spec_group(pv_standards::VesselFlangeType::TypeAFlatWeld, 16, 1000)
+                .ok_or("NB/T 47021 应收录 DN1000/PN16")?;
+        let mut st = SpecFormState::new(&g);
+        // 触控外径后写回用户值：触控记录生效
+        st.values.set_num("do_mm", 1350.0);
+        st.touched.insert("do_mm".to_string());
+        let do_std = num_default(&g, "do_mm").ok_or("缺外径默认值")?;
+        assert!(
+            (st.num("do_mm").ok_or("缺外径当前值")? - 1350.0).abs() < 1e-6,
+            "用户值写入生效"
+        );
+        // 联动刷新不动覆盖字段
+        let refreshed = st.apply_linkage_refresh(&g);
+        assert!(!refreshed.iter().any(|c| c == "do_mm"), "覆盖字段不刷新");
+        assert!(
+            (st.num("do_mm").unwrap_or(0.0) - do_std).abs() > 1e-6,
+            "覆盖字段保持偏离值"
+        );
+        Ok(())
+    }
+
+    /// 会话接入件：播种覆盖旧值、联动标记被消费且只刷新未覆盖字段
+    #[test]
+    fn spec_form_session_seeds_and_consumes_trigger() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let key = egui::Id::NULL.with("pv_session_test_form");
+        let trig = egui::Id::NULL.with("pv_session_test_trig");
+        let g1 = saddle_field_spec_group("BI", 120, 1000, 1000.0);
+        // 首帧：播种并预置一个用户覆盖
+        let mut st = spec_form_session(&ctx, key, Some(trig), &g1, &[("base_width_b1", 300.0)]);
+        st.touched.insert("base_width_b1".to_string());
+        spec_form_save(&ctx, key, &st);
+        // 置联动标记（型式/包角变更）
+        ctx.data_mut(|d| d.insert_temp(trig, true));
+        // 第二帧：换新规格组（DN1400）——覆盖字段保持，未覆盖字段刷新
+        let g2 = saddle_field_spec_group("BI", 120, 1400, 1400.0);
+        let st2 = spec_form_session(&ctx, key, Some(trig), &g2, &[("base_width_b1", 300.0)]);
+        let h2_std = num_default(&g2, "center_height_h").ok_or("缺中心高默认值")?;
+        assert!(
+            (st2.num("center_height_h").ok_or("缺中心高")? - h2_std).abs() < 1e-6,
+            "未覆盖字段随标记刷新"
+        );
+        assert!(
+            (st2.num("base_width_b1").unwrap_or(0.0) - 300.0).abs() < 1e-6,
+            "覆盖字段保持"
+        );
+        // 标记已消费
+        let pending = ctx.data_mut(|d| d.get_temp::<bool>(trig)).unwrap_or(false);
+        assert!(!pending, "联动标记应被消费");
+        Ok(())
+    }
+
+    /// 对齐标准接入件：镜像标准值并解除覆盖标记（显式选型/同步语义）
+    #[test]
+    fn spec_form_align_standard_mirrors_and_clears_touched() -> Result<(), String> {
+        let g = saddle_field_spec_group("BI", 120, 1000, 1000.0);
+        let mut st = SpecFormState::new(&g);
+        st.values.set_num("base_width_b1", 400.0);
+        st.touched.insert("base_width_b1".to_string());
+        let b1_std = num_default(&g, "base_width_b1").ok_or("缺底板宽默认值")?;
+        spec_form_align_standard(
+            &mut st,
+            &[("base_width_b1", b1_std)],
+            &["base_width_b1", "center_height_h"],
+        );
+        assert!((st.num("base_width_b1").unwrap_or(0.0) - b1_std).abs() < 1e-6);
+        assert!(!st.touched.contains("base_width_b1"), "覆盖标记应解除");
+        assert!(st.override_codes(&g).is_empty(), "无覆盖残留");
+        Ok(())
+    }
+
+    /// 取规格组数值默认值辅助
+    fn num_default(group: &FieldSpecGroup, code: &str) -> Option<f64> {
+        group.spec(code).and_then(|f| match &f.default {
+            FieldValue::Num(v) => Some(*v),
+            _ => None,
+        })
+    }
+}

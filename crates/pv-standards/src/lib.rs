@@ -5,6 +5,7 @@ pub mod conformance;
 pub mod davit;
 pub mod elbow;
 pub mod fasteners;
+pub mod field_spec;
 pub mod flange;
 pub mod flange_compat;
 pub mod forging;
@@ -70,6 +71,11 @@ pub use fasteners::{
     HEX_NUT_WASHER_SPECS, HGT20613_STUD_LENGTH_SERIES_MM, HexNutWasherSpec, find_anchor_bolt,
     find_flange_bolt_set, find_hex_nut_washer, round_hgt20613_stud_length_mm,
     stud_length_for_facing_mm,
+};
+pub use field_spec::{
+    FieldRange, FieldSpec, FieldSpecGroup, FieldValue, FieldValues, VesselFlangeCurrentValues,
+    VesselFlangeDetailDerived, saddle_field_spec_group, sight_glass_field_spec_group,
+    vessel_flange_field_spec_group, vessel_flange_full_field_spec_group,
 };
 pub use flange::{
     FlangeCatalog, FlangeFacingDims, FlangeRecord, FlangeSpec, FlangeStandard, FlangeStudLengths,

@@ -1,7 +1,11 @@
 //! 附属件类参数对话框（鞍座、耳座、加强圈、平台、梯子、球罐支柱、预焊件、螺旋破风板；接管/人孔委托至 `attachments_nozzle`）
 
 use super::*;
-use pv_standards::{SaddleActual, StandardConformance, check_saddle_conformance};
+use crate::dialog_helpers::{
+    gh_conformance_banner_ui, gh_validation_banner, spec_field_row_ui, spec_form_notes_save,
+    spec_form_session,
+};
+use pv_standards::{SaddleActual, check_saddle_conformance, saddle_field_spec_group};
 
 /// 纯函数：根据父筒体长与首座鞍座轴向位置计算对侧对称位置（避免右端定位时反推回同侧）
 #[must_use]
@@ -112,31 +116,6 @@ pub(crate) fn build_saddle_submit_commands(
     (Some(cmd1), vec![cmd2])
 }
 
-/// 辅助：渲染鞍座或其它附件偏差黄牌
-fn render_attachment_conformance_banner(ui: &mut egui::Ui, status: &StandardConformance) {
-    let mut warnings = Vec::new();
-    match status {
-        StandardConformance::ModifiedFromStandard {
-            base_standard,
-            deviations,
-            ..
-        } => {
-            let diff = status
-                .format_deviation_summary()
-                .unwrap_or_else(|| format!("共 {} 项尺寸偏离标准", deviations.len()));
-            warnings.push(format!(
-                "与标准不一致（改自 {base_standard}，BOM 将标红注明“非标(改自 {base_standard})”）：{diff}"
-            ));
-        }
-        StandardConformance::CustomNonStandard { reason, .. } => {
-            warnings.push(format!("按图非标件（{reason}，BOM 将标注“非标(按图)”）"));
-        }
-        StandardConformance::StandardExact { .. } => return,
-    }
-    let _ = gh_validation_banner(ui, &[], &warnings);
-    ui.add_space(3.0);
-}
-
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_attachment_dialog(
     dlg: &mut ActiveDialog,
@@ -177,6 +156,9 @@ pub(super) fn try_show_attachment_dialog(
                 .data_mut(|d| d.get_temp::<bool>(sym_id))
                 .unwrap_or(false);
             let std_id = egui::Id::NULL.with(("pv_saddle_std_hdr", edit_id.unwrap_or(0)));
+            // ② 表驱动骨架状态键与联动待刷新标记键
+            let spec_key = egui::Id::NULL.with(("pv_saddle_spec_form", edit_id.unwrap_or(0)));
+            let trig_key = egui::Id::NULL.with(("pv_saddle_spec_trigger", edit_id.unwrap_or(0)));
             let init_di = pctx
                 .as_ref()
                 .map(|p| p.parent_di_mm)
@@ -270,11 +252,9 @@ pub(super) fn try_show_attachment_dialog(
                         .or(sad_a);
                     let hdr_out =
                         render_standard_driven_header(ui, "saddle_std_hdr_cb", "鞍座", &mut std_hdr, std_sad.is_some());
-                    if hdr_out.standard_applied
-                        && let Some(rec) = std_sad
-                    {
-                        *center_height_mm = parent_di * 0.5 + rec.axis_height_h;
-                        *width_mm = rec.base_plate_len_b1;
+                    // ② 联动：标准头应用转为待刷新标记（接入件消费后按规格组重取默认值）
+                    if hdr_out.standard_applied {
+                        ctx.data_mut(|d| d.insert_temp(trig_key, true));
                     }
                     let sad_conf = check_saddle_conformance(
                         std_sad,
@@ -286,7 +266,7 @@ pub(super) fn try_show_attachment_dialog(
                         },
                         None,
                     );
-                    render_attachment_conformance_banner(ui, &sad_conf);
+                    gh_conformance_banner_ui(ui, &sad_conf);
 
                     // 顶部高惠选型控制栏：A/BI/BII + 固定端(F)/滑动端(S) + 腹板位置 + 一键推荐
                     Frame::new()
@@ -300,6 +280,8 @@ pub(super) fn try_show_attachment_dialog(
                                 for (code, lbl) in [("A", "A型(轻型)"), ("BI", "BI型(重型)"), ("BII", "BII型(重型)")] {
                                     if ui.radio(series_code == code, lbl).clicked() {
                                         spec.saddle_type = code.to_string();
+                                        // ② 型式变更 → 骨架联动待刷新（下一帧按新型式重取标准默认值）
+                                        ctx.data_mut(|d| d.insert_temp(trig_key, true));
                                     }
                                 }
                                 ui.separator();
@@ -323,6 +305,23 @@ pub(super) fn try_show_attachment_dialog(
                                 }
                             });
                         });
+
+                    // —— ② 表驱动骨架会话接入（加载/播种/联动标记消费由接入件托管） ——
+                    let spec_series = spec.saddle_type.trim().to_string();
+                    let spec_angle = if *wrap_angle_deg >= 135.0 { 150_u32 } else { 120 };
+                    let spec_group = saddle_field_spec_group(
+                        &spec_series,
+                        spec_angle,
+                        parent_di.round() as u32,
+                        parent_di,
+                    );
+                    let mut spec_form = spec_form_session(
+                        ctx,
+                        spec_key,
+                        Some(trig_key),
+                        &spec_group,
+                        &[("center_height_h", *center_height_mm), ("base_width_b1", *width_mm)],
+                    );
 
                     ui.add_space(5.0);
                     let rm = (parent_di + shell_thk) * 0.5;
@@ -477,32 +476,24 @@ pub(super) fn try_show_attachment_dialog(
                                     });
                                     ui.end_row();
                                     let dim_locked = std_hdr.lock_to_standard && std_sad.is_some();
-                                    ui.label("轴向位置 / 中心高 H:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0).suffix("mm"));
-                                        ui.label("H:");
-                                        ui.add_enabled(
-                                            !dim_locked,
-                                            egui::DragValue::new(center_height_mm).range(400.0..=5000.0).speed(10.0).suffix("mm"),
-                                        )
-                                        .on_disabled_hover_text("已按 NB/T 47065.1 锁定中心高；取消「按标准锁定尺寸」可非标覆写");
-                                    });
+                                    ui.label("轴向位置:");
+                                    ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0).suffix("mm"));
                                     ui.end_row();
-                                    ui.label("包角 α / 底板宽 b1:");
+                                    let _ = spec_field_row_ui(ui, &spec_group, &mut spec_form, "center_height_h", !dim_locked);
+                                    ui.end_row();
+                                    ui.label("包角 α:");
                                     ui.horizontal(|ui| {
                                         ui.add(egui::DragValue::new(wrap_angle_deg).range(120.0..=150.0).suffix("°"));
                                         for a in [120.0, 150.0] {
                                             if ui.selectable_label((*wrap_angle_deg - a).abs() < 1.0, format!("{a:.0}°")).clicked() {
                                                 *wrap_angle_deg = a;
+                                                // ② 包角变更 → 骨架联动待刷新（下一帧按新包角重取标准默认值）
+                                                ctx.data_mut(|d| d.insert_temp(trig_key, true));
                                             }
                                         }
-                                        ui.label("b1:");
-                                        ui.add_enabled(
-                                            !dim_locked,
-                                            egui::DragValue::new(width_mm).range(120.0..=600.0).suffix("mm"),
-                                        )
-                                        .on_disabled_hover_text("已按 NB/T 47065.1 锁定底板宽；取消「按标准锁定尺寸」可非标覆写");
                                     });
+                                    ui.end_row();
+                                    let _ = spec_field_row_ui(ui, &spec_group, &mut spec_form, "base_width_b1", !dim_locked);
                                     ui.end_row();
                                     if !is_edit {
                                         let parent_len_show = pctx
@@ -599,6 +590,11 @@ pub(super) fn try_show_attachment_dialog(
                             }
                         });
                     });
+                    // —— ② 骨架写回 + 参数范围校验 + 备注/状态持久化 ——
+                    *center_height_mm = spec_form.num("center_height_h").unwrap_or(*center_height_mm);
+                    *width_mm = spec_form.num("base_width_b1").unwrap_or(*width_mm);
+                    let _ = gh_validation_banner(ui, &spec_group.validate(&spec_form.values), &[]);
+                    spec_form_notes_save(ui, ctx, spec_key, &spec_group, &spec_form);
                 },
                 |ui| {
                     let mut action = DialogAction::None;
@@ -723,6 +719,7 @@ pub(super) fn try_show_attachment_dialog(
                 ctx.data_mut(|d| {
                     d.remove_temp::<StandardDrivenHeaderState>(std_id);
                     d.remove_temp::<bool>(sym_id);
+                    d.remove_temp::<crate::dialog_helpers::SpecFormState>(spec_key);
                 });
                 clear_dialog_sheet_preview(
                     ctx,

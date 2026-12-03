@@ -39,6 +39,7 @@ use pv_viewport::{BackgroundConfig, ViewportColorScheme};
 mod attachments;
 mod attachments_nozzle;
 mod attachments_process;
+mod attachments_sight_glass;
 mod attachments_special;
 mod command_palette;
 mod constructors;
