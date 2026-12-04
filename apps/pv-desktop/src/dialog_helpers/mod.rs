@@ -31,8 +31,8 @@ pub use supports_and_access::{
     show_ladder_dialog, show_platform_dialog, show_stiffening_ring_dialog, show_support_lug_dialog,
 };
 pub use type_picker::{
-    TypeDiagramParams, saddle_type_options, sight_glass_type_options, type_picker_button_ui,
-    vessel_flange_type_options,
+    TypeDiagramParams, manhole_type_options, saddle_type_options, sight_glass_type_options,
+    type_picker_button_ui, vessel_flange_type_options,
 };
 
 use crate::PvStudioApp;

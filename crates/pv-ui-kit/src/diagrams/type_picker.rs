@@ -67,6 +67,11 @@ pub enum TypeDiagramKind {
         /// 是否长圆形
         oblong: bool,
     },
+    /// 人孔标准系列（HG/T 21515~21599-2014，series = 系列代号如 `21518`；空串为全部系列自动匹配口径）
+    Manhole {
+        /// 人孔系列代号（如 `21516` / `21518` / `21521`）
+        series: String,
+    },
 }
 
 /// 型式示意图参数载荷（弹窗按当前值实时填充）
@@ -104,6 +109,12 @@ pub struct TypeDiagramParams {
     pub bolt_label: String,
     /// 螺柱长 L (mm)
     pub stud_len_mm: f64,
+    /// 人孔开启机构（`回转盖` / `垂直吊盖` / `水平吊盖` 等，来自 HG/T 原表记录）
+    pub manhole_mechanism: String,
+    /// 人孔开盖方向（`垂直左开` / `垂直右开` / `水平转臂`，既有弹窗口径）
+    pub manhole_open_dir: String,
+    /// 是否带开孔补强圈
+    pub has_repad: bool,
 }
 
 impl Default for TypeDiagramParams {
@@ -125,6 +136,9 @@ impl Default for TypeDiagramParams {
             bolt_count: 32,
             bolt_label: "M24".to_string(),
             stud_len_mm: 120.0,
+            manhole_mechanism: "回转盖".to_string(),
+            manhole_open_dir: "垂直左开".to_string(),
+            has_repad: true,
         }
     }
 }
@@ -193,6 +207,40 @@ pub fn draw_type_picker_diagram(
         }
         (TypeDiagramKind::SightGlass { .. }, TypePickerView::Section) => {
             draw_sight_glass_section(painter, rect, params);
+        }
+        (TypeDiagramKind::Manhole { series }, TypePickerView::Front) => {
+            // 正视复用既有弹窗人孔双视图绘制器（同一 painter 风格与标注口径）
+            let std_str = if series.trim().is_empty() {
+                "HG/T 21517-2014".to_string()
+            } else {
+                format!("HG/T {}-2014", series.trim())
+            };
+            super::draw_manhole_handhole_detail(
+                painter,
+                rect,
+                &super::ManholeDiagramInput {
+                    is_handhole: false,
+                    standard: &std_str,
+                    open_mechanism: &params.manhole_mechanism,
+                    facing: &params.facing,
+                    dn_mm: params.dn_mm,
+                    pn_mpa: params.pn_mpa,
+                    h1_mm: params.projection_mm,
+                    h3_arm_mm: 0.0,
+                    h4_face_mm: 0.0,
+                    flange_od_mm: params.flange_od_mm,
+                    bolt_count: params.bolt_count,
+                    open_dir: &params.manhole_open_dir,
+                    has_repad: params.has_repad,
+                    open_angle_deg: params.angle_deg,
+                },
+            );
+        }
+        (TypeDiagramKind::Manhole { .. }, TypePickerView::Top) => {
+            draw_manhole_top(painter, rect, params);
+        }
+        (TypeDiagramKind::Manhole { .. }, TypePickerView::Section) => {
+            draw_manhole_section(painter, rect, params);
         }
     }
 }
@@ -713,6 +761,185 @@ fn draw_sight_glass_section(painter: &Painter, rect: Rect, p: &TypeDiagramParams
     );
 }
 
+/// 人孔俯视图：法兰外圆 + 筒节内圆 + 螺栓中心圆点划 + n 孔分布 + 十字中心线 + D 尺寸
+fn draw_manhole_top(painter: &Painter, rect: Rect, p: &TypeDiagramParams) {
+    let pal = canvas(painter, rect);
+    let cx = rect.center().x;
+    let cy = rect.center().y;
+    let r_out = (rect.height() * 0.40).clamp(36.0, 64.0);
+    let scale = r_out / p.flange_od_mm.max(1.0) as f32;
+    let r_in = ((p.dn_mm as f32) * 0.5 * scale).max(8.0);
+    painter.circle_stroke(pos2(cx, cy), r_out, Stroke::new(2.0, pal.primary_line));
+    painter.circle_stroke(pos2(cx, cy), r_in, Stroke::new(1.4, pal.secondary_line));
+    if p.has_repad {
+        // 补强圈外径示意（点划虚环）
+        let r_pad = (r_out * 1.16).min(rect.width() * 0.46);
+        let n = 24;
+        for i in 0..n {
+            if i % 2 == 0 {
+                let a0 = std::f32::consts::TAU * i as f32 / n as f32;
+                let a1 = std::f32::consts::TAU * (i + 1) as f32 / n as f32;
+                painter.line_segment(
+                    [
+                        pos2(cx + r_pad * a0.cos(), cy + r_pad * a0.sin()),
+                        pos2(cx + r_pad * a1.cos(), cy + r_pad * a1.sin()),
+                    ],
+                    Stroke::new(0.9, pal.dim_line),
+                );
+            }
+        }
+    }
+    // 螺栓中心圆（点划）与 n 孔分布
+    let r_bcd = (r_out * 0.86).clamp(r_in + 8.0, r_out - 5.0);
+    let n = 24;
+    for i in 0..n {
+        if i % 2 == 1 {
+            let a0 = std::f32::consts::TAU * (i - 1) as f32 / n as f32;
+            let a1 = std::f32::consts::TAU * i as f32 / n as f32;
+            painter.line_segment(
+                [
+                    pos2(cx + r_bcd * a0.cos(), cy + r_bcd * a0.sin()),
+                    pos2(cx + r_bcd * a1.cos(), cy + r_bcd * a1.sin()),
+                ],
+                Stroke::new(0.8, pal.dim_line),
+            );
+        }
+    }
+    let holes = p.bolt_count.max(12);
+    for i in 0..holes {
+        let a = std::f32::consts::TAU * (i as f32) / holes as f32;
+        painter.circle_stroke(
+            pos2(cx + r_bcd * a.cos(), cy + r_bcd * a.sin()),
+            3.0,
+            Stroke::new(1.1, pal.text_main),
+        );
+    }
+    super::primitives::draw_axis_centerline(
+        painter,
+        pos2(cx - r_out - 10.0, cy),
+        pos2(cx + r_out + 10.0, cy),
+        pal.centerline,
+    );
+    super::primitives::draw_axis_centerline(
+        painter,
+        pos2(cx, cy - r_out - 10.0),
+        pos2(cx, cy + r_out + 10.0),
+        pal.centerline,
+    );
+    super::primitives::draw_dim_h_labeled(
+        painter,
+        cx - r_out,
+        cx + r_out,
+        cy + r_out,
+        cy + r_out,
+        rect.bottom() - 16.0,
+        &format!("D={:.0}", p.flange_od_mm),
+        false,
+        &pal,
+    );
+    painter.text(
+        pos2(rect.left() + 8.0, rect.top() + 10.0),
+        Align2::LEFT_TOP,
+        format!("俯视图（平面）{}×{}", p.bolt_count, p.bolt_label),
+        FontId::proportional(11.0),
+        pal.text_accent,
+    );
+}
+
+/// 人孔剖视图：法兰环剖面 + 筒节短颈 + 盖板 + 壳体壁 + 补强圈 + H1 尺寸
+fn draw_manhole_section(painter: &Painter, rect: Rect, p: &TypeDiagramParams) {
+    let pal = canvas(painter, rect);
+    let cx = rect.center().x - 8.0;
+    let base_y = rect.bottom() - 36.0;
+    let flg_y = rect.top() + 42.0;
+    let neck_hw = 18.0_f32;
+    let flg_hw = neck_hw + 13.0;
+
+    // 法兰环（剖切填充）
+    let ring = vec![
+        pos2(cx - flg_hw, flg_y),
+        pos2(cx + flg_hw, flg_y),
+        pos2(cx + flg_hw, flg_y + 11.0),
+        pos2(cx - flg_hw, flg_y + 11.0),
+    ];
+    super::primitives::draw_section_hatch_polygon(painter, &ring, 6.0, false, &pal);
+    // 密封面突面（FF 全平面不画突起）
+    if !p.facing.eq_ignore_ascii_case("FF") {
+        painter.rect_filled(
+            Rect::from_min_max(
+                pos2(cx - flg_hw + 3.0, flg_y - 4.0),
+                pos2(cx + flg_hw - 3.0, flg_y),
+            ),
+            0.0,
+            pal.section_fill,
+        );
+    }
+    // 盖板（盲盖示意）
+    painter.rect_filled(
+        Rect::from_min_max(
+            pos2(cx - flg_hw + 2.0, flg_y - 12.0),
+            pos2(cx + flg_hw - 2.0, flg_y - 4.5),
+        ),
+        0.0,
+        pal.section_fill,
+    );
+    painter.line_segment(
+        [
+            pos2(cx - flg_hw + 2.0, flg_y - 12.0),
+            pos2(cx + flg_hw - 2.0, flg_y - 12.0),
+        ],
+        Stroke::new(1.5, pal.secondary_line),
+    );
+    // 筒节短颈两端竖壁
+    painter.line_segment(
+        [pos2(cx - neck_hw, flg_y + 11.0), pos2(cx - neck_hw, base_y)],
+        Stroke::new(1.7, pal.primary_line),
+    );
+    painter.line_segment(
+        [pos2(cx + neck_hw, flg_y + 11.0), pos2(cx + neck_hw, base_y)],
+        Stroke::new(1.7, pal.primary_line),
+    );
+    // 壳体壁（底部横线）与补强圈加厚段
+    painter.line_segment(
+        [pos2(cx - 46.0, base_y), pos2(cx + 46.0, base_y)],
+        Stroke::new(2.2, pal.primary_line),
+    );
+    if p.has_repad {
+        painter.line_segment(
+            [
+                pos2(cx - neck_hw - 10.0, base_y - 7.0),
+                pos2(cx + neck_hw + 10.0, base_y - 7.0),
+            ],
+            Stroke::new(1.6, pal.highlight_line),
+        );
+    }
+    // 中心轴与 H1 尺寸
+    super::primitives::draw_axis_centerline(
+        painter,
+        pos2(cx, flg_y - 16.0),
+        pos2(cx, base_y + 8.0),
+        pal.centerline,
+    );
+    super::primitives::draw_dim_v_labeled(
+        painter,
+        flg_y,
+        base_y,
+        cx + flg_hw + 4.0,
+        cx + flg_hw + 10.0,
+        rect.right() - 32.0,
+        &format!("H1={:.0}", p.projection_mm),
+        true,
+        &pal,
+    );
+    painter.text(
+        pos2(rect.left() + 8.0, rect.top() + 10.0),
+        Align2::LEFT_TOP,
+        format!("剖视图（PN{:.1}·{}）", p.pn_mpa, p.manhole_open_dir),
+        FontId::proportional(11.0),
+        pal.text_accent,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -758,6 +985,12 @@ mod tests {
                         code: "WN".to_string(),
                     },
                     TypeDiagramKind::SightGlass { oblong: true },
+                    TypeDiagramKind::Manhole {
+                        series: "21518".to_string(),
+                    },
+                    TypeDiagramKind::Manhole {
+                        series: String::new(),
+                    },
                 ];
                 for kind in &kinds {
                     for view in TypePickerView::ALL {
@@ -783,6 +1016,9 @@ mod tests {
                                 bolt_count: 32,
                                 bolt_label: "M24".to_string(),
                                 stud_len_mm: 120.0,
+                                manhole_mechanism: "回转盖".to_string(),
+                                manhole_open_dir: "垂直左开".to_string(),
+                                has_repad: true,
                             },
                         );
                     }
@@ -813,6 +1049,9 @@ mod tests {
                     code: "A".to_string(),
                 },
                 TypeDiagramKind::SightGlass { oblong: false },
+                TypeDiagramKind::Manhole {
+                    series: "21516".to_string(),
+                },
             ] {
                 for view in TypePickerView::ALL {
                     draw_type_picker_diagram(

@@ -6,6 +6,7 @@ pub mod davit;
 pub mod elbow;
 pub mod fasteners;
 pub mod field_spec;
+pub mod field_spec_nozzle;
 pub mod flange;
 pub mod flange_compat;
 pub mod forging;
@@ -76,6 +77,11 @@ pub use field_spec::{
     FieldRange, FieldSpec, FieldSpecGroup, FieldValue, FieldValues, VesselFlangeCurrentValues,
     VesselFlangeDetailDerived, saddle_field_spec_group, sight_glass_field_spec_group,
     vessel_flange_field_spec_group, vessel_flange_full_field_spec_group,
+};
+pub use field_spec_nozzle::{
+    MANHOLE_FACING_OPTIONS, MANHOLE_OPEN_DIR_OPTIONS, PIPE_FACING_OPTIONS, REINFORCE_TYPE_OPTIONS,
+    manhole_field_spec_group, manhole_open_dir_from_mechanism, nozzle_flange_field_spec_group,
+    repad_field_spec_group,
 };
 pub use flange::{
     FlangeCatalog, FlangeFacingDims, FlangeRecord, FlangeSpec, FlangeStandard, FlangeStudLengths,

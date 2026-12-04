@@ -6,7 +6,7 @@
 
 ## 一、设计来源与四项交付
 
-参考对象为 AutoCAD 2D 插件的纯文本 `.dat` 查表数据范式（调研档案 `docs/archive/VCAD_2D_RESEARCH_MATRIX.md`），不借鉴其 DCL 对话框形态；只借「数据表驱动界面、选项与真源同源」的思想。四项：
+参考对象为 AutoCAD 2D 插件的纯文本 `.dat` 查表数据范式（调研档案见 `docs/archive/` 调研矩阵归档），不借鉴其 DCL 对话框形态；只借「数据表驱动界面、选项与真源同源」的思想。四项：
 
 1. **界面违禁词清零**（`478c612`）：管口弹窗分组框标题唯一 UI 可见外部参考词删除；Rust 标识符不上屏不改。禁用词棘轮命中 345→344。
 2. **表驱动弹窗基建**（`065f841`）：`pv-standards` 新增声明式 `FieldSpec`/`FieldSpecGroup`/`FieldValues`/`FieldRange`（范围/枚举校验、联动组归属，serde 全带），默认值全部引用既有标准表（鞍座 NB/T 47065.1 A/BI/BII、设备法兰 NB/T 47020-2012、视镜 NB/T 47017-2011 与 HG/T 21619~21620），评审抽查 14 处溯源全真；`dialog_helpers/form_from_spec.rs` 骨架生成「规格选择+关联参数+备注」三段并统一联动刷新（覆盖字段不刷）；三试点真实迁移——设备法兰 13 项联动字段（旧实现全量覆写冲掉用户编辑的问题一并消除）、鞍座（按域拆出 `attachments_saddle.rs`）、视镜（拆出 `attachments_sight_glass.rs`）。
