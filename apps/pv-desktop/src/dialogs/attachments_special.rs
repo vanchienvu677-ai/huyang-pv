@@ -485,7 +485,7 @@ pub(super) fn try_show_special_attachment_dialog(
                 ctx,
                 "bracket_support_param",
                 "支承式支座 · NB/T 47065.4-2018",
-                [680.0, 480.0],
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -527,17 +527,16 @@ pub(super) fn try_show_special_attachment_dialog(
                                         });
                                     ui.end_row();
                                     ui.label("名称:");
-                                    ui.text_edit_singleline(name);
+                                    ui.text_edit_singleline(name).on_hover_text("标准型号按当前支座高度与底板宽度就近匹配 NB/T 47065.4；重选型号下拉会回填高度/底板/名称");
                                     ui.end_row();
                                     ui.label("材料:");
                                     material_picker_ui(ui, "brk_mat", material, shell_mat.as_deref(), 130.0);
                                     ui.end_row();
-                                    ui.label("数量 / 起始角(°):");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(count).range(2..=8));
-                                        ui.label("方位:");
-                                        ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
-                                    });
+                                    ui.label("支座数量:");
+                                    ui.add(egui::DragValue::new(count).range(2..=8));
+                                    ui.end_row();
+                                    ui.label("起始方位角(°):");
+                                    ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
                                     ui.end_row();
                                     ui.label("支座高度 H(mm):");
                                     ui.add(egui::DragValue::new(support_height_mm).range(150.0..=1800.0).speed(20.0));
@@ -580,10 +579,6 @@ pub(super) fn try_show_special_attachment_dialog(
                                     gh_kv_chip(ui, "总许用载荷", &format!("{total_kn:.0} kN"), true);
                                     gh_kv_chip(ui, "底板/螺栓", &format!("{:.0}×{:.0} {}", b.base_plate_w_mm, b.base_plate_l_mm, b.anchor_bolt), false);
                                     gh_kv_chip(ui, "总重", &format!("{total_kg:.1} kg"), false);
-                                    if ui.small_button("按标准同步尺寸").clicked() {
-                                        *support_height_mm = b.height_mm;
-                                        *base_width_mm = b.base_plate_w_mm;
-                                    }
                                 });
                             });
                     }

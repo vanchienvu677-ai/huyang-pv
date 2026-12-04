@@ -65,6 +65,10 @@ mod process_dialog_route_tests;
 #[path = "attachments_route_tests.rs"]
 mod attachments_route_tests;
 
+#[cfg(test)]
+#[path = "special_dialog_route_tests.rs"]
+mod special_dialog_route_tests;
+
 pub use command_palette::show_command_palette;
 
 /// 装配点基准姿态模式（立 / 卧 / 斜三态）
