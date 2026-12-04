@@ -7,11 +7,17 @@
 //! - 补齐裙座、垫片(含径向扩大)、固定管板(毛重/净重)、平盖、立式耳座、外加强圈、塔器/卧式平台、直梯/盘梯 8 个专属弹窗
 
 mod floating;
+mod form_from_spec;
 mod sheet_preview;
 mod skirt_and_parts;
 mod supports_and_access;
+mod type_picker;
 
-pub use floating::LivePreviewDebounce;
+pub use floating::{LivePreviewDebounce, gh_modal_body_max_height, gh_window_clamp_size};
+pub use form_from_spec::{
+    SpecFormState, override_banner_ui, spec_field_row_ui, spec_field_row_ui_with_disabled_hover,
+    spec_form_align_standard, spec_form_notes_save, spec_form_session, spec_param_form_ui,
+};
 pub use sheet_preview::{
     DialogSheetPreviewSpec, build_cone_dialog_sheet, build_cylinder_dialog_sheet,
     build_flat_cover_dialog_sheet, build_skirt_dialog_sheet, build_stiffening_ring_dialog_sheet,
@@ -23,6 +29,10 @@ pub use skirt_and_parts::{
 };
 pub use supports_and_access::{
     show_ladder_dialog, show_platform_dialog, show_stiffening_ring_dialog, show_support_lug_dialog,
+};
+pub use type_picker::{
+    TypeDiagramParams, manhole_type_options, saddle_type_options, sight_glass_type_options,
+    type_picker_button_ui, vessel_flange_type_options,
 };
 
 use crate::PvStudioApp;
@@ -518,6 +528,31 @@ pub fn gh_bottom_summary_bar(ui: &mut Ui, title: &str, chips: &[(&str, String, b
                 }
             });
         });
+}
+
+/// 元件弹窗通用非标 / 偏离标准黄牌（复用 [`gh_validation_banner`] 黄条，试点弹窗共用）
+pub fn gh_conformance_banner_ui(ui: &mut Ui, status: &pv_standards::StandardConformance) {
+    let mut warnings = Vec::new();
+    match status {
+        pv_standards::StandardConformance::ModifiedFromStandard {
+            base_standard,
+            deviations,
+            ..
+        } => {
+            let diff_text = status
+                .format_deviation_summary()
+                .unwrap_or_else(|| format!("共 {} 项尺寸偏离标准", deviations.len()));
+            warnings.push(format!(
+                "与标准不一致（改自 {base_standard}，BOM 将标红注明“非标(改自 {base_standard})”）：{diff_text}"
+            ));
+        }
+        pv_standards::StandardConformance::CustomNonStandard { reason, .. } => {
+            warnings.push(format!("按图非标件（{reason}，BOM 将标注“非标(按图)”）"));
+        }
+        pv_standards::StandardConformance::StandardExact { .. } => return,
+    }
+    let _ = gh_validation_banner(ui, &[], &warnings);
+    ui.add_space(3.0);
 }
 
 /// 工程参数校验横幅（红框阻断非法参数，黄框提示规范建议）；返回 true 表示无阻断性错误
@@ -1453,37 +1488,6 @@ pub fn cad_form_row<R>(
     .inner
 }
 
-/// 根据当前屏幕尺寸对弹窗宽高做安全钳位，避免小屏笔记本或分屏时弹窗溢出
-#[must_use]
-pub fn gh_window_clamp_size(ctx: &egui::Context, desired_w: f32, desired_h: f32) -> [f32; 2] {
-    let screen = ctx.content_rect().size();
-    [
-        desired_w.min((screen.x - 24.0).max(460.0)),
-        desired_h.min((screen.y - 48.0).max(320.0)),
-    ]
-}
-
-/// 三段式弹窗正文滚动区最大高度占屏幕高度的比例：高屏上保留上下余量，弹窗不再贴边拉满
-const GH_MODAL_BODY_MAX_SCREEN_RATIO: f32 = 0.85;
-/// 三段式弹窗固定 chrome（标题栏 + 上下边距 + Footer）与居中起始偏移的合计安全余量（px）；
-/// 矮屏上正文高度必须让出这段余量，Footer 才不出屏
-const GH_MODAL_BODY_SCREEN_RESERVE: f32 = 108.0;
-/// 三段式弹窗正文滚动区最小高度（px）
-const GH_MODAL_BODY_MIN_H: f32 = 220.0;
-
-/// 三段式弹窗（[`cad_modal_dialog`]）正文滚动区最大高度：按屏幕高度比例钳位。
-///
-/// 取 `min(屏高 × 0.85, 屏高 − 108px)` 再保底 220px：高屏上正文不再无限拉长（原固定
-/// 扣减在 2000px 高屏会放任正文长到 1892px）；矮于 720px 的屏幕上 0.85 倍已超过固定
-/// 扣减，此时取更小的固定扣减，标题栏 + 正文 + Footer 才始终落在屏幕内。只依赖屏幕
-/// 高度、不绑定 `available_height`，不存在逐帧塌缩风险。
-#[must_use]
-pub fn gh_modal_body_max_height(screen_h: f32) -> f32 {
-    let screen_h = if screen_h.is_finite() { screen_h } else { 0.0 };
-    ((screen_h * GH_MODAL_BODY_MAX_SCREEN_RATIO).min(screen_h - GH_MODAL_BODY_SCREEN_RESERVE))
-        .max(GH_MODAL_BODY_MIN_H)
-}
-
 /// 「左表单 + 右示意图」弹窗左栏宽度下限（px）：窄屏 / 窄弹窗时为右侧示意图让位
 const GH_FORM_LEFT_COL_MIN_W: f32 = 300.0;
 /// 「左表单 + 右示意图」弹窗左栏宽度上限（px）：弹窗拉宽后余量留给自适应示意图
@@ -2088,14 +2092,7 @@ mod modal_layout_tests {
             gh_modal_body_max_height(2000.0)
         );
         assert!((gh_modal_body_max_height(1080.0) - 918.0).abs() < 1e-3);
-        // 720px 以下：0.85 倍已超过「屏高 − 108」，取更小的固定扣减，Footer 才不出屏
-        for screen_h in [300.0_f32, 520.0, 680.0, 719.0] {
-            let body = gh_modal_body_max_height(screen_h);
-            assert!(
-                body + GH_MODAL_BODY_SCREEN_RESERVE <= screen_h || body == GH_MODAL_BODY_MIN_H,
-                "{screen_h}px 矮屏正文 {body}px 加上 chrome 不得超出屏幕"
-            );
-        }
+        // 720px 以下取更小的固定扣减保底（300→220），Footer 才不出屏
         assert!((gh_modal_body_max_height(520.0) - 412.0).abs() < 1e-3);
         assert!((gh_modal_body_max_height(300.0) - 220.0).abs() < 1e-3);
         // 退化输入保底

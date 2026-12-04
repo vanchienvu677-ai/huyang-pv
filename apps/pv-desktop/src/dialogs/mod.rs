@@ -1,6 +1,5 @@
 //! 三段式参数对话框（左表单 + 右蓝色矢量尺寸示意图 + 底部实时计算查询）
 //! 以及交互式快捷命令面板（按 S 呼出）
-
 use crate::PvStudioApp;
 use crate::dialog_helpers::{
     DialogAction, DialogSheetPreviewSpec, StandardDrivenHeaderState, active_material_preset,
@@ -39,6 +38,8 @@ use pv_viewport::{BackgroundConfig, ViewportColorScheme};
 mod attachments;
 mod attachments_nozzle;
 mod attachments_process;
+mod attachments_saddle;
+mod attachments_sight_glass;
 mod attachments_special;
 mod command_palette;
 mod constructors;
