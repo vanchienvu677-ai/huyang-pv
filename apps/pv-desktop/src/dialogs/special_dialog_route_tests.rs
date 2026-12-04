@@ -78,3 +78,98 @@ fn bracket_support_dialog_route_claims_when_open() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// 安全阀/爆破片弹窗：打开时必须认领路由（含串联型式分支）
+#[test]
+fn safety_relief_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::SafetyReliefDevice {
+        edit_id: None,
+        name: "SV1".to_string(),
+        material: "S30408".to_string(),
+        device_kind: SafetyReliefKind::SafetyValve,
+        dn_mm: 50.0,
+        outlet_dn_mm: 50.0,
+        set_pressure_mpa: 0.8,
+        projection_mm: 400.0,
+        axial_offset_mm: 1200.0,
+        angle_deg: 90.0,
+        axial_datum: AxialDatum::ComponentStart,
+    };
+    assert!(
+        render_special_one_frame(&mut dlg),
+        "安全阀弹窗打开时处理器必须认领路由"
+    );
+    // 串联总成型式分支同样整帧渲染不 panic
+    if let ActiveDialog::SafetyReliefDevice { device_kind, .. } = &mut dlg {
+        *device_kind = SafetyReliefKind::ValveAndDisc;
+    }
+    assert!(render_special_one_frame(&mut dlg), "串联总成帧必须认领路由");
+    Ok(())
+}
+
+/// 呼吸阀/阻火器弹窗：打开时必须认领路由（含成套阻火器分支）
+#[test]
+fn breather_arrestor_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::BreatherAndArrestor {
+        edit_id: None,
+        name: "BV1".to_string(),
+        material: "S30408".to_string(),
+        dn_mm: 80.0,
+        outlet_dn_mm: 80.0,
+        projection_mm: 400.0,
+        axial_offset_mm: 6000.0,
+        angle_deg: 0.0,
+        has_flame_arrestor: true,
+        axial_datum: AxialDatum::ComponentStart,
+    };
+    assert!(
+        render_special_one_frame(&mut dlg),
+        "呼吸阀弹窗打开时处理器必须认领路由"
+    );
+    // 关闭阻火器（单独呼吸阀查表路径）同样整帧渲染不 panic
+    if let ActiveDialog::BreatherAndArrestor {
+        has_flame_arrestor, ..
+    } = &mut dlg
+    {
+        *has_flame_arrestor = false;
+    }
+    assert!(
+        render_special_one_frame(&mut dlg),
+        "单独呼吸阀帧必须认领路由"
+    );
+    Ok(())
+}
+
+/// 排净/放空弹窗：打开时必须认领路由（含弯管条件行分支）
+#[test]
+fn drain_vent_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::DrainAndVentSet {
+        edit_id: None,
+        name: "DR1".to_string(),
+        material: "Q345R".to_string(),
+        dn_mm: 40.0,
+        outlet_dn_mm: 0.0,
+        projection_mm: 300.0,
+        axial_offset_mm: 200.0,
+        angle_deg: 180.0,
+        pn_mpa: 1.6,
+        has_siphon_or_elbow: true,
+        elbow_drop_height_mm: 250.0,
+        has_skirt_sleeve: false,
+        axial_datum: AxialDatum::ComponentStart,
+    };
+    assert!(
+        render_special_one_frame(&mut dlg),
+        "排净放空弹窗打开时处理器必须认领路由"
+    );
+    // 关闭弯管后条件行消失的路径同样整帧渲染不 panic
+    if let ActiveDialog::DrainAndVentSet {
+        has_siphon_or_elbow,
+        ..
+    } = &mut dlg
+    {
+        *has_siphon_or_elbow = false;
+    }
+    assert!(render_special_one_frame(&mut dlg), "无弯管帧必须认领路由");
+    Ok(())
+}
