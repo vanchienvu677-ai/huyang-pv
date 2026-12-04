@@ -2,8 +2,8 @@
 
 use crate::main_parts::shell_wall_thickness_mm;
 use crate::mesh_builders::{
-    make_box, make_helical_tube_mesh, make_hollow_frustum, make_perforated_flange_ring,
-    make_solid_cylinder, make_spherical_dished_head, make_uv_sphere, push_quad,
+    make_box, make_hollow_frustum, make_perforated_flange_ring, make_solid_cylinder,
+    make_spherical_dished_head, make_uv_sphere, push_quad,
 };
 use crate::{EvaluatedScene, RenderPart};
 use glam::{Mat4, Quat, Vec3};
@@ -805,16 +805,16 @@ pub(super) fn build_process_attachment_ext(
                     let pipe_r = ((*gap_or_pipe_dn_mm * 0.5) as f32).clamp(14.0, 90.0);
                     let pitch = (*coil_pitch_mm as f32).max(pipe_r * 2.2);
                     let is_half = att_extra.coil_radius_mm <= 40.0 || att_extra.coil_half_pipe;
-                    let coil_r = if att_extra.coil_radius_mm > 40.0 {
-                        att_extra.coil_radius_mm as f32
-                    } else if is_half {
-                        parent_radius_mm as f32
-                    } else {
-                        parent_radius_mm as f32 + pipe_r
-                    };
+                    let (coil, coil_r) = super::coil_taper::build_coil(
+                        &parent.kind,
+                        z0,
+                        j_len,
+                        pitch,
+                        pipe_r,
+                        parent_radius_mm,
+                        &att_extra,
+                    );
                     let in_rad = (att_extra.coil_inlet_angle_deg as f32).to_radians();
-                    let coil =
-                        make_helical_tube_mesh(coil_r, pipe_r, z0, j_len, pitch, is_half, in_rad);
                     local_mesh.append_transformed(&coil, Mat4::IDENTITY);
                     // 进出口径向接管短管及连接法兰示意
                     let out_rad = (att_extra.coil_outlet_angle_deg as f32).to_radians();

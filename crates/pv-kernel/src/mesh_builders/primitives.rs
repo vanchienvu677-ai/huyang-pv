@@ -147,6 +147,7 @@ pub(crate) fn make_eccentric_hollow_frustum(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn make_helical_tube_mesh(
     coil_r: f32,
+    coil_r_end: f32,
     tube_r: f32,
     z0: f32,
     length: f32,
@@ -155,7 +156,11 @@ pub(crate) fn make_helical_tube_mesh(
     start_angle_rad: f32,
 ) -> CadMesh {
     let mut mesh = CadMesh::default();
-    let r_c = coil_r.max(40.0);
+    // 盘管半径沿轴向从 coil_r 线性变化到 coil_r_end：
+    // 圆柱体上二者相等（等径螺旋），锥体上不相等（锥面螺旋，贴合渐缩母线）。
+    let r_start = coil_r.max(40.0);
+    let r_end = coil_r_end.max(40.0);
+    let dr = r_end - r_start;
     let tr = tube_r.clamp(6.0, 90.0);
     let len = length.max(60.0);
     let p = pitch.max(tr * 1.8);
@@ -177,14 +182,24 @@ pub(crate) fn make_helical_tube_mesh(
             .collect()
     };
 
-    let dz_dtheta = len / sweep_rad;
     let sample_ring = |k: usize| -> (Vec3, Vec3, Vec<Vec3>, Vec<Vec3>) {
         let frac = k as f32 / steps as f32;
         let theta = start_angle_rad + sweep_rad * frac;
         let z = z0 + len * frac;
+        // 半径按轴向进度线性插值：圆柱体 dr=0 时退化为等径，锥体贴合渐缩母线
+        let r_k = r_start + dr * frac;
         let (ct, st) = (theta.cos(), theta.sin());
-        let center = Vec3::new(r_c * ct, r_c * st, z);
-        let tangent = Vec3::new(-r_c * st, r_c * ct, dz_dtheta).normalize_or_zero();
+        let center = Vec3::new(r_k * ct, r_k * st, z);
+        // 切线 = d(center)/d(frac)：
+        //   x = r_k·cosθ → dr·cosθ − r_k·sinθ·dθ/dfrac
+        //   y = r_k·sinθ → dr·sinθ + r_k·cosθ·dθ/dfrac
+        //   z = len
+        let tangent = Vec3::new(
+            dr * ct - r_k * st * sweep_rad,
+            dr * st + r_k * ct * sweep_rad,
+            len,
+        )
+        .normalize_or_zero();
         let radial = Vec3::new(ct, st, 0.0);
         let binorm = tangent.cross(radial).normalize_or_zero();
         let mut pts = Vec::with_capacity(phis.len() + usize::from(half_pipe_outer));
