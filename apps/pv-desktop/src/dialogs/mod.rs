@@ -306,7 +306,7 @@ pub enum ActiveDialog {
         has_heat_tracing: bool,
         has_remote_transmitter: bool,
     },
-    /// 手孔 / 回转盖快开手孔参数对话框（HG/T 21528-2005）
+    /// 手孔 / 回转盖快开手孔参数对话框（HG/T 21528~21535-2014）
     Handhole {
         edit_id: Option<NodeId>,
         name: String,

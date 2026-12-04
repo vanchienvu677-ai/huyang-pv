@@ -1910,13 +1910,9 @@ pub(super) fn try_show_process_attachment_dialog(
             let parent_r_out = pctx.as_ref().map(|p| p.parent_di_mm * 0.5).unwrap_or(0.0);
             let is_edit = edit_id.is_some();
             let btn = "确定";
-            let matched_hh = StandardsCatalog::find_manhole_handhole_exact(
-                true,
-                None,
-                if *is_quick_open { Some("GF") } else { None },
-                dn_mm.round() as u32,
-                *pn_mpa,
-            );
+            // 只在所属手孔分册内匹配；未命中时下方显式披露（图示为经验比例近似，标准号按所属分册标注）
+            let matched_hh =
+                StandardsCatalog::find_handhole(dn_mm.round() as u32, *pn_mpa, *is_quick_open);
             let can_confirm_cell = std::cell::Cell::new(true);
             let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
@@ -2016,7 +2012,10 @@ pub(super) fn try_show_process_attachment_dialog(
                         });
                         let (rect, _) =
                             diagrams::adaptive_diagram_rect(ui, 235.0, 210.0);
-                        let hh_std = matched_hh.map_or("HG/T 21528-2014", |h| h.standard);
+                        let hh_std = matched_hh.map_or(
+                            StandardsCatalog::handhole_series_standard(*pn_mpa, *is_quick_open),
+                            |h| h.standard,
+                        );
                         let hh_mech = matched_hh.map_or(
                             if *is_quick_open {
                                 "快开"
@@ -2058,12 +2057,12 @@ pub(super) fn try_show_process_attachment_dialog(
                     });
                     ui.add_space(4.0);
                     if matched_hh.is_none() {
-                        // 审计 A4（查表收口）：手孔标准未命中时图纸按经验比例绘制，
-                        // 必须显式披露降级，禁止静默当作标准件呈现
-                        ui.colored_label(
-                            Color32::from_rgb(176, 82, 20),
-                            "⚠ 当前 DN/PN 未命中手孔标准原表（图示为经验比例近似），记录将按非标自制件入 BOM；请核对规格或点「按手孔国标同步」拾取已收录规格。",
+                        // 审计 A4（查表收口）：手孔标准未命中时图纸按经验比例绘制，必须显式披露降级，禁止静默当作标准件呈现
+                        let hint = StandardsCatalog::handhole_series_hint(*pn_mpa, *is_quick_open);
+                        let msg = format!(
+                            "⚠ 当前 DN/PN 未命中手孔标准原表（{hint}；图示为经验比例近似），记录将按非标自制件入 BOM，请按该标准原文核对尺寸或改选已收录规格。"
                         );
+                        ui.colored_label(Color32::from_rgb(176, 82, 20), msg);
                     }
                     if let Some(hh) = matched_hh {
                         Frame::new()

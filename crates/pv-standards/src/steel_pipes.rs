@@ -409,19 +409,25 @@ impl PipeScheduleSpec {
     }
 
     /// 按壁厚系列标号取壁厚（mm，支持 SCH20 / SCH40 / STD / SCH80 / XS / SCH160）
+    ///
+    /// `SCH\d+` 按整号精确解析——子串包含匹配会把 "SCH120" 误命中 SCH20、
+    /// "SCH140" 误命中 SCH40（审计 P1 修正，2026-12-04）；表外系列返回 `None`。
     #[must_use]
     pub fn wall_for_schedule(&self, schedule_code: &str) -> Option<f64> {
         let key = schedule_code.trim().to_ascii_uppercase();
-        if key.contains("160") {
-            Some(self.sch160_mm)
-        } else if key.contains("80") || key == "XS" {
-            Some(self.sch80_mm)
-        } else if key.contains("40") || key == "STD" {
-            Some(self.sch40_mm)
-        } else if key.contains("20") {
-            Some(self.sch20_mm)
-        } else {
-            None
+        if let Some(num) = key.strip_prefix("SCH").map(str::trim) {
+            return match num.parse::<u32>() {
+                Ok(160) => Some(self.sch160_mm),
+                Ok(80) => Some(self.sch80_mm),
+                Ok(40) => Some(self.sch40_mm),
+                Ok(20) => Some(self.sch20_mm),
+                _ => None,
+            };
+        }
+        match key.as_str() {
+            "XS" => Some(self.sch80_mm),
+            "STD" => Some(self.sch40_mm),
+            _ => None,
         }
     }
 }

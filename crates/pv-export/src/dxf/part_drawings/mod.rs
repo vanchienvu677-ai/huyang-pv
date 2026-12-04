@@ -993,7 +993,7 @@ pub fn collect_part_drawings(doc: &PvDocument, scene: &EvaluatedScene) -> Vec<Pa
 }
 
 /// 手孔密封面显式回退口径：模型 `AttachmentKind::Handhole` 无密封面型式字段，
-/// 按 HG/T 21528/21535 常用 RF 突面默认绘制（经标题栏非标覆写可修正）
+/// 按所属手孔分册常用 RF 突面默认绘制（经标题栏非标覆写可修正）
 const HANDHOLE_FALLBACK_FACING: &str = "RF";
 
 /// 按归集选项构建全部独立部件图（语言 / 单张图幅与比例覆盖 / 加工图模式）
@@ -1463,8 +1463,7 @@ pub fn collect_part_drawings_with_options(
                     // 径向扩径非标垫片：内外径同步扩大 ΔD（几何按扩径后尺寸）
                     let eff_id = inner_diameter_mm + radial_expand_mm;
                     let eff_od = outer_diameter_mm + radial_expand_mm;
-                    // TODO(扩展点): MainPartExtraMeta 暂无垫片标准/型式字段，
-                    // 默认按 NB/T 47024-2012 非金属软垫片口径；后续 meta 扩充后接入
+                    // TODO(扩展点): MainPartExtraMeta 暂无垫片标准/型式字段，默认按 NB/T 47024-2012 非金属软垫片口径；后续 meta 扩充后接入
                     let gsk_std = "NB/T 47024-2012";
                     let fp = format!(
                         "Gsk|Di{:.1}|Do{:.1}|t{}|Δ{}|{}",
@@ -1498,6 +1497,7 @@ pub fn collect_part_drawings_with_options(
                         StandardsCatalog::find_vessel_gasket(
                             pv_standards::VesselGasketKind::NonMetallicSoft,
                             inner_diameter_mm.round() as u32,
+                            None,
                         ),
                         pv_standards::VesselGasketActual {
                             inner_dia_mm: Some(eff_id),
@@ -2370,7 +2370,9 @@ pub fn collect_part_drawings_with_options(
                         is_quick_open,
                         ..
                     } => {
-                        let std_hint = if *is_quick_open { "21535" } else { "21528" };
+                        let std_hint =
+                            pv_standards::select_handhole_series(*pn_mpa, *is_quick_open)
+                                .map_or("21514", |s| s.code);
                         let fp = format!("HH|DN{}|PN{}|{}", fmt(*dn_mm), *pn_mpa, std_hint);
                         push_group(
                             &mut groups,
@@ -2389,9 +2391,7 @@ pub fn collect_part_drawings_with_options(
                                 pn_mpa: *pn_mpa,
                                 has_repad: false,
                                 mh_std_hint: std_hint.to_string(),
-                                // 模型 `AttachmentKind::Handhole` 无密封面型式字段（仅有 DN/PN/快开），
-                                // 显式回退 HG/T 21528/21535 常用 RF 突面并按 fallback 语义标注，
-                                // 设计确认的其它型式可经非标覆写修正——如实回退，非静默硬编码
+                                // 模型手孔无密封面字段：按所属分册常用 RF 突面回退并标注，其它型式可经非标覆写修正
                                 mh_face_hint: HANDHOLE_FALLBACK_FACING.to_string(),
                                 flange_face_fallback: HANDHOLE_FALLBACK_FACING.to_string(),
                                 open_dir: "水平转臂".to_string(),

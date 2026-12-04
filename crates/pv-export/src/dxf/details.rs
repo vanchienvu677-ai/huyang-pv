@@ -1,7 +1,7 @@
 //! 化工压力容器标准焊接节点与通用附件详图库（不按比例，纯 Rust 参数化绘制）
 //!
 //! 对标 GB/T 150.4 / GB/T 985.1-2008 / GB/T 25198-2023 / HG/T 20583-2020 / NB/T 47041-2014 /
-//! GB/T 151-2014 / NB/T 47065.1~4-2018 / HG/T 21515~21528 / HG/T 21574-2018 / HG/T 20582-2020 /
+//! GB/T 151-2014 / NB/T 47065.1~4-2018 / HG/T 21515~21535 / HG/T 21574-2018 / HG/T 20582-2020 /
 //! HG/T 20678-2023，共 17 张参数化标准工程节点详图卡：
 //! - 基础必选详图（3 项）：
 //!   1. A/B 类对接焊缝坡口详图（60°±5° V 型坡口、钝边、间隙）
@@ -19,7 +19,7 @@
 //!   12. 人孔/设备法兰密封面与螺栓紧固节点（HG/T 21515 / NB/T 47020-2012）
 //!   13. 不等厚受压元件 1:3 锥形削薄与双面焊坡口节点（GB/T 150.4 / GB/T 25198-2023）
 //!   14. 支座地脚螺栓孔定位投影详图（固定圆孔 + 滑动长圆孔，NB/T 47065.1~3-2018）
-//!   15. 人孔/手孔回转盖与螺栓均布装配简图（HG/T 21515~21528）
+//!   15. 人孔/手孔回转盖与螺栓均布装配简图（HG/T 21515~21535）
 //!   16. U 形管换热器弯管区最小弯曲半径节点（GB/T 151-2014）
 //!   17. M12/M16 接地螺栓与 NPT 丝扣管嘴焊接节点（HG/T 20583-2020 / HG/T 20675）
 
@@ -65,7 +65,7 @@ pub enum WeldingDetailKind {
     UnequalThicknessTaperWeld,
     /// 14. 支座地脚螺栓孔定位投影详图（NB/T 47065.1~3-2018）
     SupportAnchorBoltProjection,
-    /// 15. 人孔/手孔回转盖与螺栓均布装配简图（HG/T 21515~21528）
+    /// 15. 人孔/手孔回转盖与螺栓均布装配简图（HG/T 21515~21535）
     ManholeDavitAssemblyDetail,
     /// 16. U 形管换热器弯管区最小弯曲半径节点（GB/T 151-2014）
     UtubeBendZoneDetail,
@@ -346,13 +346,13 @@ pub fn extract_welding_detail_params(doc: &PvDocument) -> WeldingDetailParams {
                         }
                     }
                     AttachmentKind::Handhole { dn_mm, pn_mpa, .. } if manhole_summary.is_none() => {
-                        if let Some(r) = StandardsCatalog::find_manhole_handhole_exact(
-                            true,
-                            None,
-                            None,
-                            dn_mm.round().max(100.0) as u32,
-                            *pn_mpa,
-                        ) {
+                        if let AttachmentKind::Handhole { is_quick_open, .. } = &att.kind
+                            && let Some(r) = StandardsCatalog::find_handhole(
+                                dn_mm.round().max(100.0) as u32,
+                                *pn_mpa,
+                                *is_quick_open,
+                            )
+                        {
                             manhole_summary = Some(ManholeDetailSummary {
                                 dn_mm: *dn_mm,
                                 bolt_count: r.bolt_count,

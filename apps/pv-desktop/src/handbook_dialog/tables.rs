@@ -958,20 +958,25 @@ pub(super) fn render_nelson_and_hazard_tab(ui: &mut egui::Ui, state: &mut CodeHa
         );
     });
     let rec = recommend_nelson_steel(state.nelson_temp_c, state.nelson_h2_mpa);
+    let selected_grade = rec.map(|r| r.steel_grade);
     Frame::new()
         .fill(theme::SURFACE_TOP)
         .stroke(Stroke::new(1.0, theme::ACCENT_BLUE))
         .corner_radius(CornerRadius::same(4))
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
-            ui.label(
-                RichText::new(format!(
+            let text = match rec {
+                Some(rec) => format!(
                     "推荐抗氢钢种：{}（{}）",
                     rec.steel_grade, rec.typical_service
-                ))
-                .size(11.5)
-                .strong()
-                .color(Color32::from_rgb(16, 132, 58)),
+                ),
+                None => "推荐抗氢钢种：无满足工况的收录钢种（超上限，待人工核定）".to_string(),
+            };
+            ui.label(
+                RichText::new(text)
+                    .size(11.5)
+                    .strong()
+                    .color(Color32::from_rgb(16, 132, 58)),
             );
         });
     ui.add_space(4.0);
@@ -985,7 +990,7 @@ pub(super) fn render_nelson_and_hazard_tab(ui: &mut egui::Ui, state: &mut CodeHa
             }
             ui.end_row();
             for r in NELSON_CURVE_TABLE {
-                let hit = r.steel_grade == rec.steel_grade;
+                let hit = selected_grade == Some(r.steel_grade);
                 let col = if hit {
                     Color32::from_rgb(16, 132, 58)
                 } else {

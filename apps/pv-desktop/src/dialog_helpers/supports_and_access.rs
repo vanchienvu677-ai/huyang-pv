@@ -1516,7 +1516,7 @@ mod t2b_dialog_tests {
         assert!(sk_dev.is_non_standard(), "基础环OD偏离必须被检出");
 
         // 2) 垫片：设备法兰垫片查表与偏离标定
-        let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 600);
+        let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 600, None);
         assert!(vg.is_some());
         if let Some(rec) = vg {
             let ok = check_vessel_gasket_conformance(

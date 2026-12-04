@@ -200,7 +200,7 @@ mod tests {
                 &painter,
                 rect,
                 true,
-                "HG/T 21528-2014",
+                "HG/T 21530-2014",
                 "RF",
                 200.0,
                 1.6,

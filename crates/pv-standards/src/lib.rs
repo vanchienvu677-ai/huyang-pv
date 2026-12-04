@@ -42,10 +42,12 @@ pub use accessories::{
 pub use catalog::StandardsCatalog;
 pub use component_tables::{
     ASME_CLASS_FLANGE_STANDARDS, AsmeClassFlangeRecord, BRACKET_SUPPORT_STANDARDS,
-    BracketSupportRecord, GASKET_STANDARDS, GasketStandardRecord, MANHOLE_HANDHOLE_STANDARDS,
-    ManholeHandholeRecord, REINFORCING_PAD_STANDARDS, ReinforcingPadRecord, find_asme_class_flange,
-    find_bracket_support, find_gasket_standard, find_manhole_handhole, find_manhole_handhole_exact,
-    find_reinforcing_pad, oblong_manhole_short_axis_mm,
+    BracketSupportRecord, GASKET_STANDARDS, GasketStandardRecord, HandholeSeries,
+    MANHOLE_HANDHOLE_GENERIC_CITATION, MANHOLE_HANDHOLE_STANDARDS, ManholeHandholeRecord,
+    REINFORCING_PAD_STANDARDS, ReinforcingPadRecord, find_asme_class_flange, find_bracket_support,
+    find_gasket_standard, find_handhole, find_manhole_handhole, find_manhole_handhole_exact,
+    find_reinforcing_pad, handhole_series_standard, oblong_manhole_short_axis_mm,
+    select_handhole_series,
 };
 pub use conformance::{
     DimDeviation, EarLugActual, ExpansionJointActual, HeadActual, LegSupportActual,
@@ -148,7 +150,10 @@ pub use rigid_ring::{
     RIGID_RING_STANDARD, RIGID_RING_SUPPORTS_NB47065_5, RIGID_RING_TRANSCRIPTION_REVIEWED,
     RigidRingMaterialCode, RigidRingSeries, RigidRingSupportRecord, find_rigid_ring_support,
 };
-pub use saddle::types::{SaddleStandardRecord, SaddleType};
+pub use saddle::{
+    SADDLE_TRANSCRIPTION_REVIEWED,
+    types::{SaddleStandardRecord, SaddleType},
+};
 pub use skirt_chair_tables::{
     SKIRT_CHAIR_DIM_STANDARDS, SkirtChairDimRecord, find_skirt_chair_dim,
 };
@@ -165,7 +170,10 @@ pub use support_details::{
     EAR_LUG_DETAIL_STANDARDS, EarLugDetailRecord, LEG_SUPPORT_DETAIL_STANDARDS,
     LegSupportDetailRecord, find_ear_lug_detail_by_code, find_leg_support_detail,
 };
-pub use vessel_flange::{VesselFlangeIndexKey, VesselFlangeRecord, VesselFlangeType};
+pub use vessel_flange::{
+    VESSEL_FLANGE_TRANSCRIPTION_REVIEWED, VesselFlangeIndexKey, VesselFlangeRecord,
+    VesselFlangeType,
+};
 pub use vessel_gaskets::{
     CLASS_SPIRAL_GASKET_STANDARDS, ClassSpiralGasketRecord, KAMMPROFILE_GASKET_STANDARDS,
     KammprofileGasketRecord, RING_JOINT_GASKET_STANDARDS, RingJointGasketRecord,

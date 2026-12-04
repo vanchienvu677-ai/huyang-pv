@@ -232,6 +232,7 @@ pub fn draw_nozzle_table(
                     AttachmentKind::Handhole {
                         dn_mm,
                         pn_mpa,
+                        is_quick_open,
                         projection_mm,
                         axial_offset_mm,
                         angle_deg,
@@ -245,6 +246,13 @@ pub fn draw_nozzle_table(
                         } else {
                             "Q345R".to_string()
                         };
+                        // 连接标准列：按 HG/T 21514-2014 落所属手孔分册（原硬编码 21528 系标准号错位）
+                        let conn_std =
+                            pv_standards::select_handhole_series(*pn_mpa, *is_quick_open)
+                                .map_or_else(
+                                    || String::from("HG/T21514"),
+                                    |s| format!("HG/T{}", s.code),
+                                );
                         nozzles.push(NozzleTableRow {
                             tag: att.name.clone(),
                             dn_mm: *dn_mm,
@@ -253,7 +261,7 @@ pub fn draw_nozzle_table(
                             } else {
                                 lang.pick("常压", "ATM").to_string()
                             },
-                            conn_std: "HG/T21528".to_string(),
+                            conn_std,
                             flange_type: "SO".to_string(),
                             face: "RF".to_string(),
                             pipe_spec: format_pipe_spec(*dn_mm, 0.0, false),
@@ -695,12 +703,17 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
                             push_unique("HG/T 21588-1995 《玻璃板液面计》");
                         }
                     }
-                    AttachmentKind::Handhole { is_quick_open, .. } => {
-                        if *is_quick_open {
-                            push_unique("HG/T 21528-2005 《回转盖板式平焊法兰手孔》");
-                        } else {
-                            push_unique("HG/T 21527-2005 《板式平焊法兰手孔》");
-                        }
+                    AttachmentKind::Handhole {
+                        pn_mpa,
+                        is_quick_open,
+                        ..
+                    } => {
+                        let citation =
+                            pv_standards::select_handhole_series(*pn_mpa, *is_quick_open)
+                                .map_or(pv_standards::MANHOLE_HANDHOLE_GENERIC_CITATION, |s| {
+                                    s.citation
+                                });
+                        push_unique(citation);
                     }
                     AttachmentKind::InsulationSupportRing { .. }
                     | AttachmentKind::InternalBaffleOrPipe { .. } => {

@@ -266,7 +266,7 @@ pub(super) fn render_tab_attachments(app: &mut PvStudioApp, ui: &mut Ui) {
                     ui.menu_button(
                         RichText::new("手孔与仪表 >").size(theme::FONT_LABEL),
                         |ui| {
-                            if ui.button("快开手孔 (HG/T 21528)...").clicked() {
+                            if ui.button("手孔 (HG/T 21528~21535)...").clicked() {
                                 app.open_new_dialog(ActiveDialog::new_handhole(di));
                                 ui.close();
                             }

@@ -566,7 +566,7 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     assert_eq!(th.dn_mm, 500);
 
     // 6. 设备法兰专用垫片与小附件（NB/T 47024~47026 / HG/T 20583）
-    let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 1000)
+    let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 1000, None)
         .ok_or("vessel spiral gasket DN1000")?;
     assert_eq!(vg.dn_mm, 1000);
     let acc = StandardsCatalog::find_small_accessory("GROUND_LUG").ok_or("ground lug")?;

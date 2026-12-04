@@ -677,7 +677,12 @@ impl PvDocument {
             AttachmentKind::TowerInternal { .. } => "NB/T 47041-2014".to_string(),
             AttachmentKind::NameplateAndGround { .. } => "TSG 21-2016".to_string(),
             AttachmentKind::LevelGauge { .. } => "HG/T 21584-2016".to_string(),
-            AttachmentKind::Handhole { .. } => "HG/T 21529-2014".to_string(),
+            // 按 PN / 是否快开落 HG/T 21528~21535-2014 分册；超族时退总则（审计 P0-7）
+            AttachmentKind::Handhole {
+                pn_mpa,
+                is_quick_open,
+                ..
+            } => pv_standards::handhole_series_standard(*pn_mpa, *is_quick_open).to_string(),
             AttachmentKind::InsulationSupportRing { .. } => "SH/T 3098-2011".to_string(),
             AttachmentKind::HelicalStrake { .. } => "NB/T 47041-2014".to_string(),
             AttachmentKind::InternalBaffleOrPipe { .. } => "HG/T 20583-2020".to_string(),

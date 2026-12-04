@@ -1052,7 +1052,7 @@ pub fn show_gasket_dialog(
         VesselGasketKind::NonMetallicSoft
     };
     let std_vessel_gasket = (dn_u >= 300)
-        .then(|| StandardsCatalog::find_vessel_gasket(vg_kind, dn_u))
+        .then(|| StandardsCatalog::find_vessel_gasket(vg_kind, dn_u, None))
         .flatten();
     let std_gasket = find_gasket_standard(dn_u, is_spiral);
     let init_has_std = std_vessel_gasket.is_some() || std_gasket.is_some();
@@ -1096,7 +1096,7 @@ pub fn show_gasket_dialog(
                 VesselGasketKind::NonMetallicSoft
             };
             let std_vessel_gasket = (dn_u >= 300)
-                .then(|| StandardsCatalog::find_vessel_gasket(vg_kind, dn_u))
+                .then(|| StandardsCatalog::find_vessel_gasket(vg_kind, dn_u, None))
                 .flatten();
             let std_gasket = find_gasket_standard(dn_u, is_spiral);
             let has_std_gasket = std_vessel_gasket.is_some() || std_gasket.is_some();

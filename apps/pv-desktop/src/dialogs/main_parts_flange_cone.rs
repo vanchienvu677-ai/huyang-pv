@@ -1000,7 +1000,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         } else {
                             pv_standards::VesselGasketKind::SpiralWound
                         };
-                        if let Some(vg) = StandardsCatalog::find_vessel_gasket(gasket_kind, dn_u32) {
+                        if let Some(vg) = StandardsCatalog::find_vessel_gasket(gasket_kind, dn_u32, Some(pn_bar)) {
                             let kind_name = match vg.kind {
                                 pv_standards::VesselGasketKind::NonMetallicSoft => "非金属软垫片",
                                 pv_standards::VesselGasketKind::SpiralWound => "缠绕垫片",
@@ -1135,6 +1135,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             && let Some(vg) = StandardsCatalog::find_vessel_gasket(
                                 pv_standards::VesselGasketKind::SpiralWound,
                                 dn_u32,
+                                Some(pn_bar),
                             )
                             && vg.outer_dia_mm < *do_mm - 10.0
                         {
@@ -1213,10 +1214,12 @@ pub(super) fn try_show_cone_or_flange_dialog(
                     meta: flange_meta,
                 });
                 if edit_id.is_none() && *paired_with_gasket {
+                    // TODO(标准审核)：本闭包无设计压力上下文，暂传 None；接入压力后应传 Some(pn) 启用 max_pn 过滤
                     let (g_id, g_od) = if dn_u32 >= 300
                         && let Some(vg) = StandardsCatalog::find_vessel_gasket(
                             pv_standards::VesselGasketKind::SpiralWound,
                             dn_u32,
+                            None,
                         )
                         && vg.outer_dia_mm < *do_mm - 10.0
                     {
