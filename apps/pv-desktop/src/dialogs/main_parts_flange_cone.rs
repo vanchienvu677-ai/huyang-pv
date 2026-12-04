@@ -15,14 +15,9 @@ use flange_field_refs::{
     FLANGE_FIELD_CODES, FlangeFieldRefs, flange_detail_derived, flange_seed_pairs,
 };
 use pv_standards::{
-    StandardConformance, VesselFlangeActual, VesselFlangeCurrentValues, VesselFlangeType,
+    VesselFlangeActual, VesselFlangeCurrentValues, VesselFlangeType,
     check_vessel_flange_conformance, vessel_flange_full_field_spec_group,
 };
-
-/// 对话框共用非标 / 偏离标准警告条（委托通用 [`crate::dialog_helpers::gh_conformance_banner_ui`]）
-pub(super) fn render_dialog_conformance_banner(ui: &mut egui::Ui, status: &StandardConformance) {
-    gh_conformance_banner_ui(ui, status);
-}
 
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_cone_or_flange_dialog(
@@ -620,7 +615,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         },
                         None,
                     );
-                    render_dialog_conformance_banner(ui, &vf_conf);
+                    gh_conformance_banner_ui(ui, &vf_conf);
                     ui.add_space(3.0);
                     let lock_vf = std_hdr.lock_to_standard && std_vf_top.is_some();
 

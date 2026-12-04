@@ -1,9 +1,9 @@
 //! 主构件三段式参数对话框（封头、筒体、锥壳、设备法兰、球冠/碟形封头、膨胀节、裙座、垫片、管板、平盖）
 
-use super::main_parts_flange_cone::render_dialog_conformance_banner;
 use super::*;
 use crate::dialog_helpers::{
-    StandardDrivenHeaderState, render_material_mech_card, render_standard_driven_header,
+    StandardDrivenHeaderState, gh_conformance_banner_ui, render_material_mech_card,
+    render_standard_driven_header,
 };
 use pv_standards::{HeadActual, check_head_conformance};
 
@@ -602,7 +602,7 @@ pub(super) fn try_show_main_part_dialog(
                         },
                         None,
                     );
-                    render_dialog_conformance_banner(ui, &eh_conf);
+                    gh_conformance_banner_ui(ui, &eh_conf);
                     ui.add_space(3.0);
                     gh_tab_bar(ui, &mut eh_tab, &["几何信息", "设计条件"]);
 

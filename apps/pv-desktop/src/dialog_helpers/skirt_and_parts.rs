@@ -3,8 +3,8 @@
 use super::{
     DialogAction, DialogSheetPreviewSpec, StandardDrivenHeaderState, build_flat_cover_dialog_sheet,
     build_skirt_dialog_sheet, clear_dialog_sheet_preview, dialog_sheet_toggle_ui,
-    exact_gb150_material, extra_view_kind, gh_bottom_summary_bar, gh_form_left_column_width,
-    gh_group_box, gh_tab_bar, gh_validation_banner, material_picker_ui,
+    exact_gb150_material, extra_view_kind, gh_bottom_summary_bar, gh_conformance_banner_ui,
+    gh_form_left_column_width, gh_group_box, gh_tab_bar, gh_validation_banner, material_picker_ui,
     render_dialog_sheet_preview, render_standard_driven_header, sheet_params_hash,
 };
 use egui::{Color32, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
@@ -15,29 +15,9 @@ use pv_model::{
 };
 use pv_standards::{DimDeviation, StandardConformance, StandardsCatalog, find_skirt_chair_dim};
 
-/// 通用标准偏差 / 按图非标醒目提示条（当尺寸偏离标准或按图定制时自动提醒并在 BOM 标红）
+/// 通用标准偏差 / 按图非标醒目提示条（委托公共实现 `gh_conformance_banner_ui`，文案统一 BOM 口径）
 pub(super) fn render_conformance_banner(ui: &mut egui::Ui, status: &StandardConformance) {
-    let mut warnings = Vec::new();
-    match status {
-        StandardConformance::ModifiedFromStandard {
-            base_standard,
-            deviations,
-            ..
-        } => {
-            let diff_text = status
-                .format_deviation_summary()
-                .unwrap_or_else(|| format!("共 {} 项尺寸偏离标准", deviations.len()));
-            warnings.push(format!(
-                "与标准不一致（改自 {base_standard}，BOM 将标红注明“非标(改自 {base_standard})”）：{diff_text}"
-            ));
-        }
-        StandardConformance::CustomNonStandard { reason, .. } => {
-            warnings.push(format!("按图非标件（{reason}，BOM 将标注“非标(按图)”）"));
-        }
-        StandardConformance::StandardExact { .. } => return,
-    }
-    let _ = gh_validation_banner(ui, &[], &warnings);
-    ui.add_space(3.0);
+    gh_conformance_banner_ui(ui, status);
 }
 
 /// 统一读取/初始化标准驱动头部状态：编辑既有且已偏离标准（或带扩径）的构件时，首帧自动置 `lock_to_standard = false`，
