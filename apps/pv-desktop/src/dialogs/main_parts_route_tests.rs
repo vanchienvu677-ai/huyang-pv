@@ -160,3 +160,61 @@ fn equipment_flange_dialog_route_claims_when_open() -> Result<(), String> {
     assert!(claimed, "设备法兰弹窗打开时处理器必须认领路由");
     Ok(())
 }
+
+/// 单帧无头渲染：断言扩展主构件处理器认领路由且不 panic
+fn render_ext_one_frame(dlg: &mut ActiveDialog) -> bool {
+    let mut app = PvStudioApp::new_for_test();
+    let ctx = Context::default();
+    let mut state = frame_state();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(900.0, 640.0),
+        )),
+        ..Default::default()
+    };
+    let mut claimed = false;
+    let mut out = ctx.run_ui(raw, |_ui| {
+        claimed = main_parts_ext::try_show_main_part_ext_dialog(dlg, &mut app, &ctx, &mut state);
+    });
+    out.textures_delta.clear();
+    claimed
+}
+
+/// 球形/碟形/球冠形封头弹窗：打开时必须认领路由（含型式切换回填路径）
+#[test]
+fn spherical_dished_head_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_spherical_dished_head(1600.0);
+    assert!(
+        render_ext_one_frame(&mut dlg),
+        "球碟封头弹窗打开时处理器必须认领路由"
+    );
+    // 切换碟形封头触发标准回填分支,同样整帧渲染不 panic
+    if let ActiveDialog::SphericalDishedHead { head_kind, .. } = &mut dlg {
+        *head_kind = SphericalHeadKind::Torispherical;
+    }
+    assert!(render_ext_one_frame(&mut dlg), "碟形切换帧必须认领路由");
+    Ok(())
+}
+
+/// 金属波纹膨胀节弹窗：打开时必须认领路由（标准选型联动路径）
+#[test]
+fn expansion_joint_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_expansion_joint(500.0);
+    assert!(
+        render_ext_one_frame(&mut dlg),
+        "膨胀节弹窗打开时处理器必须认领路由"
+    );
+    // 改波数/波高触发补偿量重算路径,同样整帧渲染不 panic
+    if let ActiveDialog::ExpansionJoint {
+        wave_count,
+        wave_height_mm,
+        ..
+    } = &mut dlg
+    {
+        *wave_count = 6;
+        *wave_height_mm = 60.0;
+    }
+    assert!(render_ext_one_frame(&mut dlg), "膨胀节改波帧必须认领路由");
+    Ok(())
+}
