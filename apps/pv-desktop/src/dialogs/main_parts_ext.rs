@@ -840,7 +840,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 ctx,
                 "sphere_shell_param",
                 "球形储罐球壳 · GB/T 12337-2014",
-                [645.0, 415.0],
+                [720.0, 415.0],
                 &mut keep_open,
                 |ui| {
                     ui.horizontal(|ui| {

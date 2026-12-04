@@ -276,3 +276,19 @@ fn tank_roof_dialog_route_claims_when_open() -> Result<(), String> {
     assert!(render_ext_one_frame(&mut dlg), "锥顶帧必须认领路由");
     Ok(())
 }
+
+/// 球形储罐球壳弹窗：打开时必须认领路由（含壁厚不足警示分支）
+#[test]
+fn sphere_shell_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_sphere_shell(6000.0);
+    assert!(
+        render_ext_one_frame(&mut dlg),
+        "球壳弹窗打开时处理器必须认领路由"
+    );
+    // 壁厚降到推荐值以下触发 GB/T 12337 警示与「套用推荐」按钮分支
+    if let ActiveDialog::SphereShell { thickness_mm, .. } = &mut dlg {
+        *thickness_mm = 12.0;
+    }
+    assert!(render_ext_one_frame(&mut dlg), "球壳警示帧必须认领路由");
+    Ok(())
+}
