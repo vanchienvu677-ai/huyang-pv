@@ -8,6 +8,7 @@
 
 mod floating;
 mod form_from_spec;
+mod seal_tubesheet;
 mod sheet_preview;
 mod skirt_and_parts;
 mod supports_and_access;
@@ -18,15 +19,14 @@ pub use form_from_spec::{
     SpecFormState, override_banner_ui, spec_field_row_ui, spec_field_row_ui_with_disabled_hover,
     spec_form_align_standard, spec_form_notes_save, spec_form_session, spec_param_form_ui,
 };
+pub use seal_tubesheet::{show_gasket_dialog, show_tubesheet_dialog};
 pub use sheet_preview::{
     DialogSheetPreviewSpec, build_cone_dialog_sheet, build_cylinder_dialog_sheet,
     build_flat_cover_dialog_sheet, build_skirt_dialog_sheet, build_stiffening_ring_dialog_sheet,
     build_support_leg_lug_dialog_sheet, build_tubesheet_dialog_sheet, clear_dialog_sheet_preview,
     dialog_sheet_toggle_ui, extra_view_kind, render_dialog_sheet_preview, sheet_params_hash,
 };
-pub use skirt_and_parts::{
-    show_flat_cover_dialog, show_gasket_dialog, show_skirt_dialog, show_tubesheet_dialog,
-};
+pub use skirt_and_parts::{show_flat_cover_dialog, show_skirt_dialog};
 pub use supports_and_access::{
     show_ladder_dialog, show_platform_dialog, show_stiffening_ring_dialog, show_support_lug_dialog,
 };
