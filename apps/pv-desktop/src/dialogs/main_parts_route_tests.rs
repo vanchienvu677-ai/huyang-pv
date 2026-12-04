@@ -240,3 +240,39 @@ fn flat_cover_dialog_route_claims_when_open() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// 立式常压储罐底板弹窗：打开时必须认领路由（坡度预设联动路径）
+#[test]
+fn tank_bottom_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_tank_bottom(3000.0);
+    assert!(
+        render_ext_one_frame(&mut dlg),
+        "罐底弹窗打开时处理器必须认领路由"
+    );
+    // 边缘板薄于中幅板触发 GB 50341 警示分支,同样整帧渲染不 panic
+    if let ActiveDialog::TankBottom {
+        annular_ring_thickness_mm,
+        ..
+    } = &mut dlg
+    {
+        *annular_ring_thickness_mm = 6.0;
+    }
+    assert!(render_ext_one_frame(&mut dlg), "罐底警示帧必须认领路由");
+    Ok(())
+}
+
+/// 立式常压储罐顶盖弹窗：打开时必须认领路由（拱顶/锥顶两型式分支）
+#[test]
+fn tank_roof_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_tank_roof(3000.0, TankRoofKind::Dome);
+    assert!(
+        render_ext_one_frame(&mut dlg),
+        "罐顶弹窗打开时处理器必须认领路由"
+    );
+    // 切自支撑锥顶(面积/容积公式与推荐拱高联动)同样整帧渲染不 panic
+    if let ActiveDialog::TankRoof { roof_kind, .. } = &mut dlg {
+        *roof_kind = TankRoofKind::Cone;
+    }
+    assert!(render_ext_one_frame(&mut dlg), "锥顶帧必须认领路由");
+    Ok(())
+}

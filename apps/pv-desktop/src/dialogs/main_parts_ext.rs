@@ -1021,7 +1021,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 ctx,
                 "tank_bottom_param",
                 "立式常压储罐底板 · GB 50341-2014",
-                [640.0, 385.0],
+                [720.0, 415.0],
                 &mut keep_open,
                 |ui| {
                     ui.horizontal(|ui| {
@@ -1035,7 +1035,9 @@ pub(super) fn try_show_main_part_ext_dialog(
                                         .num_columns(2)
                                         .spacing([8.0, 5.0])
                                         .show(ui, |ui| {
-                                            ui.label("名称:");
+                                            ui.label("名称:").on_hover_text(
+                                                "元件名称;编辑时保留原位号,新建默认按型式带出",
+                                            );
                                             ui.text_edit_singleline(name);
                                             ui.end_row();
                                             ui.label("底板材料:");
@@ -1054,22 +1056,19 @@ pub(super) fn try_show_main_part_ext_dialog(
                                                     .speed(50.0),
                                             );
                                             ui.end_row();
-                                            ui.label("中幅板厚 / 边缘板厚:");
-                                            ui.horizontal(|ui| {
-                                                ui.add(
-                                                    egui::DragValue::new(plate_thickness_mm)
-                                                        .range(5.0..=30.0)
-                                                        .speed(0.5)
-                                                        .suffix("mm"),
-                                                );
-                                                ui.label("/");
-                                                ui.add(
-                                                    egui::DragValue::new(annular_ring_thickness_mm)
-                                                        .range(6.0..=36.0)
-                                                        .speed(0.5)
-                                                        .suffix("mm"),
-                                                );
-                                            });
+                                            ui.label("中幅板厚(mm):");
+                                            ui.add(
+                                                egui::DragValue::new(plate_thickness_mm)
+                                                    .range(5.0..=30.0)
+                                                    .speed(0.5),
+                                            );
+                                            ui.end_row();
+                                            ui.label("边缘板厚(mm):");
+                                            ui.add(
+                                                egui::DragValue::new(annular_ring_thickness_mm)
+                                                    .range(6.0..=36.0)
+                                                    .speed(0.5),
+                                            );
                                             ui.end_row();
                                             ui.label("罐底中心坡度:");
                                             ui.horizontal(|ui| {
@@ -1248,7 +1247,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 ctx,
                 "tank_roof_param",
                 "立式常压储罐顶盖 · GB 50341-2014（自支撑拱顶 / 锥顶）",
-                [640.0, 385.0],
+                [720.0, 415.0],
                 &mut keep_open,
                 |ui| {
                     ui.horizontal(|ui| {
@@ -1273,7 +1272,9 @@ pub(super) fn try_show_main_part_ext_dialog(
                                             );
                                         });
                                         ui.end_row();
-                                        ui.label("名称:");
+                                        ui.label("名称:").on_hover_text(
+                                            "按罐顶型式带出「自支撑拱顶/锥顶」,可改",
+                                        );
                                         ui.text_edit_singleline(name);
                                         ui.end_row();
                                         ui.label("顶板材料:");
