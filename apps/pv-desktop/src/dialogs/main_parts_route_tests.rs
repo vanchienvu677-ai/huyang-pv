@@ -91,3 +91,72 @@ fn cylinder_dialog_route_claims_when_open() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// 锥壳变径段弹窗：打开时必须认领路由（含偏心与折边联动路径）
+#[test]
+fn cone_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut app = PvStudioApp::new_for_test();
+    let ctx = Context::default();
+    let mut state = frame_state();
+    let mut dlg = ActiveDialog::new_cone(1600.0);
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(900.0, 640.0),
+        )),
+        ..Default::default()
+    };
+    let mut claimed = false;
+    let mut out = ctx.run_ui(raw, |_ui| {
+        claimed = main_parts_flange_cone::try_show_cone_or_flange_dialog(
+            &mut dlg, &mut app, &ctx, &mut state,
+        );
+    });
+    out.textures_delta.clear();
+    assert!(claimed, "锥壳弹窗打开时处理器必须认领路由");
+    // 偏心锥分支（互算模式联动）同样整帧渲染不 panic
+    if let ActiveDialog::Cone { cone_kind, .. } = &mut dlg {
+        *cone_kind = "偏心带折边".to_string();
+    }
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(900.0, 640.0),
+        )),
+        ..Default::default()
+    };
+    let mut claimed2 = false;
+    let mut out2 = ctx.run_ui(raw, |_ui| {
+        claimed2 = main_parts_flange_cone::try_show_cone_or_flange_dialog(
+            &mut dlg, &mut app, &ctx, &mut state,
+        );
+    });
+    out2.textures_delta.clear();
+    assert!(claimed2, "偏心锥分支帧必须认领路由");
+    Ok(())
+}
+
+/// 设备法兰弹窗：打开时必须认领路由（FieldSpec 骨架播种路径）
+#[test]
+fn equipment_flange_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut app = PvStudioApp::new_for_test();
+    let ctx = Context::default();
+    let mut state = frame_state();
+    let mut dlg = ActiveDialog::new_flange(1600.0);
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(900.0, 640.0),
+        )),
+        ..Default::default()
+    };
+    let mut claimed = false;
+    let mut out = ctx.run_ui(raw, |_ui| {
+        claimed = main_parts_flange_cone::try_show_cone_or_flange_dialog(
+            &mut dlg, &mut app, &ctx, &mut state,
+        );
+    });
+    out.textures_delta.clear();
+    assert!(claimed, "设备法兰弹窗打开时处理器必须认领路由");
+    Ok(())
+}

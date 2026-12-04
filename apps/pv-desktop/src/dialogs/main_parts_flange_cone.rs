@@ -104,8 +104,8 @@ pub(super) fn try_show_cone_or_flange_dialog(
             let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
                 "cone_param",
-                "锥壳变径段 (GB/T 150.3-2024)",
-                [670.0, 520.0],
+                "锥壳变径段 · GB/T 150.3-2024",
+                [720.0, 520.0],
                 &mut keep_open,
                 |ui| {
                     gh_tab_bar(ui, &mut cone_tab, &["几何信息", "折边与材料规范"]);
@@ -585,7 +585,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
             let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
                 "vessel_flange_param",
-                "设备法兰与配对螺柱 (NB/T 47021~47023)",
+                "设备法兰与配对螺柱 · NB/T 47021~47023",
                 [720.0, 620.0],
                 &mut keep_open,
                 |ui| {
