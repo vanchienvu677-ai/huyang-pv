@@ -219,8 +219,8 @@ pub(super) fn try_show_saddle_dialog(
         let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
                 "saddle_param",
-                "卧式鞍座 (NB/T 47065.1-2018)",
-                [745.0, 580.0],
+                "卧式鞍座 · NB/T 47065.1-2018",
+                [720.0, 580.0],
                 &mut keep_open,
                 |ui| {
                     let mut errs = Vec::new();

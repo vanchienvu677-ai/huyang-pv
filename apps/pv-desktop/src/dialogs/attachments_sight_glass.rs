@@ -72,7 +72,7 @@ pub(super) fn try_show_sight_glass_dialog(
                 ctx,
                 "sight_glass_param",
                 "压力容器视镜 · NB/T 47017-2011 / HG/T 21619~21620",
-                [685.0, 480.0],
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -197,12 +197,11 @@ pub(super) fn try_show_sight_glass_dialog(
                                     ui.label("外伸高度 H(mm):");
                                     ui.add(egui::DragValue::new(projection_mm).range(250.0..=4000.0).speed(10.0));
                                     ui.end_row();
-                                    ui.label("轴向距 / 方位角:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
-                                        ui.label("°:");
-                                        ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
-                                    });
+                                    ui.label("轴向距(mm):");
+                                    ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
+                                    ui.end_row();
+                                    ui.label("方位角(°):");
+                                    ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
                                     ui.end_row();
                                 });
                             });
