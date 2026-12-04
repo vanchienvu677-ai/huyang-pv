@@ -470,13 +470,25 @@ fn detect_kind(text: &str) -> Result<EquipmentKind, PlannerError> {
     kind.ok_or(PlannerError::AmbiguousKind(hits))
 }
 
-/// 数字抽取：关键词后（可跨空格/等号/冒号）的第一个数
+/// 数字抽取：关键词后（可跨空格/等号/冒号/单位前缀）的第一个数
+///
+/// 修复记录（PDF 尺寸误读）：
+/// - 原实现只 trim `= : 为 是 约`，遇到 `筒体长 L=3000` 时首字符 `L` 非数字，整段解析失败；
+///   补上 `L/l/D/d/H/h` 等常见单位前缀。
+/// - 单字关键词"长"/"高"会命中无关描述（如 `高 20 英寸`），把小数字误当筒长
+///   （`straight_length_mm=20` 的来源）。这里对纯单字关键词要求"数字 + 长度单位"上下文，
+///   避免把英寸/个数等无关数值读入。
 fn number_after(text: &str, keys: &[&str]) -> Option<f64> {
+    // 长度类单位：命中这些才算合法尺寸；非长度单位（如英寸/°/个）直接跳过
+    const LENGTH_UNITS: &[&str] = &["mm", "MM", "cm", "CM", "m", "M", "毫米", "厘米", "米"];
     for key in keys {
+        let single_char = key.chars().count() == 1;
         let mut from = 0usize;
         while let Some(pos) = text[from..].find(key) {
             let rest = &text[from + pos + key.len()..];
-            let cleaned = rest.trim_start_matches([' ', '=', ':', '：', '为', '是', '约']);
+            let cleaned = rest.trim_start_matches([
+                ' ', '=', ':', '：', '为', '是', '约', 'L', 'l', 'D', 'd', 'H', 'h', 'Φ', 'φ',
+            ]);
             let num: String = cleaned
                 .chars()
                 .take_while(|c| c.is_ascii_digit() || *c == '.')
@@ -484,6 +496,17 @@ fn number_after(text: &str, keys: &[&str]) -> Option<f64> {
             if let Ok(v) = num.parse::<f64>()
                 && v > 0.0
             {
+                // 单字关键词：必须有长度单位紧随其后，或数值本身处于合理尺寸量级
+                if single_char {
+                    let after_num = &cleaned[num.len()..];
+                    let has_length_unit = LENGTH_UNITS
+                        .iter()
+                        .any(|u| after_num.trim_start().starts_with(u));
+                    if !has_length_unit && !(100.0..=100_000.0).contains(&v) {
+                        from += pos + key.len();
+                        continue;
+                    }
+                }
                 return Some(v);
             }
             from += pos + key.len();

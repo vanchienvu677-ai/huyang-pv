@@ -35,6 +35,12 @@ pub enum BuildStep {
         /// 材料牌号
         material: String,
     },
+    /// 对齐支座数量：向导默认写死 4 个耳座，DesignSpec 可指定其他数量，
+    /// 新增此步骤在读-改-写附属件时按规格同步 count 与名称。
+    AlignSupportCount {
+        /// 规格要求的支座数量
+        count: u32,
+    },
 }
 
 /// 计划/执行错误
@@ -209,6 +215,13 @@ pub fn plan_spec_with_tech_spec(
                 },
             )));
         }
+    }
+    // 支座数量对齐：向导默认写死 4 个耳座，DesignSpec 指定了不同数量时同步改。
+    // 修复 `supports.count` 被忽略导致 selfcheck diff（expected 2 / actual 4）。
+    if let Some(sup) = &spec.supports
+        && spec.kind.uses_wizard()
+    {
+        steps.push(BuildStep::AlignSupportCount { count: sup.count });
     }
     // 向导型式的封头厚度对齐：规格断言了 heads 时逐个 Update（向导默认取壳体等厚）
     if spec.kind.uses_wizard() && !spec.heads.is_empty() {
@@ -400,6 +413,52 @@ pub fn run_plan(
                         material: material.clone(),
                         kind,
                     });
+                    receipts.push(BuildReceipt {
+                        step: i,
+                        kind: ReceiptKind::Dispatched(engine.status_message.clone()),
+                    });
+                }
+                BuildStep::AlignSupportCount { count } => {
+                    // 先只读定位所有 SupportLug 附属件（收集 id + 构造更新参数），
+                    // 避免持有 borrow 的同时调用 try_dispatch。
+                    let updates: Vec<(pv_model::NodeId, String, pv_model::AttachmentKind)> = engine
+                        .current()
+                        .into_iter()
+                        .flat_map(|tab| tab.doc.assemblies.iter())
+                        .flat_map(|ap| ap.main_chain.iter())
+                        .flat_map(|mc| mc.attachments.iter())
+                        .filter_map(|att| match &att.kind {
+                            pv_model::AttachmentKind::SupportLug {
+                                axial_offset_mm,
+                                count: old_count,
+                                start_angle_deg,
+                                slotted_hole,
+                            } if old_count != count => Some((
+                                att.id,
+                                format!("耳座×{count}"),
+                                pv_model::AttachmentKind::SupportLug {
+                                    axial_offset_mm: *axial_offset_mm,
+                                    count: *count,
+                                    start_angle_deg: *start_angle_deg,
+                                    slotted_hole: *slotted_hole,
+                                },
+                            )),
+                            _ => None,
+                        })
+                        .collect();
+                    for (node_id, name, kind) in updates {
+                        let material = engine
+                            .current()
+                            .and_then(|t| t.doc.find_attachment(node_id))
+                            .map(|a| a.material.clone())
+                            .unwrap_or_else(|| "Q235B".to_string());
+                        let _ = engine.try_dispatch(EngineCommand::UpdateAttachment {
+                            node_id,
+                            name,
+                            material,
+                            kind,
+                        });
+                    }
                     receipts.push(BuildReceipt {
                         step: i,
                         kind: ReceiptKind::Dispatched(engine.status_message.clone()),
@@ -641,6 +700,66 @@ mod tech_spec_tests {
         assert_eq!(meta.design_life_note(), None);
         assert_eq!(meta.supervision_note(), None);
         assert_eq!(meta.filler_info(), None);
+        Ok(())
+    }
+
+    /// 回归：DesignSpec 的 supports.count 必须落地，向导默认写死 4 不能覆盖规格。
+    #[test]
+    fn support_count_from_spec_overrides_wizard_default() -> Result<(), String> {
+        let mut spec = batch_spec(EquipmentKind::VerticalVessel);
+        spec.supports = Some(spec::SupportsSpec {
+            kind: spec::SupportKind::SupportLug,
+            count: 2,
+            material: spec::Sourced::user("Q235B".to_string()),
+        });
+
+        let plan = plan_spec(&spec).map_err(|e| format!("计划失败: {e:?}"))?;
+        let mut engine = PvEngine::new();
+        let (tab_idx, _) =
+            run_plan(&mut engine, &plan, &spec).map_err(|e| format!("构建失败: {e:?}"))?;
+        let doc = &engine.tabs[tab_idx].doc;
+        let actual: u32 = doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .flat_map(|mc| mc.attachments.iter())
+            .filter_map(|att| match &att.kind {
+                pv_model::AttachmentKind::SupportLug { count, .. } => Some(*count),
+                _ => None,
+            })
+            .sum();
+        assert_eq!(
+            actual, 2,
+            "规格指定 2 个耳座，向导默认 4 应被覆盖，实际 {actual}"
+        );
+        Ok(())
+    }
+
+    /// 回归：replace_active 原位替换当前标签页，标签页数不增、tab_uid 保留
+    #[test]
+    fn replace_active_reuses_current_tab() -> Result<(), String> {
+        use crate::selfcheck::{BuildTarget, build_from_spec_into};
+
+        let spec = batch_spec(EquipmentKind::VerticalVessel);
+        let mut engine = PvEngine::new();
+        // 先新建一页作为"当前激活页"
+        let (_idx, _) = run_plan(
+            &mut engine,
+            &plan_spec(&spec).map_err(|e| format!("{e:?}"))?,
+            &spec,
+        )
+        .map_err(|e| format!("首次构建失败: {e:?}"))?;
+        let tabs_before = engine.tabs.len();
+        let uid_before = engine.tabs[engine.active_tab].tab_uid;
+
+        build_from_spec_into(&mut engine, &spec, BuildTarget::ReplaceActive)
+            .map_err(|e| format!("原位替换失败: {e:?}"))?;
+
+        assert_eq!(engine.tabs.len(), tabs_before, "原位替换不应新增标签页");
+        assert_eq!(
+            engine.tabs[engine.active_tab].tab_uid, uid_before,
+            "原位替换必须保留原 tab_uid（UI 视口缓存以 uid 为键）"
+        );
         Ok(())
     }
 }

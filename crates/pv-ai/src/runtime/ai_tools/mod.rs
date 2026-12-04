@@ -120,6 +120,44 @@ fn split_deepest_existing(p: &Path) -> (PathBuf, Vec<std::ffi::OsString>) {
     (ancestor, rest)
 }
 
+/// 递归内联 JSON Schema 中 `$ref` 引用的 `$defs`（契约可发现性修复）。
+///
+/// `describe_command` 原实现只返回 `schema_defs_available` 键名列表，外部 Agent
+/// 无从得知 `Cone{d1_mm,...}`、`MainComponentKind` 等类型的实际字段。本函数把
+/// 被引用的定义内联进 schema，`visited` 集合防循环引用无限递归（遇环或缺失保留原 `$ref`）。
+pub(crate) fn expand_schema_defs(schema: &Value, defs: &Value) -> Value {
+    fn walk(
+        schema: &Value,
+        defs: &Value,
+        visited: &mut std::collections::HashSet<String>,
+    ) -> Value {
+        match schema {
+            Value::Object(obj) => {
+                if let Some(Value::String(ref_name)) = obj.get("$ref") {
+                    let name = ref_name.rsplit('/').next().unwrap_or(ref_name).to_string();
+                    if visited.insert(name.clone())
+                        && let Some(def) = defs.get(&name)
+                    {
+                        return walk(def, defs, visited);
+                    }
+                    return schema.clone();
+                }
+                let mut out = serde_json::Map::new();
+                for (k, v) in obj {
+                    if k == "$defs" {
+                        continue;
+                    }
+                    out.insert(k.clone(), walk(v, defs, visited));
+                }
+                Value::Object(out)
+            }
+            Value::Array(arr) => Value::Array(arr.iter().map(|v| walk(v, defs, visited)).collect()),
+            other => other.clone(),
+        }
+    }
+    walk(schema, defs, &mut std::collections::HashSet::new())
+}
+
 /// 全部 MCP 工具定义列表（供 `tools/list` 返回）
 #[must_use]
 pub fn ai_tool_definitions() -> Value {
@@ -149,12 +187,16 @@ pub fn ai_tool_definitions() -> Value {
         },
         {
             "name": "describe_command",
-            "description": "查询单条命令或 EngineCommand 变体的详细文档与 JSON 参数 Schema",
+            "description": "查询单条命令或 EngineCommand 变体的详细文档与 JSON 参数 Schema。默认内联展开 $ref 引用的 $defs（契约可发现性修复），外部 Agent 可直接看到 Cone 等类型的完整字段；设 expand_defs=false 可只看键名。",
             "inputSchema": {
                 "type": "object",
                 "required": ["command"],
                 "properties": {
-                    "command": { "type": "string" }
+                    "command": { "type": "string" },
+                    "expand_defs": {
+                        "type": "boolean",
+                        "description": "是否递归内联展开 $ref 引用的 $defs，默认 true"
+                    }
                 }
             }
         },
@@ -423,11 +465,18 @@ pub fn ai_tool_definitions() -> Value {
         },
         {
             "name": "build_from_spec",
-            "description": "按 DesignSpec JSON 经命令引擎构建设备并返回自检首报（差异/DRC/不变量）",
+            "description": "按 DesignSpec JSON 经命令引擎构建设备并返回自检首报（差异/DRC/不变量）。target=replace_active 时原位替换当前激活标签页（保留 tab_uid），避免重复文档堆积；默认 new_tab 新建标签页。",
             "inputSchema": {
                 "type": "object",
                 "required": ["spec_json"],
-                "properties": { "spec_json": { "type": "object" } }
+                "properties": {
+                    "spec_json": { "type": "object" },
+                    "target": {
+                        "type": "string",
+                        "enum": ["new_tab", "replace_active"],
+                        "description": "构建目标，默认 new_tab"
+                    }
+                }
             }
         },
         {
@@ -723,5 +772,42 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&ws);
         Ok(())
+    }
+
+    /// 契约可发现性：$ref 引用的 $defs 必须被内联展开，外部 Agent 才能看到完整字段
+    #[test]
+    fn expand_schema_defs_inlines_refs_and_guards_cycles() {
+        let defs = json!({
+            "MainComponentKind": {
+                "oneOf": [{ "const": "Cone" }, { "const": "Cylinder" }]
+            },
+            "HeadSpec": {
+                "type": "object",
+                "properties": { "kind": { "$ref": "#/$defs/MainComponentKind" } }
+            },
+            "Recursive": {
+                "type": "object",
+                "properties": { "next": { "$ref": "#/$defs/Recursive" } }
+            }
+        });
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "head": { "$ref": "#/$defs/HeadSpec" },
+                "loop": { "$ref": "#/$defs/Recursive" }
+            }
+        });
+
+        let out = expand_schema_defs(&schema, &defs);
+
+        // HeadSpec 被展开，其内部的 MainComponentKind 也递归展开
+        let head = &out["properties"]["head"];
+        assert_eq!(head["type"], "object");
+        assert_eq!(head["properties"]["kind"]["oneOf"][0]["const"], "Cone");
+        // 循环引用不能无限递归，保留 $ref
+        assert_eq!(
+            out["properties"]["loop"]["properties"]["next"]["$ref"],
+            "#/$defs/Recursive"
+        );
     }
 }

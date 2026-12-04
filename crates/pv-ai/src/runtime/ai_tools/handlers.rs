@@ -357,9 +357,21 @@ pub(super) fn dispatch_inner(
                 .ok_or_else(|| (-32602, "缺少 spec_json 参数".to_string()))?;
             let spec = pv_model::spec::parse_spec_json(&spec_val.to_string())
                 .map_err(|e| (-32602, format!("DesignSpec 解析失败: {e}")))?;
-            let report = pv_engine::selfcheck::build_from_spec(engine, &spec)
+            // target: "new_tab"(默认) | "replace_active"(原位替换，避免重复文档)
+            let target = match args.get("target").and_then(Value::as_str) {
+                Some("replace_active") => pv_engine::selfcheck::BuildTarget::ReplaceActive,
+                _ => pv_engine::selfcheck::BuildTarget::NewTab,
+            };
+            let report = pv_engine::selfcheck::build_from_spec_into(engine, &spec, target)
                 .map_err(|e| (-32000, format!("构建失败: {e:?}")))?;
-            summary_line = format!("按 DesignSpec 构建完成（converged={}）", report.converged);
+            let target_label = match target {
+                pv_engine::selfcheck::BuildTarget::ReplaceActive => "原位替换",
+                pv_engine::selfcheck::BuildTarget::NewTab => "新建标签页",
+            };
+            summary_line = format!(
+                "按 DesignSpec 构建完成（{target_label}，converged={}）",
+                report.converged
+            );
             report_summary(&report)
         }
         "extract_spec" => {
@@ -766,10 +778,20 @@ fn handle_describe_command(args: &Value) -> Result<Value, (i32, String)> {
         ));
     }
 
+    // 默认内联展开 $ref 引用的 $defs，让外部 Agent 直接看到完整字段契约
+    let expand_defs = args
+        .get("expand_defs")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let expanded_schema = match (&variant_schema, expand_defs) {
+        (Some(schema), true) => Some(super::expand_schema_defs(schema, &defs)),
+        _ => variant_schema,
+    };
+
     Ok(json!({
         "query": query,
         "registered_command": reg_match,
-        "engine_command_variant_schema": variant_schema,
+        "engine_command_variant_schema": expanded_schema,
         "schema_defs_available": defs.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
     }))
 }
