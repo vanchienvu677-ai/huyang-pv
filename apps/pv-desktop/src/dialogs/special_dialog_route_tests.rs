@@ -173,3 +173,96 @@ fn drain_vent_dialog_route_claims_when_open() -> Result<(), String> {
     assert!(render_special_one_frame(&mut dlg), "无弯管帧必须认领路由");
     Ok(())
 }
+
+/// 保温支承圈弹窗：打开时必须认领路由（新建模式默认 3 圈查表路径）
+#[test]
+fn insulation_ring_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_insulation_support_ring();
+    assert!(
+        render_special_one_frame(&mut dlg),
+        "保温支承圈弹窗打开时处理器必须认领路由"
+    );
+    Ok(())
+}
+
+/// 入口防冲板/破涡器/液体分布管弹窗：打开时必须认领路由（含型式切换分支）
+#[test]
+fn internal_baffle_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_internal_baffle();
+    assert!(
+        render_special_one_frame(&mut dlg),
+        "防冲板弹窗打开时处理器必须认领路由"
+    );
+    // 切换液体分布管型式（示意图与摘要联动）同样整帧渲染不 panic
+    if let ActiveDialog::InternalBaffleOrPipe { baffle_kind, .. } = &mut dlg {
+        *baffle_kind = InternalBaffleKind::DistributorPipe;
+    }
+    assert!(render_special_one_frame(&mut dlg), "分布管帧必须认领路由");
+    Ok(())
+}
+
+/// 整体夹套/外半管盘管弹窗：打开时必须认领路由（含螺距条件行分支）
+#[test]
+fn jacket_coil_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_external_jacket();
+    assert!(
+        render_special_one_frame(&mut dlg),
+        "夹套盘管弹窗打开时处理器必须认领路由"
+    );
+    // 切换整体夹套后半管螺距条件行消失,同样整帧渲染不 panic
+    if let ActiveDialog::ExternalJacketOrCoil { jacket_kind, .. } = &mut dlg {
+        *jacket_kind = JacketKind::OverallJacket;
+    }
+    assert!(render_special_one_frame(&mut dlg), "整体夹套帧必须认领路由");
+    Ok(())
+}
+
+/// 顶置搅拌器总成弹窗：打开时必须认领路由（桨径比校核路径）
+#[test]
+fn agitator_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_agitator(1600.0);
+    assert!(
+        render_special_one_frame(&mut dlg),
+        "搅拌器弹窗打开时处理器必须认领路由"
+    );
+    // 桨径改大触发 d/Di 越界警示分支,同样整帧渲染不 panic
+    if let ActiveDialog::AgitatorAssembly {
+        impeller_diameter_mm,
+        ..
+    } = &mut dlg
+    {
+        *impeller_diameter_mm = 1400.0;
+    }
+    assert!(
+        render_special_one_frame(&mut dlg),
+        "搅拌大桨径帧必须认领路由"
+    );
+    Ok(())
+}
+
+/// 牺牲阳极防腐块组弹窗：打开时必须认领路由（总净重汇总路径）
+#[test]
+fn cathodic_anode_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_cathodic_anode();
+    assert!(
+        render_special_one_frame(&mut dlg),
+        "牺牲阳极弹窗打开时处理器必须认领路由"
+    );
+    Ok(())
+}
+
+/// 自定义非标部件弹窗：打开时必须认领路由（含圆柱切除条件行分支）
+#[test]
+fn custom_part_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_custom_part(1600.0);
+    assert!(
+        render_special_one_frame(&mut dlg),
+        "自定义部件弹窗打开时处理器必须认领路由"
+    );
+    // 切换圆柱/圆管形态(尺寸明细行联动)同样整帧渲染不 panic
+    if let ActiveDialog::CustomPart { shape_mode, .. } = &mut dlg {
+        *shape_mode = 1;
+    }
+    assert!(render_special_one_frame(&mut dlg), "圆管形态帧必须认领路由");
+    Ok(())
+}
