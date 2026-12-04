@@ -57,6 +57,10 @@ pub(crate) use modeling_context::resolve_target_main_id;
 #[path = "roundtrip_tests.rs"]
 mod roundtrip_tests;
 
+#[cfg(test)]
+#[path = "process_dialog_route_tests.rs"]
+mod process_dialog_route_tests;
+
 pub use command_palette::show_command_palette;
 
 /// 装配点基准姿态模式（立 / 卧 / 斜三态）
