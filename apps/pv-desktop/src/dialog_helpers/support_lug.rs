@@ -1,7 +1,9 @@
-//! 立式耳座三段式参数弹窗（自 `supports_and_access` 纯搬运拆出，不改任何行为）
+//! 立式耳座三段式参数弹窗（自 `supports_and_access` 纯搬运拆出后按统一规范整改）
 //!
 //! 拆分原因：supports_and_access.rs 顶在行数棘轮基线（只降不升），耳座整改
 //! 需要落行空间；本文件为新文件（硬上限 1500）。
+//! 整改：窗口归一 S 档 720×480、标题收敛「中文名 · 主标准号」、示意图画布
+//! 改自适应尺寸（替代写死 225×185），并补无头渲染冒烟测试。
 
 use super::skirt_and_parts::{load_dialog_std_hdr, render_conformance_banner};
 use super::{
@@ -47,8 +49,8 @@ pub fn show_support_lug_dialog(
     let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
         "support_lug_param",
-        "立式耳式支座 · NB/T 47065.3 / NB/T 47065.5",
-        [620.0, 425.0],
+        "立式耳式支座 · NB/T 47065.3-2018",
+        [720.0, 480.0],
         keep_open,
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
@@ -191,8 +193,7 @@ pub fn show_support_lug_dialog(
                             },
                         );
                     } else {
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(225.0, 185.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 225.0, 185.0);
                         diagrams::draw_lug_support_diagram(
                             ui.painter(),
                             rect,
@@ -289,4 +290,93 @@ pub fn show_support_lug_dialog(
     })
     .flatten();
     (action, cmd)
+}
+
+#[cfg(test)]
+mod support_lug_route_tests {
+    use super::*;
+
+    /// 耳座弹窗无头渲染不 panic（连跑两帧覆盖标准头状态持久化路径）
+    #[test]
+    fn support_lug_dialog_renders_headless_without_panic() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let pctx = ParentMountContext {
+            parent_id: 1,
+            parent_name: "塔体".to_string(),
+            parent_di_mm: 1600.0,
+            parent_length_mm: 9000.0,
+            start_el_mm: 0.0,
+        };
+        for _frame in 0..2 {
+            let mut keep_open = true;
+            let mut name = "耳座2个".to_string();
+            let mut material = "Q345R".to_string();
+            let mut axial = 750.0_f64;
+            let mut count = 2_u32;
+            let mut angle = 0.0_f64;
+            let mut slotted = true;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(900.0, 640.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |_ui| {
+                let (_action, _cmd) = show_support_lug_dialog(
+                    &ctx,
+                    &mut keep_open,
+                    Some("Q345R"),
+                    Some(&pctx),
+                    None,
+                    &mut name,
+                    &mut material,
+                    &mut axial,
+                    &mut count,
+                    &mut angle,
+                    &mut slotted,
+                );
+            });
+            out.textures_delta.clear();
+        }
+        Ok(())
+    }
+
+    /// 编辑模式（名称命中标准型号代码，标准头锁定路径）整帧渲染不 panic
+    #[test]
+    fn support_lug_dialog_edit_mode_renders_headless() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let mut keep_open = true;
+        let mut name = "耳式支座 A2".to_string();
+        let mut material = "Q235B".to_string();
+        let mut axial = 1200.0_f64;
+        let mut count = 4_u32;
+        let mut angle = 90.0_f64;
+        let mut slotted = false;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(900.0, 640.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |_ui| {
+            let (_action, _cmd) = show_support_lug_dialog(
+                &ctx,
+                &mut keep_open,
+                Some("Q235B"),
+                None,
+                Some(7),
+                &mut name,
+                &mut material,
+                &mut axial,
+                &mut count,
+                &mut angle,
+                &mut slotted,
+            );
+        });
+        out.textures_delta.clear();
+        assert!(keep_open, "编辑帧未点击按钮时 keep_open 必须保持 true");
+        Ok(())
+    }
 }
