@@ -416,7 +416,7 @@ pub fn show_skirt_dialog(
         ctx,
         "skirt_param",
         "塔器裙座 · NB/T 47041-2014",
-        [700.0, 535.0],
+        [720.0, 535.0],
         keep_open,
         |ui| {
             let has_skirt_std =
@@ -1058,7 +1058,7 @@ pub fn show_flat_cover_dialog(
         ctx,
         "flat_cover_param",
         "平盖封头 · GB/T 150.3-2024",
-        [655.0, 425.0],
+        [720.0, 480.0],
         keep_open,
         |ui| {
             let hdr_out =
@@ -1090,7 +1090,7 @@ pub fn show_flat_cover_dialog(
                             .spacing([8.0, 5.0])
                             .show(ui, |ui| {
                                 ui.label("名称:");
-                                ui.text_edit_singleline(name);
+                                ui.text_edit_singleline(name).on_hover_text("平盖外径 Do 默认随装配内径；厚度可点「焊接K=0.25 / 螺栓K=0.30」参考值一键补齐");
                                 ui.end_row();
                                 ui.label("材料:");
                                 material_picker_ui(ui, "fc_mat", material, shell_mat, 140.0);
@@ -1191,8 +1191,7 @@ pub fn show_flat_cover_dialog(
                             },
                         );
                     } else {
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::new(225.0, 160.0), egui::Sense::hover());
+                        let (rect, _) = diagrams::adaptive_diagram_rect(ui, 225.0, 160.0);
                         diagrams::draw_flat_cover_diagram(
                             ui.painter(),
                             rect,

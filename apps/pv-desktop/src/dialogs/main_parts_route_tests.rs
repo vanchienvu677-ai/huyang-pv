@@ -218,3 +218,25 @@ fn expansion_joint_dialog_route_claims_when_open() -> Result<(), String> {
     assert!(render_ext_one_frame(&mut dlg), "膨胀节改波帧必须认领路由");
     Ok(())
 }
+
+/// 塔器裙座弹窗：打开时必须认领路由（多页签查表路径）
+#[test]
+fn skirt_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_skirt(1600.0);
+    assert!(
+        render_ext_one_frame(&mut dlg),
+        "裙座弹窗打开时处理器必须认领路由"
+    );
+    Ok(())
+}
+
+/// 平盖封头弹窗：打开时必须认领路由（含厚度参考回填路径）
+#[test]
+fn flat_cover_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_flat_cover(1600.0);
+    assert!(
+        render_ext_one_frame(&mut dlg),
+        "平盖弹窗打开时处理器必须认领路由"
+    );
+    Ok(())
+}
