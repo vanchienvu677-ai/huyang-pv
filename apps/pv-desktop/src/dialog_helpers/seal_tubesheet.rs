@@ -80,7 +80,7 @@ pub fn show_gasket_dialog(
         ctx,
         "gasket_param",
         "法兰垫片 · HG/T 20610 / HG/T 20606 / NB/T 47024~47026（标准选型+径向扩大）",
-        [620.0, 440.0],
+        [720.0, 480.0],
         keep_open,
         |ui| {
             let dn_u = inner_diameter_mm.round().max(0.0) as u32;
@@ -320,7 +320,7 @@ pub fn show_gasket_dialog(
                         });
                         ui.end_row();
                     });
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 185.0), egui::Sense::hover());
+                let (rect, _) = diagrams::adaptive_diagram_rect(ui, 220.0, 185.0);
                 diagrams::draw_gasket_diagram(
                     ui.painter(),
                     rect,
@@ -340,7 +340,7 @@ pub fn show_gasket_dialog(
                         .size(10.8)
                         .color(theme::WORKSHOP_GREEN),
                     );
-                    if ui.small_button("按标准同步").clicked() {
+                    if ui.small_button("按国标同步尺寸").clicked() {
                         *inner_diameter_mm = vg.inner_dia_mm;
                         *outer_diameter_mm = vg.outer_dia_mm;
                         *thickness_mm = vg.thickness_mm;
@@ -364,7 +364,7 @@ pub fn show_gasket_dialog(
                         .size(10.8)
                         .color(theme::WORKSHOP_GREEN),
                     );
-                    if ui.small_button("按标准同步").clicked() {
+                    if ui.small_button("按国标同步尺寸").clicked() {
                         *inner_diameter_mm = g.inner_dia_mm;
                         *outer_diameter_mm = g.outer_ring_od_mm;
                         *thickness_mm = g.thickness_mm;
@@ -461,7 +461,7 @@ pub fn show_tubesheet_dialog(
         ctx,
         "tubesheet_param",
         "固定管板 · GB/T 151-2014",
-        [650.0, 445.0],
+        [720.0, 480.0],
         keep_open,
         |ui| {
             let std_tp = find_gb151_tube_pitch(*tube_od_mm);
@@ -696,4 +696,96 @@ pub fn show_tubesheet_dialog(
         }
     });
     (action, cmd)
+}
+
+#[cfg(test)]
+mod seal_tubesheet_route_tests {
+    use super::*;
+
+    /// 垫片弹窗无头渲染不 panic（连跑两帧覆盖标准头状态持久化路径）
+    #[test]
+    fn gasket_dialog_renders_headless_without_panic() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        for _frame in 0..2 {
+            let mut keep_open = true;
+            let mut name = "垫片1".to_string();
+            let mut material = "金属缠绕垫".to_string();
+            let mut inner = 150.0_f64;
+            let mut outer = 200.0_f64;
+            let mut thk = 4.5_f64;
+            let mut expand = 0.0_f64;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(900.0, 640.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |_ui| {
+                let (action, _cmd) = show_gasket_dialog(
+                    &ctx,
+                    &mut keep_open,
+                    0,
+                    None,
+                    &mut name,
+                    &mut material,
+                    &mut inner,
+                    &mut outer,
+                    &mut thk,
+                    &mut expand,
+                );
+                assert!(
+                    matches!(action, DialogAction::None),
+                    "无输入帧垫片弹窗不得误判关闭动作"
+                );
+            });
+            out.textures_delta.clear();
+            assert!(keep_open, "无输入帧弹窗应保持打开");
+        }
+        Ok(())
+    }
+
+    /// 管板弹窗无头渲染不 panic（管心距偏离标准触发非标横幅路径）
+    #[test]
+    fn tubesheet_dialog_renders_headless_without_panic() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let mut keep_open = true;
+        let mut name = "管板1".to_string();
+        let mut material = "Q345R".to_string();
+        let mut outer_d = 600.0_f64;
+        let mut thk = 40.0_f64;
+        let mut tube_od = 25.0_f64;
+        let mut pitch = 31.0_f64;
+        let mut holes = 120_u32;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(900.0, 640.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |_ui| {
+            let (action, _cmd) = show_tubesheet_dialog(
+                &ctx,
+                &mut keep_open,
+                0,
+                Some("Q345R"),
+                None,
+                &mut name,
+                &mut material,
+                &mut outer_d,
+                &mut thk,
+                &mut tube_od,
+                &mut pitch,
+                &mut holes,
+            );
+            assert!(
+                matches!(action, DialogAction::None),
+                "无输入帧管板弹窗不得误判关闭动作"
+            );
+        });
+        out.textures_delta.clear();
+        assert!(keep_open, "无输入帧弹窗应保持打开");
+        Ok(())
+    }
 }
