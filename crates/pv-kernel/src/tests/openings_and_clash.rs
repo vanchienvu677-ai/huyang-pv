@@ -797,3 +797,34 @@ fn horizontal_vessel_top_platform_clears_top_nozzle_and_bottom_saddle() {
         scene.clash_alerts
     );
 }
+
+/// 锥面盘管：半径随轴向高度增大，贴合渐缩锥面（非线性等径螺旋）
+#[test]
+fn conical_coil_radius_grows_with_height() {
+    let mesh = make_helical_tube_mesh(200.0, 700.0, 12.0, 0.0, 1200.0, 150.0, false, 0.0);
+    assert!(!mesh.vertices.is_empty(), "锥面盘管应生成非空网格");
+    let zmin = mesh
+        .vertices
+        .iter()
+        .map(|v| v.position[2])
+        .fold(f32::INFINITY, f32::min);
+    let zmax = mesh
+        .vertices
+        .iter()
+        .map(|v| v.position[2])
+        .fold(f32::NEG_INFINITY, f32::max);
+    let zmid = (zmin + zmax) * 0.5;
+    let r_max = |lo: f32, hi: f32| {
+        mesh.vertices
+            .iter()
+            .filter(|v| v.position[2] >= lo && v.position[2] <= hi)
+            .map(|v| (v.position[0] * v.position[0] + v.position[1] * v.position[1]).sqrt())
+            .fold(0.0_f32, f32::max)
+    };
+    let lower = r_max(zmin, zmid);
+    let upper = r_max(zmid, zmax);
+    assert!(
+        upper > lower + 100.0,
+        "锥面盘管上端半径({upper})应显著大于下端({lower})"
+    );
+}
