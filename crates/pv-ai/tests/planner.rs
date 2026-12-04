@@ -524,3 +524,28 @@ fn csv_parses_flange_columns() -> Result<(), String> {
     assert_eq!(fl.facing, "FF");
     Ok(())
 }
+
+/// 回归：筒长带 `L=` 前缀必须能解析（原实现只 trim 等号，遇字母 L 整段失败）
+#[test]
+fn nl_length_with_l_prefix() -> Result<(), String> {
+    let spec = plan_nl("卧式储罐 V-301，筒体长 L=3000，内径 1600，壁厚 14")?;
+    assert!(
+        (spec.shell.straight_length_mm.value - 3000.0).abs() < 1e-9,
+        "L=3000 应解析为 3000，实得 {}",
+        spec.shell.straight_length_mm.value
+    );
+    Ok(())
+}
+
+/// 回归：单字关键词"高"不得把"高 20 英寸"这类无关小数字误当筒长
+/// （PDF 导入 straight_length_mm=20 的根因）
+#[test]
+fn nl_single_char_keyword_ignores_non_length_number() -> Result<(), String> {
+    let spec = plan_nl("卧式储罐高 20 英寸，筒体长 3000mm，内径 1600，壁厚 14")?;
+    assert!(
+        (spec.shell.straight_length_mm.value - 3000.0).abs() < 1e-9,
+        "应取『筒体长 3000mm』而非『高 20』，实得 {}",
+        spec.shell.straight_length_mm.value
+    );
+    Ok(())
+}

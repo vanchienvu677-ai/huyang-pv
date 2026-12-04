@@ -206,7 +206,15 @@ impl ControlBridge {
         })
     }
 
-    /// 在桌面主线程每帧排空并执行外部 MCP / RPC 请求
+    /// 在桌面主线程排空并执行外部 MCP / RPC 请求（每帧有预算，剩余留到下一帧）
+    ///
+    /// 性能修复：原实现 `while try_recv()` 无界排空，请求积压时一帧内连续执行多个同步
+    /// 工具（几何重建/导出/自检），造成 30s 级 UI 卡顿。现每帧最多处理
+    /// `MAX_RPC_PER_FRAME` 条，并对总耗时设置 `RPC_FRAME_BUDGET` 上限；超出预算时
+    /// 剩余请求保留在队列中，返回 `true` 请求下一帧重绘。
+    ///
+    /// 注意：单个请求本身若耗时很长，时间预算无法中断它（同步调用栈），
+    /// 仍需后续把重任务移入后台线程。本补丁解决的是"多请求连续占用一帧"的问题。
     pub fn drain_and_execute(
         &self,
         engine: &mut PvEngine,
@@ -215,9 +223,38 @@ impl ControlBridge {
         read_only_review: bool,
         allow_disk_io: bool,
     ) -> bool {
+        const MAX_RPC_PER_FRAME: usize = 4;
+        const RPC_FRAME_BUDGET: Duration = Duration::from_millis(8);
+
         let mut processed_any = false;
-        while let Ok(item) = self.rx.try_recv() {
+        let mut queue_has_more = false;
+        let frame_start = Instant::now();
+        let mut processed = 0usize;
+
+        loop {
+            // 达到条数上限：队列可能仍有剩余，标记请求下一帧重绘
+            if processed >= MAX_RPC_PER_FRAME {
+                queue_has_more = true;
+                break;
+            }
+            // 已处理至少一条后才检查时间预算，保证每帧至少推进一条，避免队列饿死
+            if processed > 0 && frame_start.elapsed() >= RPC_FRAME_BUDGET {
+                queue_has_more = true;
+                break;
+            }
+            // 队列空：正常退出，不标记有剩余
+            let Ok(item) = self.rx.try_recv() else { break };
+
             processed_any = true;
+            processed += 1;
+            let call_start = Instant::now();
+            let tool_name = item
+                .request
+                .get("params")
+                .and_then(|p| p.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let resp = execute_rpc_on_desktop(
                 engine,
                 activity,
@@ -226,9 +263,19 @@ impl ControlBridge {
                 read_only_review,
                 allow_disk_io,
             );
+            let elapsed_ms = call_start.elapsed().as_secs_f64() * 1000.0;
+            if elapsed_ms > 50.0 {
+                // 慢调用埋点：写入诊断日志文件，便于定位具体高耗时工具
+                eprintln!(
+                    "[rpc-slow] tool={tool_name} elapsed={elapsed_ms:.0}ms (budget={}ms)",
+                    RPC_FRAME_BUDGET.as_millis()
+                );
+            }
             let _ = item.reply_tx.send(resp);
         }
-        processed_any
+
+        // 队列仍有剩余时返回 true，确保 ctx.request_repaint() 被调用，剩余请求不会卡住
+        processed_any || queue_has_more
     }
 }
 

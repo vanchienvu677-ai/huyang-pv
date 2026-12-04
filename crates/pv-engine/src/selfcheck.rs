@@ -32,9 +32,66 @@ pub fn build_from_spec(
     engine: &mut PvEngine,
     spec: &DesignSpec,
 ) -> Result<SelfcheckReport, crate::spec_builder::BuildFailure> {
+    build_from_spec_into(engine, spec, BuildTarget::NewTab)
+}
+
+/// 构建目标：新建标签页 或 原位替换当前激活标签页
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildTarget {
+    /// 每次构建新开一个标签页（原有行为）
+    NewTab,
+    /// 原位替换当前激活标签页，保留其 `tab_uid`，避免重复文档堆积
+    ReplaceActive,
+}
+
+/// 构建并自检，可指定构建目标。
+///
+/// `ReplaceActive` 语义：
+/// 1. 记录原激活标签页索引与 `tab_uid`；
+/// 2. 正常执行构建计划（会新建临时标签页）；
+/// 3. 成功后把新建标签页内容替换进原标签页，保留原 `tab_uid`，删除临时标签页；
+/// 4. 失败时 `run_plan` 已自动关闭临时标签页，原标签页不受影响（天然回滚）。
+pub fn build_from_spec_into(
+    engine: &mut PvEngine,
+    spec: &DesignSpec,
+    target: BuildTarget,
+) -> Result<SelfcheckReport, crate::spec_builder::BuildFailure> {
     let plan = plan_spec(spec)?;
-    let (tab_index, _receipts) = run_plan(engine, &plan, spec)?;
-    Ok(run_selfcheck_on_tab(engine, spec, tab_index))
+    match target {
+        BuildTarget::NewTab => {
+            let (tab_index, _receipts) = run_plan(engine, &plan, spec)?;
+            Ok(run_selfcheck_on_tab(engine, spec, tab_index))
+        }
+        BuildTarget::ReplaceActive => {
+            // 无激活文档时退化为新建
+            if engine.tabs.is_empty() {
+                let (tab_index, _receipts) = run_plan(engine, &plan, spec)?;
+                return Ok(run_selfcheck_on_tab(engine, spec, tab_index));
+            }
+            let orig_idx = engine.active_tab.min(engine.tabs.len() - 1);
+            let orig_uid = engine.tabs[orig_idx].tab_uid;
+            // run_plan 失败会 close 掉临时标签页，原文档保持原样
+            let (new_idx, _receipts) = run_plan(engine, &plan, spec)?;
+            if new_idx != orig_idx && new_idx < engine.tabs.len() {
+                let mut new_tab = engine.tabs.remove(new_idx);
+                // 删除临时标签页后重映射原索引
+                let dest_idx = if new_idx < orig_idx {
+                    orig_idx - 1
+                } else {
+                    orig_idx
+                };
+                // 保留原 tab_uid：UI 视口缓存以 uid 为键，换文档必须保持 uid 稳定
+                new_tab.tab_uid = orig_uid;
+                if let Some(slot) = engine.tabs.get_mut(dest_idx) {
+                    *slot = new_tab;
+                }
+                engine.active_tab = dest_idx;
+            } else {
+                engine.active_tab = new_idx;
+            }
+            Ok(run_selfcheck_on_tab(engine, spec, engine.active_tab))
+        }
+    }
 }
 
 /// 对已构建标签页执行自检
