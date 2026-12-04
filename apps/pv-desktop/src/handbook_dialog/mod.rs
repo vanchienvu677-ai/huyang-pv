@@ -13,8 +13,9 @@ mod tables;
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
-    EngineCommand, FlangeMatGroup, PIPE_SCHEDULE_TABLE, list_gb150_materials,
-    lookup_flange_mawp_20592, lookup_gb150_material, lookup_pipe_schedule,
+    EngineCommand, FlangeMatGroup, PIPE_SCHEDULE_TABLE, audit_document_flange_mawp,
+    calc_flange_bolt_torque_nm, list_gb150_materials, lookup_flange_mawp_20592,
+    lookup_flange_mawp_asme_class, lookup_gb150_material, lookup_pipe_schedule,
     recommend_nozzle_projection_mm,
 };
 use pv_model::MaterialPreset;
@@ -77,6 +78,12 @@ pub struct CodeHandbookState {
     pub huyang_table_idx: usize,
     /// 企标衬里与管件 DN / 工艺筛选关键词
     pub huyang_dn_filter: String,
+    /// 螺栓紧固力矩速算：公称直径 d (mm)
+    pub bolt_dia_mm: f64,
+    /// 螺栓紧固力矩速算：目标预紧应力 (MPa)
+    pub bolt_stress_mpa: f64,
+    /// 螺栓紧固力矩速算：扭矩系数 K
+    pub bolt_friction_k: f64,
 }
 
 impl CodeHandbookState {
@@ -133,6 +140,9 @@ impl CodeHandbookState {
             qa_category: String::new(),
             huyang_table_idx: 0,
             huyang_dn_filter: String::new(),
+            bolt_dia_mm: 24.0,
+            bolt_stress_mpa: 280.0,
+            bolt_friction_k: 0.16,
         }
     }
 }
@@ -320,7 +330,7 @@ pub fn show_material_preset_window(
 
 /// 渲染「工程规范速查工具箱」弹窗；返回 `true` 表示用户触发了跳转「液位与保温涂装」工具
 pub fn show_code_handbook_window(
-    _app: &PvStudioApp,
+    app: &PvStudioApp,
     ctx: &Context,
     keep_open: &mut bool,
     state: &mut CodeHandbookState,
@@ -332,7 +342,7 @@ pub fn show_code_handbook_window(
     crate::dialog_helpers::cad_floating_window_canvas(
         ctx,
         "pv_dlg_code_handbook",
-        "工程规范速查工具箱 — GB/T 150 · GB/T 151 · SCH · MAWP · 垫片m/y · 扳手空间 · 纳尔逊曲线",
+        "工程规范速查工具箱",
         [880.0, 560.0],
         keep_open,
         |ui| {
@@ -350,7 +360,7 @@ pub fn show_code_handbook_window(
                 ui.selectable_value(
                     &mut state.active_tab,
                     HandbookTab::FlangeMawp,
-                    "3. 法兰 MAWP",
+                    "3. 法兰温压与紧固",
                 );
                 if ui
                     .small_button("4. 液位与保温涂装 ↗")
@@ -367,7 +377,7 @@ pub fn show_code_handbook_window(
                 ui.selectable_value(
                     &mut state.active_tab,
                     HandbookTab::HxTolerances,
-                    "6. 换热器公差 (GB/T 151)",
+                    "6. 换热器标准与公差",
                 );
                 ui.selectable_value(
                     &mut state.active_tab,
@@ -405,7 +415,7 @@ pub fn show_code_handbook_window(
             match state.active_tab {
                 HandbookTab::MaterialStress => render_material_stress_tab(ui, state),
                 HandbookTab::PipeSchAndProj => render_pipe_sch_tab(ui, state),
-                HandbookTab::FlangeMawp => render_flange_mawp_tab(ui, state),
+                HandbookTab::FlangeMawp => render_flange_mawp_tab(app, ui, state),
                 HandbookTab::StandardTables => tables::render_standard_tables_tab(ui, state),
                 HandbookTab::HxTolerances => tables::render_hx_tolerances_tab(ui),
                 HandbookTab::GasketMy => tables::render_gasket_my_tab(ui),
@@ -645,54 +655,60 @@ fn render_pipe_sch_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
     });
 }
 
-fn render_flange_mawp_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label("法兰材料组:");
-        for g in FlangeMatGroup::ALL {
-            ui.radio_value(&mut state.flange_group, g, g.label());
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.label("公称压力 PN(bar):");
-        for pn in [6_u32, 10, 16, 25, 40, 63, 100] {
-            ui.selectable_value(&mut state.flange_pn_bar, pn, format!("PN{pn}"));
-        }
-        ui.separator();
-        ui.label("工作温度(℃):");
-        ui.add(
-            egui::DragValue::new(&mut state.flange_temp_c)
-                .range(20.0..=400.0)
-                .speed(5.0),
-        );
-    });
-    ui.add_space(6.0);
-    let mawp =
-        lookup_flange_mawp_20592(state.flange_group, state.flange_pn_bar, state.flange_temp_c);
-    Frame::new()
-        .fill(theme::SURFACE_TOP)
-        .stroke(Stroke::new(1.0, theme::ACCENT_BLUE))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
-            ui.label(
-                RichText::new(format!(
-                    "HG/T 20592-2009 {} | PN{} @ {:.0}℃ → 最大允许工作压力 MAWP = {:.3} MPa",
-                    state.flange_group.label(),
-                    state.flange_pn_bar,
-                    state.flange_temp_c,
-                    mawp
-                ))
-                .size(12.5)
-                .strong()
-                .color(Color32::from_rgb(16, 132, 58)),
+fn render_flange_mawp_tab(app: &PvStudioApp, ui: &mut egui::Ui, state: &mut CodeHandbookState) {
+    ScrollArea::vertical().max_height(430.0).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("法兰材料组:");
+            for g in FlangeMatGroup::ALL {
+                ui.radio_value(&mut state.flange_group, g, g.label());
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("公称压力 PN(bar):");
+            for pn in [6_u32, 10, 16, 25, 40, 63, 100] {
+                ui.selectable_value(&mut state.flange_pn_bar, pn, format!("PN{pn}"));
+            }
+            ui.separator();
+            ui.label("工作温度(℃):");
+            ui.add(
+                egui::DragValue::new(&mut state.flange_temp_c)
+                    .range(20.0..=400.0)
+                    .speed(5.0),
             );
         });
-    ui.add_space(6.0);
-    ScrollArea::vertical().max_height(250.0).show(ui, |ui| {
+        ui.add_space(4.0);
+        let mawp =
+            lookup_flange_mawp_20592(state.flange_group, state.flange_pn_bar, state.flange_temp_c);
+        Frame::new()
+            .fill(theme::SURFACE_TOP)
+            .stroke(Stroke::new(1.0, theme::ACCENT_BLUE))
+            .corner_radius(CornerRadius::same(4))
+            .inner_margin(Margin::same(8))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "HG/T 20592-2009 {} | PN{} @ {:.0}℃ → 最大允许工作压力 MAWP = {:.3} MPa",
+                        state.flange_group.label(),
+                        state.flange_pn_bar,
+                        state.flange_temp_c,
+                        mawp
+                    ))
+                    .size(12.0)
+                    .strong()
+                    .color(Color32::from_rgb(16, 132, 58)),
+                );
+            });
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("一、HG/T 20592 PN 系列 & ASME B16.5 / HG/T 20615 Class 系列压力-温度额定值 (MPa)")
+                .size(11.5)
+                .strong()
+                .color(theme::ACCENT_DARK),
+        );
         Grid::new("hb_mawp_grid")
             .striped(true)
             .num_columns(8)
-            .spacing([12.0, 4.0])
+            .spacing([12.0, 3.0])
             .show(ui, |ui| {
                 for h in [
                     "压力等级",
@@ -719,6 +735,132 @@ fn render_flange_mawp_tab(ui: &mut egui::Ui, state: &mut CodeHandbookState) {
                     }
                     ui.end_row();
                 }
+                for cl in [150_u32, 300, 600, 900, 1500, 2500] {
+                    ui.label(
+                        RichText::new(format!("CL{cl}"))
+                            .strong()
+                            .color(Color32::from_rgb(140, 74, 18)),
+                    );
+                    for t in [20.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0] {
+                        let v = lookup_flange_mawp_asme_class(state.flange_group, cl, t)
+                            .unwrap_or(0.0);
+                        ui.label(format!("{v:.2}"));
+                    }
+                    ui.end_row();
+                }
             });
+
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("二、法兰螺栓预紧力矩参考估算 (T = K · F · d)")
+                .size(11.5)
+                .strong()
+                .color(theme::ACCENT_DARK),
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.label("螺栓公称直径 M(mm):");
+            ui.add(
+                egui::DragValue::new(&mut state.bolt_dia_mm)
+                    .range(10.0..=64.0)
+                    .speed(2.0),
+            );
+            ui.label("预紧应力 σ0(MPa):");
+            ui.add(
+                egui::DragValue::new(&mut state.bolt_stress_mpa)
+                    .range(80.0..=450.0)
+                    .speed(10.0),
+            );
+            ui.label("扭矩系数 K:");
+            ui.add(
+                egui::DragValue::new(&mut state.bolt_friction_k)
+                    .range(0.10..=0.25)
+                    .speed(0.01),
+            );
+        });
+        if let Some(est) = calc_flange_bolt_torque_nm(
+            state.bolt_dia_mm,
+            state.bolt_stress_mpa,
+            state.bolt_friction_k,
+        ) {
+            Frame::new()
+                .fill(theme::SURFACE_TOP)
+                .stroke(Stroke::new(0.8, theme::BORDER_LIGHT))
+                .corner_radius(CornerRadius::same(2))
+                .inner_margin(Margin::same(6))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "M{:.0} (螺距 {:.2}mm, 应力截面积 {:.1}mm²) → 轴向预紧力 F = {:.1} kN | 推荐紧固力矩 T = {:.0} N·m | 推荐工具：{}",
+                            est.bolt_dia_mm,
+                            est.pitch_mm,
+                            est.tensile_stress_area_mm2,
+                            est.axial_preload_kn,
+                            est.tightening_torque_nm,
+                            est.recommended_tool
+                        ))
+                        .size(11.2)
+                        .strong()
+                        .color(theme::ACCENT_DARK),
+                    );
+                });
+        }
+
+        if let Some(tab) = app.engine.current() {
+            let audit = audit_document_flange_mawp(&tab.doc);
+            if !audit.is_empty() {
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new(format!(
+                        "三、当前设备整机法兰 MAWP 自动校核明细（共 {} 处）",
+                        audit.len()
+                    ))
+                    .size(11.5)
+                    .strong()
+                    .color(theme::ACCENT_DARK),
+                );
+                Grid::new("hb_mawp_audit_grid")
+                    .striped(true)
+                    .num_columns(7)
+                    .spacing([10.0, 3.0])
+                    .show(ui, |ui| {
+                        for h in [
+                            "构件",
+                            "类别",
+                            "压力级",
+                            "材质",
+                            "设计P/T",
+                            "允许MAWP",
+                            "判定",
+                        ] {
+                            ui.label(RichText::new(h).strong());
+                        }
+                        ui.end_row();
+                        for row in &audit {
+                            ui.label(&row.name);
+                            ui.label(&row.kind_label);
+                            ui.label(&row.rating_label);
+                            ui.label(&row.material);
+                            ui.label(format!(
+                                "{:.2}MPa / {:.0}℃",
+                                row.design_pressure_mpa, row.design_temp_c
+                            ));
+                            ui.label(format!("{:.3} MPa", row.allowable_mawp_mpa));
+                            let (txt, col) = if row.passed {
+                                (
+                                    format!("合格 (+{:.2})", row.margin_mpa),
+                                    Color32::from_rgb(16, 132, 58),
+                                )
+                            } else {
+                                (
+                                    format!("超压 ({:.2})", row.margin_mpa),
+                                    Color32::from_rgb(206, 42, 42),
+                                )
+                            };
+                            ui.label(RichText::new(txt).strong().color(col));
+                            ui.end_row();
+                        }
+                    });
+            }
+        }
     });
 }

@@ -184,7 +184,7 @@ pub fn show_drawing_2d_preview_window(
     crate::dialog_helpers::cad_floating_window_canvas(
         ctx,
         "pv_dlg_drawing_2d",
-        "2D 工程施工图 / 独立部件图 / 环纵焊缝展开图 / 3D 可见轮廓实时矢量预览",
+        "2D 工程图与展开图预览",
         default_size,
         keep_open,
         |ui| {

@@ -73,16 +73,12 @@ impl PvStudioApp {
                 self.agent.ai_modeling.show_settings = true;
             }
             "mode.toggle_workshop" => {
-                let next = self
-                    .engine
-                    .current()
-                    .map(|t| match t.doc.work_mode {
-                        WorkMode::Design => WorkMode::Workshop,
-                        WorkMode::Workshop => WorkMode::Design,
-                    })
-                    .unwrap_or(WorkMode::Workshop);
-                self.engine
-                    .dispatch(EngineCommand::SetWorkMode { mode: next });
+                let next = if self.ui_work_mode() == crate::review_mode::UiWorkMode::Workshop {
+                    crate::review_mode::UiWorkMode::Design
+                } else {
+                    crate::review_mode::UiWorkMode::Workshop
+                };
+                self.set_ui_work_mode(next);
             }
             "edit.checkpoint" => {
                 let count = self
@@ -345,7 +341,27 @@ impl PvStudioApp {
                 });
             }
             "hx.tube_layout" => {
-                self.open_new_dialog(ActiveDialog::new_tube_layout(di));
+                let existing = self.engine.current().and_then(|tab| {
+                    tab.selected_node
+                        .and_then(|id| tab.doc.find_attachment(id))
+                        .filter(|att| {
+                            matches!(att.kind, pv_model::AttachmentKind::TubeBundle { .. })
+                        })
+                        .or_else(|| {
+                            tab.doc
+                                .assemblies
+                                .iter()
+                                .flat_map(|a| a.main_chain.iter())
+                                .flat_map(|m| m.attachments.iter())
+                                .find(|att| {
+                                    matches!(att.kind, pv_model::AttachmentKind::TubeBundle { .. })
+                                })
+                        })
+                        .and_then(ActiveDialog::from_attachment)
+                });
+                self.open_active_dialog(
+                    existing.unwrap_or_else(|| ActiveDialog::new_tube_layout(di)),
+                );
             }
             "model.add_skirt" => {
                 self.open_new_dialog(ActiveDialog::new_skirt(di));
@@ -586,16 +602,12 @@ impl PvStudioApp {
             self.dispatch_core_command(EngineCommand::ShowAllParts);
         }
         if press_w {
-            let next = self
-                .engine
-                .current()
-                .map(|t| match t.doc.work_mode {
-                    WorkMode::Design => WorkMode::Workshop,
-                    WorkMode::Workshop => WorkMode::Design,
-                })
-                .unwrap_or(WorkMode::Workshop);
-            self.engine
-                .dispatch(EngineCommand::SetWorkMode { mode: next });
+            let next = if self.ui_work_mode() == crate::review_mode::UiWorkMode::Workshop {
+                crate::review_mode::UiWorkMode::Design
+            } else {
+                crate::review_mode::UiWorkMode::Workshop
+            };
+            self.set_ui_work_mode(next);
         }
         if press_undo {
             self.dispatch_core_command(EngineCommand::Undo);

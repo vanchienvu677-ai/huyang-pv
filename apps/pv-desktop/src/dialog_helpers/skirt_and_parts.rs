@@ -421,7 +421,7 @@ pub fn show_skirt_dialog(
     let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
         "skirt_param",
-        "塔器裙座 · NB/T 47041-2014（5 页签完整配置）",
+        "塔器裙座 · NB/T 47041-2014",
         [700.0, 535.0],
         keep_open,
         |ui| {

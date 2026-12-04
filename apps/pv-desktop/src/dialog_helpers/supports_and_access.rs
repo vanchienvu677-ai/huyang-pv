@@ -798,7 +798,7 @@ pub fn show_platform_dialog(
     let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
         "platform_param",
-        "平台图 · HG/T 21543 / GB 4053.3 / D-CV510901C",
+        "操作平台 · HG/T 21543 / GB 4053.3 / D-CV510901C",
         [720.0, 520.0],
         keep_open,
         |ui| {
