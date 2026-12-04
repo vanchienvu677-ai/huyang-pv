@@ -11,6 +11,7 @@ mod form_from_spec;
 mod seal_tubesheet;
 mod sheet_preview;
 mod skirt_and_parts;
+mod support_lug;
 mod supports_and_access;
 mod type_picker;
 
@@ -27,8 +28,9 @@ pub use sheet_preview::{
     dialog_sheet_toggle_ui, extra_view_kind, render_dialog_sheet_preview, sheet_params_hash,
 };
 pub use skirt_and_parts::{show_flat_cover_dialog, show_skirt_dialog};
+pub use support_lug::show_support_lug_dialog;
 pub use supports_and_access::{
-    show_ladder_dialog, show_platform_dialog, show_stiffening_ring_dialog, show_support_lug_dialog,
+    show_ladder_dialog, show_platform_dialog, show_stiffening_ring_dialog,
 };
 pub use type_picker::{
     TypeDiagramParams, manhole_type_options, saddle_type_options, sight_glass_type_options,
