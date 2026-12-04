@@ -240,7 +240,7 @@ pub(super) fn try_show_export_and_file_io(
             let footer_action = cad_modal_dialog(
                 ctx,
                 "pv_dlg_file_io_1",
-                "工程模型与全套交付导出中心",
+                "工程文件导出与配置",
                 [780.0, 610.0],
                 keep_open,
                 |ui| {
@@ -1134,7 +1134,7 @@ pub(super) fn try_show_export_and_file_io(
             let footer_close = cad_modal_dialog(
                 ctx,
                 "pv_dlg_file_io_2",
-                "工作区目录扫描、最近项目与只读参考底模管理器",
+                "工作区与参考底模",
                 [720.0, 560.0],
                 keep_open,
                 |ui| {

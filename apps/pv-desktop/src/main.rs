@@ -396,7 +396,7 @@ impl PvStudioApp {
         self.dialogs.clear_document_dialogs();
     }
 
-    /// 打开新建元件弹窗并自动向下继承当前文档的设备主材预设
+    /// 打开新建元件弹窗并自动向下继承当前文档的设备主材预设与装配上下文
     pub fn open_new_dialog(&mut self, mut dlg: ActiveDialog) {
         if !self.can_mutate_geometry("新建元件") {
             return;
@@ -413,6 +413,7 @@ impl PvStudioApp {
             dlg.apply_material_preset(&tab.doc.meta.material_preset);
             dlg.hydrate_from_doc(&tab.doc);
         }
+        dlg.apply_modeling_context(self);
         self.open_active_dialog(dlg);
     }
 
@@ -1355,17 +1356,6 @@ impl PvStudioApp {
             self.engine.close_tab(idx);
             self.ui.clear_selection_and_drafts();
         }
-    }
-
-    /// 获取当前标签页推荐衔接内径
-    #[must_use]
-    pub fn suggested_diameter_mm(&self) -> f64 {
-        self.engine
-            .current()
-            .and_then(|t| t.doc.assemblies.first())
-            .and_then(|a| a.main_chain.last())
-            .map(|m| m.kind.end_diameter_mm())
-            .unwrap_or(1200.0)
     }
 
     /// 每帧非阻塞轮询后台插件任务

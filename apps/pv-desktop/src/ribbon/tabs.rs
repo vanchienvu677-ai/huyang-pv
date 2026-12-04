@@ -55,7 +55,7 @@ pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
         if ribbon_large_btn(ui, CadIcon::StrengthCalc, "强度计算书", false, None).clicked() {
             app.open_strength_calc_dialog();
         }
-        if ribbon_large_btn(ui, CadIcon::ServerSync, "企业数据库", false, None).clicked() {
+        if ribbon_large_btn(ui, CadIcon::ServerSync, "企业与图签", false, None).clicked() {
             app.open_enterprise_settings_dialog();
         }
     });
@@ -94,7 +94,7 @@ pub(super) fn render_tab_start(app: &mut PvStudioApp, ui: &mut Ui) {
             let btn_sz = egui::vec2(86.0, 20.0);
             if ui
                 .add(
-                    egui::Button::new(RichText::new("液位/保温").size(theme::FONT_LABEL))
+                    egui::Button::new(RichText::new("液位与保温").size(theme::FONT_LABEL))
                         .min_size(btn_sz),
                 )
                 .on_hover_text("3D 液位充液可视化联动与保温涂装批量估算")
@@ -376,26 +376,7 @@ fn ribbon_stacked_col(ui: &mut Ui, width: f32, add_contents: impl FnOnce(&mut Ui
 pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
     ribbon_group(ui, "管壳换热器核心", |ui| {
         if ribbon_large_btn(ui, CadIcon::TubeLayout2d, "2D 交互布管", false, None).clicked() {
-            let existing = app.engine.current().and_then(|tab| {
-                tab.selected_node
-                    .and_then(|id| tab.doc.find_attachment(id))
-                    .filter(|att| matches!(att.kind, pv_model::AttachmentKind::TubeBundle { .. }))
-                    .or_else(|| {
-                        tab.doc
-                            .assemblies
-                            .iter()
-                            .flat_map(|a| a.main_chain.iter())
-                            .flat_map(|m| m.attachments.iter())
-                            .find(|att| {
-                                matches!(att.kind, pv_model::AttachmentKind::TubeBundle { .. })
-                            })
-                    })
-                    .and_then(ActiveDialog::from_attachment)
-            });
-            app.open_active_dialog(
-                existing
-                    .unwrap_or_else(|| ActiveDialog::new_tube_layout(app.suggested_diameter_mm())),
-            );
+            app.trigger_registered_command(ui.ctx(), "hx.tube_layout");
         }
         if ribbon_large_btn(ui, CadIcon::TubeBundle, "3E-128 示例", false, None).clicked() {
             app.clear_document_dialogs_and_rollback();
@@ -416,21 +397,26 @@ pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
             }
         }
     });
-    ribbon_group(ui, "进阶换热器", |ui| {
-        if ribbon_large_btn(ui, CadIcon::UTubeHx, "U 形管向导", false, None).clicked() {
+    ribbon_group(ui, "进阶换热器示例", |ui| {
+        if ribbon_large_btn(ui, CadIcon::UTubeHx, "U 形管示例", false, None)
+            .on_hover_text("打开内置 U 形管换热器示例文档 (E-205)")
+            .clicked()
+        {
             app.clear_document_dialogs_and_rollback();
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "e205".to_string(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::FloatingHeadHx, "浮头/填料函", false, None).clicked()
+        if ribbon_large_btn(ui, CadIcon::FloatingHeadHx, "浮头示例", false, None)
+            .on_hover_text("打开内置 AES 浮头式换热器示例文档 (E-208)")
+            .clicked()
         {
             app.clear_document_dialogs_and_rollback();
             app.engine.dispatch(EngineCommand::OpenPreset {
                 key: "aes".to_string(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::WoundHx, "绕管换热器", false, None)
+        if ribbon_large_btn(ui, CadIcon::WoundHx, "绕管示例", false, None)
             .on_hover_text("打开绕管示例模板，并按预填的壳体内径/缠绕高度确认缠绕计算")
             .clicked()
         {

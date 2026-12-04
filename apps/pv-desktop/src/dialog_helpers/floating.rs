@@ -1,7 +1,8 @@
-//! 无暗幕轻悬浮参数弹窗与实时 3D 预览共享纯逻辑（票 4 泳道 T4-B）
+//! 无暗幕轻悬浮参数弹窗、实时 3D 预览与弹窗几何钳位共享纯逻辑（票 4 泳道 T4-B）
 //!
 //! - 轻悬浮弹窗默认停靠 3D 视口侧边（为右栏检查器留位），按弹窗类型会话级记忆位置；
 //! - 元件参数弹窗「新建 / 编辑」双态实时预览的 80ms 防抖判定；
+//! - 弹窗宽高按屏幕安全钳位与正文滚动区高度比例（表驱动骨架弹窗共用）；
 //! - 配合 `PvEngine::begin_undo_transaction` 实现「取消回滚零 Undo 污染、确定只记 1 步 Undo」。
 
 /// 实时 3D 预览参数稳定窗（ms）：拖拽/连续输入期间不逐帧派发引擎命令
@@ -117,9 +118,71 @@ pub fn floating_size_clamped(size: egui::Vec2, screen: egui::Rect) -> egui::Vec2
     )
 }
 
+/// 根据当前屏幕尺寸对弹窗宽高做安全钳位，避免小屏笔记本或分屏时弹窗溢出
+#[must_use]
+pub fn gh_window_clamp_size(ctx: &egui::Context, desired_w: f32, desired_h: f32) -> [f32; 2] {
+    let screen = ctx.content_rect().size();
+    [
+        desired_w.min((screen.x - 24.0).max(460.0)),
+        desired_h.min((screen.y - 48.0).max(320.0)),
+    ]
+}
+
+/// 三段式弹窗正文滚动区最大高度占屏幕高度的比例：高屏上保留上下余量，弹窗不再贴边拉满
+const GH_MODAL_BODY_MAX_SCREEN_RATIO: f32 = 0.85;
+/// 三段式弹窗固定 chrome（标题栏 + 上下边距 + Footer）与居中起始偏移的合计安全余量（px）；
+/// 矮屏上正文高度必须让出这段余量，Footer 才不出屏
+const GH_MODAL_BODY_SCREEN_RESERVE: f32 = 108.0;
+/// 三段式弹窗正文滚动区最小高度（px）
+const GH_MODAL_BODY_MIN_H: f32 = 220.0;
+
+/// 三段式弹窗正文滚动区最大高度：按屏幕高度比例钳位。
+///
+/// 取 `min(屏高 × 0.85, 屏高 − 108px)` 再保底 220px：高屏上正文不再无限拉长（原固定
+/// 扣减在 2000px 高屏会放任正文长到 1892px）；矮于 720px 的屏幕上 0.85 倍已超过固定
+/// 扣减，此时取更小的固定扣减，标题栏 + 正文 + Footer 才始终落在屏幕内。只依赖屏幕
+/// 高度、不绑定 `available_height`，不存在逐帧塌缩风险。
+#[must_use]
+pub fn gh_modal_body_max_height(screen_h: f32) -> f32 {
+    let screen_h = if screen_h.is_finite() { screen_h } else { 0.0 };
+    ((screen_h * GH_MODAL_BODY_MAX_SCREEN_RATIO).min(screen_h - GH_MODAL_BODY_SCREEN_RESERVE))
+        .max(GH_MODAL_BODY_MIN_H)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 矮屏属性式断言（原 modal_layout_tests 覆盖随函数下沉回归）：任意屏高下
+    /// 正文加 chrome 余量不超屏，或回落 220px 保底
+    #[test]
+    fn modal_body_height_holds_invariant_across_short_screens() {
+        for screen_h in [300.0_f32, 520.0, 680.0, 719.0] {
+            let body = gh_modal_body_max_height(screen_h);
+            assert!(
+                body + GH_MODAL_BODY_SCREEN_RESERVE <= screen_h || body == GH_MODAL_BODY_MIN_H,
+                "{screen_h}px 矮屏正文 {body}px 加上 chrome 不得超出屏幕"
+            );
+        }
+    }
+
+    /// 弹窗宽高钳位属性式断言：任意期望尺寸经钳位后不超安全边界
+    #[test]
+    fn window_clamp_size_holds_invariant() {
+        let ctx = egui::Context::default();
+        for (w, h) in [
+            (1200.0_f32, 900.0_f32),
+            (460.0, 320.0),
+            (100.0, 50.0),
+            (5000.0, 3000.0),
+        ] {
+            let [cw, ch] = gh_window_clamp_size(&ctx, w, h);
+            assert!(
+                cw <= w.max(460.0) && ch <= h.max(320.0),
+                "{w}x{h} → {cw}x{ch} 越界"
+            );
+        }
+    }
 
     /// 80ms 防抖判定：指针按住或窗口未满时不得派发，交互结束且稳定到期才放行
     #[test]

@@ -7,6 +7,7 @@ mod main_parts;
 mod nozzle_manhole;
 mod primitives;
 mod special_parts;
+mod type_picker;
 
 pub use attachments::{
     draw_lifting_lug_diagram, draw_nozzle_diagram, draw_saddle_diagram, draw_sight_glass_diagram,
@@ -39,6 +40,9 @@ pub use special_parts::{
     draw_flat_cover_diagram, draw_gasket_diagram, draw_lug_support_diagram, draw_skirt_diagram,
     draw_sphere_shell_diagram, draw_stiffener_ring_diagram, draw_tank_bottom_diagram,
     draw_tank_roof_diagram, draw_tubesheet_diagram,
+};
+pub use type_picker::{
+    TypeDiagramKind, TypeDiagramParams, TypePickerView, draw_type_picker_diagram,
 };
 
 use egui::{Color32, Painter, Pos2, Rect, Stroke, pos2};
