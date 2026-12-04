@@ -100,7 +100,7 @@ pub fn show_stiffening_ring_dialog(
         ctx,
         "stiffening_ring_param",
         "外压加强圈 · GB/T 150.3-2024（型钢截面 / 惯性矩 / 批量布设）",
-        [670.0, 485.0],
+        [720.0, 485.0],
         keep_open,
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
@@ -786,7 +786,7 @@ pub fn show_platform_dialog(
 
                 // 右区：CAD 实时平面布置图（紧凑适配 720px 总宽）
                 ui.vertical(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::new(265.0, 355.0), egui::Sense::hover());
+                    let (rect, _) = diagrams::adaptive_diagram_rect(ui, 265.0, 355.0);
                     diagrams::draw_platform_plan_preview(
                         ui.painter(),
                         rect,
@@ -897,7 +897,7 @@ pub fn show_ladder_dialog(
         ctx,
         "ladder_param",
         "钢直梯 / 螺旋盘梯 · GB 4053.1 / HG/T 21543 / D-CV510901C",
-        [680.0, 560.0],
+        [720.0, 560.0],
         keep_open,
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *start_elevation_mm);
@@ -1032,7 +1032,7 @@ pub fn show_ladder_dialog(
                         });
                         ui.end_row();
                     });
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 175.0), egui::Sense::hover());
+                let (rect, _) = diagrams::adaptive_diagram_rect(ui, 220.0, 175.0);
                 diagrams::draw_ladder_diagram(
                     ui.painter(),
                     rect,

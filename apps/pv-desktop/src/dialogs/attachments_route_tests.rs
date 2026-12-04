@@ -107,3 +107,36 @@ fn helical_strake_dialog_route_claims_when_open() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// 外压加强圈弹窗：打开时必须认领路由（批量布设查表路径）
+#[test]
+fn stiffening_ring_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_stiffening_ring();
+    assert!(
+        render_one_frame(&mut dlg),
+        "加强圈弹窗打开时处理器必须认领路由"
+    );
+    Ok(())
+}
+
+/// 操作平台弹窗：打开时必须认领路由（立式容器分支）
+#[test]
+fn platform_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_platform(false);
+    assert!(
+        render_one_frame(&mut dlg),
+        "平台弹窗打开时处理器必须认领路由"
+    );
+    Ok(())
+}
+
+/// 钢直梯/螺旋盘梯弹窗：打开时必须认领路由（含盘梯分支）
+#[test]
+fn ladder_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_ladder(true);
+    assert!(
+        render_one_frame(&mut dlg),
+        "梯子弹窗打开时处理器必须认领路由"
+    );
+    Ok(())
+}
