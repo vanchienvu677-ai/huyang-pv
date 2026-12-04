@@ -574,7 +574,7 @@ pub(super) fn try_show_main_part_dialog(
             let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
                 "elliptical_head_param",
-                "椭圆封头 (GB/T 25198-2023)",
+                "椭圆封头 · GB/T 25198-2023",
                 [720.0, 560.0],
                 &mut keep_open,
                 |ui| {
@@ -783,7 +783,7 @@ pub(super) fn try_show_main_part_dialog(
                                         },
                                     );
                                 } else {
-                                    let (rect, _) = ui.allocate_exact_size(Vec2::new(310.0, 215.0), egui::Sense::hover());
+                                    let (rect, _) = diagrams::adaptive_diagram_rect(ui, 310.0, 215.0);
                                     diagrams::draw_elliptical_head_diagram_clad(
                                         ui.painter(),
                                         rect,
@@ -1035,9 +1035,9 @@ pub(super) fn try_show_main_part_dialog(
                 .data_mut(|d| d.get_temp::<usize>(cyl_tab_id))
                 .unwrap_or(0);
             let title = if insert_before.is_some() {
-                "插入主构件（筒节）"
+                "插入主构件（筒节） · GB/T 150.3-2024"
             } else {
-                "筒体参数"
+                "筒体 / 筒节 · GB/T 150.3-2024"
             };
             let vol = formulas::cylinder_solid_volume_m3(*di_mm, *thickness_mm, *length_mm);
             let ivol = formulas::cylinder_internal_volume_m3(*di_mm, *length_mm);
@@ -1311,10 +1311,7 @@ pub(super) fn try_show_main_part_dialog(
                                         },
                                     );
                                 } else {
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        Vec2::new(310.0, 210.0),
-                                        egui::Sense::hover(),
-                                    );
+                                    let (rect, _) = diagrams::adaptive_diagram_rect(ui, 310.0, 210.0);
                                     diagrams::draw_cylinder_diagram(
                                         ui.painter(),
                                         rect,

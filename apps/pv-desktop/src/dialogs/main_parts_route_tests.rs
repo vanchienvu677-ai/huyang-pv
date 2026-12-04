@@ -1,0 +1,93 @@
+//! 主构件弹窗的无头路由认领冒烟测试
+//!
+//! 覆盖 `main_parts.rs` 中椭圆封头 / 筒体两弹窗分支：弹窗打开时处理器
+//! 必须认领路由并整帧渲染不 panic（同组 3 `attachments_route_tests` 写法）。
+
+use super::*;
+
+/// 构造无头渲染用的弹窗帧状态
+fn frame_state() -> DialogFrameState {
+    DialogFrameState {
+        shell_mat: Some("Q345R".to_string()),
+        design_p: 0.6,
+        design_t: 100.0,
+        corr_a: 2.0,
+        weld_phi: 0.85,
+        keep_open: true,
+        close_clicked: false,
+        submit_cmd: None,
+        extra_cmds: Vec::new(),
+        apply_bg: None,
+        apply_scheme: None,
+    }
+}
+
+/// 单帧无头渲染：断言主构件处理器认领路由且不 panic
+fn render_main_one_frame(dlg: &mut ActiveDialog) -> bool {
+    let mut app = PvStudioApp::new_for_test();
+    let ctx = Context::default();
+    let mut state = frame_state();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(900.0, 640.0),
+        )),
+        ..Default::default()
+    };
+    let mut claimed = false;
+    let mut out = ctx.run_ui(raw, |_ui| {
+        claimed = main_parts::try_show_main_part_dialog(dlg, &mut app, &ctx, &mut state);
+    });
+    out.textures_delta.clear();
+    claimed
+}
+
+/// 椭圆封头弹窗：打开时必须认领路由（含复合板分支）
+#[test]
+fn elliptical_head_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_elliptical_head(1600.0);
+    assert!(
+        render_main_one_frame(&mut dlg),
+        "椭圆封头弹窗打开时处理器必须认领路由"
+    );
+    // 复合板开启后走国标图纸分支,同样整帧渲染不 panic
+    if let ActiveDialog::EllipticalHead { clad, .. } = &mut dlg {
+        clad.enabled = true;
+    }
+    assert!(
+        render_main_one_frame(&mut dlg),
+        "椭圆封头复合板帧必须认领路由"
+    );
+    Ok(())
+}
+
+/// 筒体弹窗：打开时必须认领路由（含插入筒节分支与不等厚削边校核路径）
+#[test]
+fn cylinder_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::new_cylinder(2000.0);
+    assert!(
+        render_main_one_frame(&mut dlg),
+        "筒体弹窗打开时处理器必须认领路由"
+    );
+    // 削边参数非零触发 GB/T 150.4 对焊削边校核分支
+    if let ActiveDialog::Cylinder {
+        trim_l1_mm,
+        trim_d1_mm,
+        ..
+    } = &mut dlg
+    {
+        *trim_l1_mm = 60.0;
+        *trim_d1_mm = 4.0;
+    }
+    assert!(
+        render_main_one_frame(&mut dlg),
+        "筒体削边分支帧必须认领路由"
+    );
+    // 插入筒节变体（标题与路由同源）同样整帧渲染不 panic
+    let mut insert_dlg = ActiveDialog::new_cylinder_insert_before(2000.0, 0, 1);
+    assert!(
+        render_main_one_frame(&mut insert_dlg),
+        "插入筒节帧必须认领路由"
+    );
+    Ok(())
+}
