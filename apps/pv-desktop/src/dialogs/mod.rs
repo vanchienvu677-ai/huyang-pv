@@ -61,6 +61,10 @@ mod roundtrip_tests;
 #[path = "process_dialog_route_tests.rs"]
 mod process_dialog_route_tests;
 
+#[cfg(test)]
+#[path = "attachments_route_tests.rs"]
+mod attachments_route_tests;
+
 pub use command_palette::show_command_palette;
 
 /// 装配点基准姿态模式（立 / 卧 / 斜三态）

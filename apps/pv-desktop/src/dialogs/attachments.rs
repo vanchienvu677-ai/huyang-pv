@@ -394,8 +394,8 @@ pub(super) fn try_show_attachment_dialog(
             let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
                 "sphere_columns_param",
-                "球罐赤道支柱组 (GB/T 12337-2014)",
-                [650.0, 395.0],
+                "球罐赤道支柱组 · GB/T 12337-2014",
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     ui.horizontal(|ui| {
@@ -609,8 +609,8 @@ pub(super) fn try_show_attachment_dialog(
             let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
                 "preweld_clip_param",
-                "外壁预焊件组（批量角度布置）",
-                [650.0, 450.0],
+                "外壁预焊件组 (批量角度布置)",
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     ui.horizontal(|ui| {
@@ -867,8 +867,8 @@ pub(super) fn try_show_attachment_dialog(
             let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
                 "helical_strake_param",
-                "塔器防风振螺旋破风板 (NB/T 47041)",
-                [685.0, 475.0],
+                "塔器防风振螺旋破风板 · NB/T 47041",
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_start_mm);
