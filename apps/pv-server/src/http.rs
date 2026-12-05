@@ -28,10 +28,18 @@ pub struct HttpResponse {
 
 impl HttpResponse {
     pub(crate) fn json_ok(val: &serde_json::Value) -> Self {
+        Self::json_with_status(200, "OK", val)
+    }
+
+    pub(crate) fn json_with_status(
+        status_code: u16,
+        status_text: &'static str,
+        val: &serde_json::Value,
+    ) -> Self {
         let bytes = serde_json::to_vec_pretty(val).unwrap_or_else(|_| b"{}".to_vec());
         Self {
-            status_code: 200,
-            status_text: "OK",
+            status_code,
+            status_text,
             content_type: "application/json; charset=utf-8",
             body: bytes,
         }

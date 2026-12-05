@@ -41,6 +41,15 @@ pub struct AiTrialPreviewState {
 }
 
 impl PvStudioApp {
+    /// 审图试改仅对发起该试改的原标签解除只读闸口。
+    pub(crate) fn ai_trial_matches_current_tab(&self) -> bool {
+        self.review.ai_trial_preview.as_ref().is_some_and(|trial| {
+            self.engine
+                .current()
+                .is_some_and(|tab| tab.tab_uid == trial.origin_tab_uid)
+        })
+    }
+
     /// 当前桌面端会话工作模式
     #[must_use]
     pub fn ui_work_mode(&self) -> UiWorkMode {
@@ -95,7 +104,7 @@ impl PvStudioApp {
 
     /// 几何修改只读闸口：审图模式下禁止手工建模/编辑/删除，仅在退出审图或进入 AI 试改后放行
     pub fn can_mutate_geometry(&mut self, action_label: &str) -> bool {
-        if self.review.review_mode_active && self.review.ai_trial_preview.is_none() {
+        if self.review.review_mode_active && !self.ai_trial_matches_current_tab() {
             self.engine.status_message = format!(
                 "当前处于审图批注只读模式，已拦截「{action_label}」；如需修改请切换至三维建模设计，或在批注旁点击「AI 试改」"
             );
@@ -177,12 +186,13 @@ impl PvStudioApp {
 
     /// 采纳 AI 试改结果：写入当前模型、自动销项关联批注并退出预览态
     pub fn accept_ai_trial_preview(&mut self) {
-        let Some(trial) = self.review.ai_trial_preview.take() else {
+        let Some(trial) = self.review.ai_trial_preview.as_ref().cloned() else {
             return;
         };
         if !self.ai_trial_source_is_current(trial.origin_tab_uid) {
             return;
         }
+        self.review.ai_trial_preview = None;
         if let Some(nid) = trial.note_id {
             let need_resolve = self
                 .engine
@@ -199,12 +209,13 @@ impl PvStudioApp {
 
     /// 一键还原 AI 试改前基线快照并退出预览态
     pub fn revert_ai_trial_preview(&mut self) {
-        let Some(trial) = self.review.ai_trial_preview.take() else {
+        let Some(trial) = self.review.ai_trial_preview.as_ref().cloned() else {
             return;
         };
         if !self.ai_trial_source_is_current(trial.origin_tab_uid) {
             return;
         }
+        self.review.ai_trial_preview = None;
         self.engine.dispatch(EngineCommand::RestoreCheckpoint {
             index: trial.baseline_checkpoint_index,
         });
@@ -412,6 +423,10 @@ mod tests {
         let mut app = PvStudioApp::new_for_test();
         app.set_ui_work_mode(UiWorkMode::Review);
         app.begin_ai_trial_for_note(None, None, "试改".to_string());
+        assert!(
+            app.ai_trial_matches_current_tab(),
+            "来源标签应保留试改写权限"
+        );
         let origin_uid = app
             .review
             .ai_trial_preview
@@ -429,10 +444,25 @@ mod tests {
             .map(|t| t.doc.checkpoints.len())
             .unwrap_or(0);
 
+        assert!(
+            !app.ai_trial_matches_current_tab(),
+            "跨标签不得继承试改写权限"
+        );
+        let revision_before = app.engine.current().map(|t| t.scene.revision);
+        assert!(
+            !app.dispatch_core_command(EngineCommand::UpdateLining {
+                lining: pv_model::LiningSpec::default(),
+            }),
+            "跨标签模型命令必须继续受审图闸口拦截"
+        );
+        assert_eq!(
+            app.engine.current().map(|t| t.scene.revision),
+            revision_before
+        );
         app.revert_ai_trial_preview();
         assert!(
-            app.review.ai_trial_preview.is_none(),
-            "跨标签后试改状态应被丢弃"
+            app.review.ai_trial_preview.is_some(),
+            "切换标签结算失败时必须保留原试改状态"
         );
         assert_eq!(
             app.engine

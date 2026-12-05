@@ -21,6 +21,7 @@ mod drawing_2d_preview;
 mod enterprise_db_dialog;
 mod handbook_dialog;
 mod inspector_panel;
+mod plugin_poll;
 mod plugins;
 mod project_dialogs;
 mod quick_calc_prefill;
@@ -1102,7 +1103,8 @@ impl PvStudioApp {
                     return;
                 };
                 let name = plugin.manifest.name.clone();
-                self.io.pending_plugin = Some(plugins::start_command_plugin(plugin, doc));
+                let origin = self.engine.current().map(|t| (t.tab_uid, t.scene.revision));
+                self.io.pending_plugin = Some(plugins::start_command_plugin(plugin, doc, origin));
                 self.engine.status_message = format!(
                     "正在后台运行插件「{name}」（超时上限 {}s）...",
                     plugins::PLUGIN_TIMEOUT_SECS
@@ -1151,11 +1153,10 @@ impl PvStudioApp {
         }
     }
 
-    /// 桌面端核心引擎命令统一派发闸口：审图只读模式下（且非 AI 试改预览态）拦截全部写模型命令
     /// 桌面端核心引擎命令统一派发闸口：带审图模式只读守卫与全局安全拦截
     pub fn dispatch_core_command(&mut self, cmd: EngineCommand) -> bool {
         if self.review.review_mode_active
-            && self.review.ai_trial_preview.is_none()
+            && !self.ai_trial_matches_current_tab()
             && Self::is_document_mutating(&cmd)
         {
             self.engine.status_message =
@@ -1179,7 +1180,7 @@ impl PvStudioApp {
         cmd: EngineCommand,
     ) -> Result<pv_engine::CommandOutcome, String> {
         if self.review.review_mode_active
-            && self.review.ai_trial_preview.is_none()
+            && !self.ai_trial_matches_current_tab()
             && Self::is_document_mutating(&cmd)
         {
             let msg = "当前处于审图批注只读模式，已拦截修改模型命令；如需试改请点击「AI 试改」或切换至三维建模设计".to_string();
@@ -1365,50 +1366,6 @@ impl PvStudioApp {
             self.clear_document_dialogs_and_rollback();
             self.engine.close_tab(idx);
             self.ui.clear_selection_and_drafts();
-        }
-    }
-
-    /// 每帧非阻塞轮询后台插件任务
-    fn poll_pending_plugin(&mut self, ctx: &egui::Context) {
-        let Some(job) = &self.io.pending_plugin else {
-            return;
-        };
-        let Some(result) = job.try_poll() else {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            return;
-        };
-        let plugin_name = job.plugin_name.clone();
-        self.io.pending_plugin = None;
-        match result {
-            Ok(out) => {
-                let cmd_count = out.commands.len();
-                let allowed = if cmd_count > 1 {
-                    self.dispatch_core_command(EngineCommand::BatchTransaction {
-                        label: format!("插件「{plugin_name}」批量操作"),
-                        commands: out.commands,
-                    })
-                } else if let Some(cmd) = out.commands.into_iter().next() {
-                    self.dispatch_core_command(cmd)
-                } else {
-                    true
-                };
-                if allowed {
-                    if let Some(msg) = out.status_message {
-                        self.engine.status_message = msg;
-                    } else if !out.exported_files.is_empty() {
-                        self.engine.status_message = format!(
-                            "插件「{plugin_name}」已导出：{}",
-                            out.exported_files.join(", ")
-                        );
-                    } else {
-                        self.engine.status_message =
-                            format!("插件「{plugin_name}」执行完成（已派发 {cmd_count} 条命令）");
-                    }
-                }
-            }
-            Err(err) => {
-                self.engine.status_message = err;
-            }
         }
     }
 
@@ -2051,7 +2008,7 @@ impl eframe::App for PvStudioApp {
         self.poll_pending_plugin(&ctx);
         self.poll_native_picker(&ctx);
         let read_only_review =
-            self.review.review_mode_active && self.review.ai_trial_preview.is_none();
+            self.review.review_mode_active && !self.ai_trial_matches_current_tab();
         if let Some(bridge) = &self.agent.control_bridge
             && bridge.drain_and_execute(
                 &mut self.engine,

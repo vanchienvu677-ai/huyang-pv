@@ -100,12 +100,80 @@ pub(super) fn verify_optimistic_lock(engine: &PvEngine, args: &Value) -> Result<
     Ok(())
 }
 
+/// 事务仅支持当前文档的建模与检查，跨标签页、独立历史和外部写入须单独执行。
+pub(super) fn parse_transaction_steps(
+    steps: &[Value],
+) -> Result<Vec<(String, Value)>, (i32, String)> {
+    steps
+        .iter()
+        .enumerate()
+        .map(|(idx, step)| {
+            let (name, params) = super::parse_batch_step(step)
+                .map_err(|(code, msg)| (code, format!("第 {idx} 步输入无效：{msg}")))?;
+            let invalid = |msg| (-32602, format!("第 {idx} 步（{name}）：{msg}"));
+            match name.as_str() {
+                "execute" => {
+                    let cmd = params
+                        .get("command")
+                        .ok_or_else(|| invalid("缺少 command 参数"))?;
+                    let cmd: pv_engine::EngineCommand = serde_json::from_value(cmd.clone())
+                        .map_err(|err| (-32602, format!("第 {idx} 步建模命令无效：{err}")))?;
+                    if matches!(
+                        cmd,
+                        pv_engine::EngineCommand::NewEmptyDocument
+                            | pv_engine::EngineCommand::OpenPreset { .. }
+                            | pv_engine::EngineCommand::GenerateFromWizard { .. }
+                            | pv_engine::EngineCommand::Undo
+                            | pv_engine::EngineCommand::Redo
+                            | pv_engine::EngineCommand::BatchTransaction { .. }
+                    ) {
+                        return Err(invalid("不支持跨文档或独立历史命令"));
+                    }
+                }
+                "skill_reference"
+                | "list_commands"
+                | "describe_command"
+                | "inspect_design"
+                | "inspect_tree"
+                | "measure"
+                | "check_clash"
+                | "compute_quote"
+                | "extract_spec"
+                | "selfcheck"
+                | "export_designspec_schema"
+                | super::SAVE_SNAPSHOT_TOOL
+                | super::RESTORE_SNAPSHOT_TOOL
+                | "documents" => {}
+                _ => return Err(invalid("该操作须在事务外单独执行")),
+            }
+            Ok((name, params))
+        })
+        .collect()
+}
+
+pub(super) fn run_transaction_step(
+    engine: &mut PvEngine,
+    name: &str,
+    params: &Value,
+    ctx: &super::AiToolContext<'_>,
+) -> Result<super::AiToolResult, (i32, String)> {
+    let result = super::dispatch_inner(engine, name, params, ctx)?;
+    if result.payload["ok"].as_bool() == Some(false) {
+        let message = result.payload["status"]
+            .as_str()
+            .unwrap_or("命令执行返回 ok=false");
+        return Err((-32000, message.to_string()));
+    }
+    Ok(result)
+}
+
 /// `batch` 单步报错后的上下文
 pub(super) struct BatchFailureCtx<'a> {
     pub rollback_on_err: bool,
     pub mutated: bool,
     pub idx: usize,
     pub step_cmd_name: &'a str,
+    pub code: i32,
     pub msg: String,
     pub results: &'a [Value],
     pub total_steps: usize,
@@ -114,17 +182,13 @@ pub(super) struct BatchFailureCtx<'a> {
 /// `batch` 单步报错后的回滚/提交收尾并格式化结构化 JSON 错误
 pub(super) fn finish_batch_step_failure(
     engine: &mut PvEngine,
-    tx_token: Option<UndoTransactionToken>,
+    tx_token: UndoTransactionToken,
     failure: BatchFailureCtx<'_>,
 ) -> (i32, String) {
-    let rolled_back = if failure.rollback_on_err
-        && let Some(tok) = tx_token
-    {
-        engine.rollback_undo_transaction(tok)
+    let rolled_back = if failure.rollback_on_err {
+        engine.rollback_undo_transaction(tx_token)
     } else {
-        if let Some(tok) = tx_token {
-            engine.commit_undo_transaction(tok, failure.mutated);
-        }
+        engine.commit_undo_transaction(tx_token, failure.mutated);
         false
     };
     let err_detail = json!({
@@ -137,7 +201,7 @@ pub(super) fn finish_batch_step_failure(
         "results": failure.results,
     });
     (
-        -32000,
+        failure.code,
         serde_json::to_string_pretty(&err_detail).unwrap_or(failure.msg),
     )
 }

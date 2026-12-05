@@ -264,7 +264,7 @@ pub struct PricingProfile {
     pub rt_film_cny_each: Option<f64>,
     /// PT/MT 表面探伤单价（元/m；TBD）
     pub pt_mt_cny_per_m: Option<f64>,
-    /// 耐压试验固定组织费（元/台；TBD）
+    /// 耐压试验组织费（元/启用承压腔；TBD）
     pub pressure_test_base_cny: Option<f64>,
     /// 内衬高压电火花探伤单价（元/m²；TBD）
     pub spark_test_cny_per_m2: Option<f64>,

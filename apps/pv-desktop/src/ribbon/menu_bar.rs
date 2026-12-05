@@ -499,7 +499,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 Some((id, v))
             }) {
                 vis.visible = false;
-                app.engine.dispatch(EngineCommand::SetPartVisual {
+                app.dispatch_core_command(EngineCommand::SetPartVisual {
                     node_id: sel_id,
                     visual: vis,
                 });
@@ -511,8 +511,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             .clicked()
         {
             if let Some(id) = app.engine.current().and_then(|t| t.selected_node) {
-                app.engine
-                    .dispatch(EngineCommand::IsolatePart { node_id: id });
+                app.dispatch_core_command(EngineCommand::IsolatePart { node_id: id });
             }
             ui.close();
         }

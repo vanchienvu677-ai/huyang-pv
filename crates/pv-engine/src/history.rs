@@ -27,14 +27,11 @@ pub struct OperationHistoryEntry {
     pub touched_node: Option<NodeId>,
 }
 
-/// 交易事务（`batch` / `check_parameters`）历史快照令牌状态
+/// 顺序编辑事务的标签页快照（包含文档、场景缓存及撤销/重做历史）。
 #[derive(Debug)]
 pub struct UndoTransactionToken {
-    pub(crate) tab_index: usize,
-    pub(crate) pre_doc: Arc<PvDocument>,
-    pub(crate) saved_undo: VecDeque<Arc<PvDocument>>,
-    pub(crate) saved_labels: VecDeque<OperationHistoryEntry>,
-    pub(crate) saved_push_epoch: u64,
+    tab_index: usize,
+    before: Box<DocumentTab>,
 }
 
 /// 从引擎命令提取短操作名称、可读摘要及直接关联节点 ID
@@ -305,17 +302,11 @@ pub(crate) fn begin_tx_impl(
     tab_index: usize,
 ) -> Option<UndoTransactionToken> {
     let tab = tabs.get_mut(tab_index)?;
-    let pre_doc = Arc::new(tab.doc.clone());
-    let saved_undo = std::mem::take(&mut tab.undo_stack);
-    let saved_labels = std::mem::take(&mut tab.undo_labels);
-    let saved_push_epoch = tab.undo_push_epoch;
-    Some(UndoTransactionToken {
-        tab_index,
-        pre_doc,
-        saved_undo,
-        saved_labels,
-        saved_push_epoch,
-    })
+    let before = Box::new(tab.clone());
+    tab.undo_stack.clear();
+    tab.undo_labels.clear();
+    tab.clear_undo_coalescing();
+    Some(UndoTransactionToken { tab_index, before })
 }
 
 pub(crate) fn commit_tx_impl(
@@ -325,23 +316,22 @@ pub(crate) fn commit_tx_impl(
     source: &str,
     summary: String,
 ) {
-    let UndoTransactionToken {
-        tab_index,
-        pre_doc,
-        mut saved_undo,
-        mut saved_labels,
-        ..
-    } = token;
-    if let Some(tab) = tabs.get_mut(tab_index) {
-        if mutated {
-            if saved_undo.len() >= 64 {
-                let _ = saved_undo.pop_front();
-                let _ = saved_labels.pop_front();
+    let UndoTransactionToken { tab_index, before } = token;
+    if let Some(tab) = tabs
+        .get_mut(tab_index)
+        .filter(|tab| tab.tab_uid == before.tab_uid)
+    {
+        tab.undo_stack = before.undo_stack;
+        tab.undo_labels = before.undo_labels;
+        if mutated && tab.doc != before.doc {
+            if tab.undo_stack.len() >= 64 {
+                let _ = tab.undo_stack.pop_front();
+                let _ = tab.undo_labels.pop_front();
                 tab.undo_cap_dropped = true;
             }
-            saved_undo.push_back(pre_doc);
+            tab.undo_stack.push_back(Arc::new(before.doc));
             let seq = tab.next_history_seq();
-            saved_labels.push_back(OperationHistoryEntry {
+            tab.undo_labels.push_back(OperationHistoryEntry {
                 seq,
                 label: if source == "AI" {
                     "AI 批量建模".to_string()
@@ -354,9 +344,13 @@ pub(crate) fn commit_tx_impl(
             });
             tab.redo_stack.clear();
             tab.redo_labels.clear();
+        } else {
+            tab.redo_stack = before.redo_stack;
+            tab.redo_labels = before.redo_labels;
+            tab.undo_push_epoch = before.undo_push_epoch;
+            tab.undo_coalesce = before.undo_coalesce;
+            tab.undo_cap_dropped = before.undo_cap_dropped;
         }
-        tab.undo_stack = saved_undo;
-        tab.undo_labels = saved_labels;
         align_labels_with_stacks(tab);
     }
 }
@@ -365,21 +359,11 @@ pub(crate) fn rollback_tx_impl(
     tabs: &mut [DocumentTab],
     token: UndoTransactionToken,
 ) -> Option<&'static str> {
-    let UndoTransactionToken {
-        tab_index,
-        pre_doc,
-        saved_undo,
-        saved_labels,
-        saved_push_epoch,
-    } = token;
-    let tab = tabs.get_mut(tab_index)?;
-    tab.doc = (*pre_doc).clone();
-    tab.undo_stack = saved_undo;
-    tab.undo_labels = saved_labels;
-    tab.undo_push_epoch = saved_push_epoch;
-    tab.redo_labels.truncate(tab.redo_stack.len());
-    align_labels_with_stacks(tab);
-    tab.rebuild_scene();
+    let UndoTransactionToken { tab_index, before } = token;
+    let tab = tabs
+        .get_mut(tab_index)
+        .filter(|tab| tab.tab_uid == before.tab_uid)?;
+    *tab = *before;
     Some("已回滚事务，模型已恢复至操作前状态")
 }
 
@@ -514,6 +498,90 @@ mod tests {
         let tab = engine.current().ok_or_else(|| "doc missing".to_string())?;
         assert_eq!(tab.undo_depth(), 1);
         assert_eq!(tab.history_count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn manufacturing_status_updates_branch_history_only_after_validation() -> Result<(), String> {
+        use pv_model::{MfgStage, MfgStatus};
+        let mut engine = PvEngine::new();
+        let main = engine
+            .current()
+            .ok_or("missing tab")?
+            .doc
+            .assemblies
+            .iter()
+            .flat_map(|assembly| &assembly.main_chain)
+            .find(|main| !main.attachments.is_empty())
+            .ok_or("missing main with attachment")?;
+        let attachment = main.attachments.first().ok_or("missing attachment")?;
+        let nodes = [
+            (main.id, main.mfg.clone()),
+            (attachment.id, attachment.mfg.clone()),
+        ];
+        let node_status = |engine: &PvEngine, id| {
+            let tab = engine.current()?;
+            tab.doc
+                .find_main(id)
+                .map(|n| n.mfg.clone())
+                .or_else(|| tab.doc.find_attachment(id).map(|n| n.mfg.clone()))
+        };
+        let dispatch =
+            |engine: &mut PvEngine, cmd| engine.try_dispatch(cmd).map_err(|e| e.to_string());
+        let mfg = MfgStatus {
+            stage: MfgStage::Inspected,
+            operator: "检验组".to_string(),
+            heat_no: "H-2026".to_string(),
+            remark: "检验记录已核对".to_string(),
+        };
+        dispatch(
+            &mut engine,
+            EngineCommand::SaveCheckpoint {
+                label: "可重做快照".to_string(),
+            },
+        )?;
+        dispatch(&mut engine, EngineCommand::Undo)?;
+        for (node_id, before) in nodes {
+            let tab = engine.current().ok_or("missing tab")?;
+            let before_depth = tab.undo_depth();
+            let redo_label = tab.last_redo_label().map(str::to_string);
+            assert_eq!(tab.redo_depth(), 1);
+            assert!(matches!(
+                engine.try_dispatch(EngineCommand::UpdateMfgStatus {
+                    node_id: u64::MAX,
+                    mfg: mfg.clone()
+                }),
+                Err(crate::EngineError::NotFound { .. })
+            ));
+            let tab = engine.current().ok_or("missing tab")?;
+            assert_eq!(tab.undo_depth(), before_depth);
+            assert_eq!(tab.redo_depth(), 1);
+            assert_eq!(tab.last_redo_label(), redo_label.as_deref());
+
+            dispatch(
+                &mut engine,
+                EngineCommand::UpdateMfgStatus {
+                    node_id,
+                    mfg: mfg.clone(),
+                },
+            )?;
+            let tab = engine.current().ok_or("missing tab")?;
+            assert_eq!(tab.undo_depth(), before_depth + 1);
+            assert_eq!(tab.redo_depth(), 0);
+            assert!(tab.doc.dirty);
+            assert_eq!(
+                tab.operation_history()
+                    .next_back()
+                    .and_then(|entry| entry.touched_node),
+                Some(node_id)
+            );
+            assert_eq!(node_status(&engine, node_id), Some(mfg.clone()));
+            dispatch(&mut engine, EngineCommand::Undo)?;
+            assert_eq!(node_status(&engine, node_id), Some(before));
+            dispatch(&mut engine, EngineCommand::Redo)?;
+            assert_eq!(node_status(&engine, node_id), Some(mfg.clone()));
+            dispatch(&mut engine, EngineCommand::Undo)?;
+        }
         Ok(())
     }
 }

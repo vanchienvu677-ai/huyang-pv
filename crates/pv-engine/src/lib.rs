@@ -362,7 +362,7 @@ impl PvEngine {
         history::begin_tx_impl(&mut self.tabs, self.active_tab)
     }
 
-    /// 提交原子撤销事务：仅在 `mutated == true` 时将事务前快照入栈 1 次，否则原样恢复历史撤销栈
+    /// 提交原子撤销事务：仅在 `mutated` 为真且文档有变更时入栈一次，否则恢复原撤销与重做历史。
     pub fn commit_undo_transaction(&mut self, token: UndoTransactionToken, mutated: bool) {
         let source = if self.ai_history_depth > 0 {
             "AI"
@@ -793,25 +793,25 @@ impl PvEngine {
                 let Some(tab) = self.current_mut() else {
                     return Err(EngineError::NoActiveDocument);
                 };
-                let mut updated = false;
+                if tab.doc.find_main(node_id).is_none()
+                    && tab.doc.find_attachment(node_id).is_none()
+                {
+                    return Err(EngineError::NotFound {
+                        message: format!("未找到可更新制造报工的节点 {node_id}"),
+                    });
+                }
+                tab.clear_undo_coalescing();
+                tab.push_undo();
                 if let Some(mc) = tab.doc.find_main_mut(node_id) {
                     mc.mfg = mfg;
-                    updated = true;
                 } else if let Some(att) = tab.doc.find_attachment_mut(node_id) {
                     att.mfg = mfg;
-                    updated = true;
                 }
-                if updated {
-                    tab.doc.dirty = true;
-                    tab.rebuild_scene();
-                    let msg = "已更新构件制造班组/炉批号与检验追溯信息".to_string();
-                    self.status_message = msg.clone();
-                    Ok(self.ok_outcome(msg))
-                } else {
-                    Err(EngineError::NotFound {
-                        message: format!("未找到可更新制造报工的节点 {node_id}"),
-                    })
-                }
+                tab.doc.dirty = true;
+                tab.rebuild_scene();
+                let msg = "已更新构件制造班组/炉批号与检验追溯信息".to_string();
+                self.status_message = msg.clone();
+                Ok(self.ok_outcome(msg))
             }
             EngineCommand::SetWorkMode { mode } => {
                 let Some(tab) = self.current_mut() else {
