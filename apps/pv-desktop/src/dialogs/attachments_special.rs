@@ -41,7 +41,7 @@ pub(super) fn try_show_special_attachment_dialog(
                 ctx,
                 "insul_support_ring_param",
                 "保温支承圈 · HG/T 20583-2020",
-                [640.0, 415.0],
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_start_mm);
@@ -80,31 +80,29 @@ pub(super) fn try_show_special_attachment_dialog(
                                                 .speed(20.0),
                                         );
                                         ui.end_row();
-                                        ui.label("圈数 / 圈间距(mm):");
-                                        ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(ring_count).range(1..=32));
-                                            ui.label("间距:");
-                                            ui.add(
-                                                egui::DragValue::new(ring_spacing_mm)
-                                                    .range(400.0..=4500.0)
-                                                    .speed(50.0),
-                                            );
-                                        });
+                                        ui.label("圈数(个):");
+                                        ui.add(egui::DragValue::new(ring_count).range(1..=32));
                                         ui.end_row();
-                                        ui.label("外伸宽 / 圈厚(mm):");
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::DragValue::new(ring_width_mm)
-                                                    .range(30.0..=200.0)
-                                                    .speed(5.0),
-                                            );
-                                            ui.label("厚:");
-                                            ui.add(
-                                                egui::DragValue::new(ring_thickness_mm)
-                                                    .range(4.0..=20.0)
-                                                    .speed(1.0),
-                                            );
-                                        });
+                                        ui.label("圈间距(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(ring_spacing_mm)
+                                                .range(400.0..=4500.0)
+                                                .speed(50.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("外伸宽度(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(ring_width_mm)
+                                                .range(30.0..=200.0)
+                                                .speed(5.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("圈厚(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(ring_thickness_mm)
+                                                .range(4.0..=20.0)
+                                                .speed(1.0),
+                                        );
                                         ui.end_row();
                                     });
                             });
@@ -257,7 +255,7 @@ pub(super) fn try_show_special_attachment_dialog(
                 ctx,
                 "internal_baffle_pipe_param",
                 "入口防冲板 / 破涡器 / 液体分布管 · HG/T 20583-2020",
-                [665.0, 425.0],
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -298,35 +296,33 @@ pub(super) fn try_show_special_attachment_dialog(
                                             130.0,
                                         );
                                         ui.end_row();
-                                        ui.label("轴向位置 / 方位°:");
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::DragValue::new(axial_offset_mm)
-                                                    .range(0.0..=20000.0)
-                                                    .speed(20.0),
-                                            );
-                                            ui.label("°:");
-                                            ui.add(
-                                                egui::DragValue::new(angle_deg)
-                                                    .range(0.0..=360.0)
-                                                    .speed(5.0),
-                                            );
-                                        });
+                                        ui.label("轴向位置(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(axial_offset_mm)
+                                                .range(0.0..=20000.0)
+                                                .speed(20.0),
+                                        );
                                         ui.end_row();
-                                        ui.label("特征尺寸 / 厚度(mm):");
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::DragValue::new(size_mm)
-                                                    .range(80.0..=2500.0)
-                                                    .speed(10.0),
-                                            );
-                                            ui.label("厚:");
-                                            ui.add(
-                                                egui::DragValue::new(thickness_mm)
-                                                    .range(4.0..=24.0)
-                                                    .speed(1.0),
-                                            );
-                                        });
+                                        ui.label("方位角(°):");
+                                        ui.add(
+                                            egui::DragValue::new(angle_deg)
+                                                .range(0.0..=360.0)
+                                                .speed(5.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("特征尺寸(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(size_mm)
+                                                .range(80.0..=2500.0)
+                                                .speed(10.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("厚度(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(thickness_mm)
+                                                .range(4.0..=24.0)
+                                                .speed(1.0),
+                                        );
                                         ui.end_row();
                                     });
                             });
@@ -485,7 +481,7 @@ pub(super) fn try_show_special_attachment_dialog(
                 ctx,
                 "bracket_support_param",
                 "支承式支座 · NB/T 47065.4-2018",
-                [680.0, 480.0],
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -527,17 +523,16 @@ pub(super) fn try_show_special_attachment_dialog(
                                         });
                                     ui.end_row();
                                     ui.label("名称:");
-                                    ui.text_edit_singleline(name);
+                                    ui.text_edit_singleline(name).on_hover_text("标准型号按当前支座高度与底板宽度就近匹配 NB/T 47065.4；重选型号下拉会回填高度/底板/名称");
                                     ui.end_row();
                                     ui.label("材料:");
                                     material_picker_ui(ui, "brk_mat", material, shell_mat.as_deref(), 130.0);
                                     ui.end_row();
-                                    ui.label("数量 / 起始角(°):");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(count).range(2..=8));
-                                        ui.label("方位:");
-                                        ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
-                                    });
+                                    ui.label("支座数量:");
+                                    ui.add(egui::DragValue::new(count).range(2..=8));
+                                    ui.end_row();
+                                    ui.label("起始方位角(°):");
+                                    ui.add(egui::DragValue::new(start_angle_deg).range(0.0..=360.0).speed(5.0));
                                     ui.end_row();
                                     ui.label("支座高度 H(mm):");
                                     ui.add(egui::DragValue::new(support_height_mm).range(150.0..=1800.0).speed(20.0));
@@ -580,10 +575,6 @@ pub(super) fn try_show_special_attachment_dialog(
                                     gh_kv_chip(ui, "总许用载荷", &format!("{total_kn:.0} kN"), true);
                                     gh_kv_chip(ui, "底板/螺栓", &format!("{:.0}×{:.0} {}", b.base_plate_w_mm, b.base_plate_l_mm, b.anchor_bolt), false);
                                     gh_kv_chip(ui, "总重", &format!("{total_kg:.1} kg"), false);
-                                    if ui.small_button("按标准同步尺寸").clicked() {
-                                        *support_height_mm = b.height_mm;
-                                        *base_width_mm = b.base_plate_w_mm;
-                                    }
                                 });
                             });
                     }
@@ -724,7 +715,7 @@ pub(super) fn try_show_special_attachment_dialog(
                 ctx,
                 "safety_relief_param",
                 "安全阀 / 爆破片 · GB/T 12243-2021 / GB/T 567-2012",
-                [680.0, 490.0],
+                [720.0, 490.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -742,7 +733,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                     });
                                     ui.end_row();
                                     ui.label("位号:");
-                                    ui.text_edit_singleline(name);
+                                    ui.text_edit_singleline(name).on_hover_text("泄放装置位号，如 SV1 / RD1；安全阀+爆破片串联总成共用一个位号");
                                     ui.end_row();
                                     ui.label("材料:");
                                     material_picker_ui(ui, "psv_mat", material, shell_mat.as_deref(), 130.0);
@@ -805,10 +796,10 @@ pub(super) fn try_show_special_attachment_dialog(
                                     ui.label("外伸高度 H(mm):");
                                     ui.add(egui::DragValue::new(projection_mm).range(250.0..=4500.0).speed(10.0));
                                     ui.end_row();
-                                    ui.label("轴向距 / 方位°:");
+                                    ui.label("轴向距 / 方位角:");
                                     ui.horizontal(|ui| {
                                         ui.add(egui::DragValue::new(axial_offset_mm).range(0.0..=20000.0).speed(20.0));
-                                        ui.label("°:");
+                                        ui.label("方位角(°):");
                                         ui.add(egui::DragValue::new(angle_deg).range(0.0..=360.0).speed(5.0));
                                     });
                                     ui.end_row();
@@ -1013,7 +1004,7 @@ pub(super) fn try_show_special_attachment_dialog(
                 ctx,
                 "external_jacket_coil_param",
                 "整体夹套 / 外半管盘管 · NB/T 47003.1 / HG/T 20583",
-                [675.0, 450.0],
+                [720.0, 505.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_start_mm);
@@ -1059,35 +1050,33 @@ pub(super) fn try_show_special_attachment_dialog(
                                             130.0,
                                         );
                                         ui.end_row();
-                                        ui.label("起始标高 / 覆盖长:");
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::DragValue::new(axial_start_mm)
-                                                    .range(0.0..=20000.0)
-                                                    .speed(20.0),
-                                            );
-                                            ui.label("L:");
-                                            ui.add(
-                                                egui::DragValue::new(jacket_length_mm)
-                                                    .range(200.0..=20000.0)
-                                                    .speed(50.0),
-                                            );
-                                        });
+                                        ui.label("起始标高(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(axial_start_mm)
+                                                .range(0.0..=20000.0)
+                                                .speed(20.0),
+                                        );
                                         ui.end_row();
-                                        ui.label("间隙或半管DN / 壁厚:");
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::DragValue::new(gap_or_pipe_dn_mm)
-                                                    .range(25.0..=180.0)
-                                                    .speed(5.0),
-                                            );
-                                            ui.label("δ:");
-                                            ui.add(
-                                                egui::DragValue::new(wall_thickness_mm)
-                                                    .range(4.0..=30.0)
-                                                    .speed(0.5),
-                                            );
-                                        });
+                                        ui.label("覆盖长度(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(jacket_length_mm)
+                                                .range(200.0..=20000.0)
+                                                .speed(50.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("间隙 / 半管DN(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(gap_or_pipe_dn_mm)
+                                                .range(25.0..=180.0)
+                                                .speed(5.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("壁厚(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(wall_thickness_mm)
+                                                .range(4.0..=30.0)
+                                                .speed(0.5),
+                                        );
                                         ui.end_row();
                                         if *jacket_kind == JacketKind::HalfPipeCoil {
                                             ui.label("半管螺距(mm):");
@@ -1258,7 +1247,7 @@ pub(super) fn try_show_special_attachment_dialog(
                 ctx,
                 "agitator_param",
                 "顶置搅拌器总成 · HG/T 20569-2013",
-                [660.0, 425.0],
+                [720.0, 510.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_mount_mm);
@@ -1276,26 +1265,23 @@ pub(super) fn try_show_special_attachment_dialog(
                                     ui.label("材料:");
                                     material_picker_ui(ui, "agit_mat", material, shell_mat.as_deref(), 130.0);
                                     ui.end_row();
-                                    ui.label("轴径 Φ / 插入长 L:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(shaft_diameter_mm).range(25.0..=180.0).speed(5.0));
-                                        ui.label("L:");
-                                        ui.add(egui::DragValue::new(shaft_length_mm).range(500.0..=8000.0).speed(50.0));
-                                    });
+                                    ui.label("轴径(mm):");
+                                    ui.add(egui::DragValue::new(shaft_diameter_mm).range(25.0..=180.0).speed(5.0));
                                     ui.end_row();
-                                    ui.label("桨叶 Φ / 层数:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(impeller_diameter_mm).range(200.0..=3000.0).speed(20.0));
-                                        ui.label("层:");
-                                        ui.add(egui::DragValue::new(impeller_stages).range(1..=4));
-                                    });
+                                    ui.label("插入长度(mm):");
+                                    ui.add(egui::DragValue::new(shaft_length_mm).range(500.0..=8000.0).speed(50.0));
                                     ui.end_row();
-                                    ui.label("电机功率 / 安装标高:");
-                                    ui.horizontal(|ui| {
-                                        ui.add(egui::DragValue::new(motor_power_kw).range(0.75..=250.0).speed(0.5));
-                                        ui.label("kW  EL:");
-                                        ui.add(egui::DragValue::new(axial_mount_mm).range(0.0..=20000.0).speed(50.0));
-                                    });
+                                    ui.label("桨叶直径(mm):");
+                                    ui.add(egui::DragValue::new(impeller_diameter_mm).range(200.0..=3000.0).speed(20.0));
+                                    ui.end_row();
+                                    ui.label("桨叶层数(层):");
+                                    ui.add(egui::DragValue::new(impeller_stages).range(1..=4));
+                                    ui.end_row();
+                                    ui.label("电机功率(kW):");
+                                    ui.add(egui::DragValue::new(motor_power_kw).range(0.75..=250.0).speed(0.5));
+                                    ui.end_row();
+                                    ui.label("安装标高(mm):");
+                                    ui.add(egui::DragValue::new(axial_mount_mm).range(0.0..=20000.0).speed(50.0));
                                     ui.end_row();
                                 });
                             });
@@ -1445,7 +1431,7 @@ pub(super) fn try_show_special_attachment_dialog(
                 ctx,
                 "breather_arrestor_param",
                 "呼吸阀 + 阻火器 · GB/T 13347-2010 / SY/T 0511.1-2010",
-                [675.0, 455.0],
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -1469,7 +1455,9 @@ pub(super) fn try_show_special_attachment_dialog(
                                     .spacing([8.0, 5.0])
                                     .show(ui, |ui| {
                                         ui.label("位号:");
-                                        ui.text_edit_singleline(name);
+                                        ui.text_edit_singleline(name).on_hover_text(
+                                            "呼吸阀位号，如 BV1；含阻火器时为呼吸阀+阻火器成套位号",
+                                        );
                                         ui.end_row();
                                         ui.label("材料:");
                                         material_picker_ui(
@@ -1493,20 +1481,19 @@ pub(super) fn try_show_special_attachment_dialog(
                                             }
                                         });
                                         ui.end_row();
-                                        ui.label("通径 DN / 外伸 H:");
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::DragValue::new(dn_mm)
-                                                    .range(50.0..=350.0)
-                                                    .speed(10.0),
-                                            );
-                                            ui.label("H:");
-                                            ui.add(
-                                                egui::DragValue::new(projection_mm)
-                                                    .range(250.0..=4500.0)
-                                                    .speed(10.0),
-                                            );
-                                        });
+                                        ui.label("通径 DN(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(dn_mm)
+                                                .range(50.0..=350.0)
+                                                .speed(10.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("外伸高度 H(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(projection_mm)
+                                                .range(250.0..=4500.0)
+                                                .speed(10.0),
+                                        );
                                         ui.end_row();
                                         ui.label("出口 DN(mm):");
                                         ui.add(
@@ -1516,14 +1503,14 @@ pub(super) fn try_show_special_attachment_dialog(
                                         )
                                         .on_hover_text("呼出侧出口通径；0 表示与进口同径");
                                         ui.end_row();
-                                        ui.label("轴向距 / 方位°:");
+                                        ui.label("轴向距 / 方位角:");
                                         ui.horizontal(|ui| {
                                             ui.add(
                                                 egui::DragValue::new(axial_offset_mm)
                                                     .range(0.0..=20000.0)
                                                     .speed(20.0),
                                             );
-                                            ui.label("°:");
+                                            ui.label("方位角(°):");
                                             ui.add(
                                                 egui::DragValue::new(angle_deg)
                                                     .range(0.0..=360.0)
@@ -1745,7 +1732,7 @@ pub(super) fn try_show_special_attachment_dialog(
                 ctx,
                 "cathodic_anode_param",
                 "牺牲阳极防腐块组 · GB/T 4948-2002",
-                [645.0, 410.0],
+                [720.0, 495.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_start_mm);
@@ -1759,28 +1746,26 @@ pub(super) fn try_show_special_attachment_dialog(
                                     .num_columns(2)
                                     .spacing([8.0, 5.0])
                                     .show(ui, |ui| {
-                                        ui.label("名称 / 合金牌号:");
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::TextEdit::singleline(name)
-                                                    .desired_width(120.0),
-                                            );
-                                            ui.add(
-                                                egui::TextEdit::singleline(material)
-                                                    .desired_width(72.0),
-                                            );
-                                        });
+                                        ui.label("名称:");
+                                        ui.add(
+                                            egui::TextEdit::singleline(name).desired_width(140.0),
+                                        );
                                         ui.end_row();
-                                        ui.label("数量 / 单块重(kg):");
-                                        ui.horizontal(|ui| {
-                                            ui.add(egui::DragValue::new(count).range(1..=32));
-                                            ui.label("单重:");
-                                            ui.add(
-                                                egui::DragValue::new(unit_weight_kg)
-                                                    .range(2.0..=50.0)
-                                                    .speed(1.0),
-                                            );
-                                        });
+                                        ui.label("合金牌号:");
+                                        ui.add(
+                                            egui::TextEdit::singleline(material)
+                                                .desired_width(120.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("数量(块):");
+                                        ui.add(egui::DragValue::new(count).range(1..=32));
+                                        ui.end_row();
+                                        ui.label("单块净重(kg):");
+                                        ui.add(
+                                            egui::DragValue::new(unit_weight_kg)
+                                                .range(2.0..=50.0)
+                                                .speed(1.0),
+                                        );
                                         ui.end_row();
                                         ui.label("单块长度(mm):");
                                         ui.add(
@@ -1789,20 +1774,19 @@ pub(super) fn try_show_special_attachment_dialog(
                                                 .speed(20.0),
                                         );
                                         ui.end_row();
-                                        ui.label("起始标高 / 间距:");
-                                        ui.horizontal(|ui| {
-                                            ui.add(
-                                                egui::DragValue::new(axial_start_mm)
-                                                    .range(0.0..=20000.0)
-                                                    .speed(20.0),
-                                            );
-                                            ui.label("间距:");
-                                            ui.add(
-                                                egui::DragValue::new(axial_spacing_mm)
-                                                    .range(100.0..=3000.0)
-                                                    .speed(20.0),
-                                            );
-                                        });
+                                        ui.label("起始标高(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(axial_start_mm)
+                                                .range(0.0..=20000.0)
+                                                .speed(20.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("布设间距(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(axial_spacing_mm)
+                                                .range(100.0..=3000.0)
+                                                .speed(20.0),
+                                        );
                                         ui.end_row();
                                     });
                             });
@@ -1955,7 +1939,7 @@ pub(super) fn try_show_special_attachment_dialog(
                 ctx,
                 "drain_vent_param",
                 "排净口 / 放空口 / 虹吸弯管 · HG/T 20583-2020",
-                [675.0, 470.0],
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -1973,7 +1957,7 @@ pub(super) fn try_show_special_attachment_dialog(
                                     .spacing([8.0, 5.0])
                                     .show(ui, |ui| {
                                         ui.label("位号:");
-                                        ui.text_edit_singleline(name);
+                                        ui.text_edit_singleline(name).on_hover_text("接管位号，如 DR1 排净 / VT1 放空；名称含「放空/排气」时简图按放空口绘制");
                                         ui.end_row();
                                         ui.label("材料:");
                                         material_picker_ui(
@@ -1997,14 +1981,13 @@ pub(super) fn try_show_special_attachment_dialog(
                                             }
                                         });
                                         ui.end_row();
-                                        ui.label("通径 DN / PN:");
+                                        ui.label("通径 DN(mm):");
+                                        ui.add(
+                                            egui::DragValue::new(dn_mm).range(15.0..=150.0).speed(5.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("公称压力 PN(MPa):");
                                         ui.horizontal_wrapped(|ui| {
-                                            ui.add(
-                                                egui::DragValue::new(dn_mm)
-                                                    .range(15.0..=150.0)
-                                                    .speed(5.0),
-                                            );
-                                            ui.label("PN:");
                                             ui.add(
                                                 egui::DragValue::new(pn_mpa)
                                                     .range(0.25..=16.0)
@@ -2030,14 +2013,14 @@ pub(super) fn try_show_special_attachment_dialog(
                                                 .speed(10.0),
                                         );
                                         ui.end_row();
-                                        ui.label("轴向距 / 方位°:");
+                                        ui.label("轴向距 / 方位角:");
                                         ui.horizontal(|ui| {
                                             ui.add(
                                                 egui::DragValue::new(axial_offset_mm)
                                                     .range(0.0..=20000.0)
                                                     .speed(20.0),
                                             );
-                                            ui.label("°:");
+                                            ui.label("方位角(°):");
                                             ui.add(
                                                 egui::DragValue::new(angle_deg)
                                                     .range(0.0..=360.0)
@@ -2285,7 +2268,7 @@ pub(super) fn try_show_special_attachment_dialog(
                 ctx,
                 "custom_part_param",
                 title,
-                [560.0, 535.0],
+                [720.0, 535.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);

@@ -1106,15 +1106,21 @@ pub const SMALL_ACCESSORY_STANDARDS: &[SmallAccessoryRecord] = &[
     },
 ];
 
-/// 按类型与公称直径查询设备法兰专用垫片
+/// 按类型与公称直径查询设备法兰专用垫片（最近 DN 档）
+///
+/// `service_pn_bar` 传 `Some(pn)` 时过滤 `max_pn_bar` 不足的档位——修复前该字段存而不用，
+/// DN700 非金属软垫（限 PN16）在 PN25 场景会被静默返回（审计 P1 修正，2026-12-04）；
+/// 调用方暂无压力上下文时可传 `None`（保留最近 DN 语义，但应在后续迭代补传压力）。
 #[must_use]
 pub fn find_vessel_gasket(
     kind: VesselGasketKind,
     dn_mm: u32,
+    service_pn_bar: Option<u32>,
 ) -> Option<&'static VesselGasketRecord> {
     VESSEL_GASKET_STANDARDS
         .iter()
         .filter(|r| r.kind == kind)
+        .filter(|r| service_pn_bar.is_none_or(|pn| r.max_pn_bar >= pn))
         .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
 }
 

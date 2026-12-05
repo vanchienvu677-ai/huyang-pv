@@ -384,7 +384,8 @@ impl BomBuilder {
                             pv_standards::VesselGasketKind::NonMetallicSoft
                         };
                         let dn_guess = inner_diameter_mm.round().max(0.0) as u32;
-                        let rec = pv_standards::find_vessel_gasket(gasket_kind, dn_guess)
+                        // TODO(标准审核)：BOM 构建处无压力上下文，暂传 None；接入设计压力后应传 Some(pn) 启用 max_pn 过滤
+                        let rec = pv_standards::find_vessel_gasket(gasket_kind, dn_guess, None)
                             .filter(|r| (f64::from(r.dn_mm) - *inner_diameter_mm).abs() <= 45.0);
                         let (eff_in, eff_out) = mc
                             .kind

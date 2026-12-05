@@ -256,7 +256,6 @@ pub fn draw_manhole_handhole_diagram(
     } else if standard.contains("21519")
         || standard.contains("21520")
         || standard.contains("21521")
-        || standard.contains("21531")
         || standard.contains("21599")
     {
         "垂直吊盖"
@@ -266,7 +265,11 @@ pub fn draw_manhole_handhole_diagram(
         || open_dir.contains("水平")
     {
         "水平吊盖"
-    } else if standard.contains("21525") || standard.contains("21535") {
+    } else if standard.contains("21525")
+        || standard.contains("21533")
+        || standard.contains("21534")
+        || standard.contains("21535")
+    {
         "快开"
     } else if standard.contains("21526") {
         "长圆"
@@ -318,7 +321,7 @@ pub fn draw_manhole_handhole_detail(painter: &Painter, rect: Rect, inp: &Manhole
         || inp.standard.contains("21522")
         || inp.standard.contains("21523")
         || inp.standard.contains("21524")
-        || inp.standard.contains("21529")
+        || inp.standard.contains("21530")
         || inp.standard.contains("21531")
         || inp.standard.contains("21532")
         || inp.standard.contains("21596")

@@ -1857,7 +1857,7 @@ pub fn find_sp_lug_detail(rated_load_ton: f64) -> Option<&'static SpLugDetailRec
         .find(|r| r.rated_load_ton >= rated_load_ton)
 }
 
-/// 按型式（圆形/长圆形）、公称通径 DN 与公称压力 PN(bar) 查找 HG/T 21619~21620 视镜记录
+/// 按型式（圆形/长圆形）、DN 与 PN(bar) 查找 HG/T 21619~21620 / NB/T 47017 视镜记录；先按压力下限过滤（审计 P1 修正，2026-12-04：修复前 (DN150,PN10) 会静默降级 PN6），请求压力超收录上限返回 `None`。
 pub fn find_sight_glass(
     is_oblong: bool,
     dn_mm: u32,
@@ -1865,7 +1865,7 @@ pub fn find_sight_glass(
 ) -> Option<&'static SightGlassRecord> {
     SIGHT_GLASS_STANDARDS
         .iter()
-        .filter(|r| r.is_oblong == is_oblong)
+        .filter(|r| r.is_oblong == is_oblong && r.pn_bar >= pn_bar)
         .min_by_key(|r| r.dn_mm.abs_diff(dn_mm) * 10 + r.pn_bar.abs_diff(pn_bar))
 }
 
@@ -2272,15 +2272,15 @@ pub const ALL_STANDARD_CITATIONS: &[StandardCitation] = &[
     },
     StandardCitation {
         code_with_year: "HG/T 21526-2014",
-        full_title: "长圆形回转盖快开人孔",
+        full_title: "椭圆形回转盖快开人孔",
     },
     StandardCitation {
         code_with_year: "HG/T 21528-2014",
-        full_title: "板式平焊法兰手孔",
+        full_title: "常压手孔",
     },
     StandardCitation {
         code_with_year: "HG/T 21531-2014",
-        full_title: "垂直吊盖带颈平焊法兰手孔",
+        full_title: "带颈对焊法兰手孔",
     },
     StandardCitation {
         code_with_year: "HG/T 21588-2016",
@@ -2804,13 +2804,10 @@ impl DemisterStandardRecord {
     }
 }
 
-/// 按型式查找 HG/T 21618-1998 丝网除沫器标准参数
+/// 按型式查找 HG/T 21618-1998 丝网除沫器参数（未知型式返回 `None`；SP 命中首个 100mm 档，按厚度选型遍历 [`DEMISTER_STANDARDS`]；SP/HP/DP 参数疑列错位见审计 P0-8，待原文终核前不得计重）。
 pub fn find_demister(mesh_type: &str) -> Option<&'static DemisterStandardRecord> {
     let code = mesh_type.trim().to_uppercase();
-    DEMISTER_STANDARDS
-        .iter()
-        .find(|r| r.mesh_type == code)
-        .or_else(|| DEMISTER_STANDARDS.first())
+    DEMISTER_STANDARDS.iter().find(|r| r.mesh_type == code)
 }
 
 #[cfg(test)]
@@ -2925,10 +2922,12 @@ mod tests {
                 .ok_or("vessel flange dn700")?;
         let stud = vf.recommended_stud("MFM", 4.5);
         assert!(stud.standard_length_mm > 2.0 * vf.thickness_c);
-        assert!(
-            crate::vessel_gaskets::find_vessel_gasket(crate::VesselGasketKind::SpiralWound, 700)
-                .is_some()
+        let vg = crate::vessel_gaskets::find_vessel_gasket(
+            crate::VesselGasketKind::SpiralWound,
+            700,
+            None,
         );
+        assert!(vg.is_some());
 
         Ok(())
     }

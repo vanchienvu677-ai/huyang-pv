@@ -290,15 +290,26 @@ pub const SKIRT_CHAIR_DIM_STANDARDS: &[SkirtChairDimRecord] = &[
     },
 ];
 
-/// 按地脚螺栓规格字符串（如 `"M36"`、`"M36×4"`、`"36"`）精确查询螺栓座工程推荐尺寸（表外返回 `None`）
+/// 按地脚螺栓规格字符串（如 `"M36"`、`"M36×4"`、`"4-M36"`、`"36"`）精确查询螺栓座工程推荐尺寸（表外返回 `None`）
+///
+/// 优先以 `M` 锚定直径数字——鞍座模块的螺栓字段使用 `"4-M36"` 等带数量前缀格式，
+/// 直接从首个数字解析会错取数量（审计 P1 修正，2026-12-04）。
 #[must_use]
 pub fn find_skirt_chair_dim(bolt_spec: &str) -> Option<&'static SkirtChairDimRecord> {
-    let digits: String = bolt_spec
-        .trim()
-        .chars()
-        .skip_while(|c| !c.is_ascii_digit())
-        .take_while(char::is_ascii_digit)
-        .collect();
+    let trimmed = bolt_spec.trim();
+    let digits: String = match trimmed.find(['M', 'm']) {
+        // "4-M36" / "M36×4" → 从 M 后取数字
+        Some(idx) => trimmed[idx + 'M'.len_utf8()..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect(),
+        // 纯数字/前缀数字（"36"）→ 退回首段数字
+        None => trimmed
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(char::is_ascii_digit)
+            .collect(),
+    };
     let dia: u32 = digits.parse().ok()?;
     SKIRT_CHAIR_DIM_STANDARDS
         .iter()

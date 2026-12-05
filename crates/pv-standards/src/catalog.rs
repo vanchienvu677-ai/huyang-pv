@@ -9,8 +9,9 @@ use crate::accessories::{
     find_sight_glass, find_sp_lug_detail,
 };
 use crate::component_tables::{
-    ManholeHandholeRecord, ReinforcingPadRecord, find_manhole_handhole,
-    find_manhole_handhole_exact, find_reinforcing_pad,
+    ManholeHandholeRecord, ReinforcingPadRecord, find_handhole, find_manhole_handhole,
+    find_manhole_handhole_exact, find_reinforcing_pad, handhole_series_standard,
+    select_handhole_series,
 };
 use crate::fasteners::{
     AnchorBoltSpec, FlangeBoltSetSpec, HexNutWasherSpec, find_anchor_bolt, find_flange_bolt_set,
@@ -451,6 +452,34 @@ impl StandardsCatalog {
         find_manhole_handhole(is_handhole, dn_mm, pn_mpa)
     }
 
+    /// 手孔标准行检索：只按 DN / PN / 是否快开归入的分册内就近扩容，分册无收录行返回 `None`
+    #[inline]
+    #[must_use]
+    pub fn find_handhole(
+        dn_mm: u32,
+        pn_mpa: f64,
+        is_quick_open: bool,
+    ) -> Option<&'static ManholeHandholeRecord> {
+        find_handhole(dn_mm, pn_mpa, is_quick_open)
+    }
+
+    /// 手孔所属分册的标准号（如 `"HG/T 21530-2014"`）；无法归入分册时为总则 `"HG/T 21514-2014"`
+    #[inline]
+    #[must_use]
+    pub fn handhole_series_standard(pn_mpa: f64, is_quick_open: bool) -> &'static str {
+        handhole_series_standard(pn_mpa, is_quick_open)
+    }
+
+    /// 手孔未命中标准原表时的分册提示：所属分册尚未收录该规格，或压力超出
+    /// HG/T 21528~21535-2014 快开 / 非快开分册的最高等级
+    #[must_use]
+    pub fn handhole_series_hint(pn_mpa: f64, is_quick_open: bool) -> String {
+        select_handhole_series(pn_mpa, is_quick_open).map_or_else(
+            || String::from("该压力超出 HG/T 21528~21535 快开或非快开分册的最高等级"),
+            |s| format!("所属分册 {} 尚未收录该规格", s.citation),
+        )
+    }
+
     /// 按标准、密封面、DN 与 PN 多条件精确/最近检索人孔或手孔标准表
     #[inline]
     #[must_use]
@@ -642,14 +671,15 @@ impl StandardsCatalog {
         find_tank_hatch(hatch_kind, dn_mm)
     }
 
-    /// NB/T 47024~47026-2012 设备法兰专用垫片检索
+    /// NB/T 47024~47026-2012 设备法兰专用垫片检索（`service_pn_bar` 见 [`find_vessel_gasket`]）
     #[inline]
     #[must_use]
     pub fn find_vessel_gasket(
         kind: VesselGasketKind,
         dn_mm: u32,
+        service_pn_bar: Option<u32>,
     ) -> Option<&'static VesselGasketRecord> {
-        find_vessel_gasket(kind, dn_mm)
+        find_vessel_gasket(kind, dn_mm, service_pn_bar)
     }
 
     /// 按密封面型式（RF / FF / MFM / TG / RJ）修正管法兰螺柱标准长度（mm）

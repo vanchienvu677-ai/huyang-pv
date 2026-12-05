@@ -387,12 +387,19 @@ pub const NELSON_CURVE_TABLE: &[NelsonCurveRecord] = &[
     },
 ];
 
-/// 按给定操作温度与氢分压插值估算各抗氢钢种的温度上限，返回最低满足要求的经济钢种
+/// 按给定操作温度与氢分压插值估算各抗氢钢种的温度上限，返回最低满足要求的经济钢种。
+///
+/// 无收录钢种满足工况时返回 `None`（禁止静默返回末行冒充推荐——审计 P1 修正，2026-12-04）。
+/// 注意：本表曲线数值为工程初选近似（待 API RP 941 原文终核，见
+/// `docs/standards/审计报告_2026-12-04.md` P0-9），正式临氢选材须人工复核。
 #[must_use]
 pub fn recommend_nelson_steel(
     temp_c: f64,
     h2_partial_pressure_mpa: f64,
-) -> &'static NelsonCurveRecord {
+) -> Option<&'static NelsonCurveRecord> {
+    if !temp_c.is_finite() || !h2_partial_pressure_mpa.is_finite() {
+        return None;
+    }
     let p = h2_partial_pressure_mpa.max(0.0);
     for rec in NELSON_CURVE_TABLE {
         let limit_t = if p <= 1.0 {
@@ -408,10 +415,10 @@ pub fn recommend_nelson_steel(
             rec.max_temp_c_at_10mpa + f * (rec.max_temp_c_at_20mpa - rec.max_temp_c_at_10mpa)
         };
         if temp_c <= limit_t {
-            return rec;
+            return Some(rec);
         }
     }
-    &NELSON_CURVE_TABLE[NELSON_CURVE_TABLE.len() - 1]
+    None
 }
 
 /// TSG 21-2016 / HG/T 20660 常用压力容器介质危害分类条目
@@ -922,11 +929,17 @@ mod tests {
         assert_eq!(w24.map(|r| r.across_flats_s_mm), Some(36.0));
 
         // 低温低压应选碳钢；高温高压临氢应升级到 2.25Cr-1Mo 或更高
-        let low = recommend_nelson_steel(180.0, 2.0);
-        assert!(low.steel_grade.contains("碳钢"));
-        let high = recommend_nelson_steel(430.0, 12.0);
-        assert!(high.steel_grade.contains("2.25Cr") || high.steel_grade.contains("3Cr"));
-        let extreme = recommend_nelson_steel(550.0, 18.0);
-        assert!(extreme.steel_grade.contains("300"));
+        let low_ok = recommend_nelson_steel(180.0, 2.0)
+            .map(|r| r.steel_grade)
+            .is_some_and(|g| g.contains("碳钢"));
+        assert!(low_ok);
+        let high_ok = recommend_nelson_steel(430.0, 12.0)
+            .map(|r| r.steel_grade)
+            .is_some_and(|g| g.contains("2.25Cr") || g.contains("3Cr"));
+        assert!(high_ok);
+        assert!(recommend_nelson_steel(550.0, 18.0).is_some_and(|r| r.steel_grade.contains("300")));
+        // 超收录上限工况必须返回 None（审计 P1 修正：禁止末行冒充推荐，2026-12-04）
+        assert!(recommend_nelson_steel(700.0, 5.0).is_none());
+        assert!(recommend_nelson_steel(f64::NAN, 5.0).is_none());
     }
 }

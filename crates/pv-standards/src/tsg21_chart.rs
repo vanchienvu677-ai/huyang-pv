@@ -12,6 +12,9 @@
 /// 图 A-1（第一组介质）Ⅲ/Ⅱ 分界压力 p_b(V)：线上及以上为第Ⅲ类（图 A-1 无Ⅰ类区）。
 #[must_use]
 pub fn chart_a1_boundary_iii_mpa(v_m3: f64) -> f64 {
+    if !(v_m3.is_finite() && v_m3 >= 0.0) {
+        return f64::NAN; // 非法输入不参与比较，划类入口按「无法划类」兜底（审计 P1 修正，2026-12-04）
+    }
     if v_m3 < 5.0 {
         10.0 // p=10 水平段
     } else if v_m3 < 31.25 {
@@ -25,9 +28,12 @@ pub fn chart_a1_boundary_iii_mpa(v_m3: f64) -> f64 {
     }
 }
 
-/// 图 A-1 第一组介质在 (p, V) 处的类别名
+/// 图 A-1 第一组介质在 (p, V) 处的类别名（非法输入返回「无法划类」，不静默归类）
 #[must_use]
 pub fn category_group1_name(p_mpa: f64, v_m3: f64) -> &'static str {
+    if !p_mpa.is_finite() || !v_m3.is_finite() || p_mpa < 0.0 || v_m3 < 0.0 {
+        return "无法划类";
+    }
     if p_mpa >= chart_a1_boundary_iii_mpa(v_m3) {
         "第Ⅲ类"
     } else {
@@ -38,6 +44,9 @@ pub fn category_group1_name(p_mpa: f64, v_m3: f64) -> &'static str {
 /// 图 A-2（第二组介质）Ⅱ/Ⅲ 分界压力 p_b(V)：线上及以上为第Ⅲ类。
 #[must_use]
 pub fn chart_a2_boundary_iii_mpa(v_m3: f64) -> f64 {
+    if !(v_m3.is_finite() && v_m3 >= 0.0) {
+        return f64::NAN;
+    }
     if v_m3 < 50.0 {
         10.0
     } else if v_m3 < 312.5 {
@@ -55,6 +64,9 @@ pub fn chart_a2_boundary_iii_mpa(v_m3: f64) -> f64 {
 /// 注意：Ⅱ 类区仅在 V ≤ 312.5 m³ 存在——V≥312.5 后两条分界在 p=1.6/pV=5000 段重合。
 #[must_use]
 pub fn chart_a2_boundary_ii_mpa(v_m3: f64) -> f64 {
+    if !(v_m3.is_finite() && v_m3 >= 0.0) {
+        return f64::NAN;
+    }
     if v_m3 < 3125.0 {
         1.6
     } else if v_m3 < 50_000.0 {
@@ -67,6 +79,9 @@ pub fn chart_a2_boundary_ii_mpa(v_m3: f64) -> f64 {
 /// 图 A-2 第二组介质在 (p, V) 处的类别名
 #[must_use]
 pub fn category_group2_name(p_mpa: f64, v_m3: f64) -> &'static str {
+    if !p_mpa.is_finite() || !v_m3.is_finite() || p_mpa < 0.0 || v_m3 < 0.0 {
+        return "无法划类";
+    }
     if p_mpa >= chart_a2_boundary_iii_mpa(v_m3) {
         "第Ⅲ类"
     } else if p_mpa >= chart_a2_boundary_ii_mpa(v_m3) {
@@ -104,5 +119,9 @@ mod tests {
         assert_eq!(category_group2_name(0.11, 60_000.0), "第Ⅲ类");
         // 常规空气储罐 0.8 MPa×10 m³（第二组）→ Ⅰ
         assert_eq!(category_group2_name(0.8, 10.0), "第Ⅰ类");
+        // 非法输入不静默归类（审计 P1 修正，2026-12-04）
+        assert_eq!(category_group1_name(f64::NAN, 100.0), "无法划类");
+        assert_eq!(category_group1_name(0.7, f64::NEG_INFINITY), "无法划类");
+        assert_eq!(category_group2_name(-0.5, 10.0), "无法划类");
     }
 }

@@ -57,6 +57,22 @@ pub(crate) use modeling_context::resolve_target_main_id;
 #[path = "roundtrip_tests.rs"]
 mod roundtrip_tests;
 
+#[cfg(test)]
+#[path = "process_dialog_route_tests.rs"]
+mod process_dialog_route_tests;
+
+#[cfg(test)]
+#[path = "attachments_route_tests.rs"]
+mod attachments_route_tests;
+
+#[cfg(test)]
+#[path = "special_dialog_route_tests.rs"]
+mod special_dialog_route_tests;
+
+#[cfg(test)]
+#[path = "main_parts_route_tests.rs"]
+mod main_parts_route_tests;
+
 pub use command_palette::show_command_palette;
 
 /// 装配点基准姿态模式（立 / 卧 / 斜三态）
@@ -310,7 +326,7 @@ pub enum ActiveDialog {
         has_heat_tracing: bool,
         has_remote_transmitter: bool,
     },
-    /// 手孔 / 回转盖快开手孔参数对话框（HG/T 21528-2005）
+    /// 手孔 / 回转盖快开手孔参数对话框（HG/T 21528~21535-2014）
     Handhole {
         edit_id: Option<NodeId>,
         name: String,

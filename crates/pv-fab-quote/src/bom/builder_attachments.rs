@@ -1457,7 +1457,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             let n_bolts = if *dn_mm >= 250.0 { 12 } else { 8 };
             *ctx.total_bolts = ctx.total_bolts.saturating_add(n_bolts);
             let dn_u = dn_mm.round().max(100.0) as u32;
-            let hh_rec = StandardsCatalog::find_manhole_handhole(true, dn_u, *pn_mpa);
+            let hh_rec = StandardsCatalog::find_handhole(dn_u, *pn_mpa, *is_quick_open);
             let hh_conf = check_manhole_handhole_conformance(
                 hh_rec,
                 ManholeHandholeActual::default(),
@@ -1474,11 +1474,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     },
                 )
             } else {
-                let fallback_std = if *is_quick_open {
-                    "HG/T 21531-2014 《垂直吊盖带颈平焊法兰手孔》"
-                } else {
-                    "HG/T 21528-2014 《板式平焊法兰手孔》"
-                };
+                let fallback_std = pv_standards::select_handhole_series(*pn_mpa, *is_quick_open)
+                    .map_or(pv_standards::MANHOLE_HANDHOLE_GENERIC_CITATION, |s| {
+                        s.citation
+                    })
+                    .to_string();
                 (
                     att_props.weight_kg,
                     WeightSource::Estimated {

@@ -894,7 +894,8 @@ pub(super) fn build_process_attachment(
             let start_r = (local_r as f32 * 0.86).max(10.0);
             let dn_u32 = dn_mm.round().max(100.0) as u32;
             // 优先查 HG/T 21514~21535 手孔标准原表驱动法兰外径、厚度、盖板厚与螺栓孔圆
-            let std_hh = pv_standards::find_manhole_handhole(true, dn_u32, *pn_mpa)
+            // （只在所属分册内检索，不跨分册冒充；未命中时按经验比例绘制并经对话框披露）
+            let std_hh = pv_standards::find_handhole(dn_u32, *pn_mpa, *is_quick_open)
                 .filter(|m| m.dn_mm.abs_diff(dn_u32) <= 25);
             let flg_ro = std_hh
                 .map(|m| (m.flange_od_mm as f32 * 0.5).max(r_out + 24.0))

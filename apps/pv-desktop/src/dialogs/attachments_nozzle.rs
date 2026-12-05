@@ -298,9 +298,9 @@ pub(super) fn try_show_nozzle_dialog(
                 noz_ui.tab = seed_tab.min(3);
             }
             let title = if *is_manhole {
-                "法兰人孔与开孔 (HG/T 21515~21526 / 21596)"
+                "法兰人孔与开孔 · HG/T 21515~21526 / 21596"
             } else {
-                "管法兰 / 工艺接管 (HG/T · GB/T 9124 · SH/T 3406)"
+                "管法兰 / 工艺接管 · HG/T 20592 / GB/T 9124 / SH/T 3406"
             };
             let pctx = resolve_parent_context(app, *edit_id);
             let host_kind_label: &'static str = pctx
@@ -494,7 +494,7 @@ pub(super) fn try_show_nozzle_dialog(
                 ctx,
                 "nozzle_param",
                 title,
-                [790.0, 600.0],
+                [720.0, 600.0],
                 &mut keep_open,
                 |ui| {
                     let mut errors = Vec::new();
@@ -1806,7 +1806,7 @@ pub(super) fn try_show_nozzle_dialog(
                                     if let Some(m) = flg.mass_kg {
                                         gh_kv_chip(ui, "法兰单重", &format!("{m:.1} kg"), true);
                                     }
-                                    if ui.small_button("按标准同步外伸与壁厚").clicked() {
+                                    if ui.small_button("按国标同步外伸壁厚").clicked() {
                                         *projection_mm = recommended_center_projection_with_drc(*dn_mm, *pn_mpa, parent_r_out);
                                         *wall_thickness_mm = recommended_nozzle_wall_mm(*dn_mm);
                                     }

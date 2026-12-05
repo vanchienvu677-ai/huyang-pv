@@ -799,7 +799,7 @@ impl ActiveDialog {
         }
     }
 
-    /// 新建手孔/回转盖快开手孔弹窗（HG/T 21528-2005）
+    /// 新建手孔/回转盖快开手孔弹窗（HG/T 21528~21535-2014）
     #[must_use]
     pub fn new_handhole(di_mm: f64) -> Self {
         Self::Handhole {

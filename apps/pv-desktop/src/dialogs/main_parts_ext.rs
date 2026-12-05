@@ -59,7 +59,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 ctx,
                 "spherical_dished_head_param",
                 "球形 / 碟形 / 球冠形封头 · GB/T 25198-2023",
-                [640.0, 485.0],
+                [720.0, 485.0],
                 &mut keep_open,
                 |ui| {
                     ui.horizontal(|ui| {
@@ -77,7 +77,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                                 });
                             ui.end_row();
                             ui.label("名称:");
-                            ui.text_edit_singleline(name);
+                            ui.text_edit_singleline(name).on_hover_text("封头型式或内径变更后，球面半径/转角半径/直边按 GB/T 25198 表自动回填");
                             ui.end_row();
                             ui.label("材料:");
                             material_picker_ui(ui, "sdh_mat", material, shell_mat.as_deref(), 120.0);
@@ -329,7 +329,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 ctx,
                 "expansion_joint_param",
                 "金属波纹膨胀节 · GB/T 16749-2018",
-                [605.0, 465.0],
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     let std_ej = StandardsCatalog::find_expansion_joint(di_mm.round() as u32);
@@ -363,7 +363,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                                 }
                             });
                         if let Some(ej) = std_ej
-                            && ui.small_button("按国标填充").clicked()
+                            && ui.small_button("按国标同步尺寸").clicked()
                         {
                             *wave_height_mm = ej.wave_height_mm;
                             *wave_pitch_mm = ej.wave_pitch_mm;
@@ -376,35 +376,32 @@ pub(super) fn try_show_main_part_ext_dialog(
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         Grid::new("exp_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                            ui.label("名称 / 材料:");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::TextEdit::singleline(name).desired_width(96.0));
-                                material_picker_ui(ui, "exp_mat", material, shell_mat.as_deref(), 82.0);
-                            });
+                            ui.label("名称:");
+                            ui.add(egui::TextEdit::singleline(name).desired_width(96.0));
+                            ui.end_row();
+                            ui.label("材料:");
+                            material_picker_ui(ui, "exp_mat", material, shell_mat.as_deref(), 82.0);
                             ui.end_row();
                             ui.label("公称内径 Di(mm):");
                             ui.add(egui::DragValue::new(di_mm).range(200.0..=6000.0).speed(10.0));
                             ui.end_row();
-                            ui.label("接管壁厚 / 总长 L:");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(thickness_mm).range(3.0..=50.0).speed(0.5));
-                                ui.label("L:");
-                                ui.add(egui::DragValue::new(length_mm).range(200.0..=3000.0).speed(10.0));
-                            });
+                            ui.label("接管壁厚 δn(mm):");
+                            ui.add(egui::DragValue::new(thickness_mm).range(3.0..=50.0).speed(0.5));
                             ui.end_row();
-                            ui.label("波数 / 层数:");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(wave_count).range(1..=16));
-                                ui.label("层数:");
-                                ui.add(egui::DragValue::new(ply_count).range(1..=4));
-                            });
+                            ui.label("总长 L(mm):");
+                            ui.add(egui::DragValue::new(length_mm).range(200.0..=3000.0).speed(10.0));
                             ui.end_row();
-                            ui.label("波高 / 波距 (mm):");
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(wave_height_mm).range(15.0..=160.0));
-                                ui.label("波距:");
-                                ui.add(egui::DragValue::new(wave_pitch_mm).range(20.0..=180.0));
-                            });
+                            ui.label("波数:");
+                            ui.add(egui::DragValue::new(wave_count).range(1..=16));
+                            ui.end_row();
+                            ui.label("层数:");
+                            ui.add(egui::DragValue::new(ply_count).range(1..=4));
+                            ui.end_row();
+                            ui.label("波高 (mm):");
+                            ui.add(egui::DragValue::new(wave_height_mm).range(15.0..=160.0));
+                            ui.end_row();
+                            ui.label("波距 (mm):");
+                            ui.add(egui::DragValue::new(wave_pitch_mm).range(20.0..=180.0));
                             ui.end_row();
                         });
                         let canvas = diagrams::diagram_zoom_canvas(
@@ -843,7 +840,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 ctx,
                 "sphere_shell_param",
                 "球形储罐球壳 · GB/T 12337-2014",
-                [645.0, 415.0],
+                [720.0, 415.0],
                 &mut keep_open,
                 |ui| {
                     ui.horizontal(|ui| {
@@ -1024,7 +1021,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 ctx,
                 "tank_bottom_param",
                 "立式常压储罐底板 · GB 50341-2014",
-                [640.0, 385.0],
+                [720.0, 415.0],
                 &mut keep_open,
                 |ui| {
                     ui.horizontal(|ui| {
@@ -1038,7 +1035,9 @@ pub(super) fn try_show_main_part_ext_dialog(
                                         .num_columns(2)
                                         .spacing([8.0, 5.0])
                                         .show(ui, |ui| {
-                                            ui.label("名称:");
+                                            ui.label("名称:").on_hover_text(
+                                                "元件名称;编辑时保留原位号,新建默认按型式带出",
+                                            );
                                             ui.text_edit_singleline(name);
                                             ui.end_row();
                                             ui.label("底板材料:");
@@ -1057,22 +1056,19 @@ pub(super) fn try_show_main_part_ext_dialog(
                                                     .speed(50.0),
                                             );
                                             ui.end_row();
-                                            ui.label("中幅板厚 / 边缘板厚:");
-                                            ui.horizontal(|ui| {
-                                                ui.add(
-                                                    egui::DragValue::new(plate_thickness_mm)
-                                                        .range(5.0..=30.0)
-                                                        .speed(0.5)
-                                                        .suffix("mm"),
-                                                );
-                                                ui.label("/");
-                                                ui.add(
-                                                    egui::DragValue::new(annular_ring_thickness_mm)
-                                                        .range(6.0..=36.0)
-                                                        .speed(0.5)
-                                                        .suffix("mm"),
-                                                );
-                                            });
+                                            ui.label("中幅板厚(mm):");
+                                            ui.add(
+                                                egui::DragValue::new(plate_thickness_mm)
+                                                    .range(5.0..=30.0)
+                                                    .speed(0.5),
+                                            );
+                                            ui.end_row();
+                                            ui.label("边缘板厚(mm):");
+                                            ui.add(
+                                                egui::DragValue::new(annular_ring_thickness_mm)
+                                                    .range(6.0..=36.0)
+                                                    .speed(0.5),
+                                            );
                                             ui.end_row();
                                             ui.label("罐底中心坡度:");
                                             ui.horizontal(|ui| {
@@ -1251,7 +1247,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                 ctx,
                 "tank_roof_param",
                 "立式常压储罐顶盖 · GB 50341-2014（自支撑拱顶 / 锥顶）",
-                [640.0, 385.0],
+                [720.0, 415.0],
                 &mut keep_open,
                 |ui| {
                     ui.horizontal(|ui| {
@@ -1276,7 +1272,9 @@ pub(super) fn try_show_main_part_ext_dialog(
                                             );
                                         });
                                         ui.end_row();
-                                        ui.label("名称:");
+                                        ui.label("名称:").on_hover_text(
+                                            "按罐顶型式带出「自支撑拱顶/锥顶」,可改",
+                                        );
                                         ui.text_edit_singleline(name);
                                         ui.end_row();
                                         ui.label("顶板材料:");

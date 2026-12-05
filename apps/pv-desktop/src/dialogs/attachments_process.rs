@@ -56,7 +56,7 @@ pub(super) fn try_show_process_attachment_dialog(
                 ctx,
                 "support_leg_param",
                 "立式腿式支座 · NB/T 47065.2-2018",
-                [695.0, 535.0],
+                [720.0, 535.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -239,10 +239,8 @@ pub(super) fn try_show_process_attachment_dialog(
                                     gh_kv_chip(ui, "型材", l.section_spec, false);
                                     gh_kv_chip(ui, "总许用载荷", &format!("{total_kn:.0} kN"), true);
                                     gh_kv_chip(ui, "螺栓/总重", &format!("{} / {total_kg:.1}kg", l.anchor_bolt), false);
-                                    if ui.small_button("按国标同步尺寸").clicked() {
-                                        *section_size_mm = l.section_size_mm;
-                                        *leg_height_mm = l.default_height_mm;
-                                    }
+                                    // 同步口径统一：顶部「按标准锁定尺寸」复选承担锁定，重选「标准型号选型」即回填
+                                    // 高度；本卡片不再重复手写同步按钮（弹窗审核矩阵 §4.4）。
                                 });
                                 if let Some(vl) = lug_standard_tables::find_vcad_leg_detail(
                                     grp,
@@ -409,7 +407,7 @@ pub(super) fn try_show_process_attachment_dialog(
                 ctx,
                 "lifting_lug_param",
                 "吊耳 / 轴耳 / 顶板吊耳 · HG/T 21574-2018",
-                [695.0, 495.0],
+                [720.0, 495.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -786,6 +784,10 @@ pub(super) fn try_show_process_attachment_dialog(
                         start_angle_deg.to_bits().hash(h);
                         projection_mm.to_bits().hash(h);
                         sling_angle_deg.to_bits().hash(h);
+                        device_dn_mm.to_bits().hash(h);
+                        head_thk_mm.to_bits().hash(h);
+                        pin_shaft_dia_mm.to_bits().hash(h);
+                        (*head_kind_idx).hash(h);
                     });
                     sync_live_preview_tx(
                         app,
@@ -837,7 +839,7 @@ pub(super) fn try_show_process_attachment_dialog(
                 ctx,
                 "tower_internal_param",
                 "塔盘 / 填料层 / 丝网除沫器 · HG/T 21618-1998",
-                [680.0, 455.0],
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_start_mm);
@@ -847,7 +849,11 @@ pub(super) fn try_show_process_attachment_dialog(
                     {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(format!("{} {}型：标准厚{:.0}mm / 堆密度{:.0}kg/m³", dem.full_standard(), dem.mesh_type, dem.thickness_mm, dem.bulk_density_kg_m3)).size(10.8).color(theme::ACCENT_DARK));
-                            if ui.small_button("按国标填充").clicked() {
+                            if ui
+                                .small_button("按国标同步尺寸")
+                                .on_hover_text("按 HG/T 21618 丝网除沫器原表厚度回填单层厚")
+                                .clicked()
+                            {
                                 *layer_thickness_mm = dem.thickness_mm;
                             }
                         });
@@ -864,7 +870,7 @@ pub(super) fn try_show_process_attachment_dialog(
                     };
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.set_width(410.0);
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "塔内件结构与床层分布", |ui| {
                                 Grid::new("ti_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                     ui.label("内件类型:");
@@ -1126,7 +1132,7 @@ pub(super) fn try_show_process_attachment_dialog(
                 ctx,
                 "nameplate_ground_param",
                 "铭牌座与静电接地极 · TSG 21-2016",
-                [640.0, 405.0],
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -1354,7 +1360,7 @@ pub(super) fn try_show_process_attachment_dialog(
                 ctx,
                 "level_gauge_param",
                 "磁翻板 / 玻璃板液位计 · HG/T 21584 / 21588-2016",
-                [680.0, 490.0],
+                [720.0, 490.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -1461,7 +1467,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                     gh_kv_chip(ui, "引出/PN", &format!("DN{} PN{}", lg.flange_dn_mm, lg.pn_bar), false);
                                     gh_kv_chip(ui, "中心距", &format!("{:.0} mm", lg.center_distance_mm), false);
                                     gh_kv_chip(ui, "整套重", &format!("{:.1} kg", lg.assembly_weight_kg), true);
-                                    if ui.small_button("按国标同步").clicked() {
+                                    if ui.small_button("按国标同步尺寸").clicked() {
                                         *dn_mm = f64::from(lg.flange_dn_mm);
                                         *pn_mpa = f64::from(lg.pn_bar) / 10.0;
                                         *center_distance_mm = lg.center_distance_mm;
@@ -1580,6 +1586,9 @@ pub(super) fn try_show_process_attachment_dialog(
                     angle_deg.to_bits().hash(h);
                     pn_mpa.to_bits().hash(h);
                     is_magnetic.hash(h);
+                    has_drain_valve.hash(h);
+                    has_heat_tracing.hash(h);
+                    has_remote_transmitter.hash(h);
                 });
                 sync_live_preview_tx(
                     app,
@@ -1619,19 +1628,15 @@ pub(super) fn try_show_process_attachment_dialog(
             let parent_r_out = pctx.as_ref().map(|p| p.parent_di_mm * 0.5).unwrap_or(0.0);
             let is_edit = edit_id.is_some();
             let btn = "确定";
-            let matched_hh = StandardsCatalog::find_manhole_handhole_exact(
-                true,
-                None,
-                if *is_quick_open { Some("GF") } else { None },
-                dn_mm.round() as u32,
-                *pn_mpa,
-            );
+            // 只在所属手孔分册内匹配；未命中时下方显式披露（图示为经验比例近似，标准号按所属分册标注）
+            let matched_hh =
+                StandardsCatalog::find_handhole(dn_mm.round() as u32, *pn_mpa, *is_quick_open);
             let can_confirm_cell = std::cell::Cell::new(true);
             let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
                 "handhole_param",
                 "手孔 / 回转盖快开手孔 · HG/T 21528~21535-2014",
-                [680.0, 470.0],
+                [720.0, 480.0],
                 &mut keep_open,
                 |ui| {
                     render_parent_el_banner(ui, pctx.as_ref(), *axial_offset_mm);
@@ -1705,7 +1710,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                                 .speed(10.0),
                                         );
                                         ui.end_row();
-                                        ui.label("轴向距 / 方位°:");
+                                        ui.label("轴向距 / 方位角:");
                                         ui.horizontal(|ui| {
                                             ui.add(
                                                 egui::DragValue::new(axial_offset_mm)
@@ -1725,7 +1730,10 @@ pub(super) fn try_show_process_attachment_dialog(
                         });
                         let (rect, _) =
                             diagrams::adaptive_diagram_rect(ui, 235.0, 210.0);
-                        let hh_std = matched_hh.map_or("HG/T 21528-2014", |h| h.standard);
+                        let hh_std = matched_hh.map_or(
+                            StandardsCatalog::handhole_series_standard(*pn_mpa, *is_quick_open),
+                            |h| h.standard,
+                        );
                         let hh_mech = matched_hh.map_or(
                             if *is_quick_open {
                                 "快开"
@@ -1767,12 +1775,12 @@ pub(super) fn try_show_process_attachment_dialog(
                     });
                     ui.add_space(4.0);
                     if matched_hh.is_none() {
-                        // 审计 A4（查表收口）：手孔标准未命中时图纸按经验比例绘制，
-                        // 必须显式披露降级，禁止静默当作标准件呈现
-                        ui.colored_label(
-                            Color32::from_rgb(176, 82, 20),
-                            "⚠ 当前 DN/PN 未命中手孔标准原表（图示为经验比例近似），记录将按非标自制件入 BOM；请核对规格或点「按手孔国标同步」拾取已收录规格。",
+                        // 审计 A4（查表收口）：手孔标准未命中时图纸按经验比例绘制，必须显式披露降级，禁止静默当作标准件呈现
+                        let hint = StandardsCatalog::handhole_series_hint(*pn_mpa, *is_quick_open);
+                        let msg = format!(
+                            "⚠ 当前 DN/PN 未命中手孔标准原表（{hint}；图示为经验比例近似），记录将按非标自制件入 BOM，请按该标准原文核对尺寸或改选已收录规格。"
                         );
+                        ui.colored_label(Color32::from_rgb(176, 82, 20), msg);
                     }
                     if let Some(hh) = matched_hh {
                         Frame::new()

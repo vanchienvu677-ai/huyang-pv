@@ -1,5 +1,9 @@
 //! 锥壳变径段与压力容器设备法兰三段式参数对话框（GB/T 150.3 + NB/T 47021~47023）
 
+/// 设备法兰 FieldSpec 骨架共享载荷与播种表（自本文件纯搬运拆出的子模块）
+#[path = "flange_field_refs.rs"]
+mod flange_field_refs;
+
 use super::*;
 use crate::dialog_helpers::{
     StandardDrivenHeaderState, TypeDiagramParams, gh_conformance_banner_ui, gh_validation_banner,
@@ -7,83 +11,13 @@ use crate::dialog_helpers::{
     spec_field_row_ui, spec_form_align_standard, spec_form_notes_save, spec_form_session,
     spec_param_form_ui, type_picker_button_ui, vessel_flange_type_options,
 };
-use pv_standards::{
-    StandardConformance, VesselFlangeActual, VesselFlangeCurrentValues, VesselFlangeDetailDerived,
-    VesselFlangeType, check_vessel_flange_conformance, vessel_flange_full_field_spec_group,
+use flange_field_refs::{
+    FLANGE_FIELD_CODES, FlangeFieldRefs, flange_detail_derived, flange_seed_pairs,
 };
-
-/// 由弹窗层既有细部派生结果构造 pv-standards 细部载荷
-fn flange_detail_derived(d: &VesselFlangeDetailDefaults) -> VesselFlangeDetailDerived {
-    VesselFlangeDetailDerived {
-        ring_thickness_mm: d.ring_thickness_mm,
-        neck_height_h2_mm: d.neck_height_h2_mm,
-        straight_height_h1_mm: d.straight_height_h1_mm,
-        fillet_r_mm: d.fillet_r_mm,
-        facing_d_mm: d.facing_d_mm,
-        facing_f1_mm: d.facing_f1_mm,
-        facing_f2_mm: d.facing_f2_mm,
-        facing_f3_mm: d.facing_f3_mm,
-        stud_length_mm: d.stud_length_mm,
-    }
-}
-
-/// 设备法兰 13 项联动字段当前真实值载荷（骨架播种与显式同步共用）
-struct FlangeFieldRefs {
-    do_mm: f64,
-    height_mm: f64,
-    bolt_count: u32,
-    bolt_dia_mm: f64,
-    ring_thickness_mm: f64,
-    neck_height_h2_mm: f64,
-    straight_height_h1_mm: f64,
-    fillet_r_mm: f64,
-    facing_d_mm: f64,
-    facing_f1_mm: f64,
-    facing_f2_mm: f64,
-    facing_f3_mm: f64,
-    stud_length_mm: f64,
-}
-
-/// 载荷 → 骨架播种表（字段编码 → 当前值）
-fn flange_seed_pairs(r: &FlangeFieldRefs) -> Vec<(&'static str, f64)> {
-    vec![
-        ("do_mm", r.do_mm),
-        ("height_mm", r.height_mm),
-        ("bolt_count", f64::from(r.bolt_count)),
-        ("bolt_dia_mm", r.bolt_dia_mm),
-        ("ring_thickness_mm", r.ring_thickness_mm),
-        ("neck_height_h2_mm", r.neck_height_h2_mm),
-        ("straight_height_h1_mm", r.straight_height_h1_mm),
-        ("fillet_r_mm", r.fillet_r_mm),
-        ("facing_d_mm", r.facing_d_mm),
-        ("facing_f1_mm", r.facing_f1_mm),
-        ("facing_f2_mm", r.facing_f2_mm),
-        ("facing_f3_mm", r.facing_f3_mm),
-        ("stud_length_mm", r.stud_length_mm),
-    ]
-}
-
-/// 载荷 → 显式同步时需解除覆盖标记的字段编码表
-const FLANGE_FIELD_CODES: [&str; 13] = [
-    "do_mm",
-    "height_mm",
-    "bolt_count",
-    "bolt_dia_mm",
-    "ring_thickness_mm",
-    "neck_height_h2_mm",
-    "straight_height_h1_mm",
-    "fillet_r_mm",
-    "facing_d_mm",
-    "facing_f1_mm",
-    "facing_f2_mm",
-    "facing_f3_mm",
-    "stud_length_mm",
-];
-
-/// 对话框共用非标 / 偏离标准警告条（委托通用 [`crate::dialog_helpers::gh_conformance_banner_ui`]）
-pub(super) fn render_dialog_conformance_banner(ui: &mut egui::Ui, status: &StandardConformance) {
-    gh_conformance_banner_ui(ui, status);
-}
+use pv_standards::{
+    VesselFlangeActual, VesselFlangeCurrentValues, VesselFlangeType,
+    check_vessel_flange_conformance, vessel_flange_full_field_spec_group,
+};
 
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_cone_or_flange_dialog(
@@ -165,8 +99,8 @@ pub(super) fn try_show_cone_or_flange_dialog(
             let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
                 "cone_param",
-                "锥壳变径段 (GB/T 150.3-2024)",
-                [670.0, 520.0],
+                "锥壳变径段 · GB/T 150.3-2024",
+                [720.0, 520.0],
                 &mut keep_open,
                 |ui| {
                     gh_tab_bar(ui, &mut cone_tab, &["几何信息", "折边与材料规范"]);
@@ -646,7 +580,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
             let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
                 "vessel_flange_param",
-                "设备法兰与配对螺柱 (NB/T 47021~47023)",
+                "设备法兰与配对螺柱 · NB/T 47021~47023",
                 [720.0, 620.0],
                 &mut keep_open,
                 |ui| {
@@ -681,7 +615,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         },
                         None,
                     );
-                    render_dialog_conformance_banner(ui, &vf_conf);
+                    gh_conformance_banner_ui(ui, &vf_conf);
                     ui.add_space(3.0);
                     let lock_vf = std_hdr.lock_to_standard && std_vf_top.is_some();
 
@@ -1136,7 +1070,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         } else {
                             pv_standards::VesselGasketKind::SpiralWound
                         };
-                        if let Some(vg) = StandardsCatalog::find_vessel_gasket(gasket_kind, dn_u32) {
+                        if let Some(vg) = StandardsCatalog::find_vessel_gasket(gasket_kind, dn_u32, Some(pn_bar)) {
                             let kind_name = match vg.kind {
                                 pv_standards::VesselGasketKind::NonMetallicSoft => "非金属软垫片",
                                 pv_standards::VesselGasketKind::SpiralWound => "缠绕垫片",
@@ -1296,6 +1230,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             && let Some(vg) = StandardsCatalog::find_vessel_gasket(
                                 pv_standards::VesselGasketKind::SpiralWound,
                                 dn_u32,
+                                Some(pn_bar),
                             )
                             && vg.outer_dia_mm < *do_mm - 10.0
                         {
@@ -1374,10 +1309,12 @@ pub(super) fn try_show_cone_or_flange_dialog(
                     meta: flange_meta,
                 });
                 if edit_id.is_none() && *paired_with_gasket {
+                    // TODO(标准审核)：本闭包无设计压力上下文，暂传 None；接入压力后应传 Some(pn) 启用 max_pn 过滤
                     let (g_id, g_od) = if dn_u32 >= 300
                         && let Some(vg) = StandardsCatalog::find_vessel_gasket(
                             pv_standards::VesselGasketKind::SpiralWound,
                             dn_u32,
+                            None,
                         )
                         && vg.outer_dia_mm < *do_mm - 10.0
                     {
