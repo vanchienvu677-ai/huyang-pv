@@ -292,3 +292,58 @@ fn sphere_shell_dialog_route_claims_when_open() -> Result<(), String> {
     assert!(render_ext_one_frame(&mut dlg), "球壳警示帧必须认领路由");
     Ok(())
 }
+
+/// 弹窗路由函数指针（与各 `try_show_*` 处理器同签名）
+type DialogRouteFn =
+    fn(&mut ActiveDialog, &mut PvStudioApp, &Context, &mut DialogFrameState) -> bool;
+
+/// 宽度回归：筒体 / 设备法兰 / 球壳三弹窗打开两帧后，窗口实测宽度必须 ≤ 720。
+///
+/// 修复前外壳未钳宽且左栏预留常量偏小，逐帧正反馈把三者分别撑到约 855 / 1480 / 1230；
+/// `max_width` 钳制 + 左栏预留修正后必须停在 720（`floating_last_size` 读会话级尺寸记忆）。
+#[test]
+fn floating_param_dialog_width_stays_within_desired() -> Result<(), String> {
+    let ctx = Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(900.0, 640.0),
+        )),
+        ..Default::default()
+    };
+    let mut app = PvStudioApp::new_for_test();
+    let cases: [(&str, ActiveDialog, DialogRouteFn); 3] = [
+        (
+            "cylinder_param",
+            ActiveDialog::new_cylinder(2000.0),
+            main_parts::try_show_main_part_dialog,
+        ),
+        (
+            "vessel_flange_param",
+            ActiveDialog::new_flange(1600.0),
+            main_parts_flange_cone::try_show_cone_or_flange_dialog,
+        ),
+        (
+            "sphere_shell_param",
+            ActiveDialog::new_sphere_shell(6000.0),
+            main_parts_ext::try_show_main_part_ext_dialog,
+        ),
+    ];
+    for (kind, mut dlg, route) in cases {
+        let mut state = frame_state();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(raw.clone(), |_ui| {
+                route(&mut dlg, &mut app, &ctx, &mut state);
+            });
+            out.textures_delta.clear();
+        }
+        let size = crate::dialog_helpers::floating_last_size(&ctx, kind)
+            .ok_or_else(|| format!("{kind}: 弹窗两帧内未产出会话级尺寸记忆"))?;
+        assert!(
+            size.x <= 720.5,
+            "{kind}: 窗口实测宽 {:.1}，超过 720 规格（外壳钳宽失效）",
+            size.x
+        );
+    }
+    Ok(())
+}

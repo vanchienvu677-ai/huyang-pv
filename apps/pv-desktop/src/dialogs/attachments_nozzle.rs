@@ -8,8 +8,7 @@ use crate::dialog_helpers::{
 use pv_standards::{StandardConformance, check_elbow_conformance, check_pipe_flange_conformance};
 use std::sync::Mutex;
 
-/// 型式选择器设备法兰代号 → 管法兰型式对应（甲型平焊↔板式平焊 PL、乙型平焊↔带颈平焊 SO、
-/// 长颈对焊↔WN 带颈对焊，型式系列对应设计惯例）
+/// 型式选择器设备法兰代号 → 管法兰型式对应（甲型平焊↔板式平焊 PL、乙型平焊↔带颈平焊 SO、长颈对焊↔WN 带颈对焊，型式系列对应设计惯例）
 fn vessel_option_to_pipe_flange(id: &str) -> Option<FlangeType> {
     match id {
         "A" => Some(FlangeType::PlateWeld),
@@ -659,23 +658,23 @@ pub(super) fn try_show_nozzle_dialog(
                                             material_picker_ui(ui, "noz_mat", material, shell_mat.as_deref(), 145.0);
                                             ui.end_row();
                                             ui.label("公称直径 DN:");
-                                            ui.horizontal_wrapped(|ui| {
+                                            ui.vertical(|ui| {
                                                 ui.add(egui::DragValue::new(dn_mm).range(15.0..=1600.0).speed(10.0));
-                                                for d in [50.0, 80.0, 100.0, 150.0, 200.0, 300.0, 450.0, 500.0] {
-                                                    let active = (*dn_mm - d).abs() < 1.0;
-                                                    if ui.selectable_label(active, format!("{d:.0}")).clicked() {
-                                                        *dn_mm = d;
-                                                        if d >= 450.0 {
-                                                            *has_repad = true;
+                                                crate::dialog_helpers::gh_quick_picks_row(ui, |ui| {
+                                                    for d in [50.0, 80.0, 100.0, 150.0, 200.0, 300.0, 450.0, 500.0] {
+                                                        let active = (*dn_mm - d).abs() < 1.0;
+                                                        if ui.selectable_label(active, format!("{d:.0}")).clicked() {
+                                                            *dn_mm = d;
+                                                            if d >= 450.0 { *has_repad = true; }
+                                                            // DN 变更 = 法兰/人孔/补强三段联动触发键
+                                                            ctx.data_mut(|dd| {
+                                                                for key in [noz_flg_trig_key, noz_mh_trig_key, noz_rp_trig_key] {
+                                                                    dd.insert_temp(key, true);
+                                                                }
+                                                            });
                                                         }
-                                                        // DN 变更 = 法兰/人孔/补强三段联动触发键
-                                                        ctx.data_mut(|dd| {
-                                                            dd.insert_temp(noz_flg_trig_key, true);
-                                                            dd.insert_temp(noz_mh_trig_key, true);
-                                                            dd.insert_temp(noz_rp_trig_key, true);
-                                                        });
                                                     }
-                                                }
+                                                });
                                             });
                                             ui.end_row();
                                             ui.label("接管壁厚 δ:");

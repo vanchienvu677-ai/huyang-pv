@@ -15,7 +15,12 @@ mod support_lug;
 mod supports_and_access;
 mod type_picker;
 
-pub use floating::{LivePreviewDebounce, gh_modal_body_max_height, gh_window_clamp_size};
+#[cfg(test)]
+pub use floating::floating_last_size;
+pub use floating::{
+    LivePreviewDebounce, gh_form_left_column_width, gh_modal_body_max_height, gh_quick_picks_row,
+    gh_window_clamp_size, render_material_mech_card,
+};
 pub use form_from_spec::{
     SpecFormState, override_banner_ui, spec_field_row_ui, spec_field_row_ui_with_disabled_hover,
     spec_form_align_standard, spec_form_notes_save, spec_form_session, spec_param_form_ui,
@@ -496,14 +501,18 @@ pub fn gh_kv_chip(ui: &mut Ui, key: &str, value: &str, highlight: bool) {
                 .color(theme::TEXT_SECONDARY),
         );
         let val_rt = RichText::new(value).size(10.8);
+        // 值折行：窄栏（如接管明细 254px）里长值自动折到下一行，芯片不再把列宽顶爆
         if highlight {
-            ui.label(
-                val_rt
-                    .family(theme::semibold_family())
-                    .color(theme::ACCENT_DARK),
+            ui.add(
+                egui::Label::new(
+                    val_rt
+                        .family(theme::semibold_family())
+                        .color(theme::ACCENT_DARK),
+                )
+                .wrap(),
             );
         } else {
-            ui.label(val_rt.color(theme::TEXT_PRIMARY));
+            ui.add(egui::Label::new(val_rt.color(theme::TEXT_PRIMARY)).wrap());
         }
     });
 }
@@ -1011,6 +1020,7 @@ pub fn cad_floating_param_dialog<R>(
         .order(egui::Order::Middle)
         .current_pos(pos)
         .default_size(size)
+        .max_width(clamped_size[0])
         .frame(win_frame)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -1135,6 +1145,7 @@ pub fn cad_floating_param_dialog<R>(
                         .max(max_body_h)
                         .min(screen_rect.height() * 0.85);
                     egui::ScrollArea::vertical()
+                        .hscroll(true)
                         .id_salt(("pv_floating_scroll", kind))
                         .max_height(body_h)
                         .auto_shrink([false, true])
@@ -1490,28 +1501,7 @@ pub fn cad_form_row<R>(
     .inner
 }
 
-/// 「左表单 + 右示意图」弹窗左栏宽度下限（px）：窄屏 / 窄弹窗时为右侧示意图让位
-const GH_FORM_LEFT_COL_MIN_W: f32 = 300.0;
-/// 「左表单 + 右示意图」弹窗左栏宽度上限（px）：弹窗拉宽后余量留给自适应示意图
-const GH_FORM_LEFT_COL_MAX_W: f32 = 520.0;
-/// 右侧示意图的预留宽度（px）：原设计「左栏 375px + 示意图 235px + 间距」下，
-/// 默认弹窗内容宽恰好得到约 375px 左栏，保持既有默认观感
-const GH_FORM_DIAGRAM_RESERVE_W: f32 = 245.0;
-
-/// 「左表单 + 右示意图」弹窗左栏宽度：随弹窗内容宽度弹性伸缩，钳位 `[300, 520]`。
-///
-/// 取代写死的 `set_width(375 / 380)`：默认弹窗宽度下与原设计一致；弹窗被拉宽时左栏
-/// 随之增宽（上限 520px，余量交给自适应示意图）；窄屏或弹窗被收窄时收缩到 300px 下限，
-/// 为右侧示意图让出空间，不再把示意图裁切出弹窗。
-#[must_use]
-pub fn gh_form_left_column_width(available_w: f32) -> f32 {
-    let available_w = if available_w.is_finite() {
-        available_w
-    } else {
-        0.0
-    };
-    (available_w - GH_FORM_DIAGRAM_RESERVE_W).clamp(GH_FORM_LEFT_COL_MIN_W, GH_FORM_LEFT_COL_MAX_W)
-}
+// `gh_form_left_column_width` 及其常量已搬至 `floating.rs`（同行 re-export 保持原路径）。
 
 /// 获取当前文档的设备主材预设（借鉴 VCAD `mainmt`）
 #[must_use]
@@ -1575,50 +1565,6 @@ pub fn infer_material_delivery_condition(material: &str) -> &'static str {
     } else {
         "热轧 / 控轧"
     }
-}
-
-/// 渲染材料标准号、交货状态及设计温度力学性能联动卡片（对标高惠 PV 材料联动）
-pub fn render_material_mech_card(ui: &mut Ui, material: &str, thickness_mm: f64, design_t: f64) {
-    let q = exact_gb150_material(material, thickness_mm, design_t);
-    let cond = infer_material_delivery_condition(material);
-    Frame::new()
-        .fill(theme::SURFACE_SUBHEADER)
-        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-        .corner_radius(CornerRadius::same(2))
-        .inner_margin(Margin::symmetric(8, 5))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(
-                RichText::new(format!("{}  |  {}  |  交货状态: {cond}", q.standard_full, q.thickness_range_label))
-                    .size(10.5)
-                    .color(theme::ACCENT_DARK),
-            );
-            ui.label(
-                RichText::new(format!(
-                    "[σ]20={:.0}→[σ]t={:.1} MPa  |  Et={:.0} GPa  |  负偏差 C1={:.2} mm  |  Tmax≤{:.0}℃",
-                    q.sigma_20_mpa,
-                    q.sigma_t_mpa,
-                    q.elastic_modulus_mpa / 1000.0,
-                    q.mill_tolerance_mm,
-                    q.max_temp_c
-                ))
-                .size(10.5)
-                .color(theme::TEXT_MUTED),
-            );
-            if !q.exact_match {
-                ui.label(
-                    RichText::new("⚠ 材料牌号未命中 GB/T 150.2 标准表（数值为默认回退参考）")
-                        .size(10.2)
-                        .color(Color32::from_rgb(206, 42, 42)),
-                );
-            } else if let Some(reason) = &q.range_violation {
-                ui.label(
-                    RichText::new(format!("⚠ {reason}"))
-                        .size(10.2)
-                        .color(Color32::from_rgb(206, 42, 42)),
-                );
-            }
-        });
 }
 
 /// 目标依附主构件的上下文信息（用于附属件弹窗实时换算绝对标高 EL 与越界预警）
@@ -2102,16 +2048,16 @@ mod modal_layout_tests {
         assert!((gh_modal_body_max_height(-10.0) - 220.0).abs() < 1e-3);
     }
 
-    /// 「左表单 + 右示意图」弹窗左栏宽度：默认宽度保持原设计观感，拉宽增宽、收窄让位
+    /// 「左表单 + 右示意图」弹窗左栏宽度：720 规格宽下 350~360px，拉宽增宽、收窄让位
     #[test]
     fn form_left_column_width_keeps_default_look_and_flexes_with_dialog_width() {
-        // 默认弹窗内容宽（约 610~630px，取决于滚动条是否出现）：左栏应接近原设计的 375px
-        // （±15px 以内），而不是被压到 300px 下限
-        for available_w in [610.0_f32, 620.0, 630.0] {
+        // 720 规格窗口的内容宽（约 690~700px，取决于滚动条是否出现）：左栏 = 可用宽 −
+        // 340 预留 ≈ 350~360px（旧契约「610 → ≈375」的 245 预留会触发逐帧撑宽，已废弃）
+        for available_w in [690.0_f32, 700.0] {
             let left = gh_form_left_column_width(available_w);
             assert!(
-                (360.0..=385.0).contains(&left),
-                "默认弹窗宽度 {available_w} 下左栏应接近原设计 375px: {left}"
+                (348.0..=365.0).contains(&left),
+                "720 规格窗口内容宽 {available_w} 下左栏应为 350~360px: {left}"
             );
         }
         // 弹窗被拉宽：左栏增宽，上限 520px，余量留给自适应示意图

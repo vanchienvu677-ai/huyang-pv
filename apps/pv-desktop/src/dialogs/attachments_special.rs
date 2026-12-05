@@ -1,6 +1,7 @@
 //! 特种与安全附属件三段式参数对话框（保温圈、防冲板/破涡器、支承式支座、安全泄放、夹套盘管、搅拌器、呼吸阀阻火器、牺牲阳极、排净放空）
 
 use super::*;
+use crate::dialog_helpers::gh_quick_picks_row;
 use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 
 #[allow(unused_mut, unused_variables)]
@@ -739,26 +740,28 @@ pub(super) fn try_show_special_attachment_dialog(
                                     material_picker_ui(ui, "psv_mat", material, shell_mat.as_deref(), 130.0);
                                     ui.end_row();
                                     ui.label("进口通径 DN:");
-                                    ui.horizontal_wrapped(|ui| {
+                                    ui.vertical(|ui| {
                                         ui.add(egui::DragValue::new(dn_mm).range(20.0..=250.0).speed(5.0));
-                                        for d in [25.0, 40.0, 50.0, 80.0, 100.0] {
-                                            let active = (*dn_mm - d).abs() < 0.5;
-                                            if ui.selectable_label(active, format!("DN{d:.0}")).clicked() {
-                                                *dn_mm = d;
-                                                if *outlet_dn_mm > 0.0
-                                                    && let Some(sv) = StandardsCatalog::find_safety_valve(
-                                                        d.round() as u32,
-                                                        pn_bar_u,
-                                                    )
-                                                {
-                                                    *outlet_dn_mm = f64::from(sv.outlet_dn_mm);
+                                        gh_quick_picks_row(ui, |ui| {
+                                            for d in [25.0, 40.0, 50.0, 80.0, 100.0] {
+                                                let active = (*dn_mm - d).abs() < 0.5;
+                                                if ui.selectable_label(active, format!("DN{d:.0}")).clicked() {
+                                                    *dn_mm = d;
+                                                    if *outlet_dn_mm > 0.0
+                                                        && let Some(sv) = StandardsCatalog::find_safety_valve(
+                                                            d.round() as u32,
+                                                            pn_bar_u,
+                                                        )
+                                                    {
+                                                        *outlet_dn_mm = f64::from(sv.outlet_dn_mm);
+                                                    }
                                                 }
                                             }
-                                        }
+                                        });
                                     });
                                     ui.end_row();
                                     ui.label("出口通径 DN:");
-                                    ui.horizontal_wrapped(|ui| {
+                                    ui.vertical(|ui| {
                                         ui.add(egui::DragValue::new(outlet_dn_mm).range(0.0..=350.0).speed(5.0))
                                             .on_hover_text("0 表示未配置；可按 GB/T 12243 标准表出口 DN 回填");
                                         if let Some(sv) = std_sv
@@ -768,12 +771,14 @@ pub(super) fn try_show_special_attachment_dialog(
                                         {
                                             *outlet_dn_mm = f64::from(sv.outlet_dn_mm);
                                         }
-                                        for d in [40.0, 50.0, 65.0, 80.0, 100.0, 150.0] {
-                                            let active = (*outlet_dn_mm - d).abs() < 0.5;
-                                            if ui.selectable_label(active, format!("DN{d:.0}")).clicked() {
-                                                *outlet_dn_mm = d;
+                                        gh_quick_picks_row(ui, |ui| {
+                                            for d in [40.0, 50.0, 65.0, 80.0, 100.0, 150.0] {
+                                                let active = (*outlet_dn_mm - d).abs() < 0.5;
+                                                if ui.selectable_label(active, format!("DN{d:.0}")).clicked() {
+                                                    *outlet_dn_mm = d;
+                                                }
                                             }
-                                        }
+                                        });
                                     });
                                     ui.end_row();
                                     ui.label("定位基准:");
@@ -1987,23 +1992,25 @@ pub(super) fn try_show_special_attachment_dialog(
                                         );
                                         ui.end_row();
                                         ui.label("公称压力 PN(MPa):");
-                                        ui.horizontal_wrapped(|ui| {
+                                        ui.vertical(|ui| {
                                             ui.add(
                                                 egui::DragValue::new(pn_mpa)
                                                     .range(0.25..=16.0)
                                                     .speed(0.1),
                                             );
-                                            for p in [1.0, 1.6, 2.5, 4.0] {
-                                                if ui
-                                                    .selectable_label(
-                                                        (*pn_mpa - p).abs() < 0.05,
-                                                        format!("{p}"),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    *pn_mpa = p;
+                                            gh_quick_picks_row(ui, |ui| {
+                                                for p in [1.0, 1.6, 2.5, 4.0] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            (*pn_mpa - p).abs() < 0.05,
+                                                            format!("{p}"),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        *pn_mpa = p;
+                                                    }
                                                 }
-                                            }
+                                            });
                                         });
                                         ui.end_row();
                                         ui.label("外伸高度 H(mm):");

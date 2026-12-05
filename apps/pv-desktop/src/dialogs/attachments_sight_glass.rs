@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::dialog_helpers::{
-    TypeDiagramParams, gh_validation_banner, override_banner_ui, sight_glass_type_options,
-    spec_field_row_ui, spec_form_align_standard, spec_form_notes_save, spec_form_session,
-    type_picker_button_ui,
+    TypeDiagramParams, gh_quick_picks_row, gh_validation_banner, override_banner_ui,
+    sight_glass_type_options, spec_field_row_ui, spec_form_align_standard, spec_form_notes_save,
+    spec_form_session, type_picker_button_ui,
 };
 
 #[allow(unused_mut, unused_variables)]
@@ -154,15 +154,18 @@ pub(super) fn try_show_sight_glass_dialog(
                                     material_picker_ui(ui, "sg_mat", material, shell_mat.as_deref(), 130.0);
                                     ui.end_row();
                                     ui.label("玻璃材质:");
-                                    ui.horizontal(|ui| {
-                                        ui.text_edit_singleline(glass_material)
-                                            .on_hover_text("NB/T 47017 视镜玻璃常用钢化硼硅玻璃，高温工况选石英玻璃");
-                                        for gm in ["钢化硼硅玻璃", "硼硅玻璃", "石英玻璃"] {
-                                            let active = glass_material.trim() == gm;
-                                            if ui.selectable_label(active, gm).clicked() {
-                                                *glass_material = gm.to_string();
+                                    ui.vertical(|ui| {
+                                        let glass_edit = ui
+                                            .add(egui::TextEdit::singleline(glass_material).desired_width(110.0));
+                                        glass_edit.on_hover_text("NB/T 47017 视镜玻璃常用钢化硼硅玻璃，高温工况选石英玻璃");
+                                        gh_quick_picks_row(ui, |ui| {
+                                            for gm in ["钢化硼硅玻璃", "硼硅玻璃", "石英玻璃"] {
+                                                let active = glass_material.trim() == gm;
+                                                if ui.selectable_label(active, gm).clicked() {
+                                                    *glass_material = gm.to_string();
+                                                }
                                             }
-                                        }
+                                        });
                                     });
                                     ui.end_row();
                                     ui.label("法兰材质:");

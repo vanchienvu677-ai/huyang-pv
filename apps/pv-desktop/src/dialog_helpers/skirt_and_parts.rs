@@ -4,8 +4,9 @@ use super::{
     DialogAction, DialogSheetPreviewSpec, StandardDrivenHeaderState, build_flat_cover_dialog_sheet,
     build_skirt_dialog_sheet, clear_dialog_sheet_preview, dialog_sheet_toggle_ui,
     exact_gb150_material, extra_view_kind, gh_bottom_summary_bar, gh_conformance_banner_ui,
-    gh_form_left_column_width, gh_group_box, gh_tab_bar, gh_validation_banner, material_picker_ui,
-    render_dialog_sheet_preview, render_standard_driven_header, sheet_params_hash,
+    gh_form_left_column_width, gh_group_box, gh_quick_picks_row, gh_tab_bar, gh_validation_banner,
+    material_picker_ui, render_dialog_sheet_preview, render_standard_driven_header,
+    sheet_params_hash,
 };
 use egui::{Color32, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
 use pv_engine::EngineCommand;
@@ -765,13 +766,15 @@ pub fn show_skirt_dialog(
                                     .spacing([8.0, 5.0])
                                     .show(ui, |ui| {
                                         ui.label("引出套管 DN:");
-                                        ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
                                             ui.add(egui::DragValue::new(&mut ui_st.drain_dn_mm).range(40.0..=400.0).speed(10.0));
-                                            for d in [50.0, 80.0, 100.0, 150.0, 200.0] {
-                                                if ui.selectable_label((ui_st.drain_dn_mm - d).abs() < 1.0, format!("{d:.0}")).clicked() {
-                                                    ui_st.drain_dn_mm = d;
+                                            gh_quick_picks_row(ui, |ui| {
+                                                for d in [50.0, 80.0, 100.0, 150.0, 200.0] {
+                                                    if ui.selectable_label((ui_st.drain_dn_mm - d).abs() < 1.0, format!("{d:.0}")).clicked() {
+                                                        ui_st.drain_dn_mm = d;
+                                                    }
                                                 }
-                                            }
+                                            });
                                         });
                                         ui.end_row();
                                         ui.label("距裙座底标高(mm):");
@@ -911,7 +914,7 @@ pub fn show_skirt_dialog(
                 .corner_radius(CornerRadius::same(2))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(format!("裙座壳体重: {shell_mass:.1} kg"));
                         ui.separator();
                         ui.label(format!("基础环: {ring_mass:.1} kg"));
@@ -1076,23 +1079,25 @@ pub fn show_flat_cover_dialog(
                                 material_picker_ui(ui, "fc_mat", material, shell_mat, 140.0);
                                 ui.end_row();
                                 ui.label("外径 Do (mm):");
-                                ui.horizontal_wrapped(|ui| {
+                                ui.vertical(|ui| {
                                     ui.add(
                                         egui::DragValue::new(outer_diameter_mm)
                                             .range(150.0..=6000.0)
                                             .speed(10.0),
                                     );
-                                    for d in [400.0, 600.0, 800.0, 1000.0, 1200.0] {
-                                        if ui
-                                            .selectable_label(
-                                                (*outer_diameter_mm - d).abs() < 1.0,
-                                                format!("{d:.0}"),
-                                            )
-                                            .clicked()
-                                        {
-                                            *outer_diameter_mm = d;
+                                    gh_quick_picks_row(ui, |ui| {
+                                        for d in [400.0, 600.0, 800.0, 1000.0, 1200.0] {
+                                            if ui
+                                                .selectable_label(
+                                                    (*outer_diameter_mm - d).abs() < 1.0,
+                                                    format!("{d:.0}"),
+                                                )
+                                                .clicked()
+                                            {
+                                                *outer_diameter_mm = d;
+                                            }
                                         }
-                                    }
+                                    });
                                 });
                                 ui.end_row();
                                 ui.label("厚度 δn (mm):");

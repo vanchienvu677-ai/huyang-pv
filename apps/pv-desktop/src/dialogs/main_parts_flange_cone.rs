@@ -6,10 +6,11 @@ mod flange_field_refs;
 
 use super::*;
 use crate::dialog_helpers::{
-    StandardDrivenHeaderState, TypeDiagramParams, gh_conformance_banner_ui, gh_validation_banner,
-    override_banner_ui, render_material_mech_card, render_standard_driven_header,
-    spec_field_row_ui, spec_form_align_standard, spec_form_notes_save, spec_form_session,
-    spec_param_form_ui, type_picker_button_ui, vessel_flange_type_options,
+    StandardDrivenHeaderState, TypeDiagramParams, gh_conformance_banner_ui,
+    gh_form_left_column_width, gh_quick_picks_row, gh_validation_banner, override_banner_ui,
+    render_material_mech_card, render_standard_driven_header, spec_field_row_ui,
+    spec_form_align_standard, spec_form_notes_save, spec_form_session, spec_param_form_ui,
+    type_picker_button_ui, vessel_flange_type_options,
 };
 use flange_field_refs::{
     FLANGE_FIELD_CODES, FlangeFieldRefs, flange_detail_derived, flange_seed_pairs,
@@ -621,6 +622,9 @@ pub(super) fn try_show_cone_or_flange_dialog(
 
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
+                            // 左栏钳位：缺这行时 Grid 末列材料卡的 set_min_width(可用宽)
+                            // 会跟随窗口逐帧放大，把浮窗一路顶到屏幕钳位（实测 1480）
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                         Grid::new("flg_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                             ui.label("名称:");
                             ui.text_edit_singleline(name);
@@ -665,24 +669,26 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             }
                             ui.end_row();
                             ui.label("压力 PN (MPa):");
-                            ui.horizontal_wrapped(|ui| {
+                            ui.vertical(|ui| {
                                 if ui
                                     .add(egui::DragValue::new(pn_mpa).range(0.25..=10.0).speed(0.1))
                                     .changed()
                                 {
                                     std_key_changed = true;
                                 }
-                                for p in [0.25, 0.6, 1.0, 1.6, 2.5, 4.0, 6.4] {
-                                    let active = (*pn_mpa - p).abs() < 0.02;
-                                    if ui.selectable_label(active, format!("{p}")).clicked() {
-                                        *pn_mpa = p;
-                                        std_key_changed = true;
+                                gh_quick_picks_row(ui, |ui| {
+                                    for p in [0.25, 0.6, 1.0, 1.6, 2.5, 4.0, 6.4] {
+                                        let active = (*pn_mpa - p).abs() < 0.02;
+                                        if ui.selectable_label(active, format!("{p}")).clicked() {
+                                            *pn_mpa = p;
+                                            std_key_changed = true;
+                                        }
                                     }
-                                }
+                                });
                             });
                             ui.end_row();
                             ui.label("公称内径 Di:");
-                            ui.horizontal_wrapped(|ui| {
+                            ui.vertical(|ui| {
                                 if ui
                                     .add(egui::DragValue::new(di_mm).range(200.0..=6000.0).speed(10.0))
                                     .changed()
@@ -690,21 +696,23 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                     std_key_changed = true;
                                 }
                                 let prev_di = app.suggested_diameter_mm();
-                                if ui
+                                let match_prev = ui
                                     .small_button(format!("匹配前件({prev_di:.0})"))
                                     .on_hover_text("自动匹配前一部件公称直径并联动查询 NB/T 47021~47023 法兰标准尺寸")
-                                    .clicked()
-                                {
-                                    *di_mm = prev_di;
-                                    std_key_changed = true;
-                                }
-                                for d in [400.0, 600.0, 800.0, 1000.0, 1200.0, 1400.0, 1600.0, 2000.0] {
-                                    let active = (*di_mm - d).abs() < 1.0;
-                                    if ui.selectable_label(active, format!("{d:.0}")).clicked() {
-                                        *di_mm = d;
+                                    .clicked();
+                                gh_quick_picks_row(ui, |ui| {
+                                    if match_prev {
+                                        *di_mm = prev_di;
                                         std_key_changed = true;
                                     }
-                                }
+                                    for d in [400.0, 600.0, 800.0, 1000.0, 1200.0, 1400.0, 1600.0, 2000.0] {
+                                        let active = (*di_mm - d).abs() < 1.0;
+                                        if ui.selectable_label(active, format!("{d:.0}")).clicked() {
+                                            *di_mm = d;
+                                            std_key_changed = true;
+                                        }
+                                    }
+                                });
                             });
                             ui.end_row();
                             // —— ② 联动刷新：型式/PN/Di 变更或标准头应用时重建规格组，

@@ -1,6 +1,7 @@
 //! 工艺与通用附属件三段式参数对话框（支腿、吊耳、塔内件、铭牌接地、液位计、手孔；视镜见 `attachments_sight_glass`）
 
 use super::*;
+use crate::dialog_helpers::gh_quick_picks_row;
 
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_process_attachment_dialog(
@@ -468,18 +469,22 @@ pub(super) fn try_show_process_attachment_dialog(
                                     material_picker_ui(ui, "lift_mat", material, shell_mat.as_deref(), 130.0);
                                     ui.end_row();
                                     ui.label("数量 / 起重量(t):");
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.add(egui::DragValue::new(count).range(1..=4));
-                                        ui.label("Q(t):");
-                                        ui.add(egui::DragValue::new(rated_load_ton).range(1.0..=200.0).speed(1.0));
-                                        for q in [5.0, 10.0, 20.0, 30.0] {
-                                            if ui.small_button(format!("{q:.0}t")).clicked() {
-                                                *rated_load_ton = q;
-                                                if let Some(rec) = StandardsCatalog::find_lifting_lug(lookup_code, q) {
-                                                    *projection_mm = rec.projection_mm;
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::DragValue::new(count).range(1..=4));
+                                            ui.label("Q(t):");
+                                            ui.add(egui::DragValue::new(rated_load_ton).range(1.0..=200.0).speed(1.0));
+                                        });
+                                        gh_quick_picks_row(ui, |ui| {
+                                            for q in [5.0, 10.0, 20.0, 30.0] {
+                                                if ui.small_button(format!("{q:.0}t")).clicked() {
+                                                    *rated_load_ton = q;
+                                                    if let Some(rec) = StandardsCatalog::find_lifting_lug(lookup_code, q) {
+                                                        *projection_mm = rec.projection_mm;
+                                                    }
                                                 }
                                             }
-                                        }
+                                        });
                                     });
                                     ui.end_row();
                                     if let Some((dry_kg, lining_kg, cg)) = lift_known {
@@ -651,7 +656,7 @@ pub(super) fn try_show_process_attachment_dialog(
                         _ => pv_engine::LugHeadKind::StandardElliptical,
                     };
                     let lug_res = pv_engine::LiftingLugEngine::calculate(&lug_inp);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let col = if lug_res.passed {
                             theme::WORKSHOP_GREEN
                         } else {
@@ -662,7 +667,8 @@ pub(super) fn try_show_process_attachment_dialog(
                                 .size(10.6)
                                 .strong()
                                 .color(col),
-                        );
+                        )
+                        .on_hover_text(format!("几何来源：{}", lug_res.geometry_source));
                         if ui
                             .small_button("📐 吊耳公式计算书")
                             .on_hover_text("打开 HG/T 21574 吊耳强度计算书（支持导出 Word .doc / 打印 PDF）")
@@ -671,11 +677,6 @@ pub(super) fn try_show_process_attachment_dialog(
                             open_formula_report = Some(pv_engine::LiftingLugEngine::to_formula_report(&lug_inp, &lug_res));
                         }
                     });
-                    ui.label(
-                        RichText::new(format!("几何来源：{}", lug_res.geometry_source))
-                            .size(9.6)
-                            .color(theme::TEXT_SECONDARY),
-                    );
                     let mut errors = Vec::new();
                     if name.trim().is_empty() {
                         errors.push("元件名称不能为空".to_string());
@@ -1383,25 +1384,29 @@ pub(super) fn try_show_process_attachment_dialog(
                                     material_picker_ui(ui, "lg_mat", material, shell_mat.as_deref(), 130.0);
                                     ui.end_row();
                                     ui.label("引出管 DN:");
-                                    ui.horizontal_wrapped(|ui| {
+                                    ui.vertical(|ui| {
                                         ui.add(egui::DragValue::new(dn_mm).range(15.0..=80.0).speed(1.0));
-                                        for d in [20.0, 25.0, 40.0] {
-                                            let active = (*dn_mm - d).abs() < 0.5;
-                                            if ui.selectable_label(active, format!("DN{d:.0}")).clicked() {
-                                                *dn_mm = d;
+                                        gh_quick_picks_row(ui, |ui| {
+                                            for d in [20.0, 25.0, 40.0] {
+                                                let active = (*dn_mm - d).abs() < 0.5;
+                                                if ui.selectable_label(active, format!("DN{d:.0}")).clicked() {
+                                                    *dn_mm = d;
+                                                }
                                             }
-                                        }
+                                        });
                                     });
                                     ui.end_row();
                                     ui.label("压力 PN(MPa):");
-                                    ui.horizontal_wrapped(|ui| {
+                                    ui.vertical(|ui| {
                                         ui.add(egui::DragValue::new(pn_mpa).range(0.6..=10.0).speed(0.1));
-                                        for p in [1.0, 1.6, 2.5, 4.0] {
-                                            let active = (*pn_mpa - p).abs() < 0.02;
-                                            if ui.selectable_label(active, format!("{p}")).clicked() {
-                                                *pn_mpa = p;
+                                        gh_quick_picks_row(ui, |ui| {
+                                            for p in [1.0, 1.6, 2.5, 4.0] {
+                                                let active = (*pn_mpa - p).abs() < 0.02;
+                                                if ui.selectable_label(active, format!("{p}")).clicked() {
+                                                    *pn_mpa = p;
+                                                }
                                             }
-                                        }
+                                        });
                                     });
                                     ui.end_row();
                                     ui.label("配套选项:");
@@ -1668,39 +1673,43 @@ pub(super) fn try_show_process_attachment_dialog(
                                         );
                                         ui.end_row();
                                         ui.label("通径 DN:");
-                                        ui.horizontal_wrapped(|ui| {
+                                        ui.vertical(|ui| {
                                             ui.add(
                                                 egui::DragValue::new(dn_mm)
                                                     .range(100.0..=350.0)
                                                     .speed(10.0),
                                             );
-                                            for d in [150.0, 200.0, 250.0] {
-                                                let active = (*dn_mm - d).abs() < 1.0;
-                                                if ui
-                                                    .selectable_label(active, format!("DN{d:.0}"))
-                                                    .clicked()
-                                                {
-                                                    *dn_mm = d;
+                                            gh_quick_picks_row(ui, |ui| {
+                                                for d in [150.0, 200.0, 250.0] {
+                                                    let active = (*dn_mm - d).abs() < 1.0;
+                                                    if ui
+                                                        .selectable_label(active, format!("DN{d:.0}"))
+                                                        .clicked()
+                                                    {
+                                                        *dn_mm = d;
+                                                    }
                                                 }
-                                            }
+                                            });
                                         });
                                         ui.end_row();
                                         ui.label("压力 PN(MPa):");
-                                        ui.horizontal_wrapped(|ui| {
+                                        ui.vertical(|ui| {
                                             ui.add(
                                                 egui::DragValue::new(pn_mpa)
                                                     .range(0.25..=6.4)
                                                     .speed(0.1),
                                             );
-                                            for p in [0.6, 1.0, 1.6, 2.5, 4.0] {
-                                                let active = (*pn_mpa - p).abs() < 0.02;
-                                                if ui
-                                                    .selectable_label(active, format!("{p}"))
-                                                    .clicked()
-                                                {
-                                                    *pn_mpa = p;
+                                            gh_quick_picks_row(ui, |ui| {
+                                                for p in [0.6, 1.0, 1.6, 2.5, 4.0] {
+                                                    let active = (*pn_mpa - p).abs() < 0.02;
+                                                    if ui
+                                                        .selectable_label(active, format!("{p}"))
+                                                        .clicked()
+                                                    {
+                                                        *pn_mpa = p;
+                                                    }
                                                 }
-                                            }
+                                            });
                                         });
                                         ui.end_row();
                                         ui.label("外伸高度 H(mm):");

@@ -2,7 +2,7 @@
 
 use super::main_parts::queue_diameter_cascade;
 use super::*;
-use crate::dialog_helpers::render_material_mech_card;
+use crate::dialog_helpers::{gh_quick_picks_row, render_material_mech_card};
 
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_main_part_ext_dialog(
@@ -83,20 +83,22 @@ pub(super) fn try_show_main_part_ext_dialog(
                             material_picker_ui(ui, "sdh_mat", material, shell_mat.as_deref(), 120.0);
                             ui.end_row();
                             ui.label("内径 Di (mm):");
-                            ui.horizontal_wrapped(|ui| {
+                            ui.vertical(|ui| {
                                 if ui
                                     .add(egui::DragValue::new(di_mm).range(200.0..=12000.0).speed(10.0))
                                     .changed()
                                 {
                                     std_key_changed = true;
                                 }
-                                for d in [600.0, 800.0, 1000.0, 1200.0, 1600.0, 2000.0] {
-                                    let active = (*di_mm - d).abs() < 1.0;
-                                    if ui.selectable_label(active, format!("{d:.0}")).clicked() {
-                                        *di_mm = d;
-                                        std_key_changed = true;
+                                gh_quick_picks_row(ui, |ui| {
+                                    for d in [600.0, 800.0, 1000.0, 1200.0, 1600.0, 2000.0] {
+                                        let active = (*di_mm - d).abs() < 1.0;
+                                        if ui.selectable_label(active, format!("{d:.0}")).clicked() {
+                                            *di_mm = d;
+                                            std_key_changed = true;
+                                        }
                                     }
-                                }
+                                });
                             });
                             ui.end_row();
                             ui.label("壁厚 δn (mm):");
@@ -857,17 +859,16 @@ pub(super) fn try_show_main_part_ext_dialog(
                                         ui.label("球壳材料:");
                                         material_picker_ui(ui, "sphere_mat", material, shell_mat.as_deref(), 140.0);
                                         ui.end_row();
-                                        ui.label("");
-                                        render_material_mech_card(ui, material, *thickness_mm, design_t);
-                                        ui.end_row();
                                         ui.label("球壳内径 Di(mm):");
-                                        ui.horizontal_wrapped(|ui| {
+                                        ui.vertical(|ui| {
                                             ui.add(egui::DragValue::new(inner_diameter_mm).range(2000.0..=30000.0).speed(50.0));
-                                            for d in [6000.0, 9200.0, 12300.0, 15700.0] {
-                                                if ui.selectable_label((*inner_diameter_mm - d).abs() < 5.0, format!("{d:.0}")).clicked() {
-                                                    *inner_diameter_mm = d;
+                                            gh_quick_picks_row(ui, |ui| {
+                                                for d in [6000.0, 9200.0, 12300.0, 15700.0] {
+                                                    if ui.selectable_label((*inner_diameter_mm - d).abs() < 5.0, format!("{d:.0}")).clicked() {
+                                                        *inner_diameter_mm = d;
+                                                    }
                                                 }
-                                            }
+                                            });
                                         });
                                         ui.end_row();
                                         ui.label("名义壁厚 δn(mm):");
@@ -879,16 +880,21 @@ pub(super) fn try_show_main_part_ext_dialog(
                                         });
                                         ui.end_row();
                                         ui.label("瓜瓣分带数:");
-                                        ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
                                             ui.add(egui::DragValue::new(petal_bands).range(3..=9));
-                                            for b in [3_u32, 5, 7] {
-                                                if ui.selectable_label(*petal_bands == b, format!("{b}带")).clicked() {
-                                                    *petal_bands = b;
+                                            gh_quick_picks_row(ui, |ui| {
+                                                for b in [3_u32, 5, 7] {
+                                                    if ui.selectable_label(*petal_bands == b, format!("{b}带")).clicked() {
+                                                        *petal_bands = b;
+                                                    }
                                                 }
-                                            }
+                                            });
                                         });
                                         ui.end_row();
                                     });
+                                // 材料卡放 Grid 外的垂直行：卡内 set_min_width(可用宽) 一旦
+                                // 落在 Grid 末列会跟随窗口宽度逐帧放大，把浮窗顶到屏幕钳位
+                                render_material_mech_card(ui, material, *thickness_mm, design_t);
                             });
                         });
                         let canvas =

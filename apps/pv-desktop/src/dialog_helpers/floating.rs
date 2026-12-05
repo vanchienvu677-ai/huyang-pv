@@ -5,6 +5,11 @@
 //! - 弹窗宽高按屏幕安全钳位与正文滚动区高度比例（表驱动骨架弹窗共用）；
 //! - 配合 `PvEngine::begin_undo_transaction` 实现「取消回滚零 Undo 污染、确定只记 1 步 Undo」。
 
+use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
+use pv_ui_kit::theme;
+
+use super::{exact_gb150_material, infer_material_delivery_condition};
+
 /// 实时 3D 预览参数稳定窗（ms）：拖拽/连续输入期间不逐帧派发引擎命令
 pub const LIVE_PREVIEW_DEBOUNCE_MS: u64 = 80;
 
@@ -126,6 +131,114 @@ pub fn gh_window_clamp_size(ctx: &egui::Context, desired_w: f32, desired_h: f32)
         desired_w.min((screen.x - 24.0).max(460.0)),
         desired_h.min((screen.y - 48.0).max(320.0)),
     ]
+}
+
+/// 「左表单 + 右示意图」弹窗左栏宽度下限（px）：窄屏 / 窄弹窗时为右侧示意图让位
+const GH_FORM_LEFT_COL_MIN_W: f32 = 300.0;
+/// 「左表单 + 右示意图」弹窗左栏宽度上限（px）：弹窗拉宽后余量留给自适应示意图
+const GH_FORM_LEFT_COL_MAX_W: f32 = 520.0;
+/// 右侧示意图的预留宽度（px）：须覆盖「右栏宽 + 列间距 + 弹窗内边距」。预留不足时
+/// 左栏 = 可用宽 − 预留 仍比「左栏内容 + 右栏足迹」窄，窗口被内容顶宽后左栏跟着变宽，
+/// 每帧比可用宽再多出约 1px，形成逐帧正反馈，直到左栏顶到 520 上限，窗口停在
+/// 「520 + 右栏 + 26」的稳态（实测锥壳 786 / 椭圆封头·筒体 855 即由此而来）。
+/// 取 340 覆盖现有右栏最大 310：720 规格宽下左栏稳定得 360px，平衡点不再超出规格
+const GH_FORM_DIAGRAM_RESERVE_W: f32 = 340.0;
+
+/// 「左表单 + 右示意图」弹窗左栏宽度：随弹窗内容宽度弹性伸缩，钳位 `[300, 520]`。
+///
+/// 取代写死的 `set_width(375 / 380)`：默认弹窗宽度下与原设计一致；弹窗被拉宽时左栏
+/// 随之增宽（上限 520px，余量交给自适应示意图）；窄屏或弹窗被收窄时收缩到 300px 下限，
+/// 为右侧示意图让出空间，不再把示意图裁切出弹窗。自 `dialog_helpers/mod.rs` 原地搬入。
+#[must_use]
+pub fn gh_form_left_column_width(available_w: f32) -> f32 {
+    let available_w = if available_w.is_finite() {
+        available_w
+    } else {
+        0.0
+    };
+    (available_w - GH_FORM_DIAGRAM_RESERVE_W).clamp(GH_FORM_LEFT_COL_MIN_W, GH_FORM_LEFT_COL_MAX_W)
+}
+
+/// 渲染材料标准号、交货状态及设计温度力学性能联动卡片（对标高惠 PV 材料联动）。
+///
+/// 固定语义分行：标准 / 规格与交货 / 力学值 / 偏差与温度，各行在 357px 左栏内单行
+/// 放下，不再随栏宽随机折行。自 `dialog_helpers/mod.rs` 原地搬入。
+pub fn render_material_mech_card(ui: &mut Ui, material: &str, thickness_mm: f64, design_t: f64) {
+    let q = exact_gb150_material(material, thickness_mm, design_t);
+    let cond = infer_material_delivery_condition(material);
+    Frame::new()
+        .fill(theme::SURFACE_SUBHEADER)
+        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+        .corner_radius(CornerRadius::same(2))
+        .inner_margin(Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new(q.standard_full.clone())
+                    .size(10.5)
+                    .color(theme::ACCENT_DARK),
+            );
+            ui.label(
+                RichText::new(format!("{}  |  交货状态: {cond}", q.thickness_range_label))
+                    .size(10.5)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "[σ]20≈{:.0} → [σ]t={:.1} MPa  |  Et={:.0} GPa",
+                    q.sigma_20_mpa,
+                    q.sigma_t_mpa,
+                    q.elastic_modulus_mpa / 1000.0,
+                ))
+                .size(10.5)
+                .color(theme::TEXT_MUTED),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "负偏差 C1={:.2} mm  |  Tmax≤{:.0}℃",
+                    q.mill_tolerance_mm, q.max_temp_c
+                ))
+                .size(10.5)
+                .color(theme::TEXT_MUTED),
+            );
+            if !q.exact_match {
+                ui.label(
+                    RichText::new("⚠ 材料牌号未命中 GB/T 150.2 标准表（数值为默认回退参考）")
+                        .size(10.2)
+                        .color(Color32::from_rgb(206, 42, 42)),
+                );
+            } else if let Some(reason) = &q.range_violation {
+                ui.label(
+                    RichText::new(format!("⚠ {reason}"))
+                        .size(10.2)
+                        .color(Color32::from_rgb(206, 42, 42)),
+                );
+            }
+        });
+}
+
+/// 「主控件 + 快选」两段式布局的快选行：固定 4px 间距整行流式折行。
+///
+/// 左栏收窄后主控件与快选挤一行必然折行且断点随内容宽度漂移（快选末枚孤行悬在
+/// 任意位置）；调用方把主控件独立成行后，快选用本行承接，折行断点与左对齐位置
+/// 从此固定（配 `ui.vertical` 使用）。
+pub fn gh_quick_picks_row(ui: &mut Ui, quick: impl FnOnce(&mut Ui)) {
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        quick(ui);
+    });
+}
+
+/// 读取指定「轻悬浮参数弹窗」最近一次实际尺寸（会话级记忆），供无头测试断言窗口宽度。
+///
+/// 键与 `cad_floating_param_dialog` 的会话级尺寸记忆一致；该弹窗本次会话尚未显示过
+/// （或显示时未产出窗口响应）时返回 `None`。
+#[cfg(test)]
+#[must_use]
+pub fn floating_last_size(ctx: &egui::Context, kind: &str) -> Option<egui::Vec2> {
+    let win_id = egui::Id::NULL.with(("pv_floating_param_win", kind));
+    ctx.data(|d| d.get_temp::<egui::Vec2>(win_id.with("manual_size")))
 }
 
 /// 三段式弹窗正文滚动区最大高度占屏幕高度的比例：高屏上保留上下余量，弹窗不再贴边拉满
