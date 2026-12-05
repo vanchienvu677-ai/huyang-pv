@@ -806,7 +806,7 @@ pub(super) fn build_ghpv_attachment_node(
 ) -> GhpvNode {
     let mut props = HashMap::new();
     let mut contrast = HashMap::new();
-    let mut user_def: HashMap<String, serde_json::Value> = HashMap::new();
+    let mut user_def = super::attachment_extra::export_snapshot(doc, att.id);
     contrast.insert("hasValue".to_string(), "1".to_string());
 
     let density_t_m3 = att.density_kg_m3 / 1000.0;

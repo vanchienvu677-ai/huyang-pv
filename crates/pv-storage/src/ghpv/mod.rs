@@ -7,6 +7,7 @@
 //!
 //! 严格遵循架构红线：全线零 `unsafe`、`unwrap`、`expect`、`panic`、`todo!`
 
+mod attachment_extra;
 mod audit;
 mod export;
 mod export_nodes;

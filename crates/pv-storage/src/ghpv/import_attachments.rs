@@ -8,6 +8,8 @@ use pv_model::{
     MfgStatus, NodeId, NozzleFlangeSpec, PartVisual, TowerInternalKind, TubeBundleKind,
 };
 
+use super::attachment_extra::persisted_attachment_extra;
+
 /// 将附属件节点（kind=3）转换为 `Attachment`
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn convert_attachment_node<F: FnMut() -> NodeId>(
@@ -71,6 +73,11 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
         && let Ok(ext_kind) = serde_json::from_value::<AttachmentKind>(raw_ext.clone())
     {
         let att_id = alloc_id();
+        if let Some(extra) = persisted_attachment_extra(node)
+            && let Ok(json) = serde_json::to_string(&extra)
+        {
+            extra_specs.push((format!("__att_extra.{att_id}"), json));
+        }
         let mfg = MfgStatus {
             remark: format_ghpv_metadata_summary(node, &props, part_type),
             ..Default::default()
@@ -1057,7 +1064,7 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
             {
                 extra_specs.push((format!("__ladder.{att_id}"), json));
             }
-            if let Some(es) = outcome.att_extra
+            if let Some(es) = persisted_attachment_extra(node).or(outcome.att_extra)
                 && !es.is_empty()
                 && let Ok(json) = serde_json::to_string(&es)
             {
@@ -1101,7 +1108,7 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
     if matches!(part_type, 3000 | 3090) {
         extra_specs.push((format!("__ghpv_orig_pt.{att_id}"), part_type.to_string()));
     }
-    if let Some(es) = inline_extra
+    if let Some(es) = persisted_attachment_extra(node).or(inline_extra)
         && !es.is_empty()
         && let Ok(json) = serde_json::to_string(&es)
     {
