@@ -5,6 +5,11 @@
 //! - 弹窗宽高按屏幕安全钳位与正文滚动区高度比例（表驱动骨架弹窗共用）；
 //! - 配合 `PvEngine::begin_undo_transaction` 实现「取消回滚零 Undo 污染、确定只记 1 步 Undo」。
 
+use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
+use pv_ui_kit::theme;
+
+use super::{exact_gb150_material, infer_material_delivery_condition};
+
 /// 实时 3D 预览参数稳定窗（ms）：拖拽/连续输入期间不逐帧派发引擎命令
 pub const LIVE_PREVIEW_DEBOUNCE_MS: u64 = 80;
 
@@ -152,6 +157,77 @@ pub fn gh_form_left_column_width(available_w: f32) -> f32 {
         0.0
     };
     (available_w - GH_FORM_DIAGRAM_RESERVE_W).clamp(GH_FORM_LEFT_COL_MIN_W, GH_FORM_LEFT_COL_MAX_W)
+}
+
+/// 渲染材料标准号、交货状态及设计温度力学性能联动卡片（对标高惠 PV 材料联动）。
+///
+/// 固定语义分行：标准 / 规格与交货 / 力学值 / 偏差与温度，各行在 357px 左栏内单行
+/// 放下，不再随栏宽随机折行。自 `dialog_helpers/mod.rs` 原地搬入。
+pub fn render_material_mech_card(ui: &mut Ui, material: &str, thickness_mm: f64, design_t: f64) {
+    let q = exact_gb150_material(material, thickness_mm, design_t);
+    let cond = infer_material_delivery_condition(material);
+    Frame::new()
+        .fill(theme::SURFACE_SUBHEADER)
+        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+        .corner_radius(CornerRadius::same(2))
+        .inner_margin(Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                RichText::new(q.standard_full.clone())
+                    .size(10.5)
+                    .color(theme::ACCENT_DARK),
+            );
+            ui.label(
+                RichText::new(format!("{}  |  交货状态: {cond}", q.thickness_range_label))
+                    .size(10.5)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "[σ]20≈{:.0} → [σ]t={:.1} MPa  |  Et={:.0} GPa",
+                    q.sigma_20_mpa,
+                    q.sigma_t_mpa,
+                    q.elastic_modulus_mpa / 1000.0,
+                ))
+                .size(10.5)
+                .color(theme::TEXT_MUTED),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "负偏差 C1={:.2} mm  |  Tmax≤{:.0}℃",
+                    q.mill_tolerance_mm, q.max_temp_c
+                ))
+                .size(10.5)
+                .color(theme::TEXT_MUTED),
+            );
+            if !q.exact_match {
+                ui.label(
+                    RichText::new("⚠ 材料牌号未命中 GB/T 150.2 标准表（数值为默认回退参考）")
+                        .size(10.2)
+                        .color(Color32::from_rgb(206, 42, 42)),
+                );
+            } else if let Some(reason) = &q.range_violation {
+                ui.label(
+                    RichText::new(format!("⚠ {reason}"))
+                        .size(10.2)
+                        .color(Color32::from_rgb(206, 42, 42)),
+                );
+            }
+        });
+}
+
+/// 「主控件 + 快选」两段式布局的快选行：固定 4px 间距整行流式折行。
+///
+/// 左栏收窄后主控件与快选挤一行必然折行且断点随内容宽度漂移（快选末枚孤行悬在
+/// 任意位置）；调用方把主控件独立成行后，快选用本行承接，折行断点与左对齐位置
+/// 从此固定（配 `ui.vertical` 使用）。
+pub fn gh_quick_picks_row(ui: &mut Ui, quick: impl FnOnce(&mut Ui)) {
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        quick(ui);
+    });
 }
 
 /// 读取指定「轻悬浮参数弹窗」最近一次实际尺寸（会话级记忆），供无头测试断言窗口宽度。

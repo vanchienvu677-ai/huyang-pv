@@ -18,7 +18,8 @@ mod type_picker;
 #[cfg(test)]
 pub use floating::floating_last_size;
 pub use floating::{
-    LivePreviewDebounce, gh_form_left_column_width, gh_modal_body_max_height, gh_window_clamp_size,
+    LivePreviewDebounce, gh_form_left_column_width, gh_modal_body_max_height, gh_quick_picks_row,
+    gh_window_clamp_size, render_material_mech_card,
 };
 pub use form_from_spec::{
     SpecFormState, override_banner_ui, spec_field_row_ui, spec_field_row_ui_with_disabled_hover,
@@ -1564,50 +1565,6 @@ pub fn infer_material_delivery_condition(material: &str) -> &'static str {
     } else {
         "热轧 / 控轧"
     }
-}
-
-/// 渲染材料标准号、交货状态及设计温度力学性能联动卡片（对标高惠 PV 材料联动）
-pub fn render_material_mech_card(ui: &mut Ui, material: &str, thickness_mm: f64, design_t: f64) {
-    let q = exact_gb150_material(material, thickness_mm, design_t);
-    let cond = infer_material_delivery_condition(material);
-    Frame::new()
-        .fill(theme::SURFACE_SUBHEADER)
-        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-        .corner_radius(CornerRadius::same(2))
-        .inner_margin(Margin::symmetric(8, 5))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(
-                RichText::new(format!("{}  |  {}  |  交货状态: {cond}", q.standard_full, q.thickness_range_label))
-                    .size(10.5)
-                    .color(theme::ACCENT_DARK),
-            );
-            ui.label(
-                RichText::new(format!(
-                    "[σ]20={:.0}→[σ]t={:.1} MPa  |  Et={:.0} GPa  |  负偏差 C1={:.2} mm  |  Tmax≤{:.0}℃",
-                    q.sigma_20_mpa,
-                    q.sigma_t_mpa,
-                    q.elastic_modulus_mpa / 1000.0,
-                    q.mill_tolerance_mm,
-                    q.max_temp_c
-                ))
-                .size(10.5)
-                .color(theme::TEXT_MUTED),
-            );
-            if !q.exact_match {
-                ui.label(
-                    RichText::new("⚠ 材料牌号未命中 GB/T 150.2 标准表（数值为默认回退参考）")
-                        .size(10.2)
-                        .color(Color32::from_rgb(206, 42, 42)),
-                );
-            } else if let Some(reason) = &q.range_violation {
-                ui.label(
-                    RichText::new(format!("⚠ {reason}"))
-                        .size(10.2)
-                        .color(Color32::from_rgb(206, 42, 42)),
-                );
-            }
-        });
 }
 
 /// 目标依附主构件的上下文信息（用于附属件弹窗实时换算绝对标高 EL 与越界预警）
