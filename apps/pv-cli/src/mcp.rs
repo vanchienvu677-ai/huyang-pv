@@ -657,6 +657,30 @@ mod workspace_tests {
             "params": { "name": "unknown_danger_tool", "arguments": {} }
         });
         assert!(enforce_mcp_permission(&unknown_req, McpPermissionLevel::ReadOnly).is_some());
+        // P0 回归：read_only 下经 execute 保存方案快照必须被拒（不得旁路写入）
+        let cp_cmd = EngineCommand::SaveCheckpoint {
+            label: "x".to_string(),
+        };
+        let cp_exec = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "execute",
+                "arguments": {
+                    "command": serde_json::to_value(&cp_cmd).unwrap_or(Value::Null)
+                }
+            }
+        });
+        assert_eq!(
+            classify_tool_domain("execute", &cp_exec["params"]["arguments"]),
+            ToolRiskDomain::CoreMutation,
+            "保存方案快照经 execute 必须归为文档变更域"
+        );
+        assert!(
+            enforce_mcp_permission(&cp_exec, McpPermissionLevel::ReadOnly).is_some(),
+            "只读权限不得经 execute 保存方案快照"
+        );
         assert!(
             enforce_mcp_permission(&unknown_req, McpPermissionLevel::CanvasReversible).is_some()
         );

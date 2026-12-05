@@ -369,24 +369,65 @@ fn parse_ndt_ratio_pct(text: &str) -> Option<f64> {
 }
 
 fn parse_pwht_requirement(text: &str) -> Option<bool> {
-    if ["免除", "不需", "无需", "不必", "不做", "不进行", "无", "否"]
+    let t = text.trim();
+    let lower = t.to_ascii_lowercase();
+    let mentions_heat_treatment =
+        t.contains("热处理") || t.contains("退火") || lower.contains("pwht");
+
+    // 明确否定短语：否定词必须与「热处理/PWHT」这个对象同句出现。
+    // 不能用裸子串「无」——那会把「无损检测」误判为免除（P0 回归缺陷）。
+    let negative_phrase = mentions_heat_treatment
+        && [
+            "免除",
+            "不需",
+            "无需",
+            "不必",
+            "不做",
+            "不进行",
+            "不予",
+            "免做",
+        ]
         .iter()
-        .any(|word| text.contains(word))
+        .any(|word| t.contains(word));
+    // 明确肯定短语：出现热处理具体做法或强制措辞
+    let positive_phrase = mentions_heat_treatment
+        && (t.contains("必须") || t.contains("需要") || t.contains("要求") || t.contains("应"));
+
+    if negative_phrase && positive_phrase {
+        // 同句同时出现「必须/需要」与「不做/免除」→ 语义冲突，转 TBD 而非替用户判定
+        return None;
+    }
+    if negative_phrase {
+        return Some(false);
+    }
+    if mentions_heat_treatment {
+        return Some(true);
+    }
+
+    // 整句就是一个否定值（trim 后完全相等）才算免除，避免子串误伤
+    let bare_negatives = [
+        "无",
+        "否",
+        "不",
+        "免除",
+        "无需",
+        "不需",
+        "不必",
+        "不做",
+        "不进行",
+        "免做",
+    ];
+    if bare_negatives
+        .iter()
+        .any(|word| t.eq_ignore_ascii_case(word))
     {
         return Some(false);
     }
-    if [
-        "必须",
-        "需要",
-        "进行",
-        "要求",
-        "去应力退火",
-        "整体热处理",
-        "局部热处理",
-        "是",
-    ]
-    .iter()
-    .any(|word| text.contains(word))
+
+    // 兜底模糊肯定措辞
+    if ["必须", "需要", "要求", "进行"]
+        .iter()
+        .any(|word| t.contains(word))
     {
         return Some(true);
     }
@@ -408,5 +449,26 @@ mod tests {
         assert_eq!(parse_pwht_requirement("去应力退火"), Some(true));
         assert_eq!(parse_pwht_requirement("整体热处理"), Some(true));
         assert_eq!(parse_pwht_requirement("局部热处理"), Some(true));
+    }
+
+    /// P0 回归：复合文本里出现「无损检测」不得被裸「无」字误判为免除热处理。
+    #[test]
+    fn pwht_composite_text_is_not_misread_as_exemption() {
+        // 含「无损检测」，实际要求整体热处理 → 必须判为需要
+        assert_eq!(
+            parse_pwht_requirement("无损检测合格后做整体热处理"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_pwht_requirement("焊后无损检测及局部热处理"),
+            Some(true)
+        );
+        // 明确否定热处理对象 → 免除
+        assert_eq!(parse_pwht_requirement("不做焊后热处理"), Some(false));
+        assert_eq!(parse_pwht_requirement("无需整体热处理"), Some(false));
+        // 同句「必须」与「免除」冲突 → TBD，不替用户拍板
+        assert_eq!(parse_pwht_requirement("必须热处理，不允许免除"), None);
+        // 无法解析 → TBD
+        assert_eq!(parse_pwht_requirement("另行确认"), None);
     }
 }

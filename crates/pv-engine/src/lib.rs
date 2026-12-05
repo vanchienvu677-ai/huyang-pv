@@ -953,10 +953,14 @@ impl PvEngine {
                 };
                 match serde_json::to_string(&tab.doc.assemblies) {
                     Ok(json) => {
+                        // P0 回归：保存方案快照会改写文档（追加 checkpoints），必须先入撤销栈并置脏，
+                        // 否则关闭文档时不提示保存、快照静默丢失，且只读权限可经 execute 旁路写入。
+                        tab.push_undo();
                         tab.doc.checkpoints.push(NamedCheckpoint {
                             label: label.clone(),
                             assemblies_json: json,
                         });
+                        tab.doc.dirty = true;
                         let msg = format!("已保存方案快照「{label}」");
                         self.status_message = msg.clone();
                         Ok(self.ok_outcome(msg))
@@ -1967,3 +1971,5 @@ impl PvEngine {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_p0_audit;

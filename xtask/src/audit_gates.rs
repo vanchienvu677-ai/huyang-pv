@@ -214,7 +214,50 @@ fn is_comment_line(line: &str) -> bool {
 #[must_use]
 fn line_hits_banned_term(line: &str) -> bool {
     let low = line.to_lowercase();
-    AUDIT_BANNED_TERMS_LOWER.iter().any(|t| low.contains(t))
+    AUDIT_BANNED_TERMS_LOWER.iter().any(|t| {
+        if t.is_ascii() {
+            // 英文类名/品牌代号按 AGENTS.md 第 14 条口径只统计「界面与导出用词」：
+            // 仅当出现在字符串字面量内才算命中。源码标识符（如 EngineCommand::SaveCheckpoint、
+            // doc.checkpoints）属于内部枚举/字段名，不是界面文案，不纳入禁用词统计。
+            literal_contains_ci(line, t)
+        } else {
+            low.contains(t)
+        }
+    })
+}
+
+/// 该行中是否存在某个字符串字面量包含指定英文片段（不区分大小写）。
+///
+/// 仅扫描双引号包裹的内容，跳过 `\\` 转义；用于把禁用词统计限定在界面/导出文案上。
+fn literal_contains_ci(line: &str, needle: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            let start = i + 1;
+            let mut j = start;
+            while j < bytes.len() {
+                if bytes[j] == b'\\' {
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == b'"' {
+                    break;
+                }
+                j += 1;
+            }
+            let end = j.min(bytes.len());
+            if let Some(seg) = line.get(start..end)
+                && seg.to_lowercase().contains(needle)
+            {
+                return true;
+            }
+            i = end.saturating_add(1);
+            continue;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// 跳过字面量（普通/原始/字节字符串、字符字面量）或注释（行/嵌套块注释）；
@@ -937,6 +980,15 @@ mod audit_gates_tests {
         assert!(line_hits_banned_term("title: \"VCAD 钣金展开\""));
         assert!(line_hits_banned_term("检查点"));
         assert!(!line_hits_banned_term("let pvdoc = \"out.ghpv\";"));
+        // 源码标识符不是界面用词：SaveCheckpoint / checkpoints 属内部枚举与字段名，不纳入禁用词
+        assert!(!line_hits_banned_term(
+            "EngineCommand::SaveCheckpoint { label }"
+        ));
+        assert!(!line_hits_banned_term(
+            "tab.doc.checkpoints.push(NamedCheckpoint { label })"
+        ));
+        // 但界面文案里出现仍必须拦
+        assert!(line_hits_banned_term("ui.label(\"SolidCraft 检查点\")"));
 
         let root = temp_workspace("banned");
         write_file(

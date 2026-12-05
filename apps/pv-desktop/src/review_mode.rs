@@ -34,6 +34,10 @@ pub struct AiTrialPreviewState {
     pub target_node: Option<NodeId>,
     /// 试改摘要说明
     pub summary: String,
+    /// 发起试改时所在文档标签（结算时必须校验，防止误改另一份文档）
+    pub origin_tab_uid: u64,
+    /// 发起试改时的场景版本（信息留存；试改本身会推进版本，不作为拦截条件）
+    pub origin_revision: u64,
 }
 
 impl PvStudioApp {
@@ -120,6 +124,11 @@ impl PvStudioApp {
         prompt: String,
     ) {
         if self.review.ai_trial_preview.is_none() {
+            let (origin_tab_uid, origin_revision) = self
+                .engine
+                .current()
+                .map(|t| (t.tab_uid, t.scene.revision))
+                .unwrap_or((0, 0));
             let baseline_idx = self
                 .engine
                 .current()
@@ -137,6 +146,8 @@ impl PvStudioApp {
                 note_id,
                 target_node,
                 summary,
+                origin_tab_uid,
+                origin_revision,
             });
         }
         if let Some(tid) = target_node {
@@ -153,11 +164,25 @@ impl PvStudioApp {
                 .to_string();
     }
 
+    /// 校验 AI 试改是否仍属于当前文档标签；跨标签时提示并返回 false（调用方据此放弃结算）
+    fn ai_trial_source_is_current(&mut self, origin_tab_uid: u64) -> bool {
+        if self.engine.current().map(|t| t.tab_uid) == Some(origin_tab_uid) {
+            true
+        } else {
+            self.engine.status_message =
+                "AI 试改来源文档已切换，已丢弃本次试改结算；请回到原文档重新试改".to_string();
+            false
+        }
+    }
+
     /// 采纳 AI 试改结果：写入当前模型、自动销项关联批注并退出预览态
     pub fn accept_ai_trial_preview(&mut self) {
         let Some(trial) = self.review.ai_trial_preview.take() else {
             return;
         };
+        if !self.ai_trial_source_is_current(trial.origin_tab_uid) {
+            return;
+        }
         if let Some(nid) = trial.note_id {
             let need_resolve = self
                 .engine
@@ -177,6 +202,9 @@ impl PvStudioApp {
         let Some(trial) = self.review.ai_trial_preview.take() else {
             return;
         };
+        if !self.ai_trial_source_is_current(trial.origin_tab_uid) {
+            return;
+        }
         self.engine.dispatch(EngineCommand::RestoreCheckpoint {
             index: trial.baseline_checkpoint_index,
         });
@@ -375,6 +403,49 @@ mod tests {
         assert!(
             !app.review.quote_price_modified_in_review,
             "退出审图模式应自动清除报价修改横幅状态"
+        );
+    }
+
+    /// P0 回归：AI 试改发起后切到另一份文档，结算必须被拒，不得改动新文档
+    #[test]
+    fn ai_trial_preview_settlement_is_blocked_after_tab_switch() {
+        let mut app = PvStudioApp::new_for_test();
+        app.set_ui_work_mode(UiWorkMode::Review);
+        app.begin_ai_trial_for_note(None, None, "试改".to_string());
+        let origin_uid = app
+            .review
+            .ai_trial_preview
+            .as_ref()
+            .map(|t| t.origin_tab_uid)
+            .unwrap_or(0);
+
+        // 切到新文档（新标签 UID 必然不同）
+        app.dispatch_core_command(EngineCommand::NewEmptyDocument);
+        let new_uid = app.engine.current().map(|t| t.tab_uid).unwrap_or(0);
+        assert_ne!(new_uid, origin_uid, "测试前提：切换后标签 UID 应不同");
+        let cp_before = app
+            .engine
+            .current()
+            .map(|t| t.doc.checkpoints.len())
+            .unwrap_or(0);
+
+        app.revert_ai_trial_preview();
+        assert!(
+            app.review.ai_trial_preview.is_none(),
+            "跨标签后试改状态应被丢弃"
+        );
+        assert_eq!(
+            app.engine
+                .current()
+                .map(|t| t.doc.checkpoints.len())
+                .unwrap_or(0),
+            cp_before,
+            "不得在新文档上恢复旧文档快照"
+        );
+        assert!(
+            app.engine.status_message.contains("来源文档已切换"),
+            "应提示跨标签被拒，实际状态栏：{}",
+            app.engine.status_message
         );
     }
 }
