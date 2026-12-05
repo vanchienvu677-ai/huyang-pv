@@ -103,8 +103,17 @@ pub struct PluginOutputPayload {
 /// 后台运行中的子进程插件任务句柄（供桌面端每帧非阻塞轮询）
 pub struct PendingPluginJob {
     pub plugin_name: String,
+    /// 发起时的目标标签与场景版本；后台结果仅可回写到仍未变更的原文档。
+    pub origin: Option<(u64, u64)>,
     started_at: Instant,
     rx: Receiver<Result<PluginOutputPayload, String>>,
+}
+
+pub(crate) fn plugin_origin_matches(
+    origin: Option<(u64, u64)>,
+    current: Option<(u64, u64)>,
+) -> bool {
+    origin.is_some() && origin == current
 }
 
 impl PendingPluginJob {
@@ -298,7 +307,11 @@ pub fn load_pricing_profile_plugin(plugin: &LoadedPlugin) -> Result<PricingProfi
 
 /// 在后台线程中异步启动子进程命令插件（不阻塞桌面端 UI 帧循环）
 #[must_use]
-pub fn start_command_plugin(plugin: LoadedPlugin, doc: PvDocument) -> PendingPluginJob {
+pub fn start_command_plugin(
+    plugin: LoadedPlugin,
+    doc: PvDocument,
+    origin: Option<(u64, u64)>,
+) -> PendingPluginJob {
     let plugin_name = plugin.manifest.name.clone();
     let (tx, rx) = mpsc::channel();
     let started_at = Instant::now();
@@ -313,12 +326,14 @@ pub fn start_command_plugin(plugin: LoadedPlugin, doc: PvDocument) -> PendingPlu
         let _ = err_tx.send(Err(format!("创建插件后台线程失败：{e}")));
         return PendingPluginJob {
             plugin_name,
+            origin,
             started_at,
             rx: err_rx,
         };
     }
     PendingPluginJob {
         plugin_name,
+        origin,
         started_at,
         rx,
     }
@@ -485,6 +500,15 @@ fn run_command_plugin_with_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_result_requires_unchanged_origin_tag_and_revision() {
+        assert!(plugin_origin_matches(Some((7, 3)), Some((7, 3))));
+        assert!(!plugin_origin_matches(Some((7, 3)), Some((8, 3))));
+        assert!(!plugin_origin_matches(Some((7, 3)), Some((7, 4))));
+        assert!(!plugin_origin_matches(None, Some((7, 3))));
+        assert!(!plugin_origin_matches(Some((7, 3)), None));
+    }
 
     #[test]
     fn manifest_round_trip_parses_command_and_data_plugins() -> Result<(), serde_json::Error> {

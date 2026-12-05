@@ -194,17 +194,11 @@ impl PvStudioApp {
             self.engine.status_message =
                 "请在右侧「审图批注与快照」输入针对该构件的审图意见".to_string();
         }
-        if let Some(cmd) = pending_cmd {
-            let is_mut = matches!(
-                cmd,
-                EngineCommand::DuplicateNode { .. }
-                    | EngineCommand::FlipEllipticalHead { .. }
-                    | EngineCommand::UpdateMainComponent { .. }
-                    | EngineCommand::InsertMainComponent { .. }
-            );
-            if !is_mut || self.can_mutate_geometry("右键修改构件") {
-                self.dispatch_core_command(cmd);
-            }
+        if let Some(cmd) = pending_cmd
+            && (!matches!(cmd, EngineCommand::IsolatePart { .. })
+                || self.can_mutate_geometry("隔离显示构件"))
+        {
+            self.dispatch_core_command(cmd);
         }
         if let Some(del_id) = pending_delete_id
             && self.can_mutate_geometry("删除构件")

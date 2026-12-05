@@ -12,6 +12,7 @@ pub mod error;
 pub mod groove;
 pub mod material;
 pub mod ndt_pwht;
+mod pressure_test;
 pub mod pricing;
 pub mod quote14;
 pub mod weld_extractor;

@@ -229,7 +229,7 @@ pub fn ai_tool_definitions() -> Value {
         },
         {
             "name": "batch",
-            "description": "原子批量执行多条建模或校验步骤，支持失败自动回滚(rollback)、每步耗时(timings)与预期重量/节点/碰撞/包络断言(expect)",
+            "description": "在当前文档内批量执行建模或校验步骤；独立撤销/重做、切换文档和文件输出须分开执行。支持运行失败回滚(rollback)、每步耗时(timings)与测量断言(expect)",
             "inputSchema": {
                 "type": "object",
                 "required": ["commands"],
@@ -720,7 +720,7 @@ mod tests {
                 "rollback": true,
                 "commands": [
                     { "command": "save_checkpoint", "params": { "label": "应被回滚" } },
-                    { "command": "nonexistent_tool", "params": {} }
+                    { "command": "DeleteNode", "params": { "node_id": u64::MAX } }
                 ]
             }),
             &ctx,

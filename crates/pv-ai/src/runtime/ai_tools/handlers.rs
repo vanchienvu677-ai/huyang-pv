@@ -17,6 +17,9 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Instant;
 
+const SAVE_SNAPSHOT_TOOL: &str = "save_checkpoint";
+const RESTORE_SNAPSHOT_TOOL: &str = "restore_checkpoint";
+
 mod inspect_batch_ext;
 #[cfg(test)]
 mod tests;
@@ -55,7 +58,7 @@ pub(super) fn dispatch_inner(
             summary_line = engine.status_message.clone();
             json!({ "ok": true, "status": engine.status_message })
         }
-        "save_checkpoint" => {
+        SAVE_SNAPSHOT_TOOL => {
             let label = args
                 .get("label")
                 .and_then(Value::as_str)
@@ -68,7 +71,7 @@ pub(super) fn dispatch_inner(
             summary_line = outcome.message.clone();
             json!({ "ok": outcome.ok, "status": outcome.message })
         }
-        "restore_checkpoint" => {
+        RESTORE_SNAPSHOT_TOOL => {
             let index = args
                 .get("index")
                 .and_then(Value::as_u64)
@@ -1177,78 +1180,39 @@ fn handle_batch(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
+    let steps = inspect_batch_ext::parse_transaction_steps(steps)?;
     let batch_start = Instant::now();
-    let tx_token = engine.begin_undo_transaction();
+    let tx_token = engine
+        .begin_undo_transaction()
+        .ok_or_else(|| (-32000, "当前无激活文档".to_string()))?;
     let mut results: Vec<Value> = Vec::with_capacity(steps.len());
     let mut timings: Vec<Value> = Vec::new();
     let mut mutated = false;
     let mut last_touched: Option<NodeId> = None;
 
-    for (idx, step) in steps.iter().enumerate() {
+    for (idx, (name, params)) in steps.iter().enumerate() {
         let step_start = Instant::now();
-        let (step_cmd_name, step_params) = parse_batch_step(step)?;
-        if matches!(step_cmd_name.as_str(), "batch" | "check_parameters") {
-            if rollback_on_err && let Some(tok) = tx_token {
-                engine.rollback_undo_transaction(tok);
-            }
-            return Err((
-                -32602,
-                format!("batch 第 {idx} 步禁止嵌套调用 {step_cmd_name}"),
-            ));
-        }
-
-        let step_res = dispatch_inner(engine, &step_cmd_name, &step_params, ctx);
-        let elapsed_ms = step_start.elapsed().as_secs_f64() * 1000.0;
+        let step_res = inspect_batch_ext::run_transaction_step(engine, name, params, ctx);
         if record_timings {
-            timings.push(json!({ "index": idx, "command": step_cmd_name, "ms": elapsed_ms }));
+            let elapsed_ms = step_start.elapsed().as_secs_f64() * 1000.0;
+            timings.push(json!({ "index": idx, "command": name, "ms": elapsed_ms }));
         }
-
         match step_res {
             Ok(res) => {
-                // 对 `execute` 若内部 outcome.ok == false，视为步骤执行失败
-                let exec_failed = res
-                    .payload
-                    .get("ok")
-                    .and_then(Value::as_bool)
-                    .is_some_and(|ok| !ok);
-                if exec_failed {
-                    let msg = res
-                        .payload
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .unwrap_or("命令执行返回 ok=false")
-                        .to_string();
-                    return Err(inspect_batch_ext::finish_batch_step_failure(
-                        engine,
-                        tx_token,
-                        inspect_batch_ext::BatchFailureCtx {
-                            rollback_on_err,
-                            mutated,
-                            idx,
-                            step_cmd_name: &step_cmd_name,
-                            msg,
-                            results: &results,
-                            total_steps: steps.len(),
-                        },
-                    ));
-                }
-                if res.touched_node_id.is_some() {
-                    last_touched = res.touched_node_id;
-                }
-                if is_mutating_tool(&step_cmd_name) {
-                    mutated = true;
-                }
+                last_touched = res.touched_node_id.or(last_touched);
+                mutated |= is_mutating_tool(name);
                 results.push(res.payload);
             }
-            Err((_code, msg)) => {
+            Err((code, msg)) => {
                 return Err(inspect_batch_ext::finish_batch_step_failure(
                     engine,
                     tx_token,
                     inspect_batch_ext::BatchFailureCtx {
-                        rollback_on_err,
+                        rollback_on_err: rollback_on_err || code != -32000,
                         mutated,
                         idx,
-                        step_cmd_name: &step_cmd_name,
+                        step_cmd_name: name,
+                        code,
                         msg,
                         results: &results,
                         total_steps: steps.len(),
@@ -1263,11 +1227,9 @@ fn handle_batch(
         inspect_batch_ext::evaluate_batch_expectation(engine, args.get("expect"));
 
     let rolled_back_dry_run = if dry_run {
-        tx_token.is_some_and(|tok| engine.rollback_undo_transaction(tok))
+        engine.rollback_undo_transaction(tx_token)
     } else {
-        if let Some(tok) = tx_token {
-            engine.commit_undo_transaction(tok, mutated);
-        }
+        engine.commit_undo_transaction(tx_token, mutated);
         false
     };
 
@@ -1315,6 +1277,13 @@ fn handle_check_parameters(
         return Err((-32000, "当前无激活文档".to_string()));
     };
     let before_snapshot = snapshot_trial_metrics(before_tab);
+    let steps = match args.get("commands") {
+        Some(v) => inspect_batch_ext::parse_transaction_steps(
+            v.as_array()
+                .ok_or_else(|| (-32602, "commands 须为数组".to_string()))?,
+        )?,
+        None => Vec::new(),
+    };
 
     let Some(tx) = engine.begin_undo_transaction() else {
         return Err((-32000, "无法开启参数试算事务".to_string()));
@@ -1356,19 +1325,11 @@ fn handle_check_parameters(
     }
 
     // 2. 可选执行试算修改命令列表
-    if let Some(cmds) = args.get("commands").and_then(Value::as_array) {
-        for (idx, step) in cmds.iter().enumerate() {
-            let (cname, cparams) = match parse_batch_step(step) {
-                Ok(v) => v,
-                Err(e) => {
-                    engine.rollback_undo_transaction(tx);
-                    return Err(e);
-                }
-            };
-            if let Err((code, msg)) = dispatch_inner(engine, &cname, &cparams, ctx) {
-                engine.rollback_undo_transaction(tx);
-                return Err((code, format!("试算第 {idx} 步失败（已还原）: {msg}")));
-            }
+    for (idx, (name, params)) in steps.iter().enumerate() {
+        if let Err((code, msg)) = inspect_batch_ext::run_transaction_step(engine, name, params, ctx)
+        {
+            engine.rollback_undo_transaction(tx);
+            return Err((code, format!("试算第 {idx} 步失败（已还原）: {msg}")));
         }
     }
 
@@ -1599,6 +1560,9 @@ fn snapshot_trial_metrics(tab: &pv_engine::DocumentTab) -> Value {
 fn parse_batch_step(step: &Value) -> Result<(String, Value), (i32, String)> {
     if let Some(cmd_name) = step.get("command").and_then(Value::as_str) {
         let params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+        if !params.is_object() {
+            return Err((-32602, "params 须为对象".to_string()));
+        }
         // 若 `command` 是 EngineCommand 变体名而非工具名，自动包装为 `execute`
         if matches!(
             cmd_name,
@@ -1629,8 +1593,8 @@ fn parse_batch_step(step: &Value) -> Result<(String, Value), (i32, String)> {
                 | "execute"
                 | "undo"
                 | "redo"
-                | "save_checkpoint"
-                | "restore_checkpoint"
+                | SAVE_SNAPSHOT_TOOL
+                | RESTORE_SNAPSHOT_TOOL
                 | "documents"
                 | "open"
                 | "save"
@@ -1659,10 +1623,7 @@ fn parse_batch_step(step: &Value) -> Result<(String, Value), (i32, String)> {
 }
 
 fn is_mutating_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "execute" | "build_from_spec" | "save_checkpoint" | "restore_checkpoint" | "undo" | "redo"
-    )
+    matches!(name, "execute" | SAVE_SNAPSHOT_TOOL | RESTORE_SNAPSHOT_TOOL)
 }
 
 fn resolve_node_ref(

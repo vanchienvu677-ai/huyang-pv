@@ -844,30 +844,11 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: boo
         app.dialogs.confirm_discard_active_dialog = false;
         return;
     };
-    // 只把「文本输入/删除」计为脏，避免点页签、拖标题也触发丢弃确认；
-    // 打开弹窗的那一次点击所在帧不计，防止刚打开就提示。
-    if app.dialogs.active_dialog_was_open {
-        let typed = ctx.input(|i| {
-            i.events.iter().any(|event| {
-                matches!(
-                    event,
-                    egui::Event::Text(_)
-                        | egui::Event::Paste(_)
-                        | egui::Event::Key {
-                            pressed: true,
-                            key: egui::Key::Backspace | egui::Key::Delete,
-                            ..
-                        }
-                )
-            })
-        });
-        if typed {
-            app.dialogs.active_dialog_dirty = true;
-        }
-    } else {
+    if !app.dialogs.active_dialog_was_open {
         app.dialogs.active_dialog_dirty = false;
         app.dialogs.confirm_discard_active_dialog = false;
     }
+    let dialog_before = format!("{dlg:?}");
     app.dialogs.active_dialog_was_open = true;
     let shell_mat = primary_shell_material(app);
     let (design_p, design_t, corr_a, weld_phi) = app
@@ -907,6 +888,9 @@ pub fn show_active_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: boo
             rollback_pending_dialog_preview(app, Some(ctx));
         }
         let _ = tools::try_show_tool_dialog(&mut dlg, app, ctx, &mut state);
+    }
+    if app.dialogs.active_dialog_was_open && dialog_before != format!("{dlg:?}") {
+        app.dialogs.active_dialog_dirty = true;
     }
 
     finalize_active_dialog_frame(app, ctx, dlg, &mut state);

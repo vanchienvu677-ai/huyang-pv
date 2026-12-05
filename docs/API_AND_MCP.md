@@ -39,7 +39,7 @@ cargo run --release -p pv-server -- \
 | `GET` | `/health` | 健康检查（免鉴权），返回服务版本与已存项目数 | `application/json` |
 | `GET` | `/api/v1/commands` | 返回 `PvEngine::registered_commands()` 全部注册命令元数据 | `application/json` |
 | `GET` | `/api/v1/projects` | 列出内置预置键与已存项目清单 | `application/json` |
-| `POST` | `/api/v1/batch-build` | 接收 `{ "csv": "<设备一览表>", "specs": [...], "save_to_repo": true }`（单次上限 100 台），调用 `pv-engine::batch_build` 批量建模并可选入库，返回 `report` 与 `saved_project_ids` | `application/json` |
+| `POST` | `/api/v1/batch-build` | 接收 `{ "csv": "<设备一览表>", "specs": [...], "save_to_repo": true }`（单次上限 100 台），批量建模并可选入库，返回 `report`、`saved_project_ids` 和 `save_results`，状态码及明细见下文 | `application/json` |
 | `GET` | `/api/v1/projects/{id}/summary` | 返回整机三态重量、重心、管束实例数、TSG 21 划类、干涉数与完工进度 | `application/json` |
 | `POST` | `/api/v1/projects/{id}/quote` | 执行 14 列成本报价（可选请求体传入 `PricingProfile` JSON 覆盖默认单价） | `application/json` |
 | `POST` | `/api/v1/projects/{id}/workshop-log` | 追加车间报工流水（字段：`node_id`, `node_name`, `stage`, `operator`, `heat_no`, `remark`） | `application/json` |
@@ -50,6 +50,13 @@ cargo run --release -p pv-server -- \
 | `GET` | `/api/v1/projects/{id}/export/fea` | 导出 ABAQUS `.inp` 有限元输入文件 | `text/plain` |
 | `GET` | `/api/v1/projects/{id}/export/pdms` | 导出 PDMS/E3D `.mac` 宏文件 | `text/plain` |
 | `GET` | `/api/v1/projects/{id}/preview.png` | 调用纯 Rust CPU 软光栅化器渲染 320×240 无头 PNG 预览图 | `image/png` |
+
+**批量建模入库结果**：`report` 保持为建模报告，`saved_project_ids` 仅包含成功保存的项目 ID。`save_to_repo` 默认为 `false`，此时不调用仓库，`save_results` 为空数组。启用入库时，`save_results` 与 `report.items` 顺序一致，每项包含 `source_label`、`equipment_tag`、`project_id`（未确定时为 `null`）、`status`（`saved`、`failed` 或 `skipped`）及 `message`。保存失败的详情仅写入服务端日志，客户端收到通用提示与 `req-` 请求追踪 ID。
+
+- `200`：仅建模，或所有项目均保存成功。
+- `207`：至少一项保存成功，其他项保存失败或因建模失败跳过；已保存项目不回滚。
+- `500`：无项目保存成功，且至少一项发生入库错误。
+- `422`：启用了入库，但所有项目均因建模失败跳过。
 
 ---
 

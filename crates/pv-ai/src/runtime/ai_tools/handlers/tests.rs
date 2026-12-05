@@ -306,3 +306,79 @@ fn inspect_history_compact_and_batch_dry_run_optimistic_lock_work() -> Result<()
     assert!(insp.payload["compact_summary"]["main_parts"].is_array());
     Ok(())
 }
+
+#[test]
+fn batch_errors_preserve_document_and_history_or_settle_partial_commit() -> Result<(), String> {
+    let mut engine = PvEngine::new();
+    let ctx = AiToolContext {
+        workspace_root: None,
+        allow_disk_io: false,
+    };
+    let save = |engine: &mut PvEngine, label: &str| {
+        engine
+            .try_dispatch(EngineCommand::SaveCheckpoint {
+                label: label.to_string(),
+            })
+            .map_err(|e| e.to_string())
+    };
+    save(&mut engine, "保留快照")?;
+    save(&mut engine, "可重做快照")?;
+    engine
+        .try_dispatch(EngineCommand::Undo)
+        .map_err(|e| e.to_string())?;
+    let before = engine.current().ok_or("missing tab")?.clone();
+    let edit = json!({ "command": SAVE_SNAPSHOT_TOOL, "params": { "label": "新快照" } });
+    let missing_node = json!({ "DeleteNode": { "node_id": u64::MAX } });
+    for (step, rollback, code) in [
+        (json!(5), false, -32602),
+        (json!({ "DeleteNode": {} }), false, -32602),
+        (json!({ "command": "batch" }), false, -32602),
+        (
+            json!({ "command": "compute_quote", "params": { "profile": 5 } }),
+            false,
+            -32602,
+        ),
+        (missing_node.clone(), true, -32000),
+    ] {
+        let args = json!({ "commands": [edit, step], "rollback": rollback });
+        assert_eq!(
+            handle_batch(&mut engine, &args, &ctx).err().map(|(c, _)| c),
+            Some(code)
+        );
+        let tab = engine.current().ok_or("missing tab")?;
+        assert_eq!(tab.doc, before.doc);
+        assert_eq!(tab.scene.revision, before.scene.revision);
+        assert_eq!(tab.undo_depth(), 1);
+        assert_eq!(tab.redo_depth(), 1);
+        assert_eq!(
+            tab.operation_history().collect::<Vec<_>>(),
+            before.operation_history().collect::<Vec<_>>()
+        );
+        assert_eq!(tab.last_redo_label(), before.last_redo_label());
+    }
+
+    let args = json!({ "commands": [edit, missing_node], "rollback": false });
+    assert_eq!(
+        handle_batch(&mut engine, &args, &ctx).err().map(|(c, _)| c),
+        Some(-32000)
+    );
+    let tab = engine.current().ok_or("missing tab")?;
+    assert_eq!(tab.doc.checkpoints.len(), 2);
+    assert_eq!(tab.undo_depth(), 2);
+    assert_eq!(tab.redo_depth(), 0);
+    engine
+        .try_dispatch(EngineCommand::Undo)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(
+        engine.current().ok_or("missing tab")?.doc.checkpoints,
+        before.doc.checkpoints
+    );
+    engine
+        .try_dispatch(EngineCommand::Redo)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(
+        engine.current().ok_or("missing tab")?.doc.checkpoints.len(),
+        2
+    );
+    Ok(())
+}

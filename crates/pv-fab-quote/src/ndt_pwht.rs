@@ -5,11 +5,10 @@
 //! - 纯奥氏体不锈钢设备严禁误触发碳钢常规厚度 PWHT
 
 use crate::material::MaterialGroup;
+use crate::pressure_test::PressureTestPlan;
 use crate::pricing::PricingProfile;
 use crate::weld_extractor::{WeldClass, WeldSeamRecord};
-use pv_calc::{
-    PressureTestEngine, Tsg21ClassificationResult, VesselCategory, lining_spec_to_system,
-};
+use pv_calc::{Tsg21ClassificationResult, VesselCategory, lining_spec_to_system};
 use pv_lining::LiningSystem;
 use pv_model::{PvDocument, TechSpecKey};
 use pv_standards::{PwhtRule, gb150_pwht_rule};
@@ -25,8 +24,14 @@ pub struct NdtPwhtReport {
     pub rt_film_count: u32,
     /// PT / MT 表面探伤总长（m，含 C/D/E/管头及复合板复层 100% PT）
     pub pt_mt_length_m: f64,
-    /// 是否需要承压耐压试验（常压充水试漏为 false）
+    /// 是否需要承压耐压试验（A/B 腔任一启用；常压充水试漏为 false）
     pub requires_pressure_test: bool,
+    /// 已启用且需要计费的耐压试验腔数（A/B，各腔独立计费）
+    #[serde(default)]
+    pub pressure_test_chamber_count: u8,
+    /// 耐压试验输入或所需费用配置待核定
+    #[serde(default)]
+    pub pressure_test_requirement_tbd: bool,
     /// 是否需要内衬高压电火花检测
     pub requires_spark_test: bool,
     /// 是否需要内衬全负压抽真空试验（玻璃鳞片强制 false）
@@ -148,9 +153,19 @@ impl NdtPwhtEngine {
         let pt_mt_length_m = pt_mt_length_mm / 1000.0;
 
         // 2. 试验项目判定（严格遵守玻璃鳞片免负压试验红线）
-        let basis = PressureTestEngine::infer_basis(&doc.meta.equipment_name);
-        let ptest = PressureTestEngine::calculate(doc.meta.design_pressure_a_mpa, 0.0, 0.0, basis);
-        let requires_pressure_test = !ptest.is_atmospheric;
+        let plan = PressureTestPlan::evaluate(doc);
+        let mut pressure_test_chamber_count = 0;
+        let mut pressure_test_requirement_tbd = false;
+        for (label, chamber) in [("A", Some(&plan.a)), ("B", plan.b.as_ref())] {
+            if let Some(chamber) = chamber {
+                pressure_test_chamber_count += u8::from(chamber.requires_test());
+                if let Some(gap) = chamber.gap() {
+                    pressure_test_requirement_tbd = true;
+                    warnings.push(format!("{label} 腔耐压试验 TBD：{gap}"));
+                }
+            }
+        }
+        let requires_pressure_test = pressure_test_chamber_count > 0;
 
         let lining_sys = lining_spec_to_system(&doc.lining);
         let requires_spark_test = !matches!(lining_sys, LiningSystem::None);
@@ -158,11 +173,16 @@ impl NdtPwhtEngine {
 
         let rt_cost = f64::from(rt_film_count) * profile.rt_film_cny_each.unwrap_or(0.0).max(0.0);
         let pt_cost = pt_mt_length_m * profile.pt_mt_cny_per_m.unwrap_or(0.0).max(0.0);
-        let hydro_cost = if requires_pressure_test {
-            profile.pressure_test_base_cny.unwrap_or(0.0).max(0.0)
-        } else {
-            0.0
-        };
+        let rate = profile
+            .pressure_test_base_cny
+            .filter(|rate| rate.is_finite() && *rate >= 0.0);
+        if requires_pressure_test && rate.is_none() {
+            pressure_test_requirement_tbd = true;
+            warnings.push(format!(
+                "已识别 {pressure_test_chamber_count} 个耐压试验腔，单腔试验费缺失或无效，第 7 列待核定 (TBD)"
+            ));
+        }
+        let hydro_cost = f64::from(pressure_test_chamber_count) * rate.unwrap_or(0.0);
         let spark_cost = if requires_spark_test {
             lining_net_area_m2 * profile.spark_test_cny_per_m2.unwrap_or(0.0).max(0.0)
         } else {
@@ -301,6 +321,8 @@ impl NdtPwhtEngine {
             rt_film_count,
             pt_mt_length_m,
             requires_pressure_test,
+            pressure_test_chamber_count,
+            pressure_test_requirement_tbd,
             requires_spark_test,
             requires_vacuum_test,
             vacuum_test_fee_cny,

@@ -242,6 +242,9 @@ impl Quote14Engine {
             profile,
         );
         warnings.extend(ndt_pwht.warnings.iter().cloned());
+        if ndt_pwht.pressure_test_requirement_tbd {
+            missing_tbd_fields.push("分腔耐压试验：试验参数或单腔费用待核定".to_string());
+        }
 
         // --- 逐列核算湖阳 14 列报价 ---
 
@@ -268,37 +271,31 @@ impl Quote14Engine {
             + (bom.clad_plate_weight_kg / util)
                 * profile.clad_plate_price_cny_per_kg.unwrap_or(0.0).max(0.0);
 
-        // 外购标准件尺寸改制非标检查：凡 ModifiedFromStandard 的外购件，取消自动套标准外购价并触发复核警告与 TBD
-        let modified_purchased_items: Vec<&crate::bom::BomItem> = bom
+        // 第 2 列：仅符合标准的外购件按标准重量单价计入；非标件保留实重并逐项询价。
+        let mut auto_priced_std_wt = 0.0;
+        let mut has_nonstandard_purchase = false;
+        for item in bom
             .items
             .iter()
-            .filter(|it| {
-                it.is_standard_purchased
-                    && !it.remarks.contains("运输鞍座(临时)")
-                    && it.standard_status.is_modified()
-            })
-            .collect();
-        let modified_purchased_wt: f64 = modified_purchased_items
-            .iter()
-            .map(|it| it.total_weight_kg)
-            .sum();
-        let has_modified_purchased_std = !modified_purchased_items.is_empty();
-        for item in &modified_purchased_items {
-            let detail = item
-                .standard_status
-                .format_deviation_summary()
-                .unwrap_or_else(|| "改自标准非标件".to_string());
+            .filter(|it| it.is_standard_purchased && !it.remarks.contains("运输鞍座(临时)"))
+        {
+            if item.standard_status.is_exact() {
+                auto_priced_std_wt += item.total_weight_kg;
+                continue;
+            }
+            has_nonstandard_purchase = true;
+            let mut status = item.standard_status.format_standard_column();
+            if let Some(detail) = item.standard_status.format_deviation_summary() {
+                status.push_str(" | ");
+                status.push_str(&detail);
+            }
             warnings.push(format!(
-                "外购件「{}」为改制非标件（{} | {}），已取消自动套用标准外购件单价，第 2 列待人工核定 (TBD)",
-                item.name,
-                item.standard_status.format_standard_column(),
-                detail
+                "外购件「{}」（{status}）须单独询价，第 2 列待人工核定 (TBD)",
+                item.name
             ));
-            missing_tbd_fields.push(format!("外购非标改制件复核: {}", item.name));
+            missing_tbd_fields.push(format!("非标外购件询价：{}", item.name));
         }
 
-        // 第 2 列：外购标准件及附件费
-        let auto_priced_std_wt = (bom.standard_parts_weight_kg - modified_purchased_wt).max(0.0);
         let col02_standard_parts = auto_priced_std_wt
             * profile
                 .standard_part_price_cny_per_kg
@@ -655,9 +652,9 @@ impl Quote14Engine {
         {
             tbd_columns.push(1);
         }
-        if (bom.standard_parts_weight_kg > 0.0 && profile.standard_part_price_cny_per_kg.is_none())
+        if (auto_priced_std_wt > 0.0 && profile.standard_part_price_cny_per_kg.is_none())
             || (bom.total_bolts > 0 && profile.bolt_set_price_cny_each.is_none())
-            || has_modified_purchased_std
+            || has_nonstandard_purchase
         {
             tbd_columns.push(2);
         }
@@ -695,7 +692,7 @@ impl Quote14Engine {
         {
             tbd_columns.push(6);
         }
-        if profile.pressure_test_base_cny.is_none()
+        if ndt_pwht.pressure_test_requirement_tbd
             || profile.rt_film_cny_each.is_none()
             || profile.pt_mt_cny_per_m.is_none()
             || (lining_net_area_m2 > 0.0 && profile.spark_test_cny_per_m2.is_none())
@@ -1187,6 +1184,9 @@ mod tests {
         }
         let nozzle_id = nozzle_id_opt
             .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要接管".to_string()))?;
+        for mc in doc.assemblies.iter_mut().flat_map(|ap| &mut ap.main_chain) {
+            mc.attachments.retain(|att| att.id == nozzle_id);
+        }
 
         let scene = evaluate_document(&doc);
         let profile = test_fixture_profile();
@@ -1224,6 +1224,153 @@ mod tests {
                 == 1,
             "仅修改主法兰时不应误伤配对垫片与盲板 BL 触发重复警告：{:?}",
             modified.warnings
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn purchased_custom_part_keeps_bom_weight_but_requires_supplier_quote()
+    -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
+        let part_id = doc.alloc_id();
+        for mc in doc.assemblies.iter_mut().flat_map(|ap| &mut ap.main_chain) {
+            mc.attachments.clear();
+        }
+        let profile = test_fixture_profile();
+        let baseline = Quote14Engine::evaluate(&doc, &evaluate_document(&doc), &profile)?;
+        assert!(!baseline.column_is_tbd(2));
+        let parent = doc
+            .assemblies
+            .iter_mut()
+            .flat_map(|ap| &mut ap.main_chain)
+            .find(|mc| matches!(mc.kind, MainComponentKind::Cylinder { .. }))
+            .ok_or_else(|| FabQuoteError::InvalidParameter("夹具缺少筒体".to_string()))?;
+        parent.attachments.push(pv_model::Attachment {
+            id: part_id,
+            name: "非标外购件回归夹具".to_string(),
+            material: "Q235B".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::CustomPart {
+                part_no: "CUSTOM-01".to_string(),
+                shape: pv_model::CustomPartShape::Box {
+                    length_mm: 100.0,
+                    width_mm: 100.0,
+                    height_mm: 100.0,
+                },
+                axial_offset_mm: 500.0,
+                angle_deg: 0.0,
+                radial_offset_mm: 0.0,
+                rot_deg: [0.0; 3],
+                override_weight_kg: Some(12.0),
+                is_purchased: true,
+                remark: String::new(),
+            },
+            visual: parent.visual,
+            mfg: Default::default(),
+        });
+        let report = Quote14Engine::evaluate(&doc, &evaluate_document(&doc), &profile)?;
+        assert!(report.bom.items.iter().any(|item| {
+            item.node_id == part_id && item.is_standard_purchased && item.total_weight_kg == 12.0
+        }));
+        assert_eq!(
+            report.columns.col02_standard_parts,
+            baseline.columns.col02_standard_parts
+        );
+        for col in [2, 12, 13, 14] {
+            assert!(report.column_is_tbd(col), "第 {col} 列须待核定");
+        }
+        assert!(
+            report
+                .missing_tbd_fields
+                .iter()
+                .any(|field| field.contains("非标外购件回归夹具"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pressure_test_fee_follows_capp_chambers_and_exposes_gaps() -> Result<(), FabQuoteError> {
+        let mut doc = presets::preset_v1101_vertical_ptfe_tank();
+        set_classification_inputs(&mut doc);
+        doc.meta.set_ndt_requirement(Some("20% RT"));
+        doc.meta.design_temp_b_c = 20.0;
+        let scene = evaluate_document(&doc);
+        let mut profile = test_fixture_profile();
+        let single = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert_eq!(single.ndt_pwht.pressure_test_chamber_count, 1);
+        assert!(!single.column_is_tbd(7));
+
+        doc.meta.design_pressure_b_mpa = 0.4;
+        let dual = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert_eq!(dual.ndt_pwht.pressure_test_chamber_count, 2);
+        assert!(!dual.column_is_tbd(7));
+        assert!(
+            (dual.columns.col07_ndt_inspection - single.columns.col07_ndt_inspection - 1800.0)
+                .abs()
+                < 1e-6
+        );
+
+        doc.meta.design_pressure_a_mpa = 0.0;
+        let b_only = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert_eq!(b_only.ndt_pwht.pressure_test_chamber_count, 1);
+        assert!(b_only.ndt_pwht.requires_pressure_test);
+        assert!(
+            (b_only.columns.col07_ndt_inspection - single.columns.col07_ndt_inspection).abs()
+                < 1e-6
+        );
+        let capp = crate::CappEngine::generate(&doc, &scene, &profile)?;
+        assert!(capp.steps.iter().any(|step| {
+            step.key_requirements
+                .contains("B 腔(壳程/夹套)水压试验 0.500 MPa")
+        }));
+
+        profile.pressure_test_base_cny = None;
+        let missing_fee = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        for col in [7, 12, 13, 14] {
+            assert!(missing_fee.column_is_tbd(col), "第 {col} 列须待核定");
+        }
+        assert!(
+            missing_fee
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("单腔试验费缺失"))
+        );
+        doc.meta.design_pressure_b_mpa = 0.0;
+        let atmospheric = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert!(!atmospheric.ndt_pwht.requires_pressure_test);
+        assert!(!atmospheric.column_is_tbd(7));
+
+        profile.pressure_test_base_cny = Some(1800.0);
+        doc.meta.design_pressure_b_mpa = 0.4;
+        doc.meta.design_temp_b_c = 1000.0;
+        let missing_stress = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert_eq!(missing_stress.ndt_pwht.pressure_test_chamber_count, 1);
+        assert_eq!(
+            missing_stress.columns.col07_ndt_inspection,
+            b_only.columns.col07_ndt_inspection
+        );
+        assert!(missing_stress.column_is_tbd(7));
+        assert!(
+            missing_stress
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("B 腔耐压试验 TBD"))
+        );
+        let capp = crate::CappEngine::generate(&doc, &scene, &profile)?;
+        assert!(
+            capp.steps
+                .iter()
+                .any(|step| step.key_requirements.contains("B 腔试验压力 TBD"))
+        );
+
+        doc.meta.design_pressure_b_mpa = f64::NAN;
+        let invalid_pressure = Quote14Engine::evaluate(&doc, &scene, &profile)?;
+        assert_eq!(invalid_pressure.ndt_pwht.pressure_test_chamber_count, 0);
+        assert!(invalid_pressure.column_is_tbd(7));
+        assert_eq!(
+            invalid_pressure.columns.col07_ndt_inspection,
+            atmospheric.columns.col07_ndt_inspection
         );
         Ok(())
     }

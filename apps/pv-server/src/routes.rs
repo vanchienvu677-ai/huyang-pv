@@ -2,6 +2,9 @@
 
 use crate::http::{HttpResponse, is_bearer_authorized};
 use image::ImageEncoder;
+use pv_ai::planner::batch_build::{
+    BatchBuildReport, BatchSpecEntry, parse_equipment_list_csv, run_batch_build,
+};
 use pv_engine::PvEngine;
 use pv_export::{
     DxfExportOptions, FeaExportOptions, PdmsExportOptions, StepExportMode, StepExportOptions,
@@ -62,16 +65,103 @@ fn query_param<'a>(raw_path: &'a str, key: &str) -> Option<&'a str> {
 /// `pv-storage` 报工流水解析失败内嵌的文件全名）等内部细节仅写入服务端日志，
 /// 供运维按请求 ID 对账排障，绝不随响应体泄露。
 fn respond_internal_error(context: &str, detail: impl std::fmt::Display) -> HttpResponse {
+    HttpResponse::error(
+        500,
+        "Internal Server Error",
+        log_internal_error(context, detail),
+    )
+}
+
+fn log_internal_error(context: &str, detail: impl std::fmt::Display) -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let request_id = format!("req-{nanos:016x}");
     eprintln!("[pv-server] 内部错误 {request_id} ({context}): {detail}");
-    HttpResponse::error(
-        500,
-        "Internal Server Error",
-        format!("{context}失败，请联系管理员并提供请求追踪 ID {request_id}"),
+    format!("{context}失败，请联系管理员并提供请求追踪 ID {request_id}")
+}
+
+fn batch_build_response<R: ProjectRepository + ?Sized>(
+    store: &R,
+    engine: &PvEngine,
+    report: &BatchBuildReport,
+    save_to_repo: bool,
+) -> HttpResponse {
+    let mut saved_ids = Vec::new();
+    let mut save_results = Vec::new();
+    let mut has_save_failure = false;
+    if save_to_repo {
+        for item in &report.items {
+            let (project_id, status, message) = if !item.ok {
+                (None, "skipped", "建模未成功，未入库".to_string())
+            } else if let Some((tab_index, tab)) = item
+                .tab_index
+                .and_then(|index| engine.tabs.get(index).map(|tab| (index, tab)))
+            {
+                let mut project_id: String = item
+                    .equipment_tag
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                if project_id.trim_matches('_').is_empty() {
+                    project_id = format!("batch_{}", tab_index + 1);
+                }
+                match store.save_project(&project_id, &tab.doc) {
+                    Ok(_) => {
+                        saved_ids.push(project_id.clone());
+                        (Some(project_id), "saved", "已入库".to_string())
+                    }
+                    Err(error) => {
+                        has_save_failure = true;
+                        let message = log_internal_error(
+                            "项目入库",
+                            format_args!("project_id={project_id}: {error}"),
+                        );
+                        (Some(project_id), "failed", message)
+                    }
+                }
+            } else {
+                has_save_failure = true;
+                let message = log_internal_error(
+                    "项目入库",
+                    format_args!("source_label={}: 找不到对应的建模文档", item.source_label),
+                );
+                (None, "failed", message)
+            };
+            save_results.push(json!({
+                "source_label": item.source_label,
+                "equipment_tag": item.equipment_tag,
+                "project_id": project_id,
+                "status": status,
+                "message": message,
+            }));
+        }
+    }
+
+    let (status_code, status_text) = if saved_ids.len() == save_results.len() {
+        (200, "OK")
+    } else if !saved_ids.is_empty() {
+        (207, "Multi-Status")
+    } else if has_save_failure {
+        (500, "Internal Server Error")
+    } else {
+        (422, "Unprocessable Entity")
+    };
+    HttpResponse::json_with_status(
+        status_code,
+        status_text,
+        &json!({
+            "report": report,
+            "saved_project_ids": saved_ids,
+            "save_results": save_results,
+        }),
     )
 }
 
@@ -249,12 +339,10 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
             };
             let mut entries = Vec::new();
             if let Some(csv) = payload.csv.as_deref().filter(|s| !s.trim().is_empty()) {
-                entries.extend(pv_ai::planner::batch_build::parse_equipment_list_csv(
-                    csv, "api_csv",
-                ));
+                entries.extend(parse_equipment_list_csv(csv, "api_csv"));
             }
             for (idx, spec) in payload.specs.into_iter().enumerate() {
-                entries.push(pv_ai::planner::batch_build::BatchSpecEntry {
+                entries.push(BatchSpecEntry {
                     source_label: format!("api_spec#{}", idx + 1),
                     spec,
                 });
@@ -274,40 +362,8 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
                 );
             }
             let mut engine = PvEngine::new();
-            let report = pv_ai::planner::batch_build::run_batch_build(&mut engine, &entries);
-            let mut saved_ids = Vec::new();
-            if payload.save_to_repo {
-                for item in &report.items {
-                    if let Some(tidx) = item.tab_index
-                        && let Some(tab) = engine.tabs.get(tidx)
-                    {
-                        let safe_id: String = item
-                            .equipment_tag
-                            .chars()
-                            .map(|c| {
-                                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                                    c
-                                } else {
-                                    '_'
-                                }
-                            })
-                            .collect();
-                        let pid = if safe_id.trim_matches('_').is_empty() {
-                            format!("batch_{}", tidx + 1)
-                        } else {
-                            safe_id
-                        };
-                        if store.save_project(&pid, &tab.doc).is_ok() {
-                            saved_ids.push(pid);
-                        }
-                    }
-                }
-            }
-            let report_val = serde_json::to_value(&report).unwrap_or_else(|_| json!({}));
-            HttpResponse::json_ok(&json!({
-                "report": report_val,
-                "saved_project_ids": saved_ids,
-            }))
+            let report = run_batch_build(&mut engine, &entries);
+            batch_build_response(store, &engine, &report, payload.save_to_repo)
         }
         ("GET", ["api", "v1", "commands"]) => {
             let val =
@@ -544,6 +600,99 @@ pub fn handle_request<R: ProjectRepository + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pv_storage::{
+        StorageError, StoredPricingProfile, StoredProjectSummary, WorkshopProgressLog,
+    };
+    use std::path::PathBuf;
+
+    struct FaultInjectingStore {
+        fail_project_id: Option<String>,
+        saved_project_ids: Mutex<Vec<String>>,
+    }
+
+    impl FaultInjectingStore {
+        fn new(fail_project_id: Option<&str>) -> Self {
+            Self {
+                fail_project_id: fail_project_id.map(str::to_string),
+                saved_project_ids: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl ProjectRepository for FaultInjectingStore {
+        fn save_project(
+            &self,
+            project_id: &str,
+            _doc: &PvDocument,
+        ) -> Result<PathBuf, StorageError> {
+            if self.fail_project_id.as_deref() == Some(project_id) {
+                return Err(StorageError::Io(format!(
+                    "故障注入：保存 {project_id} 失败，路径 /internal/fixture/projects/{project_id}.pvdoc"
+                )));
+            }
+            self.saved_project_ids
+                .lock()
+                .map_err(|_| StorageError::Io("故障注入仓库锁失败".to_string()))?
+                .push(project_id.to_string());
+            Ok(PathBuf::from(format!(
+                "/internal/fixture/projects/{project_id}.pvdoc"
+            )))
+        }
+
+        fn load_project(&self, _project_id: &str) -> Result<PvDocument, StorageError> {
+            Err(StorageError::NotFound("故障注入仓库未实现读取".to_string()))
+        }
+
+        fn count_projects(&self) -> Result<usize, StorageError> {
+            self.saved_project_ids
+                .lock()
+                .map(|ids| ids.len())
+                .map_err(|_| StorageError::Io("故障注入仓库锁失败".to_string()))
+        }
+
+        fn list_projects(&self) -> Result<Vec<StoredProjectSummary>, StorageError> {
+            Ok(Vec::new())
+        }
+
+        fn save_pricing_profile(
+            &self,
+            _id: &str,
+            _name: &str,
+            _profile_json: serde_json::Value,
+        ) -> Result<StoredPricingProfile, StorageError> {
+            Err(StorageError::Io("故障注入仓库未实现单价表写入".to_string()))
+        }
+
+        fn load_pricing_profile(&self, _id: &str) -> Result<StoredPricingProfile, StorageError> {
+            Err(StorageError::NotFound(
+                "故障注入仓库未实现单价表读取".to_string(),
+            ))
+        }
+
+        fn list_pricing_profiles(&self) -> Result<Vec<StoredPricingProfile>, StorageError> {
+            Ok(Vec::new())
+        }
+
+        fn append_workshop_log(
+            &self,
+            _equipment_tag: &str,
+            _node_id: NodeId,
+            _node_name: &str,
+            _stage: MfgStage,
+            _operator: &str,
+            _heat_no: &str,
+            _remark: &str,
+        ) -> Result<WorkshopProgressLog, StorageError> {
+            Err(StorageError::Io("故障注入仓库未实现报工写入".to_string()))
+        }
+
+        fn list_workshop_logs(
+            &self,
+            _equipment_tag: &str,
+        ) -> Result<Vec<WorkshopProgressLog>, StorageError> {
+            Ok(Vec::new())
+        }
+    }
 
     /// P1-S2：500 内部错误出口必须脱敏——错误链细节与内部绝对路径只进服务端日志，
     /// 响应体只含通用消息 + `req-` 请求追踪 ID。
@@ -566,6 +715,93 @@ mod tests {
         );
         assert!(!body.contains("解析失败"), "响应体泄露错误链细节: {body}");
         assert!(!body.contains("os error"), "响应体泄露系统错误: {body}");
+    }
+
+    const BATCH_HEADER: &str =
+        "设备位号,设备名称,型式,内径(mm),直段长(mm),壁厚(mm),设计压力(MPa),设计温度(℃),材料,介质";
+    const VALID_ROW: &str = "V-101,原料缓冲罐,立式容器,1400,3200,12,1.6,80,Q345R,甲醇";
+
+    fn batch_request(
+        store: &FaultInjectingStore,
+        rows: &str,
+        save_to_repo: bool,
+    ) -> Result<(HttpResponse, serde_json::Value), serde_json::Error> {
+        let body = serde_json::to_vec(&json!({
+            "csv": format!("{BATCH_HEADER}\n{rows}\n"),
+            "save_to_repo": save_to_repo,
+        }))?;
+        let resp = handle_request(store, "POST", "/api/v1/batch-build", &body);
+        let value = serde_json::from_slice(&resp.body)?;
+        Ok((resp, value))
+    }
+
+    #[test]
+    fn batch_build_reports_mixed_save_results_and_masks_store_errors()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let rows = format!("V-102,产品储槽,卧式储罐,1800,5000,14,1.0,60,Q345R,液氨\n{VALID_ROW}");
+        let store = FaultInjectingStore::new(Some("V-102"));
+        let (resp, value) = batch_request(&store, &rows, true)?;
+
+        assert_eq!(resp.status_code, 207);
+        assert_eq!(store.count_projects()?, 1);
+        assert_eq!(value["report"]["succeeded"], 2);
+        assert_eq!(value["saved_project_ids"], json!(["V-101"]));
+        assert_eq!(value["save_results"][0]["status"], "failed");
+        assert_eq!(value["save_results"][0]["project_id"], "V-102");
+        assert_eq!(value["save_results"][1]["status"], "saved");
+        assert_eq!(value["save_results"][1]["project_id"], "V-101");
+        assert_eq!(value["save_results"][1]["source_label"], "api_csv 第3行");
+        let body = String::from_utf8_lossy(&resp.body);
+        assert!(body.contains("请求追踪 ID req-"));
+        assert!(!body.contains("/internal/fixture"));
+        assert!(!body.contains("故障注入"));
+        Ok(())
+    }
+
+    #[test]
+    fn batch_build_all_save_failures_return_internal_error_without_paths()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let store = FaultInjectingStore::new(Some("V-101"));
+        let (resp, value) = batch_request(&store, VALID_ROW, true)?;
+
+        assert_eq!(resp.status_code, 500);
+        assert_eq!(store.count_projects()?, 0);
+        assert_eq!(value["report"]["succeeded"], 1);
+        assert_eq!(value["saved_project_ids"], json!([]));
+        assert_eq!(value["save_results"][0]["status"], "failed");
+        let body = String::from_utf8_lossy(&resp.body);
+        assert!(body.contains("请求追踪 ID req-"));
+        assert!(!body.contains("/internal/fixture"));
+        assert!(!body.contains("故障注入"));
+        Ok(())
+    }
+
+    #[test]
+    fn batch_build_preserves_success_and_distinguishes_skipped_saves()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let store = FaultInjectingStore::new(None);
+        let (resp, value) = batch_request(&store, VALID_ROW, false)?;
+        assert_eq!(resp.status_code, 200);
+        assert_eq!(value["report"]["succeeded"], 1);
+        assert_eq!(value["saved_project_ids"], json!([]));
+        assert_eq!(value["save_results"], json!([]));
+        assert_eq!(store.count_projects()?, 0);
+
+        let invalid_row = "V-103,不合格试件,立式容器,1400,3200,3,1.6,80,Q345R,甲醇";
+        let (resp, value) = batch_request(&store, invalid_row, true)?;
+        assert_eq!(resp.status_code, 422);
+        assert_eq!(value["report"]["failed"], 1);
+        assert_eq!(value["saved_project_ids"], json!([]));
+        assert_eq!(value["save_results"][0]["status"], "skipped");
+        assert!(value["save_results"][0]["project_id"].is_null());
+        assert_eq!(store.count_projects()?, 0);
+
+        let (resp, value) = batch_request(&store, VALID_ROW, true)?;
+        assert_eq!(resp.status_code, 200);
+        assert_eq!(value["saved_project_ids"], json!(["V-101"]));
+        assert_eq!(value["save_results"][0]["status"], "saved");
+        assert_eq!(store.count_projects()?, 1);
+        Ok(())
     }
 
     /// P1-S2：存储层读项目列表失败的真实 500 响应——响应体不得包含仓库内部

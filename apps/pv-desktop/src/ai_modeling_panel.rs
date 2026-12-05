@@ -1079,7 +1079,7 @@ pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &st
     );
     let is_pure_readonly_check = is_pure_readonly_review_prompt(trimmed_prompt);
     if app.review.review_mode_active
-        && app.review.ai_trial_preview.is_none()
+        && !app.ai_trial_matches_current_tab()
         && !is_pure_undo_redo
         && !is_pure_readonly_check
     {
@@ -1109,7 +1109,7 @@ pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &st
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
-            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+            if app.review.review_mode_active && !app.ai_trial_matches_current_tab() {
                 let _ = app.dispatch_core_command(EngineCommand::Undo);
                 review.push(
                     "审图只读模式下已拦截直接撤销，请使用「AI 试改」或切换至设计模式".to_string(),
@@ -1136,7 +1136,7 @@ pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &st
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
-            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+            if app.review.review_mode_active && !app.ai_trial_matches_current_tab() {
                 let _ = app.dispatch_core_command(EngineCommand::Redo);
                 review.push(
                     "审图只读模式下已拦截直接重做，请使用「AI 试改」或切换至设计模式".to_string(),
@@ -1175,7 +1175,7 @@ pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &st
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
-            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+            if app.review.review_mode_active && !app.ai_trial_matches_current_tab() {
                 review.push("审图批注只读模式下禁止直接保存快照，请先开启「AI 试改」".to_string());
                 undo_tx = app.engine.begin_undo_transaction();
                 continue;
@@ -1220,7 +1220,7 @@ pub(crate) fn execute_natural_language_prompt(app: &mut PvStudioApp, prompt: &st
                 app.engine
                     .commit_undo_transaction(tx, std::mem::take(&mut mutated_model));
             }
-            if app.review.review_mode_active && app.review.ai_trial_preview.is_none() {
+            if app.review.review_mode_active && !app.ai_trial_matches_current_tab() {
                 review.push("审图批注只读模式下禁止直接恢复快照，请先开启「AI 试改」".to_string());
                 undo_tx = app.engine.begin_undo_transaction();
                 continue;
@@ -1666,7 +1666,7 @@ fn is_pure_readonly_review_prompt(prompt: &str) -> bool {
 fn start_llm_agent_prompt(app: &mut PvStudioApp, prompt: &str, ctx: &egui::Context) {
     let trimmed = prompt.trim();
     if app.review.review_mode_active
-        && app.review.ai_trial_preview.is_none()
+        && !app.ai_trial_matches_current_tab()
         && !is_pure_readonly_review_prompt(trimmed)
     {
         let target_node = app.engine.current().and_then(|t| t.selected_node);
@@ -1774,7 +1774,7 @@ fn poll_api_runner_events(app: &mut PvStudioApp, ctx: &egui::Context) {
                 arguments,
             } => {
                 let read_only_review =
-                    app.review.review_mode_active && app.review.ai_trial_preview.is_none();
+                    app.review.review_mode_active && !app.ai_trial_matches_current_tab();
                 let tab_switched = app
                     .agent
                     .ai_modeling

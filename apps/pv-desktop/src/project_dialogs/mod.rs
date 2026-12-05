@@ -152,6 +152,17 @@ pub(super) fn clamp_dialog_size(ctx: &Context, w: f32, h: f32) -> [f32; 2] {
     ]
 }
 
+fn project_dialog_edit_signature(dlg: &ProjectDialog) -> Option<String> {
+    match dlg {
+        ProjectDialog::TechSpecAndMaterial { meta, mat_query } => {
+            Some(format!("{meta:?}|{mat_query}"))
+        }
+        ProjectDialog::Quote14 { profile, .. } => Some(format!("{profile:?}")),
+        ProjectDialog::MaterialPresetEditor(preset) => Some(format!("{preset:?}")),
+        _ => None,
+    }
+}
+
 /// 渲染当前打开的项目/报价/BOM/CAPP 业务弹窗
 pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bool) {
     // 项目级弹窗的脏数据跟踪：只把文本输入/删除计为编辑（主材预设一键套用等
@@ -188,6 +199,7 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
     let Some(mut dlg) = app.dialogs.project_dialog.take() else {
         return;
     };
+    let dialog_before = project_dialog_edit_signature(&dlg);
     let mut frame = ProjectDialogFrameState {
         keep_open: true,
         close_clicked: esc_pressed,
@@ -251,6 +263,17 @@ pub fn show_project_dialog(app: &mut PvStudioApp, ctx: &Context, esc_pressed: bo
         }
     }
 
+    if app.dialogs.project_dialog_was_open
+        && matches!(
+            &dlg,
+            ProjectDialog::TechSpecAndMaterial { .. }
+                | ProjectDialog::Quote14 { .. }
+                | ProjectDialog::MaterialPresetEditor(_)
+        )
+        && project_dialog_edit_signature(&dlg) != dialog_before
+    {
+        app.dialogs.project_dialog_dirty = true;
+    }
     let mut saved_doc = false;
     for c in frame.cmds.drain(..) {
         if let pv_engine::AppCommand::Export(pv_engine::ExportCommand::SaveDocument { ref path }) =
@@ -443,6 +466,18 @@ mod tests {
     /// 其余只读/导出类项目弹窗不拦截（票4 X5：报价与主材预设弹窗补齐脏数据确认）
     #[test]
     fn discard_confirm_covers_quote_and_material_preset_dialogs() {
+        let mut preset_before = MaterialPreset::default();
+        let signature_before = project_dialog_edit_signature(&ProjectDialog::MaterialPresetEditor(
+            preset_before.clone(),
+        ));
+        preset_before.clad_layer.push_str("S31603");
+        assert_ne!(
+            signature_before,
+            project_dialog_edit_signature(&ProjectDialog::MaterialPresetEditor(
+                preset_before.clone()
+            )),
+            "非文本主材预设变更应进入脏状态签名"
+        );
         let tech_spec = ProjectDialog::TechSpecAndMaterial {
             meta: ProjectMeta::default(),
             mat_query: String::new(),
