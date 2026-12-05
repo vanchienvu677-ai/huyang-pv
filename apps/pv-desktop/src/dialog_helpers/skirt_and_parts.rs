@@ -911,7 +911,7 @@ pub fn show_skirt_dialog(
                 .corner_radius(CornerRadius::same(2))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(format!("裙座壳体重: {shell_mass:.1} kg"));
                         ui.separator();
                         ui.label(format!("基础环: {ring_mass:.1} kg"));

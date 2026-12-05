@@ -500,14 +500,18 @@ pub fn gh_kv_chip(ui: &mut Ui, key: &str, value: &str, highlight: bool) {
                 .color(theme::TEXT_SECONDARY),
         );
         let val_rt = RichText::new(value).size(10.8);
+        // 值折行：窄栏（如接管明细 254px）里长值自动折到下一行，芯片不再把列宽顶爆
         if highlight {
-            ui.label(
-                val_rt
-                    .family(theme::semibold_family())
-                    .color(theme::ACCENT_DARK),
+            ui.add(
+                egui::Label::new(
+                    val_rt
+                        .family(theme::semibold_family())
+                        .color(theme::ACCENT_DARK),
+                )
+                .wrap(),
             );
         } else {
-            ui.label(val_rt.color(theme::TEXT_PRIMARY));
+            ui.add(egui::Label::new(val_rt.color(theme::TEXT_PRIMARY)).wrap());
         }
     });
 }

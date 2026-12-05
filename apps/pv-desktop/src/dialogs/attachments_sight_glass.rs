@@ -154,9 +154,10 @@ pub(super) fn try_show_sight_glass_dialog(
                                     material_picker_ui(ui, "sg_mat", material, shell_mat.as_deref(), 130.0);
                                     ui.end_row();
                                     ui.label("玻璃材质:");
-                                    ui.horizontal(|ui| {
-                                        ui.text_edit_singleline(glass_material)
-                                            .on_hover_text("NB/T 47017 视镜玻璃常用钢化硼硅玻璃，高温工况选石英玻璃");
+                                    ui.horizontal_wrapped(|ui| {
+                                        let glass_edit = ui
+                                            .add(egui::TextEdit::singleline(glass_material).desired_width(110.0));
+                                        glass_edit.on_hover_text("NB/T 47017 视镜玻璃常用钢化硼硅玻璃，高温工况选石英玻璃");
                                         for gm in ["钢化硼硅玻璃", "硼硅玻璃", "石英玻璃"] {
                                             let active = glass_material.trim() == gm;
                                             if ui.selectable_label(active, gm).clicked() {

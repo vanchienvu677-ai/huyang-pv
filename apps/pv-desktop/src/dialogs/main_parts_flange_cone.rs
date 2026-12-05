@@ -6,10 +6,11 @@ mod flange_field_refs;
 
 use super::*;
 use crate::dialog_helpers::{
-    StandardDrivenHeaderState, TypeDiagramParams, gh_conformance_banner_ui, gh_validation_banner,
-    override_banner_ui, render_material_mech_card, render_standard_driven_header,
-    spec_field_row_ui, spec_form_align_standard, spec_form_notes_save, spec_form_session,
-    spec_param_form_ui, type_picker_button_ui, vessel_flange_type_options,
+    StandardDrivenHeaderState, TypeDiagramParams, gh_conformance_banner_ui,
+    gh_form_left_column_width, gh_validation_banner, override_banner_ui, render_material_mech_card,
+    render_standard_driven_header, spec_field_row_ui, spec_form_align_standard,
+    spec_form_notes_save, spec_form_session, spec_param_form_ui, type_picker_button_ui,
+    vessel_flange_type_options,
 };
 use flange_field_refs::{
     FLANGE_FIELD_CODES, FlangeFieldRefs, flange_detail_derived, flange_seed_pairs,
@@ -621,6 +622,9 @@ pub(super) fn try_show_cone_or_flange_dialog(
 
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
+                            // 左栏钳位：缺这行时 Grid 末列材料卡的 set_min_width(可用宽)
+                            // 会跟随窗口逐帧放大，把浮窗一路顶到屏幕钳位（实测 1480）
+                            ui.set_width(gh_form_left_column_width(ui.available_width()));
                         Grid::new("flg_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                             ui.label("名称:");
                             ui.text_edit_singleline(name);

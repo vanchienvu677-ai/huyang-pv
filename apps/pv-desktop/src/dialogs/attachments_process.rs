@@ -651,7 +651,7 @@ pub(super) fn try_show_process_attachment_dialog(
                         _ => pv_engine::LugHeadKind::StandardElliptical,
                     };
                     let lug_res = pv_engine::LiftingLugEngine::calculate(&lug_inp);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let col = if lug_res.passed {
                             theme::WORKSHOP_GREEN
                         } else {

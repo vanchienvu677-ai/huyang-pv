@@ -857,9 +857,6 @@ pub(super) fn try_show_main_part_ext_dialog(
                                         ui.label("球壳材料:");
                                         material_picker_ui(ui, "sphere_mat", material, shell_mat.as_deref(), 140.0);
                                         ui.end_row();
-                                        ui.label("");
-                                        render_material_mech_card(ui, material, *thickness_mm, design_t);
-                                        ui.end_row();
                                         ui.label("球壳内径 Di(mm):");
                                         ui.horizontal_wrapped(|ui| {
                                             ui.add(egui::DragValue::new(inner_diameter_mm).range(2000.0..=30000.0).speed(50.0));
@@ -889,6 +886,9 @@ pub(super) fn try_show_main_part_ext_dialog(
                                         });
                                         ui.end_row();
                                     });
+                                // 材料卡放 Grid 外的垂直行：卡内 set_min_width(可用宽) 一旦
+                                // 落在 Grid 末列会跟随窗口宽度逐帧放大，把浮窗顶到屏幕钳位
+                                render_material_mech_card(ui, material, *thickness_mm, design_t);
                             });
                         });
                         let canvas =
