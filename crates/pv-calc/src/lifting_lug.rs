@@ -501,8 +501,12 @@ impl LiftingLugEngine {
         // 校核几何缺真源时不得给出"合格/超限"结论（与受压元件未校核披露同一约定）
         let geometry_verified =
             inp.sp_detail.is_some() || matches!(inp.lug_kind, LiftingLugKind::TrunnionShaft);
+        // P0 回归：SP 分支缺销轴直径（或销轴径不小于销孔）时挤压比为 -1，属「未校核」，
+        // 不得因负值被换成 0 就判为全项合格。
+        let bearing_unchecked = sp_checks.as_ref().is_some_and(|c| c.bearing_ratio < 0.0);
         let angle_out_of_range = inp.sling_angle_deg > MAX_SLING_ANGLE_DEG;
-        let passed = geometry_verified && !angle_out_of_range && max_ratio <= 1.0;
+        let checks_complete = geometry_verified && !bearing_unchecked;
+        let passed = checks_complete && !angle_out_of_range && max_ratio <= 1.0;
 
         let summary = if !geometry_verified {
             format!(
@@ -513,6 +517,11 @@ impl LiftingLugEngine {
             format!(
                 "超限（吊索角 {:.1}° 超出 HG/T 21574 常规适用范围 {:.0}°，最大应力比 {:.2}，须人工复核起吊方案）",
                 inp.sling_angle_deg, MAX_SLING_ANGLE_DEG, max_ratio
+            )
+        } else if bearing_unchecked {
+            format!(
+                "未校核（缺销轴直径或销轴径不小于销孔，吊孔挤压项无法计算，最大应力比 {:.2}，须补齐销轴参数后复核，不得据此判全项合格）",
+                max_ratio
             )
         } else if passed {
             format!(
@@ -1127,6 +1136,56 @@ mod tests {
         let res = LiftingLugEngine::calculate(&inp);
         assert!(!res.passed);
         assert!(res.summary.contains("未校核"));
+    }
+
+    /// P0 回归：SP 吊耳缺销轴直径（挤压项未校核）时不得报「附录 A 全项合格」
+    #[test]
+    fn sp_lug_missing_pin_shaft_must_not_report_all_pass() {
+        let mut missing = sp_input(10.0);
+        missing.device_dn_mm = 2000.0;
+        missing.head_thk_mm = 16.0;
+        missing.head_straight_mm = 40.0;
+        missing.yield_stress_mpa = 345.0;
+        // 未给销轴直径 → 挤压比 -1（未校核）
+        missing.pin_shaft_dia_mm = 0.0;
+        let res_missing = LiftingLugEngine::calculate(&missing);
+        assert!(
+            res_missing.bearing_ratio < 0.0,
+            "缺销轴直径时挤压比应为负（未校核），实际 {}",
+            res_missing.bearing_ratio
+        );
+        assert!(
+            !res_missing.passed,
+            "挤压项未校核时绝不能判合格: {}",
+            res_missing.summary
+        );
+        assert!(
+            !res_missing.summary.contains("附录A全项"),
+            "挤压项未校核时不得出现「附录A全项」合格文案: {}",
+            res_missing.summary
+        );
+        assert!(
+            res_missing.summary.contains("挤压"),
+            "summary 应指出挤压未校核: {}",
+            res_missing.summary
+        );
+
+        // 销轴径不小于销孔，同样无法计算挤压 → 仍为未校核
+        let mut oversized = missing.clone();
+        oversized.pin_shaft_dia_mm = 200.0;
+        let res_oversized = LiftingLugEngine::calculate(&oversized);
+        assert!(res_oversized.bearing_ratio < 0.0);
+        assert!(!res_oversized.passed);
+
+        // 补齐合规销轴径后挤压项可算（挤压比转正），证明拦截条件是缺参而非恒假
+        let mut ok = missing.clone();
+        ok.pin_shaft_dia_mm = 72.0;
+        let res_ok = LiftingLugEngine::calculate(&ok);
+        assert!(
+            res_ok.bearing_ratio > 0.0,
+            "补齐销轴径后挤压比应可计算，实际 {}",
+            res_ok.bearing_ratio
+        );
     }
 
     /// 超表上限不得静默降级

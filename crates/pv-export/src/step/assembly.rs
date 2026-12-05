@@ -38,6 +38,14 @@ pub fn build_step_assembly(
             "当前文档不包含任何可导出的主构件或装配点".to_string(),
         ));
     }
+    // P0 回归：非法焊接容差会让所有网格清洗失败；必须在入口直接拒绝，
+    // 绝不能清洗失败后被 filter_map 吞掉、最终交出一个空壳 STEP。
+    if !options.mesh_weld_tolerance_mm.is_finite() || options.mesh_weld_tolerance_mm <= 0.0 {
+        return Err(ExportError::InvalidParameter(format!(
+            "网格焊接容差必须为正有限数，当前 {}",
+            options.mesh_weld_tolerance_mm
+        )));
+    }
 
     let mut writer = StepWriter::new();
     let mut warnings = Vec::new();
@@ -157,22 +165,22 @@ pub fn build_step_assembly(
             };
             let mc_items: Vec<StepId> = match mc_body_solid {
                 Some(id) => vec![id],
-                None => part_map
-                    .get(&mc.id)
-                    .map(|parts| {
-                        parts
-                            .iter()
-                            .filter(|rp| !should_skip_subpart(rp, skip_bolts_gaskets))
-                            .filter_map(|rp| {
-                                clean_cad_mesh(&rp.mesh, options.mesh_weld_tolerance_mm)
-                                    .ok()
-                                    .and_then(|cm| {
-                                        write_faceted_brep(&mut writer, &rp.name, &cm).ok()
-                                    })
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                None => {
+                    let mut items = Vec::new();
+                    if let Some(parts) = part_map.get(&mc.id) {
+                        for rp in parts {
+                            if should_skip_subpart(rp, skip_bolts_gaskets) {
+                                continue;
+                            }
+                            if let Some(sid) =
+                                export_part_solid(&mut writer, rp, options.mesh_weld_tolerance_mm)?
+                            {
+                                items.push(sid);
+                            }
+                        }
+                    }
+                    items
+                }
             };
 
             let mc_color = resolve_rgb(mc.visual, mc.mfg.stage, options.use_workshop_colors);
@@ -256,32 +264,32 @@ pub fn build_step_assembly(
                         }
                     }
                     _ => {
-                        let att_items: Vec<StepId> = part_map
-                            .get(&att.id)
-                            .map(|parts| {
-                                parts
-                                    .iter()
-                                    .filter(|rp| !should_skip_subpart(rp, skip_bolts_gaskets))
-                                    .filter_map(|rp| {
-                                        if options.mode == StepExportMode::PipingSimplified
-                                            && matches!(
-                                                rp.sub_part_key.as_deref(),
-                                                Some("管法兰" | "法兰盖(BL)" | "接管" | "人孔筒节")
-                                            )
-                                            && let Some(sid) =
-                                                try_write_simplified_cylinder_brep(&mut writer, rp)
-                                        {
-                                            return Some(sid);
-                                        }
-                                        clean_cad_mesh(&rp.mesh, options.mesh_weld_tolerance_mm)
-                                            .ok()
-                                            .and_then(|cm| {
-                                                write_faceted_brep(&mut writer, &rp.name, &cm).ok()
-                                            })
-                                    })
-                                    .collect()
-                            })
-                            .unwrap_or_default();
+                        let mut att_items: Vec<StepId> = Vec::new();
+                        if let Some(parts) = part_map.get(&att.id) {
+                            for rp in parts {
+                                if should_skip_subpart(rp, skip_bolts_gaskets) {
+                                    continue;
+                                }
+                                if options.mode == StepExportMode::PipingSimplified
+                                    && matches!(
+                                        rp.sub_part_key.as_deref(),
+                                        Some("管法兰" | "法兰盖(BL)" | "接管" | "人孔筒节")
+                                    )
+                                    && let Some(sid) =
+                                        try_write_simplified_cylinder_brep(&mut writer, rp)
+                                {
+                                    att_items.push(sid);
+                                    continue;
+                                }
+                                if let Some(sid) = export_part_solid(
+                                    &mut writer,
+                                    rp,
+                                    options.mesh_weld_tolerance_mm,
+                                )? {
+                                    att_items.push(sid);
+                                }
+                            }
+                        }
 
                         let att_color =
                             resolve_rgb(att.visual, att.mfg.stage, options.use_workshop_colors);
@@ -342,6 +350,23 @@ pub fn build_step_assembly(
 
 fn should_skip_subpart(rp: &pv_kernel::RenderPart, skip_bolts_gaskets: bool) -> bool {
     skip_bolts_gaskets && matches!(rp.sub_part_key.as_deref(), Some("垫片" | "螺柱/螺母组"))
+}
+
+/// 导出单个 `RenderPart` 网格为 `FACETED_BREP`。
+///
+/// 空网格（无顶点/无索引）视为无几何占位，返回 `Ok(None)` 跳过；
+/// 非空网格的清洗或写出失败一律向上传播，绝不静默丢件（P0 回归：
+/// 原实现用 `filter_map(...ok())` 把错误吞掉，可产出空壳或缺件 STEP 却报成功）。
+fn export_part_solid(
+    writer: &mut StepWriter,
+    rp: &pv_kernel::RenderPart,
+    weld_tolerance_mm: f64,
+) -> Result<Option<StepId>, ExportError> {
+    if rp.mesh.vertices.is_empty() || rp.mesh.indices.is_empty() {
+        return Ok(None);
+    }
+    let cleaned = clean_cad_mesh(&rp.mesh, weld_tolerance_mm)?;
+    write_faceted_brep(writer, &rp.name, &cleaned).map(Some)
 }
 
 /// 配管提资精简模式下，将高面数管法兰/法兰盖或直管接管网格包络为解析圆柱实体以控制文件体积 (<2MB)
@@ -510,14 +535,12 @@ fn export_tube_bundle(
     );
 
     // 折流板与拉杆硬件（轻量网格）
-    let hw_sids: Vec<StepId> = hardware_parts
-        .iter()
-        .filter_map(|hw| {
-            clean_cad_mesh(&hw.mesh, options.mesh_weld_tolerance_mm)
-                .ok()
-                .and_then(|cm| write_faceted_brep(writer, &hw.name, &cm).ok())
-        })
-        .collect();
+    let mut hw_sids: Vec<StepId> = Vec::new();
+    for hw in hardware_parts {
+        if let Some(sid) = export_part_solid(writer, hw, options.mesh_weld_tolerance_mm)? {
+            hw_sids.push(sid);
+        }
+    }
     if !hw_sids.is_empty() {
         let color = resolve_rgb(att.visual, att.mfg.stage, options.use_workshop_colors);
         for &sid in &hw_sids {
@@ -866,6 +889,32 @@ mod tests {
             "STEP 装配应保留接管全部 {} 个子件的 FACETED_BREP（实际总数 {brep_count}）",
             nozzle_parts.len()
         );
+        Ok(())
+    }
+
+    /// P0 回归：非法焊接容差必须在入口报错，而不是清洗失败后静默交出空壳 STEP
+    #[test]
+    fn invalid_weld_tolerance_fails_export_instead_of_empty_shell() -> Result<(), String> {
+        let doc = presets::preset_v1101_vertical_ptfe_tank();
+        let scene = pv_kernel::evaluate_document(&doc);
+        for bad in [0.0_f64, -1.0, f64::NAN, f64::INFINITY] {
+            let res = export_step_to_string(
+                &doc,
+                &scene,
+                None,
+                &StepExportOptions {
+                    mesh_weld_tolerance_mm: bad,
+                    ..Default::default()
+                },
+            );
+            assert!(
+                res.is_err(),
+                "焊接容差 {bad} 必须报错，不得静默导出空壳或缺件模型"
+            );
+        }
+        // 正常容差仍应成功导出（防止拦截过严）
+        let ok = export_step_to_string(&doc, &scene, None, &StepExportOptions::default());
+        assert!(ok.is_ok(), "默认容差应正常导出: {ok:?}");
         Ok(())
     }
 }

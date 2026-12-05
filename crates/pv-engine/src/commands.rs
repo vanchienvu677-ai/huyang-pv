@@ -447,7 +447,6 @@ impl EngineCommand {
             | Self::RunSiloCalc { .. }
             | Self::RunWoundTubeCalc { .. }
             | Self::CrossCheckSw6 { .. }
-            | Self::SaveCheckpoint { .. }
             | Self::LoadReferenceMesh { .. }
             | Self::ToggleReferenceMeshesVisible
             | Self::UpdateReferenceMeshPose { .. }
@@ -472,6 +471,7 @@ impl EngineCommand {
             | Self::ToggleStressTubeBundle
             | Self::AddReviewNote { .. }
             | Self::ToggleNoteResolved { .. }
+            | Self::SaveCheckpoint { .. }
             | Self::RestoreCheckpoint { .. }
             | Self::SetComponentStandard { .. }
             | Self::AutoAssignColors

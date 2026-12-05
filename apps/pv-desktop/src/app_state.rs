@@ -252,6 +252,9 @@ pub struct DialogManager {
     pub show_about_dialog: bool,
     pub pending_close_action: Option<PendingCloseAction>,
     pub pending_after_save_close: Option<PendingCloseAction>,
+    /// 发起「另存为」时所在文档标签与场景版本；文件框返回后据此校验，
+    /// 防止期间切换文档时把另一份文档写到所选路径（P0 回归）。
+    pub pending_save_pvdoc_origin: Option<(u64, u64)>,
     pub pending_delete_action: Option<PendingDeleteAction>,
     pub pending_export_action: Option<PendingExportAction>,
     pub allow_force_exit: bool,

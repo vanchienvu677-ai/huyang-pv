@@ -27,6 +27,7 @@ mod quick_calc_prefill;
 mod ref_canvas_dialog;
 mod review_mode;
 mod ribbon;
+mod save_guard;
 mod step_import_dialog;
 mod tree_panel;
 mod tube_layout_dialog;
@@ -687,6 +688,7 @@ impl PvStudioApp {
         }
         let dir = self.resolve_default_save_dir();
         let stem = self.current_doc_default_stem();
+        save_guard::record_save_origin(self);
         self.io.native_picker.start_with_default(
             project_dialogs::NativePickTarget::SavePvdoc,
             dir,
@@ -814,13 +816,21 @@ impl PvStudioApp {
                 }
             }
             (NativePickTarget::SavePvdoc, Some(chosen)) => {
-                if self.save_current_document_to_path(&chosen) {
+                let origin = self.dialogs.pending_save_pvdoc_origin.take();
+                let current_uid = self.engine.current().map(|t| t.tab_uid);
+                if !save_guard::save_pvdoc_target_matches(origin, current_uid) {
+                    self.engine.status_message =
+                        "另存为的来源文档已切换，已取消本次保存；请回到原文档或重新为当前文档另存"
+                            .to_string();
+                    self.dialogs.pending_after_save_close = None;
+                } else if self.save_current_document_to_path(&chosen) {
                     self.advance_pending_close_after_save(ctx);
                 } else {
                     self.dialogs.pending_after_save_close = None;
                 }
             }
             (NativePickTarget::SavePvdoc, None) => {
+                self.dialogs.pending_save_pvdoc_origin = None;
                 if self.dialogs.pending_after_save_close.take().is_some() {
                     self.engine.status_message = "已取消文件另存，终止后续关闭/退出".to_string();
                 } else {

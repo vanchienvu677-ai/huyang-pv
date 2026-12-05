@@ -1007,12 +1007,18 @@ pub struct PressureTestResult {
     /// 是否为外压/真空容器以内压试验（GB 150.1 4.7.1.6/4.7.2.3，p<0）
     #[serde(default)]
     pub is_external: bool,
+    /// 设计压力输入非法（NaN/±Inf）：结论无效，绝不可当作常压
+    #[serde(default)]
+    pub invalid_input: bool,
 }
 
 impl PressureTestResult {
     /// 生成可写入技术特性表的说明文字
     #[must_use]
     pub fn describe(&self) -> String {
+        if self.invalid_input {
+            return "设计压力非法，须修复输入".to_string();
+        }
         if self.is_atmospheric {
             return "常压设备，充水试漏，不做耐压试验".to_string();
         }
@@ -1261,7 +1267,10 @@ impl PressureTestEngine {
         // g = 9.80665 m/s²，换算为 MPa（÷ 1e6）
         let static_head_mpa = (rho * 9.806_65 * h_m) / 1_000_000.0;
 
-        if !p_design.is_finite() {
+        // p=0（NB/T 47003.1 常压）或非法输入（非有限）都不做耐压试验；
+        // 必须区分二者：非法输入绝不可伪装成常压设备（P0 回归）。
+        // 注意必须置于外压分支之前：-Infinity 也满足 p<0，否则会被误当作外压容器。
+        if p_design == 0.0 || !p_design.is_finite() {
             return PressureTestResult {
                 basis,
                 stress_ratio: 1.0,
@@ -1269,8 +1278,9 @@ impl PressureTestEngine {
                 liquid_static_head_mpa: static_head_mpa,
                 hydraulic_bottom_mpa: round2(static_head_mpa),
                 pneumatic_mpa: None,
-                is_atmospheric: true,
+                is_atmospheric: p_design == 0.0,
                 is_external: false,
+                invalid_input: !p_design.is_finite(),
             };
         }
         if p_design < 0.0 {
@@ -1286,22 +1296,9 @@ impl PressureTestEngine {
                 pneumatic_mpa: basis.pneumatic_factor().map(|f| round2(f * p_mag)),
                 is_atmospheric: false,
                 is_external: true,
+                invalid_input: false,
             };
         }
-        if p_design == 0.0 {
-            // p=0：NB/T 47003.1 常压容器体系，充水试漏不做耐压试验，顶部表压为 0（底部仅含液柱静压）
-            return PressureTestResult {
-                basis,
-                stress_ratio: 1.0,
-                hydraulic_mpa: 0.0,
-                liquid_static_head_mpa: static_head_mpa,
-                hydraulic_bottom_mpa: round2(static_head_mpa),
-                pneumatic_mpa: None,
-                is_atmospheric: true,
-                is_external: false,
-            };
-        }
-
         let stress_ratio = if allowed_stress_mpa > 0.0 && base_stress_mpa > 0.0 {
             (base_stress_mpa / allowed_stress_mpa).max(1.0)
         } else {
@@ -1323,6 +1320,7 @@ impl PressureTestEngine {
             pneumatic_mpa: pneumatic,
             is_atmospheric: false,
             is_external: false,
+            invalid_input: false,
         }
     }
 
