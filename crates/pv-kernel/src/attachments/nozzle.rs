@@ -6,6 +6,7 @@ use crate::mesh_builders::{
     make_perforated_blind_flange, make_perforated_flange_ring,
     make_perforated_profile_with_openings, make_saddle_cut_nozzle_pipe, make_saddle_cut_repad,
     make_solid_cylinder, make_standard_stud_bolt_assembly_with_len, parse_metric_bolt_dia_mm,
+    resolve_flange_profile,
 };
 use crate::{
     EvaluatedScene, InstancedFastenerBatch, RenderPart, bolt_hole_angle_deg, transform_aabb,
@@ -48,8 +49,10 @@ pub(super) fn build_nozzle_attachment(
     } = &att.kind
     {
         let att_extra = doc.get_attachment_extra(att.id);
-        let r_in = (*dn_mm * 0.5) as f32;
-        let r_out = r_in + (*wall_thickness_mm as f32);
+        let (pipe_ri_mm, pipe_ro_mm) =
+            flange_spec.effective_pipe_radii_mm(*dn_mm, *wall_thickness_mm, *is_manhole);
+        let r_in = pipe_ri_mm as f32;
+        let r_out = pipe_ro_mm as f32;
         // 常压人孔（如 HG/T 21515 / 21525，pn_mpa == 0.0）同样自带成套人孔法兰与盖板
         let has_flange = *pn_mpa > 0.0 || flange_spec.is_class_series() || *is_manhole;
 
@@ -217,20 +220,43 @@ pub(super) fn build_nozzle_attachment(
         } else {
             None
         };
+        let flange_profile = if has_flange {
+            resolve_flange_profile(
+                flange_spec,
+                *pn_mpa,
+                *dn_mm,
+                pipe_ri_mm * 2.0,
+                pipe_ro_mm * 2.0,
+                f64::from(proj),
+            )
+        } else {
+            None
+        };
         let flg_ro = mh_rec
             .map(|m| (m.flange_od_mm as f32 * 0.5).max(r_out + 18.0))
+            .or_else(|| flange_profile.map(|p| (p.flange_od_mm as f32 * 0.5).max(r_out + 18.0)))
             .or_else(|| std_flange.map(|r| (r.flange_od as f32 * 0.5).max(r_out + 18.0)))
             .unwrap_or_else(|| r_out + (r_out * 0.42).clamp(38.0, 120.0));
         let flg_thk = mh_rec
             .map(|m| (m.flange_thk_mm as f32).clamp(12.0, 120.0))
+            .or_else(|| flange_profile.map(|p| p.thickness_mm as f32))
             .or_else(|| std_flange.map(|r| (r.flange_thickness as f32).clamp(12.0, 120.0)))
             .unwrap_or_else(|| (r_out * 0.22).clamp(22.0, 46.0));
         let cover_thk = mh_rec
             .map(|m| (m.cover_thk_mm as f32).clamp(8.0, 120.0))
             .unwrap_or(flg_thk);
         // 1:1 带颈法兰人孔（WN/SO）：当标准表 h4_face_mm > flg_thk + 6mm 时在法兰背面生成锥形过渡颈
+        let flange_is_weld_neck = matches!(
+            flange_spec.flange_type.trim().to_ascii_uppercase().as_str(),
+            "WN" | "LWN"
+        );
         let hub_h = mh_rec
             .map(|m| ((m.h4_face_mm as f32) - flg_thk).clamp(0.0, 90.0))
+            .or_else(|| {
+                flange_profile
+                    .filter(|_| flange_is_weld_neck)
+                    .map(|profile| (profile.total_height_mm - profile.thickness_mm).max(0.0) as f32)
+            })
             .filter(|&h| h >= 6.0)
             .unwrap_or(0.0);
         // 解决法兰与接管颜色串色（Z-fighting）：配置法兰时接管管身精确截止于法兰（或锥颈）背面，平齐对接绝无重叠
@@ -240,7 +266,10 @@ pub(super) fn build_nozzle_attachment(
             proj
         };
         let pipe_end = if has_flange && hub_h > 0.0 {
-            (flange_back_z - hub_h).max(start_r)
+            flange_profile
+                .filter(|_| flange_is_weld_neck)
+                .map(|profile| profile.weld_z_mm as f32)
+                .unwrap_or_else(|| (flange_back_z - hub_h).max(start_r))
         } else {
             flange_back_z
         };
@@ -363,8 +392,15 @@ pub(super) fn build_nozzle_attachment(
             let bcd_hi = (flg_ro - hole_r - 2.0).max(bcd_lo);
             let bcd = mh_rec
                 .map(|m| (m.bolt_circle_mm as f32 * 0.5).clamp(bcd_lo, bcd_hi))
+                .or_else(|| {
+                    flange_profile.map(|p| (p.bolt_circle_mm as f32 * 0.5).clamp(bcd_lo, bcd_hi))
+                })
                 .or_else(|| std_flange.map(|r| (r.bolt_circle as f32 * 0.5).clamp(bcd_lo, bcd_hi)))
                 .unwrap_or_else(|| ((r_out + flg_ro) * 0.52).clamp(bcd_lo, bcd_hi));
+            let n_bolts = flange_profile.map_or(n_bolts, |profile| profile.bolt_count.max(4));
+            let hole_r = flange_profile
+                .map(|profile| (profile.bolt_hole_dia_mm as f32 * 0.5).clamp(5.0, 26.0))
+                .unwrap_or(hole_r);
             // 1:1 密封面凸台高度与阶梯（FF=0, RF=2mm, MFM凹凸面=4.5mm, TG榫槽面=4.5mm窄榫环）
             let eff_facing = mh_rec.map_or(flange_spec.facing.as_str(), |m| m.facing);
             let is_mfm = eff_facing.eq_ignore_ascii_case("MFM");
@@ -374,9 +410,12 @@ pub(super) fn build_nozzle_attachment(
             } else if is_mfm || is_tg {
                 4.5_f32
             } else {
-                2.0_f32
+                flange_profile.map_or(2.0_f32, |p| p.rf_height_mm as f32)
             };
-            let gasket_ro = (bcd - hole_r - 1.5).max(r_out + 6.0);
+            let gasket_ro = flange_profile
+                .map(|profile| (profile.rf_diameter_mm as f32 * 0.5).min(bcd - hole_r - 1.5))
+                .unwrap_or(bcd - hole_r - 1.5)
+                .max(r_out + 6.0);
             let oblong_flg_ro = (flg_ro - oblong_half_flat_y).max(oblong_r_out + 18.0);
             let oblong_bcd = (bcd - oblong_half_flat_y).max(oblong_r_out + hole_r + 2.0);
             let oblong_gasket_ro = (oblong_bcd - hole_r - 1.5).max(oblong_r_out + 6.0);
@@ -451,8 +490,13 @@ pub(super) fn build_nozzle_attachment(
                 );
                 // 1:1 带颈法兰锥形过渡颈（WN/SO）与 RF/MFM/TG 突面密封台阶
                 if hub_h > 0.0 && flange_back_z > pipe_end + 1.0 {
-                    let hub_ro = (r_out + (bcd - hole_r - r_out) * 0.58)
-                        .clamp(r_out + 6.0, (bcd - hole_r - 2.0).max(r_out + 6.0));
+                    let hub_ro = flange_profile
+                        .filter(|_| flange_is_weld_neck)
+                        .map(|p| (p.neck_diameter_mm * 0.5) as f32)
+                        .unwrap_or_else(|| {
+                            (r_out + (bcd - hole_r - r_out) * 0.58)
+                                .clamp(r_out + 6.0, (bcd - hole_r - 2.0).max(r_out + 6.0))
+                        });
                     let hub_mesh = make_hollow_frustum(
                         r_in,
                         r_out + 1.0,
@@ -509,8 +553,8 @@ pub(super) fn build_nozzle_attachment(
                     gasket_ro,
                     r_in + 1.0,
                     gasket_ro,
-                    proj + 0.15,
-                    proj + 2.85,
+                    proj,
+                    proj + 2.7,
                     segs,
                     true,
                 )

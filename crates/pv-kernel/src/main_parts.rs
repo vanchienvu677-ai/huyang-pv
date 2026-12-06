@@ -1,20 +1,21 @@
 //! 主构件几何生成（筒体/封头/锥壳/法兰/裙座/球壳/膨胀节）与装配坐标系
 
 use crate::mesh_builders::{
-    ShellOpening, collect_disc_openings, collect_head_radial_openings,
+    ShellOpening, build_tubesheet_3d, collect_disc_openings, collect_head_radial_openings,
     collect_polar_head_opening_radius, collect_shell_openings, collect_shell_openings_with_skip,
     collect_sphere_openings, equipment_flange_bolt_layout, infer_standard_metric_dia_from_hole_mm,
     make_box, make_eccentric_hollow_frustum, make_elliptical_head, make_expansion_joint_mesh,
     make_hollow_frustum, make_hollow_frustum_with_openings, make_perforated_disc_with_openings,
     make_perforated_flange_ring, make_solid_cylinder, make_spherical_dished_head,
     make_standard_anchor_bolt_assembly, make_uv_sphere_with_openings, parse_metric_bolt_dia_mm,
+    resolve_equipment_flange_profile,
 };
 use crate::{bolt_hole_angle_deg, scale_radial_segs};
 use glam::{Mat4, Quat, Vec3};
 use pv_geom::{CadMesh, MeshVertex, PhysicalProps, formulas};
 use pv_model::{
     AssemblyPoint, AttachmentKind, InternalBaffleKind, MainComponent, MainComponentKind,
-    MainPartExtraMeta, PvDocument, spherical_head_dome_height_mm,
+    MainPartExtraMeta, PvDocument, TubesheetEdgeConnection, spherical_head_dome_height_mm,
 };
 use std::f32::consts::TAU;
 use std::f64::consts::PI;
@@ -30,6 +31,19 @@ pub(crate) struct TubesheetBoltContext {
     pub hole_r_mm: f32,
     /// 管程分程隔板槽 `(方位角 deg, 是否位于 z=thk 端面, 是否 4 程十字)`
     pub pass_groove_face: Option<(f32, bool, bool)>,
+    pub has_bolt_ring: bool,
+    pub blind_hole_depth_mm: f32,
+    pub groove_width_mm: f32,
+    pub groove_depth_mm: f32,
+    pub edge_connection: TubesheetEdgeConnection,
+    pub tubeside_facing: u8,
+    pub partition_groove: bool,
+    pub tube_projection_mm: f32,
+    pub tubeside_clad_thk_mm: f32,
+    pub shellside_neck_kind: u8,
+    pub neck_height_mm: f32,
+    pub neck_fillet_r_mm: f32,
+    pub shellside_clad_thk_mm: f32,
 }
 
 /// 若管板外径延伸至相邻设备法兰螺栓孔节圆之外（兼作法兰结构），自动解析配对螺栓孔布局与分程隔板槽位置
@@ -96,7 +110,13 @@ pub(crate) fn resolve_tubesheet_bolt_context(
         }
     }
 
-    let (n_bolts, bcd_r_mm, hole_r_mm) = matched_flange?;
+    let hx_face = doc.get_hx_face(mc.id).tubesheet_face;
+    let has_bolt_ring = matched_flange.is_some()
+        && matches!(
+            hx_face.edge_connection,
+            TubesheetEdgeConnection::FlangeIntegral
+        );
+    let (n_bolts, bcd_r_mm, hole_r_mm) = matched_flange.unwrap_or((0, 0.0, 0.0));
 
     let mut pass_groove_face: Option<(f32, bool, bool)> = None;
     for (idx, item) in chain.iter().enumerate() {
@@ -119,11 +139,66 @@ pub(crate) fn resolve_tubesheet_bolt_context(
         }
     }
 
+    if matched_flange.is_none() && hx_face.is_empty() {
+        return None;
+    }
+    if pass_groove_face.is_none() && hx_face.tubeside_partition_groove {
+        pass_groove_face = Some((0.0, true, false));
+    }
     Some(TubesheetBoltContext {
         n_bolts,
         bcd_r_mm,
         hole_r_mm,
         pass_groove_face,
+        has_bolt_ring,
+        blind_hole_depth_mm: hx_face.tie_rod_blind_hole_depth_mm as f32,
+        groove_width_mm: doc
+            .get_main_extra_meta(mc.id)
+            .tubesheet_groove_width_mm
+            .max(12.0) as f32,
+        groove_depth_mm: doc
+            .get_main_extra_meta(mc.id)
+            .tubesheet_groove_depth_mm
+            .max(5.0) as f32,
+        edge_connection: hx_face.edge_connection,
+        tubeside_facing: match hx_face.tubeside_facing.trim().to_ascii_uppercase().as_str() {
+            "RF" => 1,
+            "MFM" => 2,
+            "TG" => 3,
+            _ => match doc
+                .get_main_extra_meta(mc.id)
+                .tubesheet_facing
+                .trim()
+                .to_ascii_uppercase()
+                .as_str()
+            {
+                "RF" => 1,
+                "MFM" => 2,
+                "TG" => 3,
+                _ => 0,
+            },
+        },
+        partition_groove: hx_face.tubeside_partition_groove || pass_groove_face.is_some(),
+        tube_projection_mm: hx_face.tube_projection_mm as f32,
+        tubeside_clad_thk_mm: hx_face.tubeside_clad_thk_mm as f32,
+        shellside_neck_kind: match hx_face
+            .shellside_neck_kind
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "socket" => 1,
+            "wn" => 2,
+            "clamped" => 3,
+            _ if doc.get_main_extra_meta(mc.id).tubesheet_shell_hub_height_mm > 0.0 => 2,
+            _ => 0,
+        },
+        neck_height_mm: hx_face
+            .neck_height_mm
+            .max(doc.get_main_extra_meta(mc.id).tubesheet_shell_hub_height_mm)
+            as f32,
+        neck_fillet_r_mm: hx_face.neck_fillet_r_mm as f32,
+        shellside_clad_thk_mm: hx_face.shellside_clad_thk_mm as f32,
     })
 }
 
@@ -270,109 +345,14 @@ pub(crate) fn build_main_component_with_skip(
     } = &mc.kind
         && let Some(ctx) = tubesheet_ctx
     {
-        let rho = mc.density_kg_m3;
-        let r = (*outer_diameter_mm * 0.5) as f32;
-        let thk = (*thickness_mm as f32).max(6.0);
-        let r_core = (ctx.bcd_r_mm - ctx.hole_r_mm - 4.0)
-            .max(r * 0.45)
-            .min(r - 8.0);
-        let mut mesh = make_solid_cylinder(r_core, thk, 48);
-        let bolt_ring = make_perforated_flange_ring(
-            r_core,
-            r,
-            0.0,
-            thk,
-            ctx.bcd_r_mm,
-            ctx.hole_r_mm,
-            ctx.n_bolts,
-            true,
+        return build_tubesheet_3d(
+            *outer_diameter_mm,
+            *thickness_mm,
+            *tube_od_mm,
+            *hole_count,
+            mc.density_kg_m3,
+            &ctx,
         );
-        mesh.append_transformed(&bolt_ring, Mat4::IDENTITY);
-
-        // 管程侧密封面台阶（RF / MFM / TG，显式指定于 MainPartExtraMeta 时生成）
-        let facing = meta.tubesheet_facing.trim().to_ascii_uppercase();
-        if matches!(facing.as_str(), "RF" | "MFM" | "TG") {
-            let rf_h = if facing == "RF" { 3.0_f32 } else { 5.0_f32 };
-            let rf_r = (ctx.bcd_r_mm - ctx.hole_r_mm - 2.0).max(r_core * 0.85);
-            let on_top = ctx.pass_groove_face.is_some_and(|(_, top, _)| top);
-            let z_rf = if on_top { thk } else { -rf_h };
-            let rf_disc = make_hollow_frustum(
-                (rf_r - 22.0).max(r_core * 0.65),
-                rf_r,
-                (rf_r - 22.0).max(r_core * 0.65),
-                rf_r,
-                z_rf,
-                z_rf + rf_h,
-                48,
-                true,
-            );
-            mesh.append_transformed(&rf_disc, Mat4::IDENTITY);
-        }
-
-        // 壳程侧对接焊颈（GB/T 151 附录 a~e 焊接缩颈，tubesheet_shell_hub_height_mm > 0 时生成）
-        let mut hub_vol = 0.0_f64;
-        if meta.tubesheet_shell_hub_height_mm > 1.0 {
-            let hub_h = (meta.tubesheet_shell_hub_height_mm as f32).clamp(10.0, 120.0);
-            let hub_ro = (r_core * 0.96).max(60.0);
-            let hub_ri = (hub_ro - 14.0).max(hub_ro * 0.88);
-            let channel_on_top = ctx.pass_groove_face.is_some_and(|(_, top, _)| top);
-            let (hz0, hz1) = if channel_on_top {
-                (-hub_h, 0.0)
-            } else {
-                (thk, thk + hub_h)
-            };
-            let hub = make_hollow_frustum(hub_ri, hub_ro, hub_ri, hub_ro, hz0, hz1, 48, true);
-            mesh.append_transformed(&hub, Mat4::IDENTITY);
-            hub_vol = PI
-                * ((f64::from(hub_ro) / 1000.0).powi(2) - (f64::from(hub_ri) / 1000.0).powi(2))
-                * (f64::from(hub_h) / 1000.0);
-        }
-
-        // 管箱侧端面叠加分程隔板槽轮廓硬边（零 Z-fighting，三维/投影图均清晰可见）
-        if let Some((angle_deg, on_top_face, is_four_pass)) = ctx.pass_groove_face {
-            let z_face = if on_top_face { thk } else { 0.0 };
-            let span = (r_core - 6.0).max(20.0);
-            let half_slot = if meta.tubesheet_groove_width_mm > 2.0 {
-                (meta.tubesheet_groove_width_mm as f32 * 0.5).clamp(4.0, 12.0)
-            } else {
-                6.0_f32
-            };
-            let add_slot = |mesh: &mut CadMesh, ang_rad: f32| {
-                let (s, c) = ang_rad.sin_cos();
-                for dy in [-half_slot, half_slot] {
-                    let p0 = [(-span) * c - dy * s, (-span) * s + dy * c, z_face];
-                    let p1 = [span * c - dy * s, span * s + dy * c, z_face];
-                    mesh.edge_positions.extend_from_slice(&[p0, p1]);
-                }
-            };
-            let base_rad = angle_deg.to_radians();
-            add_slot(&mut mesh, base_rad);
-            if is_four_pass {
-                add_slot(&mut mesh, base_rad + std::f32::consts::FRAC_PI_2);
-            }
-        }
-
-        // 精确扣除管孔 + 周边螺栓通孔体积，并计入可选对接焊颈体积
-        let gross_vol = PI * (*outer_diameter_mm / 2000.0).powi(2) * (*thickness_mm / 1000.0);
-        let tube_holes_vol =
-            f64::from(*hole_count) * PI * (*tube_od_mm / 2000.0).powi(2) * (*thickness_mm / 1000.0);
-        let bolt_holes_vol = f64::from(ctx.n_bolts)
-            * PI
-            * (f64::from(ctx.hole_r_mm) / 1000.0).powi(2)
-            * (*thickness_mm / 1000.0);
-        let solid_vol =
-            (gross_vol - tube_holes_vol - bolt_holes_vol).max(gross_vol * 0.25) + hub_vol;
-        let props = PhysicalProps {
-            weight_kg: solid_vol * rho,
-            solid_volume_m3: solid_vol,
-            internal_volume_m3: 0.0,
-            outer_area_m2: PI * (*outer_diameter_mm / 1000.0) * (*thickness_mm / 1000.0),
-            inner_area_m2: 0.0,
-            cg_offset_mm: *thickness_mm * 0.5,
-            cg_world_mm: [0.0; 3],
-            unfold_length_mm: *outer_diameter_mm,
-        };
-        return (mesh, props, false);
     }
     if let MainComponentKind::Cone {
         d1_mm,
@@ -439,6 +419,7 @@ pub(crate) fn build_main_component_with_skip(
         outer_diameter_mm,
         height_mm,
         bolt_count,
+        pn_mpa,
         flipped,
         ..
     } = &mc.kind
@@ -450,11 +431,14 @@ pub(crate) fn build_main_component_with_skip(
         let ri = (*inner_diameter_mm * 0.5) as f32;
         let ro = (*outer_diameter_mm * 0.5) as f32;
         let h = (*height_mm as f32).max(20.0);
+        let (standard_flange, (neck_top_r, neck_base_r, standard_neck_h)) =
+            resolve_equipment_flange_profile(meta, *pn_mpa, *inner_diameter_mm, ri, ro);
         let ring_t = meta
             .flange_ring_thickness_mm
             .filter(|v| *v > 0.0)
             .map(|v| (v as f32).clamp(12.0, h * 0.92))
-            .unwrap_or(h * 0.55);
+            .or_else(|| standard_flange.map(|record| record.thickness_c as f32))
+            .unwrap_or(h);
         let rem_h = (h - ring_t).max(0.0);
         let h1 = meta
             .flange_straight_height_h1_mm
@@ -488,8 +472,11 @@ pub(crate) fn build_main_component_with_skip(
             .filter(|v| *v > *inner_diameter_mm)
             .map(|d| ((d * 0.5) as f32).min((bcd_r - hole_r - 2.0).max(ri + 6.0)))
             .unwrap_or(((ri + bcd_r - hole_r) * 0.5).max(ri + 6.0));
-        let neck_base_r = ri + (ro - ri) * 0.35;
-        let neck_top_r = ri + (ro - ri) * 0.22;
+        let h2 = if h2 > 0.5 {
+            h2
+        } else {
+            standard_neck_h.min(rem_h)
+        };
         let mesh = if *flipped {
             let mut out = CadMesh::default();
             if h1 > 0.5 {
@@ -584,11 +571,12 @@ pub(crate) fn build_main_component_with_skip(
         };
         return (mesh, props, false);
     }
-    build_main_component_inner(mc, skip_opening_ids)
+    build_main_component_inner(mc, meta, skip_opening_ids)
 }
 
 fn build_main_component_inner(
     mc: &MainComponent,
+    meta: &MainPartExtraMeta,
     skip_opening_ids: &[pv_model::NodeId],
 ) -> (CadMesh, PhysicalProps, bool) {
     let rho = mc.density_kg_m3;
@@ -712,6 +700,7 @@ fn build_main_component_inner(
             outer_diameter_mm,
             height_mm,
             bolt_count,
+            pn_mpa,
             flipped,
             ..
         } => {
@@ -719,19 +708,14 @@ fn build_main_component_inner(
             let ro = (*outer_diameter_mm * 0.5) as f32;
             let h = *height_mm as f32;
             let (n_bolts, bcd_r, hole_r) = equipment_flange_bolt_layout(ri, ro, *bolt_count);
+            let (_, (neck_top_r, neck_base_r, standard_neck_h)) =
+                resolve_equipment_flange_profile(meta, *pn_mpa, *inner_diameter_mm, ri, ro);
+            let neck_h = standard_neck_h.min(h);
             let mesh = if *flipped {
-                let mut neck = make_hollow_frustum(
-                    ri,
-                    ri + (ro - ri) * 0.22,
-                    ri,
-                    ri + (ro - ri) * 0.35,
-                    0.0,
-                    h * 0.45,
-                    40,
-                    true,
-                );
+                let mut neck =
+                    make_hollow_frustum(ri, neck_top_r, ri, neck_base_r, 0.0, neck_h, 40, true);
                 let ring =
-                    make_perforated_flange_ring(ri, ro, h * 0.45, h, bcd_r, hole_r, n_bolts, true);
+                    make_perforated_flange_ring(ri, ro, neck_h, h, bcd_r, hole_r, n_bolts, true);
                 neck.append_transformed(&ring, Mat4::IDENTITY);
                 neck
             } else {
@@ -739,22 +723,14 @@ fn build_main_component_inner(
                     ri,
                     ro,
                     0.0,
-                    h * 0.55,
+                    h - neck_h,
                     bcd_r,
                     hole_r,
                     n_bolts,
                     true,
                 );
-                let neck = make_hollow_frustum(
-                    ri,
-                    ri + (ro - ri) * 0.35,
-                    ri,
-                    ri + (ro - ri) * 0.22,
-                    h * 0.55,
-                    h,
-                    40,
-                    false,
-                );
+                let neck =
+                    make_hollow_frustum(ri, neck_base_r, ri, neck_top_r, h - neck_h, h, 40, false);
                 ring.append_transformed(&neck, Mat4::IDENTITY);
                 ring
             };

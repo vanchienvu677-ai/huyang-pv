@@ -1,9 +1,11 @@
 //! 基础参数化 CAD 网格原语、壳体开孔收集与相贯裁剪生成器
 
 mod fasteners;
+mod flange_profile;
 mod perforated;
 mod perforated_grid;
 mod primitives;
+mod tubesheet_3d;
 
 pub(crate) use fasteners::{
     compute_equipment_flange_bolt_plan, infer_standard_metric_dia_from_hole_mm,
@@ -12,6 +14,7 @@ pub(crate) use fasteners::{
 };
 #[cfg(test)]
 pub(crate) use fasteners::{make_hex_prism, make_standard_stud_bolt_assembly};
+pub(crate) use flange_profile::{resolve_equipment_flange_profile, resolve_flange_profile};
 pub(crate) use perforated::{
     build_revolved_shell_with_openings, make_hollow_frustum_with_openings,
     make_perforated_disc_with_openings, make_perforated_profile_with_openings,
@@ -23,6 +26,7 @@ pub(crate) use primitives::{
     make_perforated_blind_flange, make_perforated_flange_ring, make_solid_cylinder,
     make_spherical_dished_head, make_uv_sphere, make_uv_sphere_with_openings,
 };
+pub(crate) use tubesheet_3d::build_tubesheet_3d;
 
 use glam::Vec3;
 use pv_geom::{CadMesh, MeshVertex};
