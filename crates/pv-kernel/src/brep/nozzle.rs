@@ -2,9 +2,10 @@
 
 use super::primitives::{
     make_dome_head_body, make_hollow_cone_body, make_hollow_cylinder_body,
-    make_shell_inner_cavity_body,
+    make_shell_inner_cavity_body, round_body_edges_by_z,
 };
 use super::{ensure_solidcore_session, mat4_to_row_major_f64};
+use crate::mesh_builders::resolve_flange_profile;
 use glam::{Mat4, Vec3};
 use pv_model::{
     Attachment, AttachmentKind, MainComponent, MainComponentKind, spherical_head_dome_height_mm,
@@ -93,6 +94,15 @@ struct NozzlePlacement {
     flg_ro: f64,
     flg_thk: f64,
     has_flange: bool,
+    pipe_ri: f64,
+    pipe_ro: f64,
+    neck_ri: f64,
+    neck_ro: f64,
+    flange_back_z: f64,
+    bolt_circle: f64,
+    bolt_hole_dia: f64,
+    bolt_count: u32,
+    neck_radius: f64,
 }
 
 fn compute_nozzle_placement(mc: &MainComponent, att: &Attachment) -> Option<NozzlePlacement> {
@@ -205,7 +215,8 @@ fn compute_nozzle_placement(mc: &MainComponent, att: &Attachment) -> Option<Nozz
 
     let shell_r_in = local_parent_r;
     let shell_r_out = shell_r_in + shell_thk;
-    let r_out = dn_mm * 0.5 + wall_thickness_mm;
+    let (pipe_ri, pipe_ro) = flange_spec.effective_pipe_radii_mm(*dn_mm, *wall_thickness_mm, false);
+    let r_out = pipe_ro;
 
     let (proj, start_r, cut_z0, cut_len, local_xform) =
         if let Some((head_surf_z, total_adv, head_flipped)) = head_axial {
@@ -287,14 +298,30 @@ fn compute_nozzle_placement(mc: &MainComponent, att: &Attachment) -> Option<Nozz
     } else {
         None
     };
-    let flg_ro = std_flange
-        .map(|r| (r.flange_od * 0.5).max(r_out + 18.0))
+    let profile = if has_flange {
+        resolve_flange_profile(
+            flange_spec,
+            *pn_mpa,
+            *dn_mm,
+            pipe_ri * 2.0,
+            pipe_ro * 2.0,
+            proj,
+        )
+    } else {
+        None
+    };
+    let flg_ro = profile
+        .map(|p| (p.flange_od_mm * 0.5).max(r_out + 18.0))
+        .or_else(|| std_flange.map(|r| (r.flange_od * 0.5).max(r_out + 18.0)))
         .unwrap_or_else(|| r_out + (r_out * 0.42).clamp(38.0, 120.0));
-    let flg_thk = std_flange
-        .map(|r| r.flange_thickness.clamp(12.0, 120.0))
+    let flg_thk = profile
+        .map(|p| p.thickness_mm)
+        .or_else(|| std_flange.map(|r| r.flange_thickness.clamp(12.0, 120.0)))
         .unwrap_or_else(|| (r_out * 0.22).clamp(22.0, 46.0));
     let pipe_end_z = if has_flange {
-        (proj - flg_thk).max(start_r + 10.0)
+        profile
+            .map(|p| p.weld_z_mm)
+            .unwrap_or_else(|| (proj - flg_thk).max(start_r + 10.0))
     } else {
         proj
     };
@@ -324,6 +351,17 @@ fn compute_nozzle_placement(mc: &MainComponent, att: &Attachment) -> Option<Nozz
         flg_ro,
         flg_thk,
         has_flange,
+        pipe_ri,
+        pipe_ro,
+        neck_ri: profile
+            .map(|p| (p.neck_diameter_mm - 2.0 * p.neck_wall_mm).max(pipe_ri) * 0.5)
+            .unwrap_or(pipe_ri),
+        neck_ro: profile.map(|p| p.neck_diameter_mm * 0.5).unwrap_or(pipe_ro),
+        flange_back_z: profile.map(|p| p.back_z_mm).unwrap_or(pipe_end_z),
+        bolt_circle: profile.map(|p| p.bolt_circle_mm * 0.5).unwrap_or(0.0),
+        bolt_hole_dia: profile.map(|p| p.bolt_hole_dia_mm).unwrap_or(0.0),
+        bolt_count: profile.map(|p| p.bolt_count).unwrap_or(0),
+        neck_radius: profile.map(|p| p.neck_radius_mm).unwrap_or(0.0),
     })
 }
 
@@ -577,8 +615,8 @@ pub fn build_nozzle_bodies(
 ) -> Vec<(String, NozzleSubRole, Body)> {
     ensure_solidcore_session();
     let AttachmentKind::Nozzle {
-        dn_mm,
-        wall_thickness_mm,
+        dn_mm: _dn_mm,
+        wall_thickness_mm: _wall_thickness_mm,
         has_repad,
         flange_spec,
         ..
@@ -591,8 +629,8 @@ pub fn build_nozzle_bodies(
     };
     let mut out = Vec::new();
 
-    let ri = (*dn_mm * 0.5).max(2.0);
-    let ro = ri + (*wall_thickness_mm).max(2.0);
+    let ri = place.pipe_ri.max(2.0);
+    let ro = place.pipe_ro.max(ri + 1.0);
     let len = (place.pipe_end_z - place.pipe_start_z).max(15.0);
     let nozzle_xf = mat4_to_row_major_f64(place.local_xform);
 
@@ -653,12 +691,63 @@ pub fn build_nozzle_bodies(
 
     // 2. 配对管法兰环
     if place.has_flange
-        && let Ok(flg) = make_hollow_cylinder_body(ri, place.flg_ro, place.flg_thk)
+        && let Ok(mut flange) = make_hollow_cylinder_body(ri, place.flg_ro, place.flg_thk)
     {
-        let flg_local_xf = Mat4::from_translation(Vec3::new(0.0, 0.0, place.pipe_end_z as f32));
-        let full_xf = mat4_to_row_major_f64(place.local_xform * flg_local_xf);
-        if flg.transform(&full_xf).is_ok() {
-            out.push((format!("{}_法兰", att.name), NozzleSubRole::Flange, flg));
+        let back_z = place.flange_back_z;
+        let ring_xf =
+            mat4_to_row_major_f64(Mat4::from_translation(Vec3::new(0.0, 0.0, back_z as f32)));
+        let _ = flange.transform(&ring_xf);
+        if place.neck_ro > ro + 0.5
+            && place.pipe_end_z < back_z - 1.0
+            && let Ok(neck) = make_hollow_cone_body(
+                ri,
+                ro,
+                place.neck_ri.max(ri),
+                place.neck_ro,
+                back_z - place.pipe_end_z,
+            )
+        {
+            let neck_xf = mat4_to_row_major_f64(Mat4::from_translation(Vec3::new(
+                0.0,
+                0.0,
+                place.pipe_end_z as f32,
+            )));
+            if neck.transform(&neck_xf).is_ok()
+                && let Ok(copy) = flange.copy()
+                && let Ok(Some(joined)) = boolean(copy, neck, BooleanOp::Union)
+            {
+                flange = joined;
+            }
+        }
+        if place.bolt_count >= 4 && place.bolt_circle > 0.0 && place.bolt_hole_dia > 0.0 {
+            for index in 0..place.bolt_count {
+                let angle = std::f64::consts::TAU * f64::from(index) / f64::from(place.bolt_count);
+                let cutter = make_cylinder(
+                    [
+                        place.bolt_circle * angle.cos(),
+                        place.bolt_circle * angle.sin(),
+                        back_z - 2.0,
+                    ],
+                    place.bolt_hole_dia * 0.5,
+                    place.flg_thk + 4.0,
+                );
+                if let Ok(cutter) = cutter
+                    && let Ok(copy) = flange.copy()
+                    && let Ok(Some(drilled)) = boolean(copy, cutter, BooleanOp::Subtract)
+                {
+                    flange = drilled;
+                }
+            }
+        }
+        if place.neck_radius >= 0.5
+            && let Some((rounded, _)) =
+                round_body_edges_by_z(&flange, &[back_z], 0.5, place.neck_radius)
+        {
+            flange = rounded;
+        }
+        let full_xf = mat4_to_row_major_f64(place.local_xform);
+        if flange.transform(&full_xf).is_ok() {
+            out.push((format!("{}_法兰", att.name), NozzleSubRole::Flange, flange));
         }
     }
 
