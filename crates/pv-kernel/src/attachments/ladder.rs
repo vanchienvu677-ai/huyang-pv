@@ -69,6 +69,19 @@ pub(super) fn straight_ladder_mesh(
                     Mat4::from_translation(Vec3::new(radius(z) + 320.0, y, z)),
                 );
             }
+            let bar_count = 8usize;
+            let bar = make_box(30.0, 30.0, rise - 2100.0);
+            let cage_mid_z = low + 2100.0 + (rise - 2100.0) * 0.5;
+            let cage_center_x = radius(cage_mid_z) + 320.0;
+            for index in 0..bar_count {
+                let angle = index as f32 * std::f32::consts::TAU / bar_count as f32;
+                let center = Vec3::new(
+                    cage_center_x + 350.0 * angle.cos(),
+                    y + 350.0 * angle.sin(),
+                    cage_mid_z,
+                );
+                mesh.append_transformed(&bar, Mat4::from_translation(center) * tilt);
+            }
         }
         if flight + 2 < breaks.len() {
             append_landing(&mut mesh, radius(high), high, y, center(flight + 1), width);

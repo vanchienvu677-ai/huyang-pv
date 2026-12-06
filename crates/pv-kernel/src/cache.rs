@@ -347,6 +347,18 @@ pub(crate) fn fingerprint_attachment_node(
     h.feed_serializable(&ap.custom_frame);
     h.feed_serializable(&parent.kind);
     h.feed_serializable(att);
+    if matches!(att.kind, AttachmentKind::InsulationSupportRing { .. }) {
+        for sibling in &parent.attachments {
+            if let AttachmentKind::LiftingLug {
+                lug_kind: pv_model::LiftingLugKind::PlateSide,
+                ..
+            } = sibling.kind
+            {
+                h.feed_serializable(sibling);
+                h.feed_serializable(&doc.get_attachment_extra(sibling.id));
+            }
+        }
+    }
     h.feed_serializable(&doc.lining.kind);
     h.feed_f64(doc.lining.thickness_mm);
     h.feed_u8(u8::from(doc.lining.extend_bolts));

@@ -1,6 +1,6 @@
 //! 工艺与辅助附属件扩展几何生成（内部防冲/导流件、支承支座、安全泄放、夹套盘管、搅拌器、呼吸阀阻火器、牺牲阳极、排净放空）
 
-use crate::main_parts::shell_wall_thickness_mm;
+use crate::main_parts::{shell_local_inner_radius_mm, shell_wall_thickness_mm};
 use crate::mesh_builders::{
     make_box, make_hollow_frustum, make_perforated_flange_ring, make_solid_cylinder,
     make_spherical_dished_head, make_uv_sphere, push_quad,
@@ -476,76 +476,15 @@ pub(super) fn build_process_attachment_ext(
             start_angle_deg,
             has_repad,
         } => {
-            let r = parent_radius_mm as f32;
+            let r = (shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
+                + shell_wall_thickness_mm(&parent.kind)) as f32;
             let att_extra = doc.get_attachment_extra(att.id);
             let n = (*count).clamp(2, 8);
             let h = (*support_height_mm as f32).clamp(160.0, 1800.0);
             let w = (*base_width_mm as f32).clamp(140.0, 1800.0);
             let z_top = *axial_offset_mm as f32;
-            let mut local_mesh = CadMesh::default();
-            if att_extra.sub_mode == "HORIZ_BRACKET" {
-                // 卧式平台托架梁 / 平台支耳（3310/3510）：在 +X_local(世界竖直上) 的平台下方与筒体肩部之间水平架梁与撑耳
-                let x_top = (att_extra.bracket_height_mm as f32).max(r + 60.0);
-                let y_c = att_extra.bracket_y_mm as f32;
-                let span_y = (att_extra.channel_width_mm as f32).clamp(240.0, 2200.0);
-                let shoulder_x = if y_c.abs() < r {
-                    (r * r - y_c * y_c).max(0.0).sqrt()
-                } else {
-                    0.0
-                };
-                // 水平槽钢主梁（横贯 Y 方向撑平台）
-                let beam = make_box(120.0, span_y, 70.0);
-                local_mesh.append_transformed(
-                    &beam,
-                    Mat4::from_translation(Vec3::new(x_top - 60.0, y_c, z_top)),
-                );
-                // 贴壳竖向支撑柱与垫板
-                let strut_h = (x_top - 60.0 - shoulder_x).max(60.0);
-                let strut = make_box(strut_h, 75.0, 75.0);
-                let y_strut = if y_c.abs() > 10.0 { y_c } else { 0.0 };
-                local_mesh.append_transformed(
-                    &strut,
-                    Mat4::from_translation(Vec3::new(shoulder_x + strut_h * 0.5, y_strut, z_top)),
-                );
-                if *has_repad {
-                    let pad = make_box(16.0, 240.0, 170.0);
-                    local_mesh.append_transformed(
-                        &pad,
-                        Mat4::from_translation(Vec3::new(shoulder_x + 8.0, y_strut, z_top)),
-                    );
-                }
-            } else {
-                let z_bot = z_top - h;
-                for i in 0..n {
-                    let ang =
-                        (*start_angle_deg as f32 + (360.0 / n as f32) * i as f32).to_radians();
-                    let rot = Mat4::from_rotation_z(ang);
-                    let base = make_box(w * 1.15, w, 22.0);
-                    local_mesh.append_transformed(
-                        &base,
-                        rot * Mat4::from_translation(Vec3::new(r * 0.94, 0.0, z_bot + 11.0)),
-                    );
-                    let web = make_box(w * 0.95, 18.0, h);
-                    local_mesh.append_transformed(
-                        &web,
-                        rot * Mat4::from_translation(Vec3::new(r * 0.94, 0.0, z_bot + h * 0.5)),
-                    );
-                    for dy in [-w * 0.36, w * 0.36] {
-                        let side_rib = make_box(w * 0.85, 14.0, h * 0.88);
-                        local_mesh.append_transformed(
-                            &side_rib,
-                            rot * Mat4::from_translation(Vec3::new(r * 0.94, dy, z_bot + h * 0.44)),
-                        );
-                    }
-                    if *has_repad {
-                        let pad = make_box(16.0, w * 1.2, (h * 0.4).clamp(160.0, 320.0));
-                        local_mesh.append_transformed(
-                            &pad,
-                            rot * Mat4::from_translation(Vec3::new(r * 0.96, 0.0, z_top - 40.0)),
-                        );
-                    }
-                }
-            }
+            let local_mesh =
+                super::bracket::build(r, h, w, z_top, n, *start_angle_deg, *has_repad, &att_extra);
             let mut world_mesh = CadMesh::default();
             world_mesh.append_transformed(&local_mesh, parent_to_world);
             let aabb = world_mesh.compute_aabb();

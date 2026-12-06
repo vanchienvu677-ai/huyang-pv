@@ -1065,10 +1065,8 @@ pub(super) fn build_process_attachment(
             ring_thickness_mm,
         } => {
             let att_extra = doc.get_attachment_extra(att.id);
-            let ri = shell_local_inner_radius_mm(&parent.kind, *axial_start_mm, parent_radius_mm)
-                as f32
-                + shell_wall_thickness_mm(&parent.kind) as f32;
-            let ro = ri + (*ring_width_mm as f32).clamp(30.0, 200.0);
+            let shell_thk = shell_wall_thickness_mm(&parent.kind) as f32;
+            let width = (*ring_width_mm as f32).clamp(30.0, 200.0);
             let thk = (*ring_thickness_mm as f32).clamp(4.0, 20.0);
             let n = (*ring_count).clamp(1, 32);
             let mut avoid_zones: Vec<(f32, f32, f32, f32)> = Vec::new();
@@ -1089,7 +1087,13 @@ pub(super) fn build_process_attachment(
                     } else {
                         axial_offset_mm as f32
                     };
-                    let half_ang = (135.0 / ri.max(120.0)).clamp(0.08, 0.35);
+                    let ring_ri = shell_local_inner_radius_mm(
+                        &parent.kind,
+                        *axial_start_mm,
+                        parent_radius_mm,
+                    ) as f32
+                        + shell_thk;
+                    let half_ang = (135.0 / ring_ri.max(120.0)).clamp(0.08, 0.35);
                     for j in 0..count.clamp(1, 4) {
                         let a = ((start_angle_deg as f32)
                             + (360.0 / count.max(1) as f32) * j as f32)
@@ -1099,39 +1103,73 @@ pub(super) fn build_process_attachment(
                     }
                 }
             }
-            let local_mesh = super::supports_std::build_insulation_ring_mesh(
-                ri,
-                ro,
-                *axial_start_mm,
-                n,
-                *ring_spacing_mm,
-                thk,
-                att_extra.insulation_ring_segments,
-                &avoid_zones,
-            );
+            let mut local_mesh = CadMesh::default();
+            let mut solid_vol = 0.0;
+            let mut outer_area = 0.0;
+            for ring_idx in 0..n {
+                let ring_z = *axial_start_mm + f64::from(ring_idx) * *ring_spacing_mm;
+                let ri = shell_local_inner_radius_mm(&parent.kind, ring_z, parent_radius_mm) as f32
+                    + shell_thk;
+                let ro = ri + width;
+                let ring_mesh = super::supports_std::build_insulation_ring_mesh(
+                    ri,
+                    ro,
+                    ring_z,
+                    1,
+                    0.0,
+                    thk,
+                    att_extra.insulation_ring_segments,
+                    &avoid_zones,
+                );
+                local_mesh.append_transformed(&ring_mesh, Mat4::IDENTITY);
+                let effective_ri = ri + 1.5;
+                let effective_ro = effective_ri + width;
+                let mut relevant_gaps: Vec<_> = avoid_zones
+                    .iter()
+                    .filter(|&&(z0, z1, _, _)| (ring_z as f32) >= z0 && (ring_z as f32) <= z1)
+                    .map(|&(_, _, center, half_width)| (center, half_width))
+                    .collect();
+                if att_extra.insulation_ring_segments >= 2 {
+                    let segment_count = att_extra.insulation_ring_segments.clamp(2, 16);
+                    let arc_step = TAU / segment_count as f32;
+                    let half_gap = (15.0 / effective_ri.max(80.0)).min(arc_step * 0.14) * 0.5;
+                    relevant_gaps.extend(
+                        (0..segment_count).map(|segment| (segment as f32 * arc_step, half_gap)),
+                    );
+                }
+                let angular_fraction =
+                    pv_geom::conformal_surface::angular_complement(&relevant_gaps)
+                        .iter()
+                        .map(|(start, end)| end - start)
+                        .sum::<f32>()
+                        / TAU;
+                solid_vol += PI
+                    * ((f64::from(effective_ro) / 1000.0).powi(2)
+                        - (f64::from(effective_ri) / 1000.0).powi(2))
+                    * f64::from(thk / 1000.0)
+                    * f64::from(angular_fraction);
+                outer_area += 2.0
+                    * PI
+                    * ((f64::from(effective_ro) / 1000.0).powi(2)
+                        - (f64::from(effective_ri) / 1000.0).powi(2))
+                    * f64::from(angular_fraction);
+            }
             let mut world_mesh = CadMesh::default();
             world_mesh.append_transformed(&local_mesh, parent_to_world);
             let aabb = world_mesh.compute_aabb();
             scene.total_aabb.union(&aabb);
-            let one_vol = PI
-                * ((f64::from(ro) / 1000.0).powi(2) - (f64::from(ri) / 1000.0).powi(2))
-                * (*ring_thickness_mm / 1000.0);
-            let solid_vol = f64::from(n) * one_vol;
             let weight = solid_vol * rho;
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
                 solid_volume_m3: solid_vol,
                 internal_volume_m3: 0.0,
-                outer_area_m2: f64::from(n)
-                    * 2.0
-                    * PI
-                    * ((f64::from(ro) / 1000.0).powi(2) - (f64::from(ri) / 1000.0).powi(2)),
+                outer_area_m2: outer_area,
                 inner_area_m2: 0.0,
                 cg_offset_mm: *axial_start_mm
                     + 0.5 * f64::from(n.saturating_sub(1)) * *ring_spacing_mm,
                 cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
-                unfold_length_mm: PI * f64::from(ri + ro),
+                unfold_length_mm: PI * 2.0 * f64::from(width),
             };
             *dry_weight += weight;
             *total_outer += props.outer_area_m2;

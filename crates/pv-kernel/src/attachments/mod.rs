@@ -1,12 +1,15 @@
 //! 寄生附属件几何生成入口与核心结构件（接管/人孔委托至 `nozzle`，鞍座、耳座、加强圈、管束、球罐支柱、平台、梯子、预焊件）
 
+mod bracket;
 pub(crate) mod coil_taper;
 mod ladder;
 mod manhole_mech;
 mod nameplate_ground;
 mod nozzle;
+mod pre_weld_clip;
 mod process;
 mod process_ext;
+mod saddle;
 mod supports_std;
 
 use crate::heat_exchanger::{
@@ -19,10 +22,7 @@ use crate::mesh_builders::{make_box, make_hollow_frustum, make_solid_cylinder};
 use crate::{EvaluatedScene, InstancedTubeBatch, RenderPart, scale_radial_segs};
 use glam::{Mat4, Vec3};
 use pv_geom::{CadMesh, PhysicalProps, formulas};
-use pv_model::{
-    AssemblyPoint, Attachment, AttachmentKind, MainComponent, MainComponentKind, PartVisual,
-    PvDocument,
-};
+use pv_model::{AssemblyPoint, Attachment, AttachmentKind, MainComponent, PartVisual, PvDocument};
 use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use std::f32::consts::TAU;
 use std::f64::consts::PI;
@@ -79,7 +79,7 @@ pub(crate) fn build_attachment(
                 spec.saddle_type.trim()
             };
             let std_saddle = pv_standards::StandardsCatalog::find_saddle(s_type, wrap_u32, dn_u32);
-            let h = (*center_height_mm as f32).max(shell_r_out + 120.0);
+            let h = (*center_height_mm as f32 + shell_thk).max(shell_r_out + 120.0);
             let w = *width_mm as f32;
             let pad_thk = std_saddle
                 .map(|s| (s.repad_thickness as f32).clamp(6.0, 32.0))
@@ -102,7 +102,7 @@ pub(crate) fn build_attachment(
             let rib_thk = std_saddle
                 .map(|s| (s.rib_thickness_s3 as f32).clamp(8.0, 32.0))
                 .unwrap_or(18.0);
-            let web_h = (h - shell_r_out * 0.52).max(80.0);
+            let web_h = (h - base_thk - shell_r_out).max(80.0);
             let z_ax = *axial_offset_mm as f32;
             let wrap_rad = (*wrap_angle_deg as f32).clamp(90.0, 150.0).to_radians();
             // 按鞍座真实方位角旋转（默认 180° 底部承重；双层叠放容器顶部鞍座 0° 自动转至顶侧）
@@ -125,11 +125,13 @@ pub(crate) fn build_attachment(
             }
 
             // 2. 腹板主体（暖橙色）
-            let mut web_local = CadMesh::default();
-            let web = make_box(web_h, span_y * 0.92, web_thk);
-            web_local.append_transformed(
-                &web,
-                Mat4::from_translation(Vec3::new(-h + base_thk + web_h * 0.5, 0.0, z_ax)),
+            let web_local = saddle::web_mesh(
+                -h + base_thk,
+                shell_r_out,
+                span_y * 0.46,
+                web_thk,
+                z_ax,
+                pad_thk,
             );
 
             // 3. 左右梯形斜切筋板 & 4. 带长圆/圆孔底板（NB/T 47065.1）
@@ -149,6 +151,11 @@ pub(crate) fn build_attachment(
                 h,
                 z_ax,
                 rib_positions,
+                std_saddle
+                    .map(|s| s.bolt_spacing_b as f32)
+                    .unwrap_or(span_y * 0.72),
+                std_saddle.map(|s| s.bolt_hole_dia as f32).unwrap_or(20.0),
+                spec.is_sliding,
             );
 
             let mut pad_world = CadMesh::default();
@@ -625,7 +632,8 @@ pub(crate) fn build_attachment(
             guardrail_height_mm,
             is_horizontal_vessel,
         } => {
-            let r_shell = parent_radius_mm as f32;
+            let shell_thk = shell_wall_thickness_mm(&parent.kind) as f32;
+            let r_shell = parent_radius_mm as f32 + shell_thk;
             let rail_h = (*guardrail_height_mm as f32).max(900.0);
             let plat_spec = doc.get_platform_spec(att.id);
             let has_explicit_plat_spec = doc
@@ -1010,7 +1018,7 @@ pub(crate) fn build_attachment(
             let lad_spec = doc.get_ladder_spec(att.id);
             let z0 = *start_elevation_mm as f32;
             let height = (*end_elevation_mm as f32 - z0).max(1.0);
-            let r_shell = parent_radius_mm as f32;
+            let r_shell = (parent_radius_mm + shell_wall_thickness_mm(&parent.kind)) as f32;
             let r_base = if lad_spec.start_shell_radius_mm > 50.0 {
                 lad_spec.start_shell_radius_mm as f32 + 150.0
             } else {
@@ -1208,55 +1216,26 @@ pub(crate) fn build_attachment(
             clip_height_mm,
             azimuths_deg,
         } => {
-            let r_shell = parent_radius_mm as f32;
-            // 指定方位角（高惠「角度表达式」）优先，否则按数量周向均布
-            let angles: Vec<f32> = if azimuths_deg.is_empty() {
-                let n_uniform = (*count).clamp(2, 48);
-                (0..n_uniform)
-                    .map(|i| (i as f32 / n_uniform as f32) * TAU)
-                    .collect()
-            } else {
-                azimuths_deg
-                    .iter()
-                    .take(360)
-                    .map(|a| (*a as f32).to_radians())
-                    .collect()
-            };
-            let n = u32::try_from(angles.len()).unwrap_or(u32::MAX);
-            let w = (*clip_width_mm as f32).clamp(40.0, 600.0);
-            let h = (*clip_height_mm as f32).clamp(40.0, 600.0);
-            let lat_rad = (*latitude_deg as f32).clamp(-75.0, 75.0).to_radians();
-            let is_sphere = matches!(parent.kind, MainComponentKind::SphereShell { .. });
-            let ring_r = if is_sphere {
-                r_shell * lat_rad.cos()
-            } else {
-                r_shell
-            };
-            let z_pos = if is_sphere {
-                r_shell + r_shell * lat_rad.sin()
-            } else {
-                (parent.kind.axial_advance_mm() as f32) * (0.5 + 0.4 * lat_rad.sin())
-            };
-            let mut local_mesh = CadMesh::default();
-            for &ang in &angles {
-                let clip = make_box(w * 0.85, 18.0, h);
-                let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, z_pos))
-                    * Mat4::from_rotation_z(ang)
-                    * Mat4::from_translation(Vec3::new(ring_r + w * 0.42, 0.0, 0.0));
-                local_mesh.append_transformed(&clip, xf);
-            }
+            let (local_mesh, solid_vol, outer_area, z_pos) = pre_weld_clip::build(
+                parent,
+                parent_radius_mm,
+                *count,
+                *latitude_deg,
+                *clip_width_mm,
+                *clip_height_mm,
+                azimuths_deg,
+            );
             let mut world_mesh = CadMesh::default();
             world_mesh.append_transformed(&local_mesh, parent_to_world);
             let aabb = world_mesh.compute_aabb();
             scene.total_aabb.union(&aabb);
-            let solid_vol = f64::from(n) * (*clip_width_mm * *clip_height_mm * 16.0) / 1e9;
             let weight = solid_vol * rho;
             let cg = aabb.center();
             let props = PhysicalProps {
                 weight_kg: weight,
                 solid_volume_m3: solid_vol,
                 internal_volume_m3: 0.0,
-                outer_area_m2: f64::from(n) * (*clip_width_mm * *clip_height_mm * 2.0) / 1e6,
+                outer_area_m2: outer_area,
                 inner_area_m2: 0.0,
                 cg_offset_mm: f64::from(z_pos),
                 cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
