@@ -12,6 +12,7 @@ mod attachments;
 #[cfg(feature = "solidcore-brep")]
 pub mod brep;
 mod cache;
+mod clearance_cache;
 mod ghpv_brep;
 pub mod heat_exchanger;
 mod integrity;
@@ -33,7 +34,9 @@ pub use raycast::{
 use attachments::build_attachment;
 use cache::{
     CachedAttachmentNode, CachedMainNode, fingerprint_attachment_node, fingerprint_main_node,
+    lookup_extra_param,
 };
+use clearance_cache::detect_nozzle_clearances_cached;
 use glam::{Mat4, Vec3};
 use main_parts::{
     TubesheetBoltContext, assembly_frame_quat, build_clad_inner_mesh,
@@ -48,7 +51,7 @@ use pv_model::{
     AttachmentKind, LiningKind, MainComponentKind, MfgStage, NodeId, Orientation, PartVisual,
     PvDocument,
 };
-use raycast::{classify_tsg21, detect_nozzle_clearances};
+use raycast::classify_tsg21;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
@@ -578,7 +581,11 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             let prev_mc = mc_idx.checked_sub(1).and_then(|i| ap.main_chain.get(i));
             let nested_in_skirt = pv_model::is_skirt_nested_bottom_head(prev_mc, mc);
             let advance = mc.kind.axial_advance_mm();
-            let placement = doc.get_main_placement(mc.id);
+            let placement = if lookup_extra_param(doc, b"__mc_place.", mc.id).is_some() {
+                doc.get_main_placement(mc.id)
+            } else {
+                pv_model::MainPlacementOverride::default()
+            };
             let seg_cursor_mm = if nested_in_skirt {
                 cursor_mm - advance
             } else {
@@ -619,8 +626,9 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             let explode_offset_mm = axis_dir * explode_scale + shell_lift;
 
             #[cfg(feature = "solidcore-brep")]
-            let use_mc_brep =
-                doc_brep || (smart_brep_auto_upgrade() && brep::mc_has_complex_nozzle(mc));
+            let mc_has_complex = smart_brep_auto_upgrade() && brep::mc_has_complex_nozzle(mc);
+            #[cfg(feature = "solidcore-brep")]
+            let use_mc_brep = doc_brep || mc_has_complex;
             #[cfg(not(feature = "solidcore-brep"))]
             let use_mc_brep = false;
 
@@ -698,9 +706,8 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 live_att.insert(att.id);
                 #[cfg(feature = "solidcore-brep")]
                 let use_att_brep = doc_brep
-                    || (smart_brep_auto_upgrade()
-                        && (brep::attachment_is_complex_nozzle(att)
-                            || brep::mc_has_complex_nozzle(mc)));
+                    || mc_has_complex
+                    || (smart_brep_auto_upgrade() && brep::attachment_is_complex_nozzle(att));
                 #[cfg(not(feature = "solidcore-brep"))]
                 let use_att_brep = false;
 
@@ -1437,8 +1444,8 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
     scene.summary.total_inner_area_m2 = total_inner;
     scene.summary.tsg21_category = classify_tsg21(doc.meta.design_pressure_a_mpa, total_vol);
 
-    // 执行管口与鞍座安全净距自检（借鉴 SolidCraft `inspect.clearance` 与高惠第 24 篇）
-    scene.clash_alerts = detect_nozzle_clearances(&scene.parts);
+    // 执行管口与鞍座安全净距自检（基于 SharedMesh::uid 增量复用未变更零件对的精确净距结果）
+    scene.clash_alerts = detect_nozzle_clearances_cached(&scene.parts, &mut cache.clearance_cache);
 
     // 执行建模几何完整性与主壳体水密性自检，确保模型真源缺陷显性暴露
     scene

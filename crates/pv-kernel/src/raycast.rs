@@ -1,6 +1,8 @@
 //! 射线拾取（Möller–Trumbore + 三向剖切/爆炸）与三维净距干涉自检
 
-use crate::{ClashAlert, EvaluatedScene, RenderPart};
+#[cfg(test)]
+use crate::ClashAlert;
+use crate::{EvaluatedScene, RenderPart};
 use glam::{Mat4, Vec3};
 use pv_geom::{Aabb, MeshBvh, SharedInstances, SharedMesh, ray_intersects_aabb_t_min};
 use pv_model::NodeId;
@@ -31,160 +33,11 @@ pub(crate) fn classify_tsg21(p_mpa: f64, v_m3: f64) -> String {
     )
 }
 
-/// 管口 / 鞍座 / 平台 / 螺旋盘梯 / 吊耳 / 内件三维安全净距与干涉检查
-///
-/// 对标 SolidCraft `inspect.interference` 调度思路：
-/// 1. 纳入外部件与典型内件（折流板、支持板、分布器、搅拌装置）；
-/// 2. 采用 X 轴 Sort-and-Sweep 扫掠线加速 AABB 剪枝（提前 `break` 避免无谓 `O(n²)` 枚举）；
-/// 3. 候选对 ≥ 4 对时启用 `std::thread::scope` 多线程并发测距，并按确定性序号输出告警。
+/// 管口 / 鞍座 / 平台 / 螺旋盘梯 / 吊耳 / 内件三维安全净距与干涉检查（无缓存一次性入口）
+#[cfg(test)]
 pub(crate) fn detect_nozzle_clearances(parts: &[RenderPart]) -> Vec<ClashAlert> {
-    let is_platform = |p: &RenderPart| p.type_label == "塔器平台" || p.type_label == "卧式平台";
-    let is_ladder = |p: &RenderPart| p.type_label == "螺旋盘梯" || p.type_label == "直梯";
-    let is_lug = |p: &RenderPart| p.type_label.contains("吊耳") || p.type_label.contains("轴耳");
-    let is_internal = |p: &RenderPart| {
-        p.type_label.contains("折流板")
-            || p.type_label.contains("支持板")
-            || p.type_label.contains("分布器")
-            || p.type_label.contains("搅拌")
-    };
-    let is_external = |p: &RenderPart| {
-        p.nozzle_label.is_some()
-            || p.type_label == "鞍座"
-            || is_platform(p)
-            || is_ladder(p)
-            || is_lug(p)
-    };
-
-    // 保留原顺序序号，按 AABB min_x 升序做 Sort-and-Sweep 扫掠剪枝
-    let mut targets: Vec<(usize, &RenderPart, bool)> = parts
-        .iter()
-        .enumerate()
-        .filter_map(|(orig_idx, p)| {
-            if is_external(p) {
-                Some((orig_idx, p, false))
-            } else if is_internal(p) {
-                Some((orig_idx, p, true))
-            } else {
-                None
-            }
-        })
-        .collect();
-    if targets.len() < 2 {
-        return Vec::new();
-    }
-    targets.sort_by(|a, b| {
-        a.1.aabb.min[0]
-            .total_cmp(&b.1.aabb.min[0])
-            .then_with(|| a.0.cmp(&b.0))
-    });
-
-    // (sort_key, a, b, hard_only)：外部对检查 50mm 净距，涉及内件只检真硬干涉(<=0.5mm)避免贴壁误报
-    let mut candidates: Vec<(usize, &RenderPart, &RenderPart, bool)> = Vec::new();
-    let max_clearance = 50.0_f32;
-
-    for i in 0..targets.len() {
-        let (orig_i, a, a_int) = targets[i];
-        let a_max_x = a.aabb.max[0] + max_clearance;
-        for j in (i + 1)..targets.len() {
-            let (orig_j, b, b_int) = targets[j];
-            if b.aabb.min[0] > a_max_x {
-                // Sort-and-Sweep：后续零件 min_x 必均大于 a_max_x，安全终止内层扫描
-                break;
-            }
-            if a.node_id == b.node_id {
-                continue;
-            }
-            // 两只都是内件时不查彼此（折流板组、搅拌组件内部结构由专用规则保证）
-            if a_int && b_int {
-                continue;
-            }
-            let is_normal_access_join = (is_platform(a) && is_ladder(b))
-                || (is_ladder(a) && is_platform(b))
-                || (is_platform(a) && is_platform(b))
-                || (is_ladder(a) && is_ladder(b));
-            if is_normal_access_join {
-                continue;
-            }
-            let hard_only = a_int || b_int;
-            // 若涉内件，只检管口内伸与内件硬碰撞（鞍座/平台/梯子在壳体外不与内件冲突，跳过）
-            if hard_only
-                && ((a_int && b.nozzle_label.is_none()) || (b_int && a.nozzle_label.is_none()))
-            {
-                continue;
-            }
-            let threshold = if hard_only { 1.0 } else { max_clearance };
-            if !a.aabb.intersects_with_clearance(&b.aabb, threshold) {
-                continue;
-            }
-            let order_key = orig_i.min(orig_j) * parts.len() + orig_i.max(orig_j);
-            let (first, second) = if orig_i <= orig_j { (a, b) } else { (b, a) };
-            candidates.push((order_key, first, second, hard_only));
-        }
-    }
-
-    if candidates.is_empty() {
-        return Vec::new();
-    }
-
-    let eval_pair = |&(order_key, a, b, hard_only): &(usize, &RenderPart, &RenderPart, bool)| -> Option<(usize, ClashAlert)> {
-        let threshold = if hard_only { 1.0 } else { max_clearance };
-        let dist_mm = pv_geom::mesh_pair_clearance_mm(&a.mesh, &a.aabb, &b.mesh, &b.aabb, threshold)?;
-        if dist_mm <= 0.5 {
-            Some((
-                order_key,
-                ClashAlert {
-                    part_a: a.name.clone(),
-                    part_b: b.name.clone(),
-                    message: format!("{} 与 {} 存在三维实体干涉", a.name, b.name),
-                    is_hard_clash: true,
-                },
-            ))
-        } else if !hard_only {
-            Some((
-                order_key,
-                ClashAlert {
-                    part_a: a.name.clone(),
-                    part_b: b.name.clone(),
-                    message: format!(
-                        "{} 与 {} 实测最小净距 {:.1}mm（不足 50mm，扳手/焊缝/梯子避让提醒）",
-                        a.name, b.name, dist_mm
-                    ),
-                    is_hard_clash: false,
-                },
-            ))
-        } else {
-            None
-        }
-    };
-
-    let mut out: Vec<(usize, ClashAlert)> = if candidates.len() >= 4 {
-        let workers = std::thread::available_parallelism()
-            .map(std::num::NonZeroUsize::get)
-            .unwrap_or(4)
-            .min(candidates.len())
-            .clamp(1, 8);
-        let chunk_size = candidates.len().div_ceil(workers);
-        let mut results = Vec::new();
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = candidates
-                .chunks(chunk_size)
-                .map(|chunk| {
-                    scope.spawn(move || chunk.iter().filter_map(eval_pair).collect::<Vec<_>>())
-                })
-                .collect();
-            for h in handles {
-                if let Ok(mut chunk_res) = h.join() {
-                    results.append(&mut chunk_res);
-                }
-            }
-        });
-        results
-    } else {
-        candidates.iter().filter_map(eval_pair).collect()
-    };
-
-    out.sort_by_key(|(k, _)| *k);
-    out.into_iter().map(|(_, alert)| alert).collect()
+    let mut cache = crate::clearance_cache::ClearancePairCache::default();
+    crate::clearance_cache::detect_nozzle_clearances_cached(parts, &mut cache)
 }
 
 /// CPU 射线拾取（支持爆炸偏移、管束独立抽芯与单轴剖切面剔除）

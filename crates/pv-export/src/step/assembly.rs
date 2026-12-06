@@ -7,7 +7,7 @@ use crate::step::analytic_brep::{
     write_placement_from_mat4,
 };
 use crate::step::encoding::quote_step_string;
-use crate::step::mesh_clean::{clean_cad_mesh, write_faceted_brep};
+use crate::step::mesh_clean::{CleanedMesh, clean_cad_mesh, write_faceted_brep};
 use crate::step::writer::{StepId, StepWriter};
 use crate::step::{StepExportMode, StepExportOptions, StepUpAxis};
 use glam::{Mat4, Quat, Vec3};
@@ -16,6 +16,7 @@ use pv_model::{
     AssemblyPoint, AttachmentKind, MainComponentKind, MfgStage, NodeId, PartVisual, PvDocument,
 };
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// STEP AP214 共享上下文 ID 集合
 struct StepContextIds {
@@ -26,13 +27,13 @@ struct StepContextIds {
     origin_placement: StepId,
 }
 
-/// 将 `PvDocument` + `EvaluatedScene` 序列化为完整 ISO 10303-21 AP214 STEP 正文
-pub fn build_step_assembly(
+/// 构建填充完成的 `StepWriter` 装配实体流（供字符串导出与零拷贝流式写盘共用）
+pub(crate) fn build_step_assembly_writer(
     doc: &PvDocument,
     scene: &EvaluatedScene,
     tech: Option<&ExportTechSummary>,
     options: &StepExportOptions,
-) -> Result<(String, ExportStats, Vec<String>), ExportError> {
+) -> Result<(StepWriter, String, ExportStats, Vec<String>), ExportError> {
     if doc.assemblies.is_empty() || scene.parts.is_empty() {
         return Err(ExportError::EmptyScene(
             "当前文档不包含任何可导出的主构件或装配点".to_string(),
@@ -47,7 +48,17 @@ pub fn build_step_assembly(
         )));
     }
 
-    let mut writer = StepWriter::new();
+    // 按三角面数量预估字节容量，减少大体积导出时缓冲反复倍增拷贝
+    let est_bytes = if options.mode == StepExportMode::PipingSimplified {
+        256 * 1024
+    } else {
+        scene
+            .summary
+            .triangle_count
+            .saturating_mul(120)
+            .clamp(64 * 1024, 128 * 1024 * 1024)
+    };
+    let mut writer = StepWriter::with_capacity(est_bytes);
     let mut warnings = Vec::new();
     let mut instanced_tube_count = 0_usize;
     let mut tube_prototype_count = 0_usize;
@@ -90,10 +101,11 @@ pub fn build_step_assembly(
     }
     attach_properties(&mut writer, root_pd, &root_props);
 
-    let mut part_map: HashMap<NodeId, Vec<&pv_kernel::RenderPart>> = HashMap::new();
-    for p in &scene.parts {
-        part_map.entry(p.node_id).or_default().push(p);
+    let mut part_map: HashMap<NodeId, Vec<(usize, &pv_kernel::RenderPart)>> = HashMap::new();
+    for (idx, p) in scene.parts.iter().enumerate() {
+        part_map.entry(p.node_id).or_default().push((idx, p));
     }
+    let mut precleaned = preclean_faceted_parts(doc, scene, &part_map, options);
     let batch_map: HashMap<NodeId, &InstancedTubeBatch> = scene
         .instanced_batches
         .iter()
@@ -169,13 +181,16 @@ pub fn build_step_assembly(
                 None => {
                     let mut items = Vec::new();
                     if let Some(parts) = part_map.get(&mc.id) {
-                        for rp in parts {
+                        for &(part_idx, rp) in parts {
                             if should_skip_subpart(rp, skip_bolts_gaskets) {
                                 continue;
                             }
-                            if let Some(sid) =
-                                export_part_solid(&mut writer, rp, options.mesh_weld_tolerance_mm)?
-                            {
+                            if let Some(sid) = export_part_solid_cached(
+                                &mut writer,
+                                rp,
+                                precleaned.get_mut(part_idx).and_then(Option::take),
+                                options.mesh_weld_tolerance_mm,
+                            )? {
                                 items.push(sid);
                             }
                         }
@@ -247,7 +262,10 @@ pub fn build_step_assembly(
                             continue;
                         }
                         if let Some(batch) = batch_map.get(&att.id) {
-                            let hw_parts = part_map.get(&att.id).map(Vec::as_slice).unwrap_or(&[]);
+                            let hw_parts: Vec<&pv_kernel::RenderPart> = part_map
+                                .get(&att.id)
+                                .map(|list| list.iter().map(|&(_, rp)| rp).collect())
+                                .unwrap_or_default();
                             let (proto_cnt, inst_cnt) = export_tube_bundle(
                                 &mut writer,
                                 &ctx,
@@ -256,7 +274,7 @@ pub fn build_step_assembly(
                                 mc_sr,
                                 att,
                                 batch,
-                                hw_parts,
+                                &hw_parts,
                                 options,
                                 &mut warnings,
                             )?;
@@ -267,7 +285,7 @@ pub fn build_step_assembly(
                     _ => {
                         let mut att_items: Vec<StepId> = Vec::new();
                         if let Some(parts) = part_map.get(&att.id) {
-                            for rp in parts {
+                            for &(part_idx, rp) in parts {
                                 if should_skip_subpart(rp, skip_bolts_gaskets) {
                                     continue;
                                 }
@@ -282,9 +300,10 @@ pub fn build_step_assembly(
                                     att_items.push(sid);
                                     continue;
                                 }
-                                if let Some(sid) = export_part_solid(
+                                if let Some(sid) = export_part_solid_cached(
                                     &mut writer,
                                     rp,
+                                    precleaned.get_mut(part_idx).and_then(Option::take),
                                     options.mesh_weld_tolerance_mm,
                                 )? {
                                     att_items.push(sid);
@@ -339,14 +358,169 @@ pub fn build_step_assembly(
     let _ = root_pds;
 
     let file_title = format!("{}.stp", doc.meta.equipment_tag);
-    let content = writer.finish(&file_title, "PVStudio", &doc.meta.company_name);
     let stats = ExportStats {
-        byte_len: content.len(),
+        byte_len: 0,
         entity_count: writer.entity_count(),
         instanced_tube_count,
         tube_prototype_count,
     };
+    Ok((writer, file_title, stats, warnings))
+}
+
+/// 将 `PvDocument` + `EvaluatedScene` 序列化为完整 ISO 10303-21 AP214 STEP 正文
+pub fn build_step_assembly(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    tech: Option<&ExportTechSummary>,
+    options: &StepExportOptions,
+) -> Result<(String, ExportStats, Vec<String>), ExportError> {
+    let (writer, file_title, mut stats, warnings) =
+        build_step_assembly_writer(doc, scene, tech, options)?;
+    let content = writer.finish(&file_title, "PVStudio", &doc.meta.company_name);
+    stats.byte_len = content.len();
     Ok((content, stats, warnings))
+}
+
+/// 对将走 `FACETED_BREP` 的多部件网格执行有界并行预清洗（顶点焊接 + 退化面剔除），
+/// 保持结果、顺序与错误传播语义与串行路径完全一致。
+fn preclean_faceted_parts(
+    doc: &PvDocument,
+    scene: &EvaluatedScene,
+    part_map: &HashMap<NodeId, Vec<(usize, &pv_kernel::RenderPart)>>,
+    options: &StepExportOptions,
+) -> Vec<Option<Result<CleanedMesh, ExportError>>> {
+    let mut results: Vec<Option<Result<CleanedMesh, ExportError>>> =
+        (0..scene.parts.len()).map(|_| None).collect();
+    let skip_bolts_gaskets =
+        options.hide_bolts_gaskets || options.mode == StepExportMode::PipingSimplified;
+    let skip_internals = options.hide_internals || options.mode == StepExportMode::PipingSimplified;
+
+    let mut targets: Vec<(usize, &pv_kernel::RenderPart)> = Vec::new();
+    let mut total_verts = 0usize;
+
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            if skip_bolts_gaskets && matches!(mc.kind, MainComponentKind::Gasket { .. }) {
+                continue;
+            }
+            if !options.prefer_analytic_brep
+                && let Some(parts) = part_map.get(&mc.id)
+            {
+                for &(part_idx, rp) in parts {
+                    if !should_skip_subpart(rp, skip_bolts_gaskets)
+                        && !rp.mesh.vertices.is_empty()
+                        && !rp.mesh.indices.is_empty()
+                    {
+                        total_verts += rp.mesh.vertices.len();
+                        targets.push((part_idx, rp));
+                    }
+                }
+            }
+            if options.main_components_only {
+                continue;
+            }
+            for att in &mc.attachments {
+                if skip_internals
+                    && matches!(
+                        att.kind,
+                        AttachmentKind::TubeBundle { .. }
+                            | AttachmentKind::TowerInternal { .. }
+                            | AttachmentKind::InternalBaffleOrPipe { .. }
+                            | AttachmentKind::AgitatorAssembly { .. }
+                            | AttachmentKind::CathodicAnode { .. }
+                    )
+                {
+                    continue;
+                }
+                if matches!(att.kind, AttachmentKind::TubeBundle { .. }) {
+                    continue;
+                }
+                if let Some(parts) = part_map.get(&att.id) {
+                    for &(part_idx, rp) in parts {
+                        if should_skip_subpart(rp, skip_bolts_gaskets)
+                            || rp.mesh.vertices.is_empty()
+                            || rp.mesh.indices.is_empty()
+                        {
+                            continue;
+                        }
+                        if options.mode == StepExportMode::PipingSimplified
+                            && matches!(
+                                rp.sub_part_key.as_deref(),
+                                Some("管法兰" | "法兰盖(BL)" | "接管" | "人孔筒节")
+                            )
+                        {
+                            continue;
+                        }
+                        total_verts += rp.mesh.vertices.len();
+                        targets.push((part_idx, rp));
+                    }
+                }
+            }
+        }
+    }
+
+    if targets.len() < 4 || total_verts < 4000 {
+        return results;
+    }
+
+    let workers = std::thread::available_parallelism()
+        .map_or(4, std::num::NonZeroUsize::get)
+        .min(targets.len())
+        .clamp(1, 8);
+    let next_idx = AtomicUsize::new(0);
+    let tol = options.mesh_weld_tolerance_mm;
+    let targets_ref = &targets;
+
+    let batches: Vec<Vec<(usize, Result<CleanedMesh, ExportError>)>> =
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut local = Vec::new();
+                        loop {
+                            let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                            let Some(&(part_idx, rp)) = targets_ref.get(idx) else {
+                                break;
+                            };
+                            local.push((part_idx, clean_cad_mesh(&rp.mesh, tol)));
+                        }
+                        local
+                    })
+                })
+                .collect();
+            let mut out = Vec::with_capacity(handles.len());
+            for h in handles {
+                if let Ok(local) = h.join() {
+                    out.push(local);
+                }
+            }
+            out
+        });
+
+    for local in batches {
+        for (part_idx, cleaned) in local {
+            if let Some(slot) = results.get_mut(part_idx) {
+                *slot = Some(cleaned);
+            }
+        }
+    }
+    results
+}
+
+fn export_part_solid_cached(
+    writer: &mut StepWriter,
+    rp: &pv_kernel::RenderPart,
+    precleaned: Option<Result<CleanedMesh, ExportError>>,
+    weld_tolerance_mm: f64,
+) -> Result<Option<StepId>, ExportError> {
+    if rp.mesh.vertices.is_empty() || rp.mesh.indices.is_empty() {
+        return Ok(None);
+    }
+    let cleaned = match precleaned {
+        Some(res) => res?,
+        None => clean_cad_mesh(&rp.mesh, weld_tolerance_mm)?,
+    };
+    write_faceted_brep(writer, &rp.name, &cleaned).map(Some)
 }
 
 fn should_skip_subpart(rp: &pv_kernel::RenderPart, skip_bolts_gaskets: bool) -> bool {

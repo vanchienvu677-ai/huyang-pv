@@ -116,6 +116,8 @@ pub struct DocumentTab {
     pub(crate) undo_cap_dropped: bool,
     /// 参考底模图层状态指纹（避免 `GeometryCache` 命中稳态 revision 时遗漏底模位姿/显隐变化）
     last_ref_mesh_sig: u64,
+    /// 已变换并包装为 `SharedMesh` 的参考底模缓存（底模未变时 `rebuild_scene` 零拷贝复用）
+    cached_ref_parts: Vec<pv_kernel::RenderPart>,
 }
 
 pub(crate) fn normalize_doc_path_key(path: &str) -> String {
@@ -219,6 +221,7 @@ impl DocumentTab {
             undo_coalesce: None,
             undo_cap_dropped: false,
             last_ref_mesh_sig: 0,
+            cached_ref_parts: Vec::new(),
         }
     }
 
@@ -546,6 +549,7 @@ impl DocumentTab {
             undo_coalesce: None,
             undo_cap_dropped: false,
             last_ref_mesh_sig: 0,
+            cached_ref_parts: Vec::new(),
         };
         tab.rebuild_scene();
         tab.viewport.camera.fit_aabb(&tab.scene.total_aabb);
@@ -687,28 +691,37 @@ impl DocumentTab {
             evaluate_document_cached(&self.doc, &mut self.geom_cache)
         };
         sync_computed_snapshots_from_scene(&mut self.doc, &evaluated);
-        for (idx, layer) in self.reference_meshes.iter().enumerate() {
-            let mesh = layer
-                .raw_mesh
-                .scaled_translated(layer.scale, layer.offset_mm);
-            let part = pv_kernel::build_reference_render_part(
-                idx,
-                layer.name.clone(),
-                mesh,
-                layer.alpha,
-                layer.visible,
-            );
+        let ref_sig = compute_reference_mesh_signature(&self.reference_meshes);
+        let ref_changed = ref_sig != self.last_ref_mesh_sig
+            || self.cached_ref_parts.len() != self.reference_meshes.len();
+        if ref_changed {
+            self.cached_ref_parts.clear();
+            self.cached_ref_parts.reserve(self.reference_meshes.len());
+            for (idx, layer) in self.reference_meshes.iter().enumerate() {
+                let mesh = layer
+                    .raw_mesh
+                    .scaled_translated(layer.scale, layer.offset_mm);
+                let part = pv_kernel::build_reference_render_part(
+                    idx,
+                    layer.name.clone(),
+                    mesh,
+                    layer.alpha,
+                    layer.visible,
+                );
+                self.cached_ref_parts.push(part);
+            }
+            if ref_sig != self.last_ref_mesh_sig {
+                if evaluated.revision <= self.scene.revision {
+                    evaluated.revision = pv_kernel::next_scene_revision();
+                }
+                self.last_ref_mesh_sig = ref_sig;
+            }
+        }
+        for part in &self.cached_ref_parts {
             if !evaluated.total_aabb.is_valid() {
                 evaluated.total_aabb.union(&part.aabb);
             }
-            evaluated.parts.push(part);
-        }
-        let ref_sig = compute_reference_mesh_signature(&self.reference_meshes);
-        if ref_sig != self.last_ref_mesh_sig {
-            if evaluated.revision <= self.scene.revision {
-                evaluated.revision = pv_kernel::next_scene_revision();
-            }
-            self.last_ref_mesh_sig = ref_sig;
+            evaluated.parts.push(part.clone());
         }
         self.scene = Arc::new(evaluated);
         self.quote_cache = None;
@@ -716,6 +729,18 @@ impl DocumentTab {
 
     /// 仅原地同步构件的颜色、透明度、显隐（含子零件级显隐）与制造报工阶段（跳过整机网格重建与 GPU 缓冲重传）
     pub fn sync_visuals_in_place(&mut self) {
+        let mut main_meta: HashMap<NodeId, (pv_model::PartVisual, pv_model::MfgStage)> =
+            HashMap::new();
+        let mut att_meta: HashMap<NodeId, (pv_model::PartVisual, pv_model::MfgStage)> =
+            HashMap::new();
+        for ap in &self.doc.assemblies {
+            for mc in &ap.main_chain {
+                main_meta.insert(mc.id, (mc.visual, mc.mfg.stage));
+                for att in &mc.attachments {
+                    att_meta.insert(att.id, (att.visual, att.mfg.stage));
+                }
+            }
+        }
         let scene = Arc::make_mut(&mut self.scene);
         for part in &mut scene.parts {
             let sub_vis = part
@@ -736,31 +761,26 @@ impl DocumentTab {
                         | "底板"
                 )
             );
-            if let Some(mc) = self.doc.find_main(part.node_id) {
+            if let Some(&(visual, stage)) = main_meta
+                .get(&part.node_id)
+                .or_else(|| att_meta.get(&part.node_id))
+            {
                 if keep_sub_rgb {
-                    part.visual.alpha = mc.visual.alpha;
+                    part.visual.alpha = visual.alpha;
                 } else {
-                    part.visual = mc.visual;
+                    part.visual = visual;
                 }
-                part.visual.visible = mc.visual.visible && sub_vis;
-                part.mfg_stage = mc.mfg.stage;
-            } else if let Some(att) = self.doc.find_attachment(part.node_id) {
-                if keep_sub_rgb {
-                    part.visual.alpha = att.visual.alpha;
-                } else {
-                    part.visual = att.visual;
-                }
-                part.visual.visible = att.visual.visible && sub_vis;
-                part.mfg_stage = att.mfg.stage;
+                part.visual.visible = visual.visible && sub_vis;
+                part.mfg_stage = stage;
             }
         }
         for batch in &mut scene.instanced_batches {
-            if let Some(att) = self.doc.find_attachment(batch.node_id) {
-                batch.visible = att.visual.visible;
-                batch.mfg_stage = att.mfg.stage;
-            } else if let Some(mc) = self.doc.find_main(batch.node_id) {
-                batch.visible = mc.visual.visible;
-                batch.mfg_stage = mc.mfg.stage;
+            if let Some(&(visual, stage)) = att_meta
+                .get(&batch.node_id)
+                .or_else(|| main_meta.get(&batch.node_id))
+            {
+                batch.visible = visual.visible;
+                batch.mfg_stage = stage;
             }
         }
         for batch in &mut scene.instanced_fasteners {
@@ -768,12 +788,12 @@ impl DocumentTab {
                 .sub_part_key
                 .as_deref()
                 .is_none_or(|sk| self.doc.is_subpart_visible(batch.node_id, sk));
-            if let Some(att) = self.doc.find_attachment(batch.node_id) {
-                batch.visible = att.visual.visible && sub_vis;
-                batch.mfg_stage = att.mfg.stage;
-            } else if let Some(mc) = self.doc.find_main(batch.node_id) {
-                batch.visible = mc.visual.visible && sub_vis;
-                batch.mfg_stage = mc.mfg.stage;
+            if let Some(&(visual, stage)) = att_meta
+                .get(&batch.node_id)
+                .or_else(|| main_meta.get(&batch.node_id))
+            {
+                batch.visible = visual.visible && sub_vis;
+                batch.mfg_stage = stage;
             }
         }
     }
