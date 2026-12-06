@@ -1,6 +1,7 @@
 //! PVStudio 工业流水线 CLI 与 MCP Server 入口（纯无头，零 GUI/GPU 依赖）
 
 pub mod ai_bench;
+mod perf_bench;
 
 use std::path::PathBuf;
 
@@ -45,6 +46,7 @@ fn print_usage() {
         "  pv-cli ai-bench run [--dir ai-bench/cases] [--mode template|spec-dir] [--out <result.json>]"
     );
     println!("  pv-cli ai-bench promote --correction <id>");
+    println!("  pv-cli perf-bench [--samples <n>] [--warmup <n>] [--out <result.json>]");
     println!(
         "  pv-cli mcp [--connect <127.0.0.1:27888> | --headless] [--permission read_only|canvas_reversible|full_access] [--preset ...]   启动 JSON-RPC 2.0 stdio MCP Server"
     );
@@ -104,11 +106,13 @@ fn run(args: &[String]) -> Result<(), String> {
     };
 
     match cmd {
+        "perf-bench" => perf_bench::run_cli(&args[1..]),
+        "__perf-load-doc" => perf_bench::load_worker(args.get(1).map(String::as_str)),
         "batch-build" => run_batch_build_cli(&args[1..]),
         "ai-failures" => run_ai_failures_cli(&args[1..]),
         "ai-bench" => run_ai_bench(&args[1..]),
         "version" | "-v" | "--version" => {
-            println!("PVStudio CLI v{} (Edition 2024)", env!("CARGO_PKG_VERSION"));
+            println!("{}", format_cli_version(option_env!("PVSTUDIO_BUILD_ID")));
             Ok(())
         }
         "help" | "-h" | "--help" => {
@@ -306,6 +310,14 @@ fn run(args: &[String]) -> Result<(), String> {
         other => Err(format!(
             "未知子命令: {other}（运行 `pv-cli help` 查看用法）"
         )),
+    }
+}
+
+fn format_cli_version(build_id: Option<&str>) -> String {
+    let version = format!("PVStudio CLI v{} (Edition 2024)", env!("CARGO_PKG_VERSION"));
+    match build_id {
+        Some(id) if !id.is_empty() => format!("{version} [build {id}]"),
+        _ => version,
     }
 }
 
@@ -572,6 +584,14 @@ fn run_ai_bench(rest: &[String]) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cli_version_keeps_semver_and_adds_build_id_when_present() {
+        let version = format_cli_version(Some("42"));
+        assert!(version.starts_with("PVStudio CLI v"));
+        assert!(version.ends_with("[build 42]"));
+        assert!(!format_cli_version(None).contains("[build"));
+    }
 
     #[test]
     fn bare_path_arg_skips_flag_values_and_switches() {
