@@ -4,6 +4,7 @@
 //! - `GB/T 9948-2025` 《石油裂化用无缝钢管》
 //! - `GB/T 13296-2023` 《锅炉、热交换器用不锈钢无缝钢管》
 //! - `GB/T 8163-2018` 《输送流体用无缝钢管》
+//! - `GB/T 17395-2024` 《无缝钢管尺寸、外形、重量及允许偏差》（系列 1/2/3 对照表）
 //! - `ASME B36.10M / B36.19M` 管子外径系列
 
 use serde::{Deserialize, Serialize};
@@ -293,14 +294,26 @@ pub const STEEL_PIPE_STANDARDS: &[SteelPipeRecord] = &[
         stainless_weight_kg_m: 4.67,
         standard: "GB/T 8163-2018",
     },
+    // GB/T 17395-2024 表1：DN65 系列 2 为 77（77.0），系列 3 为 73（73.0），76(76.1) 属系列 1
+    SteelPipeRecord {
+        dn_mm: 65,
+        series: PipeSeries::SeriesB,
+        od_mm: 77.0,
+        nominal_wall_mm: 5.0,
+        schedule_label: "公制",
+        carbon_weight_kg_m: 8.88,
+        stainless_weight_kg_m: 8.97,
+        standard: "GB/T 8163-2018",
+    },
+    // GB/T 17395-2024 表1：DN80 系列 2 为 85，系列 3 为 83(82.5)；89(88.9) 属系列 1，无独立 89.0 条目
     SteelPipeRecord {
         dn_mm: 80,
         series: PipeSeries::SeriesB,
-        od_mm: 89.0,
+        od_mm: 85.0,
         nominal_wall_mm: 4.5,
         schedule_label: "公制",
-        carbon_weight_kg_m: 9.38,
-        stainless_weight_kg_m: 9.47,
+        carbon_weight_kg_m: 8.93,
+        stainless_weight_kg_m: 9.02,
         standard: "GB/T 8163-2018",
     },
     SteelPipeRecord {
@@ -333,34 +346,48 @@ pub const STEEL_PIPE_STANDARDS: &[SteelPipeRecord] = &[
         stainless_weight_kg_m: 22.87,
         standard: "GB/T 8163-2018",
     },
+    // GB/T 17395-2024 表1：DN200 系列 2 无条目，系列 3 为 216；219(219.1) 属系列 1，无 219.0 档
     SteelPipeRecord {
         dn_mm: 200,
         series: PipeSeries::SeriesB,
-        od_mm: 219.0,
+        od_mm: 216.0,
         nominal_wall_mm: 7.0,
         schedule_label: "公制",
-        carbon_weight_kg_m: 36.60,
-        stainless_weight_kg_m: 36.97,
+        carbon_weight_kg_m: 36.07,
+        stainless_weight_kg_m: 36.44,
+        standard: "GB/T 8163-2018",
+    },
+    // GB/T 17395-2024 表1：DN250/DN300 仅系列 1（273(273.1)、325(323.9)），无系列 2/3 外径档，
+    // 原 273.0/325.0 "系列B" 系系列 1 同值误标，已按纠偏口径删除（2026-12 视觉核录）。
+    // DN350~DN450 系列 2 外径按 GB/T 17395-2024 表1 补录。
+    SteelPipeRecord {
+        dn_mm: 350,
+        series: PipeSeries::SeriesB,
+        od_mm: 377.0,
+        nominal_wall_mm: 8.0,
+        schedule_label: "公制",
+        carbon_weight_kg_m: 72.75,
+        stainless_weight_kg_m: 73.49,
         standard: "GB/T 8163-2018",
     },
     SteelPipeRecord {
-        dn_mm: 250,
+        dn_mm: 400,
         series: PipeSeries::SeriesB,
-        od_mm: 273.0,
+        od_mm: 426.0,
         nominal_wall_mm: 8.0,
         schedule_label: "公制",
-        carbon_weight_kg_m: 52.28,
-        stainless_weight_kg_m: 52.81,
+        carbon_weight_kg_m: 82.48,
+        stainless_weight_kg_m: 83.32,
         standard: "GB/T 8163-2018",
     },
     SteelPipeRecord {
-        dn_mm: 300,
+        dn_mm: 450,
         series: PipeSeries::SeriesB,
-        od_mm: 325.0,
+        od_mm: 480.0,
         nominal_wall_mm: 8.0,
         schedule_label: "公制",
-        carbon_weight_kg_m: 62.54,
-        stainless_weight_kg_m: 63.18,
+        carbon_weight_kg_m: 93.16,
+        stainless_weight_kg_m: 94.11,
         standard: "GB/T 8163-2018",
     },
 ];
@@ -380,8 +407,9 @@ pub struct PipeScheduleSpec {
     pub dn_mm: u32,
     /// Ia / A 系列外径（英制/国际大外径，mm）
     pub od_ia_mm: f64,
-    /// Ib / B 系列外径（国内公制小外径，mm）
-    pub od_ib_mm: f64,
+    /// Ib / B 系列外径（国内公制小外径，mm）；GB/T 17395-2024 表1 中该 DN 无系列 2/3
+    /// 档位时为 `None`（如 DN250/DN300/DN500/DN600），不得以系列 1 同值或相邻档补位
+    pub od_ib_mm: Option<f64>,
     /// SCH20 壁厚（mm）
     pub sch20_mm: f64,
     /// SCH40 / STD 壁厚（mm）
@@ -393,11 +421,11 @@ pub struct PipeScheduleSpec {
 }
 
 impl PipeScheduleSpec {
-    /// 按钢管系列取对应外径（mm）
+    /// 按钢管系列取对应外径（mm）；该 DN 无对应系列档位时返回 `None`
     #[must_use]
-    pub const fn od_for_series(&self, series: PipeSeries) -> f64 {
+    pub const fn od_for_series(&self, series: PipeSeries) -> Option<f64> {
         match series {
-            PipeSeries::SeriesA => self.od_ia_mm,
+            PipeSeries::SeriesA => Some(self.od_ia_mm),
             PipeSeries::SeriesB => self.od_ib_mm,
         }
     }
@@ -431,7 +459,7 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 15,
         od_ia_mm: 21.3,
-        od_ib_mm: 18.0,
+        od_ib_mm: Some(18.0),
         sch20_mm: 2.11,
         sch40_mm: 2.77,
         sch80_mm: 3.73,
@@ -440,7 +468,7 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 20,
         od_ia_mm: 26.7,
-        od_ib_mm: 25.0,
+        od_ib_mm: Some(25.0),
         sch20_mm: 2.11,
         sch40_mm: 2.87,
         sch80_mm: 3.91,
@@ -449,7 +477,7 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 25,
         od_ia_mm: 33.4,
-        od_ib_mm: 32.0,
+        od_ib_mm: Some(32.0),
         sch20_mm: 2.77,
         sch40_mm: 3.38,
         sch80_mm: 4.55,
@@ -458,7 +486,7 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 32,
         od_ia_mm: 42.2,
-        od_ib_mm: 38.0,
+        od_ib_mm: Some(38.0),
         sch20_mm: 2.77,
         sch40_mm: 3.56,
         sch80_mm: 4.85,
@@ -467,7 +495,7 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 40,
         od_ia_mm: 48.3,
-        od_ib_mm: 45.0,
+        od_ib_mm: Some(45.0),
         sch20_mm: 2.77,
         sch40_mm: 3.68,
         sch80_mm: 5.08,
@@ -476,25 +504,28 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 50,
         od_ia_mm: 60.3,
-        od_ib_mm: 57.0,
+        od_ib_mm: Some(57.0),
         sch20_mm: 2.77,
         sch40_mm: 3.91,
         sch80_mm: 5.54,
         sch160_mm: 8.74,
     },
+    // GB/T 17395-2024 表1：DN65 系列 1=76(76.1)、系列 2=77、系列 3=73；原表 73.0/76.0 系倒置误录，
+    // 现按 17395 系列归属纠偏（ASME B36.10M NPS2-1/2 的 73.0 在 17395 中归系列 3）。
     PipeScheduleSpec {
         dn_mm: 65,
-        od_ia_mm: 73.0,
-        od_ib_mm: 76.0,
+        od_ia_mm: 76.1,
+        od_ib_mm: Some(77.0),
         sch20_mm: 3.05,
         sch40_mm: 5.16,
         sch80_mm: 7.01,
         sch160_mm: 9.53,
     },
+    // DN80 系列 2=85（17395 表1 无独立 89.0 档，89(88.9) 属系列 1）
     PipeScheduleSpec {
         dn_mm: 80,
         od_ia_mm: 88.9,
-        od_ib_mm: 89.0,
+        od_ib_mm: Some(85.0),
         sch20_mm: 3.05,
         sch40_mm: 5.49,
         sch80_mm: 7.62,
@@ -503,16 +534,18 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 100,
         od_ia_mm: 114.3,
-        od_ib_mm: 108.0,
+        od_ib_mm: Some(108.0),
         sch20_mm: 3.05,
         sch40_mm: 6.02,
         sch80_mm: 8.56,
         sch160_mm: 13.49,
     },
+    // DN125：A=141.3（ASME NPS5，GB/T 9124.1-2019 表1 同值）；GB/T 17395-2024 将 142(141.3)
+    // 归系列 3、140(139.7) 归系列 1，见 `PIPE_OD_SERIES_GBT_17395` 三系列对照。
     PipeScheduleSpec {
         dn_mm: 125,
         od_ia_mm: 141.3,
-        od_ib_mm: 133.0,
+        od_ib_mm: Some(133.0),
         sch20_mm: 3.40,
         sch40_mm: 6.55,
         sch80_mm: 9.53,
@@ -521,7 +554,7 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 150,
         od_ia_mm: 168.3,
-        od_ib_mm: 159.0,
+        od_ib_mm: Some(159.0),
         sch20_mm: 3.40,
         sch40_mm: 7.11,
         sch80_mm: 10.97,
@@ -530,16 +563,19 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 200,
         od_ia_mm: 219.1,
-        od_ib_mm: 219.0,
+        // GB/T 17395-2024 表1：DN200 系列 2 无条目、系列 3=216，无 219.0 档（219(219.1) 属系列 1）
+        od_ib_mm: Some(216.0),
         sch20_mm: 6.35,
         sch40_mm: 8.18,
         sch80_mm: 12.70,
         sch160_mm: 23.01,
     },
+    // DN250/DN300：GB/T 17395-2024 表1 仅收系列 1（273(273.1)、325(323.9)），系列 2/3 无档，
+    // 原 273.0/325.0 系系列 1 同值误标，如实置 `None` 防止静默补位。
     PipeScheduleSpec {
         dn_mm: 250,
         od_ia_mm: 273.1,
-        od_ib_mm: 273.0,
+        od_ib_mm: None,
         sch20_mm: 6.35,
         sch40_mm: 9.27,
         sch80_mm: 15.09,
@@ -548,7 +584,7 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 300,
         od_ia_mm: 323.9,
-        od_ib_mm: 325.0,
+        od_ib_mm: None,
         sch20_mm: 6.35,
         sch40_mm: 10.31,
         sch80_mm: 17.48,
@@ -557,7 +593,7 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 350,
         od_ia_mm: 355.6,
-        od_ib_mm: 377.0,
+        od_ib_mm: Some(377.0),
         sch20_mm: 7.92,
         sch40_mm: 11.13,
         sch80_mm: 19.05,
@@ -566,25 +602,28 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 400,
         od_ia_mm: 406.4,
-        od_ib_mm: 426.0,
+        od_ib_mm: Some(426.0),
         sch20_mm: 7.92,
         sch40_mm: 12.70,
         sch80_mm: 21.44,
         sch160_mm: 40.49,
     },
+    // GB/T 17395-2024 表1 系列 1 印刷标号 "457"（无小数位），原 457.2 录入有误
     PipeScheduleSpec {
         dn_mm: 450,
-        od_ia_mm: 457.2,
-        od_ib_mm: 480.0,
+        od_ia_mm: 457.0,
+        od_ib_mm: Some(480.0),
         sch20_mm: 7.92,
         sch40_mm: 14.27,
         sch80_mm: 23.83,
         sch160_mm: 45.24,
     },
+    // DN500/DN600：530、610、630 在 GB/T 17395-2024 表1 均列于系列 1，无系列 2/3 档，
+    // 原 530.0/630.0 系列B 误标，如实置 `None`（三系列归属见 `PIPE_OD_SERIES_GBT_17395`）。
     PipeScheduleSpec {
         dn_mm: 500,
         od_ia_mm: 508.0,
-        od_ib_mm: 530.0,
+        od_ib_mm: None,
         sch20_mm: 9.53,
         sch40_mm: 15.09,
         sch80_mm: 26.19,
@@ -593,7 +632,7 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 600,
         od_ia_mm: 610.0,
-        od_ib_mm: 630.0,
+        od_ib_mm: None,
         sch20_mm: 9.53,
         sch40_mm: 17.48,
         sch80_mm: 30.96,
@@ -619,4 +658,263 @@ pub fn lookup_pipe_od_by_series(dn_mm: u32, series: PipeSeries) -> Option<f64> {
 #[must_use]
 pub fn lookup_pipe_schedule_wall_mm(dn_mm: u32, schedule_code: &str) -> Option<f64> {
     find_pipe_schedule_exact(dn_mm).and_then(|r| r.wall_for_schedule(schedule_code))
+}
+
+/// GB/T 17395-2024 表1 三系列外径对照记录（DN15 ~ DN600）
+///
+/// 系列归属严格按 GB/T 17395-2024 表1 原文（视觉核录 2026-12，页码见批次核录报告）：
+/// - 系列 1：国际通用（10(10.2)、21(21.3)、27(26.9)……610、630、660……）
+/// - 系列 2：国内沿用 A 组（6、7、8……25、32、57、77、85、133、165……）
+/// - 系列 3：国内沿用 B 组（18、25、32、45、54、73、83(82.5)、108、142(141.3)、159、216、419……）
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Gbt17395PipeOd {
+    /// 公称直径 DN（mm）
+    pub dn_mm: u32,
+    /// 系列 1 外径（mm）；DN500/DN600 有两个系列 1 档位时取常用档（508/610），
+    /// 另一档位在 `note` 中说明
+    pub series1_od_mm: Option<f64>,
+    /// 系列 2 外径（mm），该 DN 无此系列档位时为 `None`
+    pub series2_od_mm: Option<f64>,
+    /// 系列 3 外径（mm），该 DN 无此系列档位时为 `None`
+    pub series3_od_mm: Option<f64>,
+    /// 原文备注（如 DN500 的 530 亦列于系列 1）
+    pub note: &'static str,
+}
+
+/// GB/T 17395-2024 表1 系列 1/2/3 外径对照表（DN15 ~ DN600，视觉核录 2026-12）
+pub const PIPE_OD_SERIES_GBT_17395: &[Gbt17395PipeOd] = &[
+    Gbt17395PipeOd {
+        dn_mm: 15,
+        series1_od_mm: Some(21.3),
+        series2_od_mm: None,
+        series3_od_mm: Some(18.0),
+        note: "",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 20,
+        series1_od_mm: Some(26.9),
+        series2_od_mm: Some(25.0),
+        series3_od_mm: None,
+        note: "",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 25,
+        series1_od_mm: Some(33.7),
+        series2_od_mm: Some(31.8),
+        series3_od_mm: Some(33.0),
+        note: "",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 32,
+        series1_od_mm: Some(42.4),
+        series2_od_mm: Some(38.0),
+        series3_od_mm: None,
+        note: "",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 40,
+        series1_od_mm: Some(48.3),
+        series2_od_mm: None,
+        series3_od_mm: Some(44.5),
+        note: "",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 50,
+        series1_od_mm: Some(60.3),
+        series2_od_mm: Some(57.0),
+        series3_od_mm: Some(54.0),
+        note: "",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 65,
+        series1_od_mm: Some(76.1),
+        series2_od_mm: Some(77.0),
+        series3_od_mm: Some(73.0),
+        note: "76(76.1) 属系列 1；77 属系列 2；73 属系列 3（管法兰/对焊管件标准的 A/Ⅰ 系列 73.0 与本表系列 3 同值异出处）",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 80,
+        series1_od_mm: Some(88.9),
+        series2_od_mm: Some(85.0),
+        series3_od_mm: Some(82.5),
+        note: "89(88.9) 属系列 1，无独立 89.0 系列 2 条目",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 100,
+        series1_od_mm: Some(114.3),
+        series2_od_mm: None,
+        series3_od_mm: Some(108.0),
+        note: "",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 125,
+        series1_od_mm: Some(139.7),
+        series2_od_mm: Some(133.0),
+        series3_od_mm: Some(141.3),
+        note: "140(139.7) 属系列 1、133 属系列 2、142(141.3) 属系列 3（管法兰标准 A 系列按 ASME 取 141.3）",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 150,
+        series1_od_mm: Some(168.3),
+        series2_od_mm: Some(165.0),
+        series3_od_mm: Some(159.0),
+        note: "",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 200,
+        series1_od_mm: Some(219.1),
+        series2_od_mm: None,
+        series3_od_mm: Some(216.0),
+        note: "219(219.1) 属系列 1，无 219.0 条目",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 250,
+        series1_od_mm: Some(273.1),
+        series2_od_mm: None,
+        series3_od_mm: None,
+        note: "273(273.1) 属系列 1，无系列 2/3 条目",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 300,
+        series1_od_mm: Some(323.9),
+        series2_od_mm: None,
+        series3_od_mm: None,
+        note: "325(323.9) 属系列 1，无系列 2/3 条目",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 350,
+        series1_od_mm: Some(355.6),
+        series2_od_mm: Some(377.0),
+        series3_od_mm: None,
+        note: "",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 400,
+        series1_od_mm: Some(406.4),
+        series2_od_mm: Some(426.0),
+        series3_od_mm: Some(419.0),
+        note: "",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 450,
+        series1_od_mm: Some(457.0),
+        series2_od_mm: Some(480.0),
+        series3_od_mm: None,
+        note: "",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 500,
+        series1_od_mm: Some(508.0),
+        series2_od_mm: None,
+        series3_od_mm: None,
+        note: "530 在 GB/T 17395-2024 表1 实际亦列于系列 1（非系列 2），无系列 2/3 条目",
+    },
+    Gbt17395PipeOd {
+        dn_mm: 600,
+        series1_od_mm: Some(610.0),
+        series2_od_mm: None,
+        series3_od_mm: None,
+        note: "610 与 630 在 GB/T 17395-2024 表1 均列于系列 1，无系列 2/3 条目",
+    },
+];
+
+/// 按 GB/T 17395-2024 表1 系列号（1/2/3）查询钢管外径（mm）
+///
+/// `series_no` 仅接受 1、2、3；该 DN 在该系列下无档位时返回 `None`。
+#[must_use]
+pub fn pipe_od_by_gbt17395_series(dn_mm: u32, series_no: u8) -> Option<f64> {
+    let row = PIPE_OD_SERIES_GBT_17395.iter().find(|r| r.dn_mm == dn_mm)?;
+    match series_no {
+        1 => row.series1_od_mm,
+        2 => row.series2_od_mm,
+        3 => row.series3_od_mm,
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// GB/T 17395-2024 表1：DN65 三系列必须严格区分（76.1 / 77.0 / 73.0），不得互串
+    #[test]
+    fn gbt17395_dn65_three_series_distinct() {
+        assert_eq!(pipe_od_by_gbt17395_series(65, 1), Some(76.1));
+        assert_eq!(pipe_od_by_gbt17395_series(65, 2), Some(77.0));
+        assert_eq!(pipe_od_by_gbt17395_series(65, 3), Some(73.0));
+        assert_eq!(pipe_od_by_gbt17395_series(65, 0), None);
+        assert_eq!(pipe_od_by_gbt17395_series(65, 4), None);
+    }
+
+    /// DN80 系列 2=85、系列 3=82.5，89(88.9) 属系列 1；DN250/DN300 无系列 2/3 档
+    #[test]
+    fn gbt17395_dn80_and_large_dns() {
+        assert_eq!(pipe_od_by_gbt17395_series(80, 1), Some(88.9));
+        assert_eq!(pipe_od_by_gbt17395_series(80, 2), Some(85.0));
+        assert_eq!(pipe_od_by_gbt17395_series(80, 3), Some(82.5));
+        assert_eq!(pipe_od_by_gbt17395_series(250, 1), Some(273.1));
+        assert_eq!(pipe_od_by_gbt17395_series(250, 2), None);
+        assert_eq!(pipe_od_by_gbt17395_series(250, 3), None);
+        assert_eq!(pipe_od_by_gbt17395_series(300, 1), Some(323.9));
+        assert_eq!(pipe_od_by_gbt17395_series(300, 2), None);
+        assert_eq!(pipe_od_by_gbt17395_series(500, 2), None);
+        assert_eq!(pipe_od_by_gbt17395_series(600, 2), None);
+    }
+
+    /// 钢管 A/B 表纠偏：DN65 补系列B=77.0、DN80 系列B=85.0、DN250/DN300 无系列B、
+    /// DN200 系列B=216.0（17395 系列 3）
+    #[test]
+    fn steel_pipe_standards_series_b_corrected() {
+        assert_eq!(
+            find_steel_pipe(65, PipeSeries::SeriesB).map(|r| r.od_mm),
+            Some(77.0)
+        );
+        assert_eq!(
+            find_steel_pipe(80, PipeSeries::SeriesB).map(|r| r.od_mm),
+            Some(85.0)
+        );
+        assert_eq!(
+            find_steel_pipe(200, PipeSeries::SeriesB).map(|r| r.od_mm),
+            Some(216.0)
+        );
+        assert!(
+            find_steel_pipe(250, PipeSeries::SeriesB).is_none(),
+            "DN250 无系列 2/3 档，不得保留系列 1 同值的伪系列B 记录"
+        );
+        assert!(
+            find_steel_pipe(300, PipeSeries::SeriesB).is_none(),
+            "DN300 无系列 2/3 档，不得保留系列 1 同值的伪系列B 记录"
+        );
+        assert_eq!(
+            find_steel_pipe(350, PipeSeries::SeriesB).map(|r| r.od_mm),
+            Some(377.0)
+        );
+        assert_eq!(
+            find_steel_pipe(400, PipeSeries::SeriesB).map(|r| r.od_mm),
+            Some(426.0)
+        );
+        assert_eq!(
+            find_steel_pipe(450, PipeSeries::SeriesB).map(|r| r.od_mm),
+            Some(480.0)
+        );
+    }
+
+    /// SCH 表纠偏：DN65 A/B 倒置修复、DN450 系列1=457.0、无档位 DN 的系列B 如实返回 `None`
+    #[test]
+    fn pipe_schedule_od_corrections() -> Result<(), &'static str> {
+        let dn65 = find_pipe_schedule_exact(65).ok_or("dn65 schedule 缺档")?;
+        assert_eq!(dn65.od_for_series(PipeSeries::SeriesA), Some(76.1));
+        assert_eq!(dn65.od_for_series(PipeSeries::SeriesB), Some(77.0));
+        let dn450 = find_pipe_schedule_exact(450).ok_or("dn450 schedule 缺档")?;
+        assert_eq!(dn450.od_for_series(PipeSeries::SeriesA), Some(457.0));
+        for dn in [250u32, 300, 500, 600] {
+            let row = find_pipe_schedule_exact(dn).ok_or("schedule 缺档")?;
+            assert_eq!(
+                row.od_for_series(PipeSeries::SeriesB),
+                None,
+                "DN{dn} 无系列 2/3 档，od_for_series(SeriesB) 必须返回 None"
+            );
+        }
+        Ok(())
+    }
 }
