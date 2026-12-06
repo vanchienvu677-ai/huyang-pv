@@ -121,7 +121,7 @@ impl VesselFlangeRecord {
             bolt_count: self.bolt_count,
             bolt_hole_dia: self.bolt_hole_dia,
             thickness_c: self.thickness_c,
-            total_height_h: self.total_height_h,
+            total_height_h: Some(self.total_height_h),
         }
     }
 

@@ -1312,7 +1312,7 @@ fn show_selection_header(app: &mut PvStudioApp, ui: &mut Ui) {
                     (
                         mc.name.clone(),
                         mc.kind.type_label().to_string(),
-                        mc.kind.spec_description(),
+                        tab.doc.main_component_spec_description(mc),
                         true,
                         mc.visual,
                     )

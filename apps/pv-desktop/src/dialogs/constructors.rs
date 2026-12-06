@@ -154,6 +154,24 @@ impl ActiveDialog {
                     *design_cond = ComponentDesignCondition::from_project_meta(&doc.meta);
                 }
             }
+            Self::SphericalDishedHead {
+                edit_id,
+                head_kind,
+                head_type,
+                ..
+            } => {
+                let default_type = head_kind.code().to_string();
+                if let Some(id) = *edit_id {
+                    let extra = doc.get_main_extra_meta(id);
+                    *head_type = if extra.head_type.trim().is_empty() {
+                        default_type
+                    } else {
+                        extra.head_type
+                    };
+                } else {
+                    *head_type = default_type;
+                }
+            }
             Self::Cylinder {
                 edit_id,
                 clad,
@@ -648,6 +666,7 @@ impl ActiveDialog {
             knuckle_radius_mm: di_mm * 0.1,
             straight_flange_mm: 40.0,
             flipped: false,
+            head_type: "THA".to_string(),
             standard: "GB/T 25198-2023".to_string(),
         }
     }
@@ -680,7 +699,7 @@ impl ActiveDialog {
             leg_type: LegType::TypeA,
             count: 4,
             leg_height_mm: 1200.0,
-            section_size_mm: 140.0,
+            section_size_mm: 90.0,
             axial_offset_mm: 200.0,
             start_angle_deg: 45.0,
             has_repad: true,
@@ -1021,6 +1040,7 @@ impl ActiveDialog {
             flange_standard: FlangeStandard::Hgt20592_2009,
             flange_standard_code: "HG/T 20592-2009".to_string(),
             flange_type: FlangeType::WeldNeck,
+            flange_type_raw: "WN".to_string(),
             class_rating: 150,
             facing: "RF".to_string(),
             flange_material: "16MnIII".to_string(),
@@ -1102,6 +1122,7 @@ impl ActiveDialog {
             flange_standard: std_enum,
             flange_standard_code: std_code,
             flange_type: FlangeType::WeldNeck,
+            flange_type_raw: "WN".to_string(),
             class_rating,
             facing: "RF".to_string(),
             flange_material: meta_opt
@@ -1482,6 +1503,7 @@ impl ActiveDialog {
                 flange_standard,
                 flange_standard_code,
                 flange_type,
+                flange_type_raw,
                 class_rating,
                 pn_mpa,
                 ..
@@ -1491,6 +1513,7 @@ impl ActiveDialog {
                 let allowed = flange_types_for_standard(std_enum);
                 if !allowed.contains(flange_type) {
                     *flange_type = FlangeType::WeldNeck;
+                    *flange_type_raw = "WN".to_string();
                 }
                 if meta.default_pn_mpa > 0.0 {
                     *pn_mpa = meta.default_pn_mpa;
@@ -1808,6 +1831,18 @@ mod t2a_defaults_tests {
         let (sh_code, _, sh_cls) = resolve_flange_standard_from_code("SH/T 3406-2022");
         assert_eq!(sh_code, "SH/T 3406-2022 (PN)");
         assert!(!sh_cls);
+
+        let unknown_standard = "未知标准 123";
+        let (unknown_code, _, unknown_is_class) =
+            resolve_flange_standard_from_code(unknown_standard);
+        assert_eq!(unknown_code, unknown_standard);
+        assert!(!unknown_is_class);
+        assert_eq!(
+            flange_standard_label_by_code(&unknown_code, FlangeStandard::Hgt20592_2009),
+            unknown_standard,
+            "未知标准应显示原值，不得显示为 HG/T 20592"
+        );
+        assert!(flange_type_from_code("未知型式").is_none());
 
         let mut manhole = ActiveDialog::new_nozzle(true);
         manhole.hydrate_from_doc(&doc);

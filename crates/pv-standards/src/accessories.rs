@@ -115,7 +115,7 @@ pub const LEG_SUPPORT_STANDARDS: &[LegSupportRecord] = &[
     LegSupportRecord {
         standard: "NB/T 47065.2-2018",
         model_code: "B1",
-        series_group: "A",
+        series_group: "B",
         max_load_kn: 15.0,
         section_size_mm: 89.0,
         section_spec: "无缝钢管 Φ89×5",
@@ -126,7 +126,7 @@ pub const LEG_SUPPORT_STANDARDS: &[LegSupportRecord] = &[
     LegSupportRecord {
         standard: "NB/T 47065.2-2018",
         model_code: "B2",
-        series_group: "A",
+        series_group: "B",
         max_load_kn: 25.0,
         section_size_mm: 114.0,
         section_spec: "无缝钢管 Φ114×6",
@@ -137,7 +137,7 @@ pub const LEG_SUPPORT_STANDARDS: &[LegSupportRecord] = &[
     LegSupportRecord {
         standard: "NB/T 47065.2-2018",
         model_code: "B3",
-        series_group: "A",
+        series_group: "B",
         max_load_kn: 40.0,
         section_size_mm: 140.0,
         section_spec: "无缝钢管 Φ140×7",
@@ -148,7 +148,7 @@ pub const LEG_SUPPORT_STANDARDS: &[LegSupportRecord] = &[
     LegSupportRecord {
         standard: "NB/T 47065.2-2018",
         model_code: "B4",
-        series_group: "A",
+        series_group: "B",
         max_load_kn: 60.0,
         section_size_mm: 168.0,
         section_spec: "无缝钢管 Φ168×8",
@@ -159,7 +159,7 @@ pub const LEG_SUPPORT_STANDARDS: &[LegSupportRecord] = &[
     LegSupportRecord {
         standard: "NB/T 47065.2-2018",
         model_code: "B5",
-        series_group: "A",
+        series_group: "B",
         max_load_kn: 90.0,
         section_size_mm: 219.0,
         section_spec: "无缝钢管 Φ219×10",
@@ -225,7 +225,7 @@ pub const LEG_SUPPORT_STANDARDS: &[LegSupportRecord] = &[
     LegSupportRecord {
         standard: "NB/T 47065.2-2018",
         model_code: "L1",
-        series_group: "B",
+        series_group: "A",
         max_load_kn: 12.0,
         section_size_mm: 75.0,
         section_spec: "等边角钢 ∠75×7",
@@ -236,7 +236,7 @@ pub const LEG_SUPPORT_STANDARDS: &[LegSupportRecord] = &[
     LegSupportRecord {
         standard: "NB/T 47065.2-2018",
         model_code: "L2",
-        series_group: "B",
+        series_group: "A",
         max_load_kn: 22.0,
         section_size_mm: 90.0,
         section_spec: "等边角钢 ∠90×8",
@@ -247,7 +247,7 @@ pub const LEG_SUPPORT_STANDARDS: &[LegSupportRecord] = &[
     LegSupportRecord {
         standard: "NB/T 47065.2-2018",
         model_code: "L3",
-        series_group: "B",
+        series_group: "A",
         max_load_kn: 35.0,
         section_size_mm: 110.0,
         section_spec: "等边角钢 ∠110×10",
@@ -2917,11 +2917,25 @@ mod tests {
         assert_eq!(gb_lookup.target_standard, "GB/T 9124.1-2019");
         assert_eq!(gb_lookup.record.flange_od, wn_20592.flange_od);
 
-        let vf =
-            StandardsCatalog::find_vessel_flange(crate::VesselFlangeType::TypeBFlatWeld, 16, 700)
-                .ok_or("vessel flange dn700")?;
-        let stud = vf.recommended_stud("MFM", 4.5);
-        assert!(stud.standard_length_mm > 2.0 * vf.thickness_c);
+        if crate::vessel_flange::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
+            let vf = StandardsCatalog::find_vessel_flange(
+                crate::VesselFlangeType::TypeBFlatWeld,
+                16,
+                700,
+            )
+            .ok_or("vessel flange dn700")?;
+            let stud = vf.recommended_stud("MFM", 4.5);
+            assert!(stud.standard_length_mm > 2.0 * vf.thickness_c);
+        } else {
+            assert!(
+                StandardsCatalog::find_vessel_flange(
+                    crate::VesselFlangeType::TypeBFlatWeld,
+                    16,
+                    700,
+                )
+                .is_none()
+            );
+        }
         let vg = crate::vessel_gaskets::find_vessel_gasket(
             crate::VesselGasketKind::SpiralWound,
             700,

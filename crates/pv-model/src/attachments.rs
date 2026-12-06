@@ -791,10 +791,12 @@ const fn default_lug_head_thk_mm() -> f64 {
 /// 支腿结构型式（NB/T 47065.2）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub enum LegType {
-    /// A 型支腿（钢管/角钢轻中型支腿）
+    /// A 型支腿（角钢）
     #[default]
     TypeA,
-    /// C 型支腿（槽钢/工字钢重型支腿，带垫板）
+    /// B 型支腿（钢管）
+    TypeB,
+    /// C 型支腿（H 型钢）
     TypeC,
 }
 
@@ -803,13 +805,14 @@ impl LegType {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::TypeA => "A型支腿",
-            Self::TypeC => "C型支腿",
+            Self::TypeA => "A 型支腿（角钢）",
+            Self::TypeB => "B 型支腿（钢管）",
+            Self::TypeC => "C 型支腿（H 型钢）",
         }
     }
 
     /// 全部选项
-    pub const ALL: [Self; 2] = [Self::TypeA, Self::TypeC];
+    pub const ALL: [Self; 3] = [Self::TypeA, Self::TypeB, Self::TypeC];
 }
 
 /// 吊耳 / 轴耳型式（HG/T 21574）

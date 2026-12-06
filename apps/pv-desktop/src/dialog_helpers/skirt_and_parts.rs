@@ -14,7 +14,7 @@ use pv_model::{
     AttachmentKind, MainComponentKind, NodeId, PartVisual, ReusableAttachmentMember,
     ReusableComponentItem, ReusableComponentPayload,
 };
-use pv_standards::{DimDeviation, StandardConformance, StandardsCatalog, find_skirt_chair_dim};
+use pv_standards::{DimDeviation, StandardConformance, StandardsCatalog};
 
 /// 通用标准偏差 / 按图非标醒目提示条（委托公共实现 `gh_conformance_banner_ui`，文案统一 BOM 口径）
 pub(super) fn render_conformance_banner(ui: &mut egui::Ui, status: &StandardConformance) {
@@ -95,17 +95,7 @@ pub(crate) fn apply_skirt_standard_chair(
     anchor_bolt_circle_mm: &mut f64,
     chair_spec: &mut pv_model::SkirtChairSpec,
 ) -> bool {
-    if let Some(c) = crate::dialogs::lug_standard_tables::find_skirt_bolt_chair(anchor_bolt_size) {
-        *anchor_bolt_circle_mm = (bottom_diameter_mm + 2.0 * c.c_inner_mm).ceil();
-        *base_ring_od_mm = (bottom_diameter_mm + 2.0 * (c.c_inner_mm + c.b_outer_mm)).ceil();
-        *base_ring_thickness_mm = (*base_ring_thickness_mm).max(c.detb_min_base_mm);
-        chair_spec.rib_thickness_mm = c.detg_rib_thk_mm;
-        chair_spec.rib_height_mm = c.a_height_mm;
-        chair_spec.cap_thickness_mm = c.detc_cap_thk_mm;
-        chair_spec.pad_thickness_mm = c.detz_pad_thk_mm;
-        return true;
-    }
-    if let Some(rec) = find_skirt_chair_dim(anchor_bolt_size) {
+    if let Some(rec) = StandardsCatalog::find_skirt_chair_dim(anchor_bolt_size) {
         *anchor_bolt_circle_mm = (bottom_diameter_mm + 2.0 * rec.inner_margin_c_mm).ceil();
         *base_ring_od_mm =
             (bottom_diameter_mm + 2.0 * (rec.inner_margin_c_mm + rec.outer_margin_b_mm)).ceil();
@@ -129,33 +119,32 @@ pub(crate) fn eval_skirt_chair_conformance(
     anchor_bolt_circle_mm: f64,
     chair_spec: &pv_model::SkirtChairSpec,
 ) -> StandardConformance {
-    let Some(c) = crate::dialogs::lug_standard_tables::find_skirt_bolt_chair(anchor_bolt_size)
-    else {
+    let Some(c) = StandardsCatalog::find_skirt_chair_dim(anchor_bolt_size) else {
         return StandardConformance::CustomNonStandard {
             reason: format!("未命中标准锚栓规格 {anchor_bolt_size}"),
             custom_drawing_no: None,
         };
     };
-    let std_bcd = (bottom_diameter_mm + 2.0 * c.c_inner_mm).ceil();
-    let std_od = (bottom_diameter_mm + 2.0 * (c.c_inner_mm + c.b_outer_mm)).ceil();
+    let std_bcd = (bottom_diameter_mm + 2.0 * c.inner_margin_c_mm).ceil();
+    let std_od = (bottom_diameter_mm + 2.0 * (c.inner_margin_c_mm + c.outer_margin_b_mm)).ceil();
     let mut devs = Vec::new();
     for (param, std_val, actual_val) in [
         ("螺栓中心圆 BCD", std_bcd, anchor_bolt_circle_mm),
         ("基础环外径 OD", std_od, base_ring_od_mm),
-        ("筋板高度 A", c.a_height_mm, chair_spec.rib_height_mm),
+        ("筋板高度 A", c.height_a_mm, chair_spec.rib_height_mm),
         (
             "筋板厚度 δg",
-            c.detg_rib_thk_mm,
+            c.rib_thickness_mm,
             chair_spec.rib_thickness_mm,
         ),
         (
             "盖板厚度 δc",
-            c.detc_cap_thk_mm,
+            c.cap_thickness_mm,
             chair_spec.cap_thickness_mm,
         ),
         (
             "垫板厚度 δz",
-            c.detz_pad_thk_mm,
+            c.pad_thickness_mm,
             chair_spec.pad_thickness_mm,
         ),
     ] {
@@ -167,11 +156,11 @@ pub(crate) fn eval_skirt_chair_conformance(
             });
         }
     }
-    if base_ring_thickness_mm + 0.1 < c.detb_min_base_mm {
+    if base_ring_thickness_mm + 0.1 < c.base_ring_ref_thk_mm {
         devs.push(DimDeviation {
             field: "基础环最小厚度 δb".to_string(),
             actual_mm: base_ring_thickness_mm,
-            standard_mm: c.detb_min_base_mm,
+            standard_mm: c.base_ring_ref_thk_mm,
         });
     }
     if devs.is_empty() {
@@ -400,10 +389,7 @@ pub fn show_skirt_dialog(
         [720.0, 535.0],
         keep_open,
         |ui| {
-            let has_skirt_std =
-                crate::dialogs::lug_standard_tables::find_skirt_bolt_chair(anchor_bolt_size)
-                    .is_some()
-                    || find_skirt_chair_dim(anchor_bolt_size).is_some();
+            let has_skirt_std = StandardsCatalog::find_skirt_chair_dim(anchor_bolt_size).is_some();
             let hdr_out = render_standard_driven_header(
                 ui,
                 "skirt_std_hdr_cb",
@@ -561,8 +547,8 @@ pub fn show_skirt_dialog(
                             });
                         }
                         1 => {
-                            let vcad_chair = crate::dialogs::lug_standard_tables::find_skirt_bolt_chair(anchor_bolt_size);
-                            gh_group_box(ui, "螺栓座型式与 NB/T 47041 查表选型", |ui| {
+                            let standard_chair = StandardsCatalog::find_skirt_chair_dim(anchor_bolt_size);
+                            gh_group_box(ui, "螺栓座型式与参数", |ui| {
                                 ui.horizontal_wrapped(|ui| {
                                     for (code, lbl) in [("圈座", "圈座(双环)"), ("单环板", "单环板"), ("加筋座", "加筋座")] {
                                         if ui.radio(chair_spec.chair_type == code, lbl).clicked() {
@@ -571,58 +557,34 @@ pub fn show_skirt_dialog(
                                     }
                                     egui::ComboBox::from_id_salt("skirt_vcad_chair_cb")
                                         .selected_text(
-                                            vcad_chair
-                                                .map(|c| format!("{} (A={:.0} D={:.0})", c.spec, c.a_height_mm, c.d_ring_w_mm))
+                                            standard_chair
+                                                .map(|c| format!("{} (A={:.0} D={:.0})", c.bolt_spec, c.height_a_mm, c.cap_width_d_mm))
                                                 .unwrap_or_else(|| "选择 NB/T 47041 螺栓座...".to_string()),
                                         )
                                         .width(142.0)
                                         .show_ui(ui, |ui| {
-                                            for c in crate::dialogs::lug_standard_tables::SKIRT_BOLT_CHAIR_SPECS {
+                                            for c in StandardsCatalog::list_skirt_chair_dims() {
                                                 let lbl = format!(
                                                     "{} — A={:.0} B={:.0} C={:.0} δg={:.0} δc={:.0} δz={:.0}",
-                                                    c.spec, c.a_height_mm, c.b_outer_mm, c.c_inner_mm, c.detg_rib_thk_mm, c.detc_cap_thk_mm, c.detz_pad_thk_mm
+                                                    c.bolt_spec, c.height_a_mm, c.outer_margin_b_mm, c.inner_margin_c_mm, c.rib_thickness_mm, c.cap_thickness_mm, c.pad_thickness_mm
                                                 );
-                                                if ui.selectable_label(vcad_chair.is_some_and(|v| v.spec == c.spec), lbl).clicked() {
-                                                    *anchor_bolt_size = c.bolt_short.to_string();
-                                                    *anchor_bolt_circle_mm = (*bottom_diameter_mm + 2.0 * c.c_inner_mm).ceil();
-                                                    *base_ring_od_mm = (*bottom_diameter_mm + 2.0 * (c.c_inner_mm + c.b_outer_mm)).ceil();
-                                                    *base_ring_thickness_mm = (*base_ring_thickness_mm).max(c.detb_min_base_mm);
-                                                    chair_spec.rib_thickness_mm = c.detg_rib_thk_mm;
-                                                    chair_spec.rib_height_mm = c.a_height_mm;
-                                                    chair_spec.cap_thickness_mm = c.detc_cap_thk_mm;
-                                                    chair_spec.pad_thickness_mm = c.detz_pad_thk_mm;
+                                                if ui.selectable_label(standard_chair.is_some_and(|v| v.bolt_spec == c.bolt_spec), lbl).clicked() {
+                                                    *anchor_bolt_size = c.bolt_spec.to_string();
+                                                    *anchor_bolt_circle_mm = (*bottom_diameter_mm + 2.0 * c.inner_margin_c_mm).ceil();
+                                                    *base_ring_od_mm = (*bottom_diameter_mm + 2.0 * (c.inner_margin_c_mm + c.outer_margin_b_mm)).ceil();
+                                                    *base_ring_thickness_mm = (*base_ring_thickness_mm).max(c.base_ring_ref_thk_mm);
+                                                    chair_spec.rib_thickness_mm = c.rib_thickness_mm;
+                                                    chair_spec.rib_height_mm = c.height_a_mm;
+                                                    chair_spec.cap_thickness_mm = c.cap_thickness_mm;
+                                                    chair_spec.pad_thickness_mm = c.pad_thickness_mm;
                                                 }
                                             }
                                         });
-                                    if ui.small_button("★ 推荐").on_hover_text("按裙座底径与 NB/T 47041 自动推荐螺栓座全套尺寸").clicked() {
-                                        let rec_sz = if *bottom_diameter_mm >= 2000.0 {
-                                            "M36"
-                                        } else if *bottom_diameter_mm >= 1200.0 {
-                                            "M30"
-                                        } else {
-                                            "M24"
-                                        };
-                                        *anchor_bolt_size = rec_sz.to_string();
-                                        *anchor_bolt_count = if *bottom_diameter_mm >= 2400.0 {
-                                            24
-                                        } else if *bottom_diameter_mm >= 1600.0 {
-                                            16
-                                        } else if *bottom_diameter_mm >= 1000.0 {
-                                            12
-                                        } else {
-                                            8
-                                        };
-                                        if let Some(c) = crate::dialogs::lug_standard_tables::find_skirt_bolt_chair(rec_sz) {
-                                            *anchor_bolt_circle_mm = (*bottom_diameter_mm + 2.0 * c.c_inner_mm).ceil();
-                                            *base_ring_od_mm = (*bottom_diameter_mm + 2.0 * (c.c_inner_mm + c.b_outer_mm)).ceil();
-                                            *base_ring_thickness_mm = ((*bottom_diameter_mm / 80.0).clamp(c.detb_min_base_mm, 44.0)).ceil();
-                                            chair_spec.rib_thickness_mm = c.detg_rib_thk_mm;
-                                            chair_spec.rib_height_mm = c.a_height_mm;
-                                            chair_spec.cap_thickness_mm = c.detc_cap_thk_mm;
-                                            chair_spec.pad_thickness_mm = c.detz_pad_thk_mm;
-                                        }
-                                    }
+                                    ui.label("螺栓规格与数量按设计载荷确定，未配置自动推荐表。");
                                 });
+                                if !pv_standards::SKIRT_CHAIR_TRANSCRIPTION_REVIEWED {
+                                    ui.label("裙座螺栓座尺寸待原文签核，当前请按设计输入并标记为待核。");
+                                }
                             });
                             ui.add_space(4.0);
                             gh_group_box(ui, "基础环板 / 地脚螺栓", |ui| {
@@ -652,7 +614,7 @@ pub fn show_skirt_dialog(
                                         ui.label("螺栓中心圆 BCD:");
                                         ui.horizontal(|ui| {
                                             ui.add_enabled(!std_hdr.lock_to_standard, egui::DragValue::new(anchor_bolt_circle_mm).range(0.0..=13000.0).speed(10.0));
-                                            let d4_show = vcad_chair.map(|c| c.d4_base_hole_mm).unwrap_or(bolt_hole_d);
+                                            let d4_show = standard_chair.map(|c| c.cap_hole_d4_mm).unwrap_or(bolt_hole_d);
                                             ui.label(RichText::new(format!("开槽 d4=Φ{d4_show:.0}")).size(10.4).color(theme::TEXT_SECONDARY));
                                         });
                                         ui.end_row();
@@ -692,13 +654,13 @@ pub fn show_skirt_dialog(
                                         });
                                         ui.end_row();
                                     });
-                                if let Some(c) = vcad_chair {
+                            if let Some(c) = standard_chair {
                                     ui.label(
                                         RichText::new(format!(
                                             "✓ NB/T 47041 {}：B={:.0} C={:.0} L1={:.0} L3={:.0} | 垫板 δz={:.0} ({:.0}×{:.0}) | 孔 d2={:.0}/d3={:.0}/d4={:.0}",
-                                            c.spec, c.b_outer_mm, c.c_inner_mm, c.l1_cap_len_mm, c.l3_rib_span_mm,
-                                            c.detz_pad_thk_mm, c.l5_pad_len_mm, c.l4_pad_w_mm,
-                                            c.d2_pad_hole_mm, c.d3_cap_hole_mm, c.d4_base_hole_mm,
+                                            c.bolt_spec, c.outer_margin_b_mm, c.inner_margin_c_mm, c.pad_width_l1_mm, c.rib_clear_span_l3_mm,
+                                            c.pad_thickness_mm, c.pad_inner_l5_mm, c.pad_slot_l4_mm,
+                                            c.bolt_hole_d2_mm, c.washer_od_d3_mm, c.cap_hole_d4_mm,
                                         ))
                                         .size(10.2)
                                         .color(theme::ACCENT_DARK),
@@ -710,17 +672,7 @@ pub fn show_skirt_dialog(
                             gh_group_box(ui, "裙座检查孔（人孔/进入孔）成组配置", |ui| {
                                 ui.horizontal(|ui| {
                                     ui.checkbox(&mut ui_st.add_inspect_hole, "提交时在裙座上自动挂载检查孔");
-                                    if ui
-                                        .small_button("★ 按直径推荐")
-                                        .on_hover_text("按 NB/T 47041 依裙座底径自动推荐检查孔数量、通径与中心高")
-                                        .clicked()
-                                    {
-                                        let (rec_n, rec_dn, rec_h) =
-                                            crate::dialogs::lug_standard_tables::recommend_skirt_inspection_hole(*bottom_diameter_mm);
-                                        ui_st.inspect_count = rec_n;
-                                        ui_st.inspect_dn_mm = rec_dn;
-                                        ui_st.inspect_el_mm = rec_h;
-                                    }
+                                    ui.label("检查孔尺寸和位置按设计图确定。")
                                 });
                                 ui.add_space(4.0);
                                 Grid::new("skirt_inspect_form")

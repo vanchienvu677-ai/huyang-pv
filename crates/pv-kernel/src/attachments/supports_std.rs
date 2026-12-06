@@ -855,13 +855,17 @@ pub(crate) fn build_support_leg_mesh(
     let r_in = shell_local_inner_radius_mm(&parent.kind, axial_offset_mm, parent_radius_mm) as f32;
     let r_out = r_in + shell_wall_thickness_mm(&parent.kind) as f32;
     let dn_u32 = (r_in * 2.0).round().max(300.0) as u32;
-    let is_pipe_leg =
-        extra.std_model_code.starts_with('B') || att_name.contains("B型") || att_name.contains('Φ');
+    let is_legacy_pipe_leg = leg_type == LegType::TypeA
+        && (extra.std_model_code.starts_with('B')
+            || att_name.contains("B型")
+            || att_name.contains('Φ'));
+    let is_pipe_leg = leg_type == LegType::TypeB || is_legacy_pipe_leg;
     let leg_std_code = if is_pipe_leg {
         "B"
     } else {
         match leg_type {
             LegType::TypeA => "A",
+            LegType::TypeB => "B",
             LegType::TypeC => "C",
         }
     };
@@ -931,6 +935,15 @@ pub(crate) fn build_support_leg_mesh(
                 cx
             }
             LegType::TypeA => {
+                let cx = r_mount + sec * 0.35;
+                let col = make_solid_cylinder(sec * 0.5, h, 16);
+                local_mesh.append_transformed(
+                    &col,
+                    rot * Mat4::from_translation(Vec3::new(cx, 0.0, z_bot)),
+                );
+                cx
+            }
+            LegType::TypeB => {
                 let cx = r_mount + sec * 0.35;
                 let col = make_solid_cylinder(sec * 0.5, h, 16);
                 local_mesh.append_transformed(

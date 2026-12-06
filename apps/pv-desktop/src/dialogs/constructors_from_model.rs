@@ -29,12 +29,10 @@ impl ActiveDialog {
                 pn_mpa: *pn_mpa,
                 is_manhole: *is_manhole,
                 flange_standard: flange_standard_from_code(&flange_spec.standard),
-                flange_standard_code: if flange_spec.standard.trim().is_empty() {
-                    "HG/T 20592-2009".to_string()
-                } else {
-                    flange_spec.standard.clone()
-                },
-                flange_type: flange_type_from_code(&flange_spec.flange_type),
+                flange_standard_code: flange_spec.standard.clone(),
+                flange_type: flange_type_from_code(&flange_spec.flange_type)
+                    .unwrap_or(FlangeType::WeldNeck),
+                flange_type_raw: flange_spec.flange_type.clone(),
                 class_rating: flange_spec
                     .class_rating
                     .unwrap_or_else(|| pn_mpa_to_nearest_class(*pn_mpa)),
@@ -846,6 +844,7 @@ impl ActiveDialog {
                 knuckle_radius_mm: *knuckle_radius_mm,
                 straight_flange_mm: *straight_flange_mm,
                 flipped: *flipped,
+                head_type: head_kind.code().to_string(),
                 standard: standard.clone(),
             },
             MainComponentKind::ExpansionJoint {

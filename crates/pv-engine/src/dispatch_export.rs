@@ -1189,12 +1189,12 @@ pub fn load_document_tab_from_path(path: &str) -> Result<(DocumentTab, String), 
                     let tri_cnt = tab.scene.summary.triangle_count;
                     let msg = if warn_cnt == 0 {
                         format!(
-                            "已加载 SolidCraft 模型「{title}」：{part_cnt} 个 B-Rep 零件，总重 {total_wt:.1} kg，{tri_cnt} 三角面（来自 {path}）"
+                            "PVStudio 已导入外部 CAD 模型「{title}」：{part_cnt} 个 B-Rep 零件，总重 {total_wt:.1} kg，{tri_cnt} 三角面（来自 {path}）"
                         )
                     } else {
                         let hint = first_warn.as_deref().unwrap_or("存在回退提示");
                         format!(
-                            "已加载 SolidCraft 模型「{title}」：{part_cnt} 个零件（⚠ 含 {warn_cnt} 项提示，首项：{hint}）"
+                            "PVStudio 已导入外部 CAD 模型「{title}」：{part_cnt} 个零件（⚠ 含 {warn_cnt} 项提示，首项：{hint}）"
                         )
                     };
                     Ok((tab, msg))

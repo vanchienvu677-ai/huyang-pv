@@ -215,6 +215,7 @@ pub enum ActiveDialog {
         knuckle_radius_mm: f64,
         straight_flange_mm: f64,
         flipped: bool,
+        head_type: String,
         standard: String,
     },
     /// 金属波纹管膨胀节三段式参数对话框（GB/T 16749）
@@ -498,6 +499,8 @@ pub enum ActiveDialog {
         /// 完整管法兰标准代号（含 GB/T 9124.1/.2-2019 与 SH/T 3406-2022 等兼容标准）
         flange_standard_code: String,
         flange_type: FlangeType,
+        /// 原文档保存的型式代号，无法识别时保留原值并关闭标准查表联动。
+        flange_type_raw: String,
         class_rating: u32,
         facing: String,
         flange_material: String,
@@ -1389,7 +1392,7 @@ pub(super) const PIPE_FLANGE_STANDARD_OPTIONS: [(&str, &str, FlangeStandard, boo
     ),
 ];
 
-pub(super) fn is_class_flange_standard_code(code: &str, fallback: FlangeStandard) -> bool {
+pub(super) fn is_class_flange_standard_code(code: &str, _fallback: FlangeStandard) -> bool {
     let trimmed = code.trim();
     if let Some((_, _, _, is_class)) = PIPE_FLANGE_STANDARD_OPTIONS
         .iter()
@@ -1398,17 +1401,10 @@ pub(super) fn is_class_flange_standard_code(code: &str, fallback: FlangeStandard
         return *is_class;
     }
     let up = trimmed.to_ascii_uppercase();
-    if up.contains("9124.2") || up.contains("CLASS") || up.contains("20615") || up.contains("20623")
-    {
-        true
-    } else if up.contains("9124.1") || up.contains("20592") || up.contains("3406") {
-        false
-    } else {
-        !matches!(fallback, FlangeStandard::Hgt20592_2009)
-    }
+    up.contains("9124.2") || up.contains("CLASS") || up.contains("20615") || up.contains("20623")
 }
 
-pub(super) fn flange_standard_label_by_code(code: &str, fallback: FlangeStandard) -> &str {
+pub(super) fn flange_standard_label_by_code(code: &str, _fallback: FlangeStandard) -> &str {
     let trimmed = code.trim();
     for (c, lbl, _, _) in PIPE_FLANGE_STANDARD_OPTIONS {
         if c.eq_ignore_ascii_case(trimmed) {
@@ -1422,7 +1418,11 @@ pub(super) fn flange_standard_label_by_code(code: &str, fallback: FlangeStandard
             "SH/T 3406-2022 (PN)"
         }
     } else {
-        flange_standard_label(fallback)
+        if trimmed.is_empty() {
+            "未指定标准"
+        } else {
+            trimmed
+        }
     }
 }
 
@@ -1528,28 +1528,12 @@ pub(super) fn recommended_nozzle_wall_mm(dn_mm: f64) -> f64 {
     }
 }
 
-pub(super) fn flange_standard_code(std: FlangeStandard) -> &'static str {
-    match std {
-        FlangeStandard::Hgt20592_2009 => "HG/T 20592-2009",
-        FlangeStandard::Hgt20615_2009 => "HG/T 20615-2009",
-        FlangeStandard::Hgt20623A_2009 => "HG/T 20623A-2009",
-        FlangeStandard::Hgt20623B_2009 => "HG/T 20623B-2009",
-    }
-}
-
 pub(super) fn flange_standard_from_code(code: &str) -> FlangeStandard {
-    if code.contains("20623A") {
-        FlangeStandard::Hgt20623A_2009
-    } else if code.contains("20623B") {
-        FlangeStandard::Hgt20623B_2009
-    } else if code.contains("20615")
-        || code.contains("9124.2")
-        || (code.contains("3406") && code.to_ascii_lowercase().contains("class"))
-    {
-        FlangeStandard::Hgt20615_2009
-    } else {
-        FlangeStandard::Hgt20592_2009
-    }
+    FlangeStandard::from_standard_name(
+        code,
+        is_class_flange_standard_code(code, FlangeStandard::Hgt20592_2009),
+    )
+    .unwrap_or(FlangeStandard::Hgt20592_2009)
 }
 
 pub(super) fn flange_type_code(ft: FlangeType) -> &'static str {
@@ -1567,19 +1551,8 @@ pub(super) fn flange_type_code(ft: FlangeType) -> &'static str {
     }
 }
 
-pub(super) fn flange_type_from_code(code: &str) -> FlangeType {
-    match code.trim().to_ascii_uppercase().as_str() {
-        "SO" => FlangeType::SlipOn,
-        "PL" => FlangeType::PlateWeld,
-        "BL" => FlangeType::Blind,
-        "IF" => FlangeType::Integral,
-        "SW" => FlangeType::SocketWeld,
-        "TH" => FlangeType::Threaded,
-        "LFSE" => FlangeType::LooseRingWelded,
-        "PJ/SE" => FlangeType::LooseRingFlat,
-        "LWN" => FlangeType::LongWeldNeck,
-        _ => FlangeType::WeldNeck,
-    }
+pub(super) fn flange_type_from_code(code: &str) -> Option<FlangeType> {
+    FlangeType::from_code(code)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1587,6 +1560,7 @@ pub(super) fn flange_spec_from_dialog(
     std: FlangeStandard,
     std_code: &str,
     ft: FlangeType,
+    ft_code: &str,
     class_rating: u32,
     facing: &str,
     flange_material: &str,
@@ -1609,14 +1583,15 @@ pub(super) fn flange_spec_from_dialog(
     generate_part_drawing: Option<bool>,
 ) -> NozzleFlangeSpec {
     let is_class = is_class_flange_standard_code(std_code, std);
-    let persisted_std = if std_code.trim().is_empty() {
-        flange_standard_code(std).to_string()
+    let persisted_std = std_code.trim().to_string();
+    let persisted_type = if ft_code.trim().is_empty() {
+        flange_type_code(ft).to_string()
     } else {
-        std_code.trim().to_string()
+        ft_code.trim().to_string()
     };
     NozzleFlangeSpec {
         standard: persisted_std,
-        flange_type: flange_type_code(ft).to_string(),
+        flange_type: persisted_type,
         facing: if facing.trim().is_empty() {
             "RF".to_string()
         } else {

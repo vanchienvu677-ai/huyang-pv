@@ -909,10 +909,10 @@ pub struct NozzleFlangeSpec {
     /// 接管壁厚系列标号（如 `"SCH20"` / `"SCH40 / STD"` / `"SCH80 / XS"` / `"SCH160"` / `"自定义"`）
     #[serde(default)]
     pub pipe_schedule: String,
-    /// 补强圈外径 D2 覆写值（mm，`<= 0.0` 时按 NB/T 11025-2022 标准表或启发式自动推导）
+    /// 补强圈外径 D2 覆写值（mm，`<= 0.0` 时表内 DN 使用 NB/T 11025-2022 表 A.1，表外按图估算）
     #[serde(default)]
     pub repad_od_mm: f64,
-    /// 补强圈厚度 δn 覆写值（mm，`<= 0.0` 时按 NB/T 11025-2022 标准表或启发式自动推导）
+    /// 补强圈厚度覆写值（mm，`<= 0.0` 时按母壳厚度给出建模值，需设计核定）
     #[serde(default)]
     pub repad_thickness_mm: f64,
     /// 配对 90° 弯头独立材料（为空时沿用接管材质，如 `"20#"` / `"S30408"`）
@@ -1047,7 +1047,7 @@ impl NozzleFlangeSpec {
         if (dn_mm - f64::from(dn_u)).abs() > 1e-3 {
             return None;
         }
-        pv_standards::lookup_pipe_od_by_series(dn_u, series)
+        pv_standards::StandardsCatalog::lookup_pipe_od_by_series(dn_u, series)
     }
 
     /// 接管实际内外半径 `(r_in_mm, r_out_mm)`（显式指定 A/B 系列且非人孔时按标准管外径反算内径，否则按 `DN/2` 与壁厚）
@@ -1069,9 +1069,11 @@ impl NozzleFlangeSpec {
         }
     }
 
-    /// 接管补强圈有效尺寸 `(内径 pad_id_mm, 外径 pad_od_mm, 厚度 pad_thk_mm)` 单一真源
+    /// 接管补强圈有效尺寸 `(内径, 外径, 厚度)` 的统一计算入口。
     ///
-    /// 优先级：用户显式覆写（`repad_od_mm` / `repad_thickness_mm > 0.5`）> `NB/T 11025-2022` 标准原表 > 启发式回退。
+    /// NB/T 11025-2022 表 A.1 只提供 D2 与按厚度质量，未给出单一内径或推荐厚度。
+    /// 因此内径按当前接管外径留 3 mm 装配间隙，厚度由用户覆写或母壳厚度推导。
+    /// 未收录 DN 的外径为建模估算，不能标为标准表值。
     #[must_use]
     pub fn effective_repad_dims_mm(
         &self,
@@ -1079,25 +1081,22 @@ impl NozzleFlangeSpec {
         pipe_od_mm: f64,
         shell_thk_mm: f64,
     ) -> (f64, f64, f64) {
-        let dn_u32 = dn_mm.round().max(15.0) as u32;
-        let std_pad = pv_standards::find_reinforcing_pad(dn_u32)
-            .filter(|r| (f64::from(r.dn_mm) - dn_mm).abs() <= (dn_mm * 0.12).max(5.0));
-        let pad_id = std_pad
-            .map(|r| r.pad_id_mm.max(pipe_od_mm + 1.0))
-            .unwrap_or(pipe_od_mm + 3.0);
+        let dn_u32 = dn_mm.round().max(0.0) as u32;
+        let std_pad = ((f64::from(dn_u32) - dn_mm).abs() <= 1e-6)
+            .then(|| pv_standards::find_reinforcing_pad(dn_u32))
+            .flatten();
+        let pad_id = pipe_od_mm + 3.0;
         let pad_od = if self.repad_od_mm > 0.5 {
             self.repad_od_mm.max(pad_id + 10.0)
         } else {
             std_pad
-                .map(|r| r.pad_od_mm.max(pad_id + 20.0))
+                .map(|r| r.pad_od_mm)
                 .unwrap_or_else(|| (pad_id * 1.48).max(pad_id + 90.0))
         };
         let pad_thk = if self.repad_thickness_mm > 0.5 {
             self.repad_thickness_mm.clamp(4.0, 80.0)
         } else {
-            std_pad
-                .map(|r| r.typical_thk_mm.clamp(6.0, 28.0))
-                .unwrap_or_else(|| shell_thk_mm.clamp(8.0, 20.0))
+            shell_thk_mm.clamp(8.0, 20.0)
         };
         (pad_id, pad_od, pad_thk)
     }

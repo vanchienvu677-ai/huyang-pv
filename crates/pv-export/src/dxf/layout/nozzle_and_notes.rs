@@ -9,43 +9,31 @@ use pv_model::{AttachmentKind, MainComponentKind, PvDocument, SightGlassKind, To
 use pv_standards::flange::{FlangeStandard, FlangeType};
 use pv_standards::{
     PipeSeries, StandardConformance, StandardsCatalog, check_pipe_flange_conformance,
-    find_steel_pipe,
 };
 
 /// - 若模型中显式定义了有效壁厚（`wall_thickness_mm > 0.1`），则以显式壁厚为准。
-pub fn format_pipe_spec(dn_mm: f64, wall_thickness_mm: f64, is_class_series: bool) -> String {
+pub fn format_pipe_spec(
+    dn_mm: f64,
+    wall_thickness_mm: f64,
+    pipe_series: Option<PipeSeries>,
+) -> String {
     let dn_u32 = dn_mm.round() as u32;
-    let series = if is_class_series {
-        PipeSeries::SeriesA
+    let wall = if wall_thickness_mm > 0.1 {
+        if wall_thickness_mm.fract().abs() < 1e-3 {
+            format!("{wall_thickness_mm:.0}")
+        } else {
+            format!("{wall_thickness_mm:.1}")
+        }
     } else {
-        PipeSeries::SeriesB
+        "壁厚待核".to_string()
     };
-
-    // 优先判定大通径人孔/卷制接管，避免底层 find_steel_pipe 的 min_by_key 贪心兜底导致分支不可达
-    let (od, default_thk) = if dn_u32 >= 500 {
-        let od = match dn_u32 {
-            500 => 530.0,
-            600 => 630.0,
-            _ => dn_mm + 30.0,
-        };
-        (od, 8.0)
-    } else if let Some(rec) = find_steel_pipe(dn_u32, series) {
-        (rec.od_mm, rec.nominal_wall_mm)
-    } else {
-        (dn_mm + 8.0, 4.0)
+    let Some(series) = pipe_series else {
+        return format!("DN{dn_u32}×{wall}（管外径系列待选）");
     };
-
-    let thk = if wall_thickness_mm > 0.1 {
-        wall_thickness_mm
-    } else {
-        default_thk
+    let Some(od) = StandardsCatalog::lookup_pipe_od_by_series(dn_u32, series) else {
+        return format!("DN{dn_u32}×{wall}（管外径待核）");
     };
-
-    if (thk.fract()).abs() < 1e-3 {
-        format!("Φ{od:.0}×{thk:.0}")
-    } else {
-        format!("Φ{od:.0}×{thk:.1}")
-    }
+    format!("Φ{od:.1}×{wall}")
 }
 
 /// 工业级标准 12 列管口方位表行记录
@@ -109,19 +97,28 @@ pub fn draw_nozzle_table(
                     } => {
                         let elev_mm = seg_cursor_mm + *axial_offset_mm;
                         let (pn_str, conn_std, flange_type, face) = if *is_manhole {
+                            let standard = if flange_spec.manhole_standard.trim().is_empty() {
+                                "人孔分册待选"
+                            } else {
+                                flange_spec.manhole_standard.trim()
+                            };
+                            let flange_type = if flange_spec.flange_type.trim().is_empty() {
+                                "型式待选"
+                            } else {
+                                flange_spec.flange_type.trim()
+                            };
+                            let facing = if !flange_spec.manhole_facing.trim().is_empty() {
+                                flange_spec.manhole_facing.trim()
+                            } else if !flange_spec.facing.trim().is_empty() {
+                                flange_spec.facing.trim()
+                            } else {
+                                "密封面待选"
+                            };
                             (
                                 flange_spec.pressure_display(*pn_mpa),
-                                "HG/T21515".to_string(),
-                                if flange_spec.flange_type.trim().is_empty() {
-                                    "WN".to_string()
-                                } else {
-                                    flange_spec.flange_type.trim().to_string()
-                                },
-                                if flange_spec.facing.trim().is_empty() {
-                                    "RF".to_string()
-                                } else {
-                                    flange_spec.facing.trim().to_string()
-                                },
+                                standard.to_string(),
+                                flange_type.to_string(),
+                                facing.to_string(),
                             )
                         } else if *pn_mpa > 0.0 || flange_spec.is_class_series() {
                             let std_label = if flange_spec.standard.contains("20623A") {
@@ -135,21 +132,23 @@ pub fn draw_nozzle_table(
                             } else if !flange_spec.standard.trim().is_empty() {
                                 flange_spec.standard.trim()
                             } else {
-                                "HG/T20592"
+                                "管法兰标准待选"
+                            };
+                            let flange_type = if flange_spec.flange_type.trim().is_empty() {
+                                "型式待选"
+                            } else {
+                                flange_spec.flange_type.trim()
+                            };
+                            let facing = if flange_spec.facing.trim().is_empty() {
+                                "密封面待选"
+                            } else {
+                                flange_spec.facing.trim()
                             };
                             (
                                 flange_spec.pressure_display(*pn_mpa),
                                 std_label.to_string(),
-                                if flange_spec.flange_type.trim().is_empty() {
-                                    "WN".to_string()
-                                } else {
-                                    flange_spec.flange_type.trim().to_string()
-                                },
-                                if flange_spec.facing.trim().is_empty() {
-                                    "RF".to_string()
-                                } else {
-                                    flange_spec.facing.trim().to_string()
-                                },
+                                flange_type.to_string(),
+                                facing.to_string(),
                             )
                         } else {
                             (
@@ -163,7 +162,7 @@ pub fn draw_nozzle_table(
                         let pipe_spec = format_pipe_spec(
                             *dn_mm,
                             *wall_thickness_mm,
-                            flange_spec.is_class_series(),
+                            flange_spec.explicit_pipe_series(),
                         );
                         let material = {
                             let eff = flange_spec.effective_flange_material(&mc.material);
@@ -264,7 +263,7 @@ pub fn draw_nozzle_table(
                             conn_std,
                             flange_type: "SO".to_string(),
                             face: "RF".to_string(),
-                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, false),
+                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, None),
                             material,
                             purpose: lang.pick("手孔", "Handhole").to_string(),
                             proj_mm: *projection_mm,
@@ -299,7 +298,7 @@ pub fn draw_nozzle_table(
                             conn_std: "HG/T20592".to_string(),
                             flange_type: "WN".to_string(),
                             face: "RF".to_string(),
-                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, false),
+                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, None),
                             material,
                             purpose: lang.pick("液位计口", "Level Gauge").to_string(),
                             proj_mm: *projection_mm,
@@ -334,7 +333,7 @@ pub fn draw_nozzle_table(
                             conn_std: "HG/T20592".to_string(),
                             flange_type: "WN".to_string(),
                             face: "RF".to_string(),
-                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, false),
+                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, None),
                             material,
                             purpose: lang.pick("排净/放空", "Drain/Vent").to_string(),
                             proj_mm: *projection_mm,
@@ -369,7 +368,7 @@ pub fn draw_nozzle_table(
                             conn_std: "HG/T20592".to_string(),
                             flange_type: "WN".to_string(),
                             face: "RF".to_string(),
-                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, false),
+                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, None),
                             material,
                             purpose: lang.pick("安全阀口", "Safety Valve").to_string(),
                             proj_mm: *projection_mm,
@@ -398,7 +397,7 @@ pub fn draw_nozzle_table(
                             conn_std: "SY/T0511".to_string(),
                             flange_type: "FF".to_string(),
                             face: "FF".to_string(),
-                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, false),
+                            pipe_spec: format_pipe_spec(*dn_mm, 0.0, None),
                             material,
                             purpose: lang.pick("呼吸阀/阻火", "Breather/Arrestor").to_string(),
                             proj_mm: *projection_mm,
@@ -896,38 +895,21 @@ fn derive_nozzle_flange_conformance(
     pn_mpa: f64,
     ov: Option<&pv_standards::StandardDimOverride>,
 ) -> StandardConformance {
-    let flg_std = if flange_spec.standard.contains("20623A") {
-        FlangeStandard::Hgt20623A_2009
-    } else if flange_spec.standard.contains("20623B") {
-        FlangeStandard::Hgt20623B_2009
-    } else if flange_spec.standard.contains("20615")
-        || flange_spec.standard.contains("9124.2")
-        || (flange_spec.standard.contains("3406") && flange_spec.is_class_series())
-    {
-        FlangeStandard::Hgt20615_2009
-    } else {
-        FlangeStandard::Hgt20592_2009
-    };
-    let flg_type = match flange_spec.flange_type.trim().to_ascii_uppercase().as_str() {
-        "SO" => FlangeType::SlipOn,
-        "PL" => FlangeType::PlateWeld,
-        "BL" => FlangeType::Blind,
-        "IF" => FlangeType::Integral,
-        "SW" => FlangeType::SocketWeld,
-        "TH" => FlangeType::Threaded,
-        "LFSE" => FlangeType::LooseRingWelded,
-        "PJ/SE" => FlangeType::LooseRingFlat,
-        "LWN" => FlangeType::LongWeldNeck,
-        _ => FlangeType::WeldNeck,
-    };
+    let flg_std =
+        FlangeStandard::from_standard_name(&flange_spec.standard, flange_spec.is_class_series());
+    let flg_type = FlangeType::from_code(&flange_spec.flange_type);
     let query_p = if flange_spec.is_class_series() {
-        f64::from(flange_spec.class_rating.unwrap_or(150))
+        flange_spec.class_rating.map(f64::from)
     } else {
-        (pn_mpa * 10.0).round()
+        Some(pn_mpa * 10.0)
     };
     let pipe_series_b = matches!(flange_spec.effective_pipe_series(), PipeSeries::SeriesB);
-    let rec = StandardsCatalog::find_flange(flg_std, flg_type, query_p, dn_mm)
-        .or_else(|| StandardsCatalog::find_flange_20592_wn((pn_mpa * 10.0).round(), dn_mm));
+    let rec = flg_std
+        .zip(flg_type)
+        .zip(query_p)
+        .and_then(|((standard, flange_type), pressure)| {
+            StandardsCatalog::find_flange(standard, flange_type, pressure, dn_mm)
+        });
     let std_label = format!(
         "{} {} {} {} DN{:.0}",
         flange_spec.full_standard_citation(),

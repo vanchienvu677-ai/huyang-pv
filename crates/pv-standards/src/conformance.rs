@@ -458,7 +458,9 @@ pub fn check_pipe_flange_conformance(
             o.thickness_mm,
             rec.flange_thickness,
         );
-        compare_dim(&mut deviations, "高度H", o.height_mm, rec.total_height);
+        if let Some(total_height) = rec.total_height {
+            compare_dim(&mut deviations, "高度H", o.height_mm, total_height);
+        }
         compare_dim(
             &mut deviations,
             "孔径L",
@@ -467,11 +469,13 @@ pub fn check_pipe_flange_conformance(
         );
         compare_count(&mut deviations, "螺栓数n", o.bolt_count, rec.bolt_count);
         let std_pipe_od = if pipe_series_b {
-            rec.pipe_od_b.unwrap_or(rec.pipe_od)
+            rec.pipe_od_b.or(rec.pipe_od)
         } else {
             rec.pipe_od
         };
-        compare_dim(&mut deviations, "接管外径", o.neck_od_mm, std_pipe_od);
+        if let Some(std_pipe_od) = std_pipe_od {
+            compare_dim(&mut deviations, "接管外径", o.neck_od_mm, std_pipe_od);
+        }
         if let Some(rf_d) = rec.rf_diameter {
             compare_dim(&mut deviations, "密封面d", o.sealing_diameter_mm, rf_d);
         }
@@ -702,7 +706,7 @@ pub fn check_head_conformance(
     compare_dim(&mut deviations, "曲面内高hi", hi, rec.inner_depth_hi);
 
     match rec.head_type {
-        HeadStandardType::THA => {
+        HeadStandardType::THA | HeadStandardType::THB => {
             compare_dim(&mut deviations, "球冠内半径Ri", ri, rec.inner_diameter_di);
             compare_dim(
                 &mut deviations,
@@ -722,17 +726,39 @@ pub fn check_head_conformance(
         HeadStandardType::SDH => {
             compare_dim(&mut deviations, "球冠内半径Ri", ri, rec.inner_diameter_di);
         }
-        HeadStandardType::EHA => {}
+        HeadStandardType::EHA | HeadStandardType::EHB => {}
     }
 
-    let head_code = match rec.head_type {
-        HeadStandardType::EHA => "EHA",
-        HeadStandardType::THA => "THA",
-        HeadStandardType::HHA => "HHA",
-        HeadStandardType::SDH => "SDH",
-    };
-    let label = format!("{} {}{}", rec.standard, head_code, rec.dn_mm);
+    let label = format!("{} {}{}", rec.standard, rec.head_type.code(), rec.dn_mm);
     finalize_conformance(label, deviations, ov)
+}
+
+/// 按用户选择的封头型式执行尺寸校核，避免 EHB / THB 静默命中 EHA / THA 内径基准行。
+#[must_use]
+pub fn check_head_conformance_for_type(
+    head_type: HeadStandardType,
+    std_rec: Option<&HeadSpecRecord>,
+    actual: HeadActual,
+    ov: Option<&StandardDimOverride>,
+) -> StandardConformance {
+    let Some(rec) = std_rec.filter(|record| record.head_type == head_type) else {
+        let reason = match head_type {
+            HeadStandardType::EHB => {
+                "EHB 以外径 Do 为基准，当前目录未录入可用于外径与名义厚度校核的参数化记录"
+            }
+            HeadStandardType::THB => "THB 以外径 Do 为基准，不能按 THA 内径基准记录校核",
+            _ => "未找到该封头型式与直径对应的标准记录",
+        };
+        return StandardConformance::CustomNonStandard {
+            reason: ov
+                .and_then(|override_spec| override_spec.custom_reason.clone())
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| reason.to_string()),
+            custom_drawing_no: ov.and_then(|override_spec| override_spec.custom_drawing_no.clone()),
+        };
+    };
+
+    check_head_conformance(Some(rec), actual, ov)
 }
 
 /// 5. 卧式鞍座实际尺寸快照
@@ -1247,7 +1273,7 @@ mod tests {
 
         let ov = StandardDimOverride {
             outer_diameter_mm: Some(rec.flange_od + 10.0),
-            height_mm: Some(rec.total_height + 23.0),
+            height_mm: rec.total_height.map(|height| height + 23.0),
             ..Default::default()
         };
         let modified =
@@ -1295,6 +1321,18 @@ mod tests {
             modified.format_standard_column(),
             "非标(改自 GB/T 25198-2023 EHA1200)"
         );
+        let wrong_type = check_head_conformance_for_type(
+            HeadStandardType::EHB,
+            Some(rec),
+            HeadActual {
+                inner_diameter_mm: Some(1200.0),
+                straight_flange_mm: Some(25.0),
+                ..Default::default()
+            },
+            None,
+        );
+        assert!(!wrong_type.is_exact());
+        assert!(wrong_type.format_deviation_summary().is_some());
         Ok(())
     }
 
@@ -1348,7 +1386,7 @@ mod tests {
             assert!(st.is_modified());
         }
 
-        let leg = crate::StandardsCatalog::find_leg_support("A", 114.0);
+        let leg = crate::StandardsCatalog::find_leg_support("B", 114.0);
         if let Some(l) = leg {
             assert!(
                 check_leg_support_conformance(

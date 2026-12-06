@@ -313,7 +313,7 @@ impl Quote14Engine {
                 .max(0.0);
             if !profile.lining_price_cny_per_m2.contains_key(key) {
                 warnings.push(format!(
-                    "当前设备配置内衬「{key}」，但 PricingProfile.lining_price_cny_per_m2 未录入该体系单价 (TBD)"
+                    "当前设备配置内衬「{key}」，但报价配置尚未录入该体系单价（待补充）"
                 ));
             }
             let surcharge = profile

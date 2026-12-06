@@ -137,7 +137,7 @@ impl TreeSearchIndex {
                 let mc_text = NodeSearchText::new(
                     &mc.name,
                     &mc.material,
-                    &mc.kind.spec_description(),
+                    &doc.main_component_spec_description(mc),
                     &mc_subs,
                 );
                 let mut row = String::new();
@@ -530,7 +530,7 @@ fn flatten_visible_rows(
                 label: mc.name.clone(),
                 tip: format!(
                     "{} | {} — 双击打开详细参数",
-                    mc.kind.spec_description(),
+                    doc.main_component_spec_description(mc),
                     mc.material
                 ),
                 visual: mc.visual,

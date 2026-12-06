@@ -2,8 +2,73 @@ use pv_standards::*;
 
 #[test]
 fn test_total_flange_records_is_1866() {
-    // 验证 4 大法兰标准库资产全量 1,866 条记录 100% 被反序列化加载
+    // JSON 必须完整解码，坏行不得把错误吞成空库。
+    assert_eq!(StandardsCatalog::flange_data_status(), Ok(1866));
     assert_eq!(StandardsCatalog::raw_flange_count(), 1866);
+}
+
+#[test]
+fn typed_flange_keys_keep_class_and_pn_distinct() -> Result<(), &'static str> {
+    let class_150 = StandardsCatalog::find_flange_designated(
+        FlangeStandard::Hgt20615_2009,
+        FlangeType::WeldNeck,
+        PressureDesignation::Class(150),
+        100.0,
+    )
+    .ok_or("WN DN100 Class 150 must exist")?;
+    let class_900 = StandardsCatalog::find_flange_designated(
+        FlangeStandard::Hgt20615_2009,
+        FlangeType::WeldNeck,
+        PressureDesignation::Class(900),
+        100.0,
+    )
+    .ok_or("WN DN100 Class 900 must exist")?;
+    assert_eq!(class_150.flange_od, 230.0);
+    assert_eq!(class_900.flange_od, 290.0);
+    assert_eq!(
+        PressureDesignation::for_standard(FlangeStandard::Hgt20615_2009, 150.0),
+        Some(PressureDesignation::Class(150))
+    );
+    assert_eq!(
+        PressureDesignation::for_standard(FlangeStandard::Hgt20592_2009, 2.5),
+        Some(PressureDesignation::Pn(250))
+    );
+    assert!(FlangeStandard::from_standard_name("未识别标准", false).is_none());
+    assert!(FlangeType::from_code("未识别型式").is_none());
+    let pn_25 = StandardsCatalog::find_flange(
+        FlangeStandard::Hgt20592_2009,
+        FlangeType::PlateWeld,
+        2.5,
+        150.0,
+    )
+    .ok_or("PL DN150 PN2.5 must exist")?;
+    assert_eq!(pn_25.pressure_str, "PN2.5");
+    assert!(
+        StandardsCatalog::find_flange(
+            FlangeStandard::Hgt20592_2009,
+            FlangeType::PlateWeld,
+            3.0,
+            150.0,
+        )
+        .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn flange_records_satisfy_required_geometry_invariants() -> Result<(), String> {
+    let (records, count) = flange::load_all_flanges_with_count()?;
+    assert_eq!(count, 1866);
+    assert_eq!(records.len(), count, "重复主键不得静默覆盖记录");
+    for record in records.values() {
+        assert!(record.flange_od > record.bolt_circle);
+        assert!(record.bolt_circle > 0.0);
+        assert!(record.bolt_hole_dia > 0.0);
+        assert!(record.flange_thickness > 0.0);
+        assert!(record.bolt_count > 0);
+        assert!(record.total_height.is_none_or(|height| height > 0.0));
+    }
+    Ok(())
 }
 
 #[test]
@@ -101,8 +166,8 @@ fn test_20615_classes_and_lwn_distinction() -> Result<(), &'static str> {
 
     assert_eq!(wn.flange_od, lwn.flange_od);
     assert_eq!(wn.bolt_count, lwn.bolt_count);
-    assert_eq!(wn.total_height, 46.0);
-    assert_eq!(lwn.total_height, 229.0);
+    assert_eq!(wn.total_height, Some(46.0));
+    assert_eq!(lwn.total_height, Some(229.0));
     assert!(
         lwn.total_height > wn.total_height,
         "LWN 总高度必须显著高于普通 WN 法兰"
@@ -147,7 +212,12 @@ fn test_20623_large_diameter_series_a_b() -> Result<(), &'static str> {
 
     let flg_a_600 = StandardsCatalog::find_flange_20623_large("A", "WN", 600, 1000.0)
         .ok_or("20623A WN Class 600 exists")?;
-    assert_eq!(flg_a_600.rf_height, Some(7.0)); // Class 600 突面高度 7mm
+    assert_eq!(flg_a_600.rf_height, None); // 原表该字段为空，保留缺失状态
+
+    let flg_b_600_800 = StandardsCatalog::find_flange_20623_large("B", "WN", 600, 800.0)
+        .ok_or("20623B WN Class 600 DN800 exists")?;
+    assert_eq!(flg_b_600_800.bolt_circle, 984.2);
+    assert!(flg_b_600_800.flange_od > flg_b_600_800.bolt_circle);
 
     let flg_b_bl = StandardsCatalog::find_flange_20623_large("B", "BL", 300, 750.0)
         .ok_or("20623B BL DN750 exists")?;
@@ -181,6 +251,28 @@ fn test_head_eha_and_tha_specs() -> Result<(), &'static str> {
     assert!(tha_1000.internal_volume_m3 > 0.0);
     // 碟形封头理论表面积 (0.925 * 1.0^2 + pi * 1.0 * 0.025 ≈ 1.004 m2)
     assert!(tha_1000.internal_surface_area_m2 > 0.99 && tha_1000.internal_surface_area_m2 < 1.02);
+
+    assert_eq!(
+        HeadStandardType::from_code("EHB"),
+        Some(HeadStandardType::EHB)
+    );
+    assert_eq!(
+        HeadStandardType::EHB.diameter_basis(),
+        HeadDiameterBasis::Outer
+    );
+    assert_eq!(
+        HeadStandardType::THB.diameter_basis(),
+        HeadDiameterBasis::Outer
+    );
+    assert_eq!(
+        HeadStandardType::EHA.diameter_basis(),
+        HeadDiameterBasis::Inner
+    );
+    assert!(StandardsCatalog::find_head_by_type(HeadStandardType::EHB, 1000).is_none());
+    assert!(StandardsCatalog::find_head_by_type(HeadStandardType::THB, 1000).is_none());
+    let eha_by_type = StandardsCatalog::find_head_by_type(HeadStandardType::EHA, 1000)
+        .ok_or("strong type query must find EHA")?;
+    assert_eq!(eha_by_type.head_type, HeadStandardType::EHA);
 
     // 验证理论重量计算 (12mm 碳钢理论重量：4.493 m2 * 0.012 m * 7850 kg/m3 ≈ 423.2 kg)
     let wt = eha_2000.theoretical_weight_kg(12.0, 7850.0);
@@ -219,9 +311,15 @@ fn test_saddle_bi_and_bii_specs() -> Result<(), &'static str> {
     assert_eq!(s_bii.weight_kg, 89.0);
     assert!(s_bii.allowable_load_kn > s_bi.allowable_load_kn);
 
-    let s_bii_2800 = StandardsCatalog::find_saddle("BII", 150, 2800).ok_or("BII DN2800 exists")?;
-    assert_eq!(s_bii_2800.allowable_load_kn, 2015.0);
-    assert_eq!(s_bii_2800.weight_kg, 723.0);
+    if SADDLE_TRANSCRIPTION_REVIEWED {
+        let s_bii_2800 = StandardsCatalog::find_saddle("BII", 150, 2800)
+            .ok_or("signed-off BII DN2800 should be available")?;
+        assert_eq!(s_bii_2800.allowable_load_kn, 2015.0);
+        assert_eq!(s_bii_2800.weight_kg, 723.0);
+    } else {
+        assert!(StandardsCatalog::find_saddle("BII", 150, 2800).is_none());
+    }
+    assert!(StandardsCatalog::find_saddle("BI", 120, 2100).is_none());
     Ok(())
 }
 
@@ -229,12 +327,12 @@ fn test_saddle_bi_and_bii_specs() -> Result<(), &'static str> {
 fn test_20592_pipe_od_b_series() -> Result<(), &'static str> {
     let wn100 =
         StandardsCatalog::find_flange_20592_wn(16.0, 100.0).ok_or("WN DN100 PN16 exists")?;
-    assert_eq!(wn100.pipe_od, 114.3);
+    assert_eq!(wn100.pipe_od, Some(114.3));
     assert_eq!(wn100.pipe_od_b, Some(108.0));
     assert_eq!(wn100.pipe_od_b(), Some(108.0));
 
     let wn50 = StandardsCatalog::find_flange_20592_wn(16.0, 50.0).ok_or("WN DN50 PN16 exists")?;
-    assert_eq!(wn50.pipe_od, 60.3);
+    assert_eq!(wn50.pipe_od, Some(60.3));
     assert_eq!(wn50.pipe_od_b, Some(57.0));
 
     let bl100 = StandardsCatalog::find_flange(
@@ -250,6 +348,14 @@ fn test_20592_pipe_od_b_series() -> Result<(), &'static str> {
 
 #[test]
 fn test_vessel_flanges_47021_to_47023() -> Result<(), &'static str> {
+    if !VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
+        assert!(StandardsCatalog::list_vessel_flanges().is_empty());
+        assert!(
+            StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 16, 500)
+                .is_none()
+        );
+        return Ok(());
+    }
     assert!(StandardsCatalog::list_vessel_flanges().len() >= 100);
 
     let a500 = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 16, 500)
@@ -280,15 +386,18 @@ fn test_vessel_flanges_47021_to_47023() -> Result<(), &'static str> {
         .ok_or("NB/T 47023 WN-DN800-40 exists")?;
     assert_eq!(wn800_40.thickness_c, 112.0);
 
-    // 验证 PN2.5 (0.25 MPa) 兼容 pn_bar = 2 与下游 (0.25 * 10.0).round() == 3
+    // PN2.5 按 0.1 bar 整数刻度表示为 25，PN3 查询不得别名到 PN2.5
     let a500_pn25_raw =
         StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 2, 500)
             .ok_or("NB/T 47021 A-DN500-2.5 via pn_bar=2 exists")?;
     let a500_pn25_round =
-        StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 3, 500)
-            .ok_or("NB/T 47021 A-DN500-2.5 via pn_bar=3 exists")?;
+        StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 25, 500)
+            .ok_or("NB/T 47021 A-DN500-2.5 via pn_bar=25 exists")?;
     assert_eq!(a500_pn25_raw.spec_key, "A-DN500-2.5");
     assert_eq!(a500_pn25_raw, a500_pn25_round);
+    assert!(
+        StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 30, 500).is_none()
+    );
     assert_eq!(a500_pn25_raw.pn_label(), "PN2.5");
     assert_eq!(a500_pn25_raw.to_flange_spec().nominal_pressure, "PN2.5");
     Ok(())
@@ -462,7 +571,8 @@ fn test_all_standard_citations_have_year_and_full_title() -> Result<(), &'static
     let sdh = StandardsCatalog::find_head_sdh(1600).ok_or("SDH DN1600 exists")?;
     assert!(sdh.full_standard().contains("《压力容器封头》"));
 
-    let leg = StandardsCatalog::find_leg_support("A", 140.0).ok_or("NB/T 47065.2 leg exists")?;
+    let leg = StandardsCatalog::find_leg_support("B", 140.0)
+        .ok_or("NB/T 47065.2 pipe-leg record exists")?;
     assert!(leg.full_standard().contains("NB/T 47065.2-2018"));
     let ear = StandardsCatalog::find_ear_lug_support(50.0).ok_or("NB/T 47065.3 ear exists")?;
     assert!(ear.full_standard().contains("NB/T 47065.3-2018"));
@@ -506,6 +616,8 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     assert!(bset.total_weight_kg() > 0.0);
     assert!(StandardsCatalog::find_flange_bolt_set("PN", 160, 150).is_none());
     assert!(StandardsCatalog::find_flange_bolt_set("Class", 2500, 150).is_none());
+    assert!(StandardsCatalog::find_sp_lug_detail(201.0).is_none());
+    assert!(StandardsCatalog::find_sp_lug_detail(200.0).is_some());
     let nw = StandardsCatalog::find_hex_nut_washer(24).ok_or("nut/washer M24")?;
     assert_eq!(nw.thread_dia_mm, 24);
     let ab = StandardsCatalog::find_anchor_bolt("M30").ok_or("anchor bolt M30")?;
@@ -534,6 +646,27 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     let pipe_b =
         StandardsCatalog::find_steel_pipe(100, PipeSeries::SeriesB).ok_or("pipe DN100 B")?;
     assert_eq!(pipe_b.od_mm, 108.0);
+    assert_eq!(
+        StandardsCatalog::lookup_pipe_od_by_series(65, PipeSeries::SeriesA),
+        Some(76.1)
+    );
+    assert_eq!(
+        StandardsCatalog::lookup_pipe_od_by_series(65, PipeSeries::SeriesB),
+        Some(76.0)
+    );
+    assert_eq!(
+        lookup_pipe_od_by_series(65, PipeSeries::SeriesA),
+        Some(76.1),
+        "自由函数应与 StandardsCatalog 共享唯一查表实现"
+    );
+    assert!(
+        StandardsCatalog::find_steel_pipe(65, PipeSeries::SeriesB).is_none(),
+        "无精确钢管记录时不得回退到相邻 DN"
+    );
+    assert!(
+        StandardsCatalog::find_steel_pipe(500, PipeSeries::SeriesB).is_none(),
+        "未收录大口径不得命中最近 DN"
+    );
 
     // 4. 湖阳防腐衬里专用件
     let lf = StandardsCatalog::find_lining_flange_spec(150).ok_or("lining flange DN150")?;
@@ -593,17 +726,30 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     assert_eq!(sh_flg.target_standard, "SH/T 3406-2022");
     assert_eq!(sh_flg.record.bolt_count, 8);
 
-    // 8. 升级后的 NB/T 11025-2022 补强圈（含大口径 DN1000）
+    // 8. NB/T 11025-2022 附录 A 表 A.1 补强圈只含 DN50–600 的 16 档
     let pad150 = StandardsCatalog::find_reinforcing_pad(150).ok_or("pad DN150")?;
     assert_eq!(pad150.standard, "NB/T 11025-2022");
-    assert_eq!(pad150.pad_od_mm, 280.0);
-    let pad1000 = StandardsCatalog::find_reinforcing_pad(1000).ok_or("pad DN1000")?;
-    assert_eq!(pad1000.pad_od_mm, 1500.0);
+    assert_eq!(pad150.pad_od_mm, 300.0);
+    assert_eq!(pad150.mass_for_thickness(6.0), Some(2.35));
+    assert_eq!(
+        StandardsCatalog::find_reinforcing_pad(175).map(|r| r.pad_od_mm),
+        Some(350.0)
+    );
+    assert_eq!(
+        StandardsCatalog::find_reinforcing_pad(225).map(|r| r.pad_od_mm),
+        Some(440.0)
+    );
+    assert!(StandardsCatalog::find_reinforcing_pad(700).is_none());
+    for dn in [50, 150, 200, 600] {
+        assert!(StandardsCatalog::find_reinforcing_pad(dn).is_some());
+    }
 
     // 9. 全压力级扩容验证：PN64 设备法兰单重、PN100/Class1500 螺栓、密封面螺柱修正、Class 缠绕/齿形/RTJ 垫片
-    let vf64 = StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, 64, 1000)
-        .ok_or("WN-DN1000-64")?;
-    assert!(vf64.estimated_mass_kg() > 500.0);
+    if VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
+        let vf64 = StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, 64, 1000)
+            .ok_or("WN-DN1000-64")?;
+        assert!(vf64.estimated_mass_kg() > 500.0);
+    }
     let b1500 =
         StandardsCatalog::find_flange_bolt_set("Class", 1500, 150).ok_or("CL1500 DN150 bolt")?;
     assert_eq!(b1500.bolt_count, 12);
@@ -651,7 +797,7 @@ fn test_vcad_pdf_synced_groove_fastener_support_and_lug_tables() -> Result<(), &
     assert!(StandardsCatalog::round_hgt20613_stud_length_mm(305.0).is_none());
 
     // 3. NB/T 47065.2-2018 腿式支座细部表与去经验公式对齐验证
-    let leg_b3 = StandardsCatalog::find_leg_support("A", 140.0).ok_or("leg Φ140 exists")?;
+    let leg_b3 = StandardsCatalog::find_leg_support("B", 140.0).ok_or("leg Φ140 exists")?;
     let (_pt, (pad_w, pad_h), _cap, (base_b, base_t), db) = leg_b3.detail_plate_dims();
     assert_eq!(
         (pad_w, pad_h, base_b, base_t, db),

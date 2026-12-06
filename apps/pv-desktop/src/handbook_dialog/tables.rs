@@ -8,11 +8,11 @@ use pv_standards::{
     FLANGE_BOLT_SET_STANDARDS, FORGED_FITTING_SPECS, GASKET_MY_TABLE, GASKET_STANDARDS,
     HX_TOLERANCE_TABLE, KAMMPROFILE_GASKET_STANDARDS, LEVEL_GAUGE_STANDARDS, LINING_FLANGE_SPECS,
     MANHOLE_HANDHOLE_STANDARDS, MEDIUM_HAZARD_TABLE, NELSON_CURVE_TABLE, PIPE_CAP_SPECS,
-    RAL_PAINT_TABLE, REDUCER_SPECS, REINFORCING_PAD_STANDARDS, RING_JOINT_GASKET_STANDARDS,
-    RUPTURE_DISC_STANDARDS, SAFETY_VALVE_STANDARDS, SMALL_ACCESSORY_STANDARDS,
-    STRUCTURAL_SECTION_STANDARDS, StandardsCatalog, TANK_HATCH_STANDARDS, TEE_SPECS,
-    VENT_HOLE_BOSS_SPECS, VESSEL_GASKET_STANDARDS, WELD_CONSUMABLE_TABLE, WRENCH_CLEARANCE_TABLE,
-    recommend_nelson_steel,
+    RAL_PAINT_TABLE, REDUCER_SPECS, REINFORCING_PAD_STANDARDS, REINFORCING_PAD_THICKNESSES_MM,
+    RING_JOINT_GASKET_STANDARDS, RUPTURE_DISC_STANDARDS, SAFETY_VALVE_STANDARDS,
+    SMALL_ACCESSORY_STANDARDS, STRUCTURAL_SECTION_STANDARDS, StandardsCatalog,
+    TANK_HATCH_STANDARDS, TEE_SPECS, VENT_HOLE_BOSS_SPECS, VESSEL_GASKET_STANDARDS,
+    WELD_CONSUMABLE_TABLE, WRENCH_CLEARANCE_TABLE, recommend_nelson_steel,
 };
 use pv_ui_kit::theme;
 
@@ -45,6 +45,10 @@ pub(super) fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHand
                     .num_columns(8)
                     .spacing([12.0, 4.0])
                     .show(ui, |ui| {
+                        if !pv_standards::vessel_flange::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
+                            ui.label("NB/T 47021–47023 设备法兰表待原文逐格签核，当前不作为可选标准数据。");
+                            return;
+                        }
                         for h in [
                             "标准号",
                             "类型",
@@ -113,29 +117,23 @@ pub(super) fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHand
             2 => {
                 Grid::new("hb_pad_grid")
                     .striped(true)
-                    .num_columns(7)
+                    .num_columns(2 + REINFORCING_PAD_THICKNESSES_MM.len())
                     .spacing([14.0, 4.0])
                     .show(ui, |ui| {
-                        for h in [
-                            "标准号",
-                            "接管DN",
-                            "管外径d0",
-                            "内径d1",
-                            "外径D2",
-                            "推荐厚/检漏孔",
-                            "单重(kg)",
-                        ] {
+                        for h in ["标准号", "接管 DN", "补强圈外径 D2"] {
                             ui.label(RichText::new(h).strong());
+                        }
+                        for thickness in REINFORCING_PAD_THICKNESSES_MM {
+                            ui.label(RichText::new(format!("δ={thickness} mm (kg)")).strong());
                         }
                         ui.end_row();
                         for r in REINFORCING_PAD_STANDARDS {
                             ui.label(r.standard);
                             ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
-                            ui.label(format!("{:.1}", r.nozzle_od_mm));
-                            ui.label(format!("{:.0}", r.pad_id_mm));
                             ui.label(format!("{:.0}", r.pad_od_mm));
-                            ui.label(format!("{:.0}mm / {}", r.typical_thk_mm, r.telltale_hole));
-                            ui.label(format!("{:.2}", r.mass_kg));
+                            for mass in r.mass_by_thickness_kg {
+                                ui.label(format!("{mass:.2}"));
+                            }
                             ui.end_row();
                         }
                     });

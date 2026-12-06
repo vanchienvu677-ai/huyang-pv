@@ -371,12 +371,6 @@ pub fn find_steel_pipe(dn_mm: u32, series: PipeSeries) -> Option<&'static SteelP
     STEEL_PIPE_STANDARDS
         .iter()
         .find(|r| r.dn_mm == dn_mm && r.series == series)
-        .or_else(|| {
-            STEEL_PIPE_STANDARDS
-                .iter()
-                .filter(|r| r.series == series)
-                .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
-        })
 }
 
 /// 常用无缝钢管外径（Ia/Ib 系列）与 SCH 壁厚标准条目（GB/T 17395 / ASME B36.10M）
@@ -613,14 +607,12 @@ pub fn find_pipe_schedule_exact(dn_mm: u32) -> Option<&'static PipeScheduleSpec>
     PIPE_SCHEDULE_SPECS.iter().find(|r| r.dn_mm == dn_mm)
 }
 
-/// 按公称直径与 A/B 配管系列精确查询标准管外径（mm）
+/// 按 HG/T 20592-2009 的 DN 与 A/B 系列精确查询管外径（mm）。
+///
+/// 查询只读取已加载的法兰标准原表，不能从不同版次的钢管/SCH 表补位。
 #[must_use]
 pub fn lookup_pipe_od_by_series(dn_mm: u32, series: PipeSeries) -> Option<f64> {
-    STEEL_PIPE_STANDARDS
-        .iter()
-        .find(|r| r.dn_mm == dn_mm && r.series == series)
-        .map(|r| r.od_mm)
-        .or_else(|| find_pipe_schedule_exact(dn_mm).map(|r| r.od_for_series(series)))
+    crate::catalog::StandardsCatalog::lookup_pipe_od_by_series(dn_mm, series)
 }
 
 /// 按公称直径与壁厚系列标号（如 `"SCH40"` / `"SCH80"`）精确查询标准壁厚（mm）

@@ -194,37 +194,26 @@ pub(super) fn build_nozzle_attachment(
 
         // 仅当公称压力 > 0 或 Class 磅级体系时，按真实管法兰国标表（pv-standards）驱动 3D 法兰外径/厚度/螺栓孔圆与螺栓数
         let std_flange = if has_flange && (*pn_mpa > 0.0 || flange_spec.is_class_series()) {
-            let fstd = if flange_spec.standard.contains("20623B") {
-                pv_standards::FlangeStandard::Hgt20623B_2009
-            } else if flange_spec.standard.contains("20623A") {
-                pv_standards::FlangeStandard::Hgt20623A_2009
-            } else if flange_spec.is_class_series() {
-                pv_standards::FlangeStandard::Hgt20615_2009
-            } else {
-                pv_standards::FlangeStandard::Hgt20592_2009
-            };
-            let ftype = match flange_spec.flange_type.as_str() {
-                "SO" => pv_standards::FlangeType::SlipOn,
-                "PL" => pv_standards::FlangeType::PlateWeld,
-                "BL" => pv_standards::FlangeType::Blind,
-                "IF" => pv_standards::FlangeType::Integral,
-                "SW" => pv_standards::FlangeType::SocketWeld,
-                "LWN" => pv_standards::FlangeType::LongWeldNeck,
-                _ => pv_standards::FlangeType::WeldNeck,
-            };
+            let fstd = pv_standards::FlangeStandard::from_standard_name(
+                &flange_spec.standard,
+                flange_spec.is_class_series(),
+            );
+            let ftype = pv_standards::FlangeType::from_code(&flange_spec.flange_type);
             let p_val = if flange_spec.is_class_series() {
-                f64::from(flange_spec.class_rating.unwrap_or(150))
+                flange_spec.class_rating.map(f64::from)
             } else {
-                (*pn_mpa * 10.0).max(2.5)
+                Some(*pn_mpa * 10.0)
             };
-            pv_standards::StandardsCatalog::find_flange(fstd, ftype, p_val, *dn_mm).or_else(|| {
-                pv_standards::StandardsCatalog::find_flange(
-                    fstd,
-                    pv_standards::FlangeType::WeldNeck,
-                    p_val,
-                    *dn_mm,
-                )
-            })
+            fstd.zip(ftype)
+                .zip(p_val)
+                .and_then(|((standard, flange_type), pressure)| {
+                    pv_standards::StandardsCatalog::find_flange(
+                        standard,
+                        flange_type,
+                        pressure,
+                        *dn_mm,
+                    )
+                })
         } else {
             None
         };
@@ -745,12 +734,12 @@ pub(super) fn build_nozzle_attachment(
             m
         };
         let repad_local = if *has_repad {
-            let dn_u32 = dn_mm.round().max(15.0) as u32;
-            let std_pad = pv_standards::find_reinforcing_pad(dn_u32)
-                .filter(|r| (f64::from(r.dn_mm) - *dn_mm).abs() <= (*dn_mm * 0.12).max(5.0));
-            let repad_thk = std_pad
-                .map(|r| (r.typical_thk_mm as f32).clamp(6.0, 28.0))
-                .unwrap_or_else(|| shell_thk.clamp(8.0, 20.0));
+            let (repad_id_mm, repad_od_mm, repad_thk_mm) = flange_spec.effective_repad_dims_mm(
+                *dn_mm,
+                f64::from(r_out * 2.0),
+                f64::from(shell_thk),
+            );
+            let repad_thk = repad_thk_mm as f32;
             let (mut repad, tell_ro) = if is_oblong_manhole {
                 let repad_ri = oblong_r_out + 1.5;
                 let repad_ro = (repad_ri + 55.0).max(oblong_r_out * 1.42);
@@ -767,20 +756,10 @@ pub(super) fn build_nozzle_attachment(
                     repad_ro,
                 )
             } else {
-                let repad_ri = std_pad
-                    .map(|r| (r.pad_id_mm as f32 * 0.5).max(r_out + 1.5))
-                    .unwrap_or(r_out + 1.5);
-                let repad_ro = std_pad
-                    .map(|r| {
-                        (r.pad_od_mm as f32 * 0.5)
-                            .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
-                            .max(repad_ri + 25.0)
-                    })
-                    .unwrap_or_else(|| {
-                        (repad_ri * 1.48)
-                            .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
-                            .max(repad_ri + 45.0)
-                    });
+                let repad_ri = (repad_id_mm as f32 * 0.5).max(r_out + 1.5);
+                let repad_ro = (repad_od_mm as f32 * 0.5)
+                    .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
+                    .max(repad_ri + 25.0);
                 let m = if is_radial_cyl_shell {
                     make_saddle_cut_repad(
                         repad_ri,

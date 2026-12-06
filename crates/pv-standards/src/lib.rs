@@ -49,10 +49,10 @@ pub use component_tables::{
     ASME_CLASS_FLANGE_STANDARDS, AsmeClassFlangeRecord, BRACKET_SUPPORT_STANDARDS,
     BracketSupportRecord, GASKET_STANDARDS, GasketStandardRecord, HandholeSeries,
     MANHOLE_HANDHOLE_GENERIC_CITATION, MANHOLE_HANDHOLE_STANDARDS, ManholeHandholeRecord,
-    REINFORCING_PAD_STANDARDS, ReinforcingPadRecord, find_asme_class_flange, find_bracket_support,
-    find_gasket_standard, find_handhole, find_manhole_handhole, find_manhole_handhole_exact,
-    find_reinforcing_pad, handhole_series_standard, oblong_manhole_short_axis_mm,
-    select_handhole_series,
+    REINFORCING_PAD_STANDARDS, REINFORCING_PAD_THICKNESSES_MM, ReinforcingPadRecord,
+    find_asme_class_flange, find_bracket_support, find_gasket_standard, find_handhole,
+    find_manhole_handhole, find_manhole_handhole_exact, find_reinforcing_pad,
+    handhole_series_standard, oblong_manhole_short_axis_mm, select_handhole_series,
 };
 pub use conformance::{
     DimDeviation, EarLugActual, ExpansionJointActual, HeadActual, LegSupportActual,
@@ -60,7 +60,7 @@ pub use conformance::{
     SaddleActual, SightGlassActual, StandardConformance, StandardDimOverride, VesselFlangeActual,
     VesselGasketActual, check_ear_lug_conformance, check_elbow_conformance,
     check_elbow45_conformance, check_expansion_joint_conformance, check_head_conformance,
-    check_leg_support_conformance, check_lifting_lug_conformance,
+    check_head_conformance_for_type, check_leg_support_conformance, check_lifting_lug_conformance,
     check_manhole_handhole_conformance, check_pipe_flange_conformance,
     check_pipe_gasket_conformance, check_rigid_ring_conformance, check_saddle_conformance,
     check_sight_glass_conformance, check_stiffening_ring_conformance,
@@ -90,7 +90,7 @@ pub use field_spec_nozzle::{
 };
 pub use flange::{
     FlangeCatalog, FlangeFacingDims, FlangeRecord, FlangeSpec, FlangeStandard, FlangeStudLengths,
-    FlangeType, UnifiedFlangeRecord,
+    FlangeType, PressureDesignation, UnifiedFlangeRecord,
 };
 pub use flange_compat::{
     AliasedFlangeLookup, FlangeStandardAlias, find_flange_by_alias, find_flange_by_standard_name,
@@ -107,7 +107,7 @@ pub use handbook_tables::{
     WRENCH_CLEARANCE_TABLE, WeldConsumableRecord, WrenchClearanceRecord, find_wrench_clearance,
     recommend_nelson_steel,
 };
-pub use head::types::{HeadSpecRecord, HeadStandardType};
+pub use head::types::{HeadDiameterBasis, HeadSpecRecord, HeadStandardType};
 pub use heat_exchanger_tables::{
     FLOATING_HEAD_HOOK_RING_STANDARDS, FloatingHeadHookRingRecord, FloatingHeadShellFlangeRecord,
     GB151_BAFFLE_MIN_THICKNESS_MM, GB151_TIE_ROD_MIN_COUNTS, GB151_TIE_ROD_SHELL_DN_BANDS_MM,
@@ -174,7 +174,7 @@ pub use saddle::{
     types::{SaddleStandardRecord, SaddleType},
 };
 pub use skirt_chair_tables::{
-    SKIRT_CHAIR_DIM_STANDARDS, SkirtChairDimRecord, find_skirt_chair_dim,
+    SKIRT_CHAIR_TRANSCRIPTION_REVIEWED, SkirtChairDimRecord, find_skirt_chair_dim,
 };
 pub use steel_pipes::{
     PIPE_SCHEDULE_SPECS, PipeScheduleSpec, PipeSeries, STEEL_PIPE_STANDARDS, SteelPipeRecord,

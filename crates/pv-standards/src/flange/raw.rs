@@ -7,12 +7,17 @@ pub struct RawFlangeRow {
     #[serde(
         alias = "公称压力PN",
         alias = "公称压力Class",
-        deserialize_with = "de_lenient_f64"
+        default,
+        deserialize_with = "de_lenient_opt_f64"
     )]
-    pub pressure: f64,
+    pub pressure: Option<f64>,
 
-    #[serde(rename = "公称尺寸DN", deserialize_with = "de_lenient_f64")]
-    pub dn_mm: f64,
+    #[serde(
+        rename = "公称尺寸DN",
+        default,
+        deserialize_with = "de_lenient_opt_f64"
+    )]
+    pub dn_mm: Option<f64>,
 
     #[serde(
         rename = "公称尺寸NPS",
@@ -32,17 +37,29 @@ pub struct RawFlangeRow {
     #[serde(alias = "钢管外径B", default, deserialize_with = "de_lenient_opt_f64")]
     pub pipe_od_b: Option<f64>,
 
-    #[serde(rename = "法兰外径D", deserialize_with = "de_lenient_f64")]
-    pub flange_od_d: f64,
+    #[serde(rename = "法兰外径D", default, deserialize_with = "de_lenient_opt_f64")]
+    pub flange_od_d: Option<f64>,
 
-    #[serde(rename = "螺栓孔中心圆直径K", deserialize_with = "de_lenient_f64")]
-    pub bolt_circle_k: f64,
+    #[serde(
+        rename = "螺栓孔中心圆直径K",
+        default,
+        deserialize_with = "de_lenient_opt_f64"
+    )]
+    pub bolt_circle_k: Option<f64>,
 
-    #[serde(rename = "螺栓孔直径L", deserialize_with = "de_lenient_f64")]
-    pub bolt_hole_l: f64,
+    #[serde(
+        rename = "螺栓孔直径L",
+        default,
+        deserialize_with = "de_lenient_opt_f64"
+    )]
+    pub bolt_hole_l: Option<f64>,
 
-    #[serde(rename = "螺栓孔数量n", deserialize_with = "de_lenient_u32")]
-    pub bolt_count_n: u32,
+    #[serde(
+        rename = "螺栓孔数量n",
+        default,
+        deserialize_with = "de_lenient_opt_u32"
+    )]
+    pub bolt_count_n: Option<u32>,
 
     #[serde(
         alias = "螺栓Th",
@@ -55,9 +72,10 @@ pub struct RawFlangeRow {
     #[serde(
         alias = "法兰厚度C",
         alias = "法兰盖厚度C",
-        deserialize_with = "de_lenient_f64"
+        default,
+        deserialize_with = "de_lenient_opt_f64"
     )]
-    pub thickness_c: f64,
+    pub thickness_c: Option<f64>,
 
     #[serde(rename = "法兰高度H", default, deserialize_with = "de_lenient_opt_f64")]
     pub flange_height_h: Option<f64>,

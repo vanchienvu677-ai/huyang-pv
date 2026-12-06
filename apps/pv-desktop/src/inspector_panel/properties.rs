@@ -1236,13 +1236,13 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                 let spec_desc = if clad.is_active() {
                                     format!(
                                         "{} [{}+{} δc={:.0}]",
-                                        mc.kind.spec_description(),
+                                        tab.doc.main_component_spec_description(mc),
                                         clad.clad_material,
                                         mc.material,
                                         clad.clad_thickness_mm
                                     )
                                 } else {
-                                    mc.kind.spec_description()
+                                    tab.doc.main_component_spec_description(mc)
                                 };
                                 glossary_prop_row(ui, "规格描述", &spec_desc, ak, hovered_hint);
                             }

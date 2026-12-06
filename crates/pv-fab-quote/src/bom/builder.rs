@@ -12,9 +12,10 @@ use pv_lining::compute_extended_bolt_length;
 use pv_model::{MainComponentKind, PvDocument, SphericalHeadKind};
 use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use pv_standards::{
-    ExpansionJointActual, HeadActual, StandardConformance, StandardsCatalog, VesselFlangeActual,
-    VesselFlangeType, VesselGasketActual, check_expansion_joint_conformance,
-    check_head_conformance, check_vessel_flange_conformance, check_vessel_gasket_conformance,
+    ExpansionJointActual, HeadActual, HeadStandardType, StandardConformance, StandardsCatalog,
+    VesselFlangeActual, VesselFlangeType, VesselGasketActual, check_expansion_joint_conformance,
+    check_head_conformance, check_head_conformance_for_type, check_vessel_flange_conformance,
+    check_vessel_gasket_conformance,
 };
 
 /// 将标准符合性结论同步至 `WeightSource` 与备注列：
@@ -146,30 +147,55 @@ impl BomBuilder {
                         ..
                     } => {
                         let dn = inner_diameter_mm.round().max(0.0) as u32;
-                        let std_rec = match head_kind {
-                            SphericalHeadKind::Hemispherical => StandardsCatalog::find_head_hha(dn),
-                            SphericalHeadKind::Torispherical => StandardsCatalog::find_head_tha(dn),
-                            SphericalHeadKind::SphericalCap => StandardsCatalog::find_head_sdh(dn),
+                        let meta = doc.get_main_extra_meta(mc.id);
+                        let selected_code = if meta.head_type.trim().is_empty() {
+                            head_kind.code()
+                        } else {
+                            meta.head_type.as_str()
                         };
-                        let conf = check_head_conformance(
-                            std_rec,
-                            HeadActual {
-                                inner_diameter_mm: Some(*inner_diameter_mm),
-                                straight_flange_mm: Some(*straight_flange_mm),
-                                crown_radius_mm: (*crown_radius_mm > 0.0)
-                                    .then_some(*crown_radius_mm),
-                                knuckle_radius_mm: (*knuckle_radius_mm > 0.0)
-                                    .then_some(*knuckle_radius_mm),
-                                inner_depth_hi_mm: None,
+                        let selected_type =
+                            HeadStandardType::from_code(selected_code).filter(|selected| {
+                                match head_kind {
+                                    SphericalHeadKind::Hemispherical => {
+                                        *selected == HeadStandardType::HHA
+                                    }
+                                    SphericalHeadKind::Torispherical => matches!(
+                                        selected,
+                                        HeadStandardType::THA | HeadStandardType::THB
+                                    ),
+                                    SphericalHeadKind::SphericalCap => {
+                                        *selected == HeadStandardType::SDH
+                                    }
+                                }
+                            });
+                        let std_rec = selected_type
+                            .and_then(|selected| StandardsCatalog::find_head_by_type(selected, dn));
+                        let actual = HeadActual {
+                            inner_diameter_mm: Some(*inner_diameter_mm),
+                            straight_flange_mm: Some(*straight_flange_mm),
+                            crown_radius_mm: (*crown_radius_mm > 0.0).then_some(*crown_radius_mm),
+                            knuckle_radius_mm: (*knuckle_radius_mm > 0.0)
+                                .then_some(*knuckle_radius_mm),
+                            inner_depth_hi_mm: None,
+                        };
+                        let conf = selected_type.map_or_else(
+                            || check_head_conformance(None, actual, mc_std_ov.as_ref()),
+                            |selected| {
+                                check_head_conformance_for_type(
+                                    selected,
+                                    std_rec,
+                                    actual,
+                                    mc_std_ov.as_ref(),
+                                )
                             },
-                            mc_std_ov.as_ref(),
                         );
                         let src = if let Some(rec) = std_rec {
                             WeightSource::StandardTable {
                                 standard: format!(
                                     "{} {}{dn}",
                                     rec.full_standard(),
-                                    head_kind.code()
+                                    selected_type
+                                        .map_or(head_kind.code(), |selected| selected.code())
                                 ),
                             }
                         } else {
@@ -243,21 +269,37 @@ impl BomBuilder {
                             1.0
                         };
                         let wt = geom_props.weight_kg * wt_ratio;
-                        let std_rec = StandardsCatalog::find_head_eha(dn);
-                        let conf = check_head_conformance(
-                            std_rec,
-                            HeadActual {
-                                inner_diameter_mm: Some(*inner_diameter_mm),
-                                straight_flange_mm: Some(*straight_flange_mm),
-                                ..Default::default()
+                        let meta = doc.get_main_extra_meta(mc.id);
+                        let selected_code = if meta.head_type.trim().is_empty() {
+                            "EHA"
+                        } else {
+                            meta.head_type.as_str()
+                        };
+                        let selected_type = HeadStandardType::from_code(selected_code);
+                        let std_rec = selected_type
+                            .and_then(|selected| StandardsCatalog::find_head_by_type(selected, dn));
+                        let actual = HeadActual {
+                            inner_diameter_mm: Some(*inner_diameter_mm),
+                            straight_flange_mm: Some(*straight_flange_mm),
+                            ..Default::default()
+                        };
+                        let conf = selected_type.map_or_else(
+                            || check_head_conformance(None, actual, mc_std_ov.as_ref()),
+                            |selected| {
+                                check_head_conformance_for_type(
+                                    selected,
+                                    std_rec,
+                                    actual,
+                                    mc_std_ov.as_ref(),
+                                )
                             },
-                            mc_std_ov.as_ref(),
                         );
                         let src = if let Some(rec) = std_rec {
                             WeightSource::StandardTable {
                                 standard: format!(
-                                    "{} EHA{dn} (曲面内高 {:.0}mm)",
+                                    "{} {}{dn} (曲面内高 {:.0}mm)",
                                     rec.full_standard(),
+                                    rec.head_type.code(),
                                     rec.inner_depth_hi
                                 ),
                             }
@@ -294,28 +336,7 @@ impl BomBuilder {
                             None
                         };
                         let vf_hit = preferred_ft
-                            .and_then(|ft| StandardsCatalog::find_vessel_flange(ft, pn_bar, dn))
-                            .or_else(|| {
-                                StandardsCatalog::find_vessel_flange(
-                                    VesselFlangeType::LongWeldNeck,
-                                    pn_bar,
-                                    dn,
-                                )
-                            })
-                            .or_else(|| {
-                                StandardsCatalog::find_vessel_flange(
-                                    VesselFlangeType::TypeBFlatWeld,
-                                    pn_bar,
-                                    dn,
-                                )
-                            })
-                            .or_else(|| {
-                                StandardsCatalog::find_vessel_flange(
-                                    VesselFlangeType::TypeAFlatWeld,
-                                    pn_bar,
-                                    dn,
-                                )
-                            });
+                            .and_then(|ft| StandardsCatalog::find_vessel_flange(ft, pn_bar, dn));
                         let conf = check_vessel_flange_conformance(
                             vf_hit,
                             VesselFlangeActual {
@@ -454,7 +475,7 @@ impl BomBuilder {
                     } else {
                         format!(
                             "{} [{}+{} δc={:.0}]",
-                            mc.kind.spec_description(),
+                            doc.main_component_spec_description(mc),
                             clad.clad_material,
                             mc.material,
                             clad.clad_thickness_mm
@@ -474,7 +495,7 @@ impl BomBuilder {
                     (
                         mat_cls.normalized_grade.clone(),
                         mat_cls.group.clone(),
-                        mc.kind.spec_description(),
+                        doc.main_component_spec_description(mc),
                         String::new(),
                     )
                 };

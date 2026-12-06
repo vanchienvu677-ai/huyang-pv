@@ -41,8 +41,12 @@ pub(super) fn try_show_process_attachment_dialog(
             has_repad,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
+            if *leg_type == LegType::TypeA && (name.contains("B型") || name.contains('Φ')) {
+                *leg_type = LegType::TypeB;
+            }
             let grp = match leg_type {
                 LegType::TypeA => "A",
+                LegType::TypeB => "B",
                 LegType::TypeC => "C",
             };
             let std_leg = StandardsCatalog::find_leg_support(grp, *section_size_mm);
@@ -81,6 +85,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                             if ui.radio_value(leg_type, lt, lt.label()).clicked() {
                                                 let next_grp = match lt {
                                                     LegType::TypeA => "A",
+                                                    LegType::TypeB => "B",
                                                     LegType::TypeC => "C",
                                                 };
                                                 if let Some(rec) = StandardsCatalog::find_leg_support(next_grp, *section_size_mm) {
@@ -249,9 +254,9 @@ pub(super) fn try_show_process_attachment_dialog(
                                 ) {
                                     ui.label(
                                         RichText::new(format!(
-                                            "✓ NB/T 47065.2 {}{} (DN{})：底板 B={:.0}×δb{:.0} | 垫板 {:.0}×{:.0} | 螺栓 {} (孔Φ{:.0}, Db={:.0}) | 总重 {:.1}kg",
-                                            vl.series, vl.model_no, vl.dn_mm, vl.base_b_mm, vl.base_thk_mm,
-                                            vl.pad_a_phi_mm, vl.pad_ax_mm, vl.bolt_spec, vl.bolt_hole_db_mm, vl.bolt_circle_d_mm, vl.total_kg
+                                            "✓ NB/T 47065.2 {}{} (DN{})：底板 B={:.0}×δb{:.0} | 垫板 {:.0}×{:.0} | 螺栓 {} (孔Φ{:.0}) | 总重 {:.1}kg",
+                                            vl.official_type, vl.size_no, vl.dn_mm, vl.base_plate_b_mm, vl.base_plate_thk_mm,
+                                            vl.pad_width_mm, vl.pad_length_mm, vl.anchor_bolt, vl.bolt_hole_dia_mm, vl.total_mass_kg
                                         ))
                                         .size(10.2)
                                         .color(theme::WORKSHOP_GREEN),
@@ -602,13 +607,13 @@ pub(super) fn try_show_process_attachment_dialog(
                                     }
                                 });
                                 if matches!(lug_kind, LiftingLugKind::PlateSide | LiftingLugKind::TailLug)
-                                    && let Some(sp) = lug_standard_tables::find_vcad_sp_lug(*rated_load_ton)
+                                    && let Some(sp) = StandardsCatalog::find_sp_lug_detail(*rated_load_ton)
                                 {
                                     ui.label(
                                         RichText::new(format!(
-                                            "✓ HG/T 21574 {} 细部：耳板S={:.0} | 销孔Φ{:.0} | 加强环D1={:.0}×{:.0} | 垫板{:.0}×{:.0}×{:.0} | 单重{:.2}kg",
-                                            sp.code, sp.plate_s_mm, sp.pin_hole_d_mm, sp.boss_d1_mm, sp.boss_s2_mm,
-                                            sp.pad_hsp_mm, sp.pad_lsp_mm, sp.pad_s1_mm, sp.mass_kg
+                                            "✓ HG/T 21574-2018 {} 细部：耳板 S={:.0} mm | 销孔 Φ{:.0} mm | 加强环 D1={:.0}×{:.0} mm | 垫板 {:.0}×{:.0}×{:.0} mm | 单重 {:.2} kg",
+                                            sp.code, sp.plate_s_mm, sp.pin_hole_dia_mm, sp.boss_dia_mm, sp.boss_thk_mm,
+                                            sp.pad_len_mm, sp.pad_lsp_mm, sp.pad_thk_mm, sp.unit_weight_kg
                                         ))
                                         .size(10.2)
                                         .color(theme::WORKSHOP_GREEN),

@@ -387,7 +387,7 @@ impl DocumentTab {
             let main_id = doc.alloc_id();
             doc.assemblies.push(AssemblyPoint {
                 id: ap_id,
-                name: "SolidCraft 装配体".to_string(),
+                name: "外部 CAD 装配体".to_string(),
                 origin_mm: [0.0; 3],
                 orientation: Orientation::Vertical,
                 custom_frame: None,
@@ -426,7 +426,7 @@ impl DocumentTab {
                 ImportedBrepPart {
                     mesh: main_pt.mesh.clone(),
                     props: main_pt.props,
-                    type_label: "SolidCraft 主实体".to_string(),
+                    type_label: "外部 CAD 主实体".to_string(),
                     spec: format!(
                         "{} | {:.1} kg ({} 面)",
                         main_pt.material,
@@ -453,7 +453,7 @@ impl DocumentTab {
                     ImportedBrepPart {
                         mesh: pt.mesh.clone(),
                         props: pt.props,
-                        type_label: "SolidCraft 零件".to_string(),
+                        type_label: "外部 CAD 零件".to_string(),
                         spec: format!(
                             "{} | {:.1} kg ({} 面)",
                             pt.material,
@@ -480,7 +480,7 @@ impl DocumentTab {
                         rot_deg: [0.0; 3],
                         override_weight_kg: Some(pt.props.weight_kg),
                         is_purchased: false,
-                        remark: format!("SolidCraft B-Rep 导入（原单位 {}）", import.units),
+                        remark: format!("外部 CAD B-Rep 导入（原单位 {}）", import.units),
                     },
                     material: pt.material.clone(),
                     density_kg_m3: pt.density_kg_m3,
@@ -497,7 +497,7 @@ impl DocumentTab {
 
             doc.assemblies.push(AssemblyPoint {
                 id: ap_id,
-                name: "SolidCraft 装配体".to_string(),
+                name: "外部 CAD 装配体".to_string(),
                 origin_mm: [0.0; 3],
                 orientation: Orientation::Vertical,
                 custom_frame: None,

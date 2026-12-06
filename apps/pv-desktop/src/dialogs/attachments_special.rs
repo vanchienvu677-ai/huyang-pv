@@ -2106,10 +2106,16 @@ pub(super) fn try_show_special_attachment_dialog(
                                 (
                                     "厚/总高/重",
                                     format!(
-                                        "C={:.0} H={:.0} {:.1}kg",
+                                        "C={:.0} H={} {}kg",
                                         f.flange_thickness,
-                                        f.total_height,
-                                        f.mass_kg.unwrap_or(0.0)
+                                        f.total_height.map_or_else(
+                                            || "待核".into(),
+                                            |height| format!("{height:.0}"),
+                                        ),
+                                        f.mass_kg.map_or_else(
+                                            || "待核".into(),
+                                            |mass| format!("{mass:.1}"),
+                                        )
                                     ),
                                     false,
                                 ),

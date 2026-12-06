@@ -842,14 +842,14 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             } else {
                 format!(
                     "{} [{}+{} δc={:.0}]",
-                    mc.kind.spec_description(),
+                    doc.main_component_spec_description(mc),
                     clad.clad_material,
                     mc.material,
                     clad.clad_thickness_mm
                 )
             }
         } else {
-            mc.kind.spec_description()
+            doc.main_component_spec_description(mc)
         };
 
         let main_sub_key: Option<String> = match &mc.kind {
@@ -894,7 +894,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 sub_part_key: Some(chair_sub_key.to_string()),
                 name: format!("{}-螺栓座", mc.name),
                 type_label: "裙座螺栓座".to_string(),
-                spec: mc.kind.spec_description(),
+                spec: doc.main_component_spec_description(mc),
                 is_shell: false,
                 visual: chair_visual,
                 mfg_stage: mc.mfg.stage,

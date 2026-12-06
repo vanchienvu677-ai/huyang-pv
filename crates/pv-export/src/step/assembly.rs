@@ -157,7 +157,8 @@ pub fn build_step_assembly(
                 continue;
             }
 
-            let mc_label = format!("{} [{}]", mc.name, mc.kind.spec_description());
+            let mc_spec = doc.main_component_spec_description(mc);
+            let mc_label = format!("{} [{}]", mc.name, mc_spec);
             let mc_body_solid = if options.prefer_analytic_brep {
                 try_write_main_component_brep(&mut writer, &mc.name, &mc.kind, local_to_world)
             } else {
@@ -206,7 +207,7 @@ pub fn build_step_assembly(
                 mc_pd,
                 &[
                     ("构件类型", mc.kind.type_label().to_string()),
-                    ("规格描述", mc.kind.spec_description()),
+                    ("规格描述", mc_spec),
                     ("材料牌号", mc.material.clone()),
                     ("单件净重(kg)", format!("{:.2}", mc_props_phys.weight_kg)),
                     (

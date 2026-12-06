@@ -269,37 +269,21 @@ fn compute_nozzle_placement(mc: &MainComponent, att: &Attachment) -> Option<Nozz
 
     let has_flange = *pn_mpa > 0.0 || flange_spec.is_class_series();
     let std_flange = if has_flange {
-        let fstd = if flange_spec.standard.contains("20623B") {
-            pv_standards::FlangeStandard::Hgt20623B_2009
-        } else if flange_spec.standard.contains("20623A") {
-            pv_standards::FlangeStandard::Hgt20623A_2009
-        } else if flange_spec.is_class_series() {
-            pv_standards::FlangeStandard::Hgt20615_2009
-        } else {
-            pv_standards::FlangeStandard::Hgt20592_2009
-        };
-        let ftype = match flange_spec.flange_type.as_str() {
-            "SO" => pv_standards::FlangeType::SlipOn,
-            "PL" => pv_standards::FlangeType::PlateWeld,
-            "BL" => pv_standards::FlangeType::Blind,
-            "IF" => pv_standards::FlangeType::Integral,
-            "SW" => pv_standards::FlangeType::SocketWeld,
-            "LWN" => pv_standards::FlangeType::LongWeldNeck,
-            _ => pv_standards::FlangeType::WeldNeck,
-        };
+        let fstd = pv_standards::FlangeStandard::from_standard_name(
+            &flange_spec.standard,
+            flange_spec.is_class_series(),
+        );
+        let ftype = pv_standards::FlangeType::from_code(&flange_spec.flange_type);
         let p_val = if flange_spec.is_class_series() {
-            f64::from(flange_spec.class_rating.unwrap_or(150))
+            flange_spec.class_rating.map(f64::from)
         } else {
-            (*pn_mpa * 10.0).max(2.5)
+            Some(*pn_mpa * 10.0)
         };
-        pv_standards::StandardsCatalog::find_flange(fstd, ftype, p_val, *dn_mm).or_else(|| {
-            pv_standards::StandardsCatalog::find_flange(
-                fstd,
-                pv_standards::FlangeType::WeldNeck,
-                p_val,
-                *dn_mm,
-            )
-        })
+        fstd.zip(ftype)
+            .zip(p_val)
+            .and_then(|((standard, flange_type), pressure)| {
+                pv_standards::StandardsCatalog::find_flange(standard, flange_type, pressure, *dn_mm)
+            })
     } else {
         None
     };
@@ -445,18 +429,13 @@ fn build_conformal_repad_body(
     nozzle_ro: f64,
     warnings: &mut Vec<String>,
 ) -> Option<Body> {
-    let dn_u32 = place.dn_mm.round().max(15.0) as u32;
-    let std_pad = pv_standards::find_reinforcing_pad(dn_u32)
-        .filter(|r| (f64::from(r.dn_mm) - place.dn_mm).abs() <= (place.dn_mm * 0.12).max(5.0));
-    let repad_ri = std_pad
-        .map(|r| (r.pad_id_mm * 0.5).max(nozzle_ro + 0.5))
-        .unwrap_or(nozzle_ro + 0.5);
-    let repad_ro = std_pad
-        .map(|r| (r.pad_od_mm * 0.5).max(repad_ri + 25.0))
-        .unwrap_or_else(|| (repad_ri * 1.48).max(repad_ri + 45.0));
-    let repad_thk = std_pad
-        .map(|r| r.typical_thk_mm.clamp(6.0, 28.0))
-        .unwrap_or_else(|| place.shell_thk.clamp(8.0, 20.0));
+    let AttachmentKind::Nozzle { flange_spec, .. } = &att.kind else {
+        return None;
+    };
+    let (repad_id_mm, repad_od_mm, repad_thk) =
+        flange_spec.effective_repad_dims_mm(place.dn_mm, nozzle_ro * 2.0, place.shell_thk);
+    let repad_ri = (repad_id_mm * 0.5).max(nozzle_ro + 0.5);
+    let repad_ro = (repad_od_mm * 0.5).max(repad_ri + 25.0);
 
     // 构造母壳外侧等厚薄壳带，与接管斜穿环柱执行真三维布尔交集切出无缝贴合曲面补强圈
     let skin_band: Option<Body> = match mc.kind {

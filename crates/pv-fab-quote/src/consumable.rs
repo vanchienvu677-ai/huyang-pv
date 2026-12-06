@@ -86,7 +86,7 @@ impl ConsumableCalculator {
             else {
                 if !warned_missing_groove {
                     warnings.push(
-                        "坡口几何参数模板 (PricingProfile.groove_profile) 含未配置 TBD 项，焊材消耗量暂记为 0（待录入 GB/T 985 尺寸或配置参数）"
+                        "坡口几何参数模板含待配置项目，焊材消耗量暂记为 0（待录入 GB/T 985 尺寸或配置参数）"
                             .to_string(),
                     );
                     warned_missing_groove = true;
