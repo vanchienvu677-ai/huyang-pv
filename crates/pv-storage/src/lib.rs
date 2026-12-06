@@ -468,6 +468,7 @@ mod tests {
             notes: Vec::new(),
             checkpoints: Vec::new(),
             next_node_id: 10,
+            standard_snapshot: None,
         };
 
         let bytes = export_ghpv_bytes(&doc)?;

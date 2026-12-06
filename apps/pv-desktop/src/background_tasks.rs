@@ -76,6 +76,10 @@ pub enum TaskKind {
     Preview2DRebuild,
     /// BOM 明细重算
     BomRecalc,
+    /// 14 列报价重算（弹窗自定义单价表版本，独立槽位避免与 BOM 重算互顶）
+    QuoteRecalc,
+    /// CAPP 制造工艺过程卡与报价联合重算（第 2C-B 批新增槽位）
+    CappRecalc,
     /// 强度/公式重算
     StrengthRecalc,
 }
@@ -95,6 +99,8 @@ impl TaskKind {
             TaskKind::DirScan => "目录扫描",
             TaskKind::Preview2DRebuild => "2D 预览重建",
             TaskKind::BomRecalc => "BOM 重算",
+            TaskKind::QuoteRecalc => "报价重算",
+            TaskKind::CappRecalc => "工艺卡核算",
             TaskKind::StrengthRecalc => "强度重算",
         }
     }
@@ -217,7 +223,26 @@ pub struct AsyncDirScanPayload {
 }
 
 /// 异步 14 列报价与 BOM 核算完成载荷（`TaskKind::BomRecalc`）
+///
+/// `token` 为派发时捕获的三元组令牌 `(tab_uid, doc_revision, epoch)`，
+/// 消费方回写引擎报价缓存前必须校验令牌与当前状态一致，过期结果一律丢弃
 pub struct AsyncQuotePayload {
+    /// 派发时捕获的三元组令牌
+    pub token: pv_engine::EvalRequestToken,
+    /// 弹窗自定义单价表覆盖（Some 时结果回填 14 列报价弹窗独立缓存，不落引擎缓存）
+    pub profile_override: Option<pv_engine::PricingProfile>,
+    pub report: pv_engine::QuoteReport,
+}
+
+/// 异步 CAPP 制造工艺过程卡与 14 列报价联合核算完成载荷（`TaskKind::CappRecalc`）
+///
+/// `token` 语义同 [`AsyncQuotePayload`]：回写弹窗缓存前必须过三元组令牌校验
+pub struct AsyncCappPayload {
+    /// 派发时捕获的三元组令牌
+    pub token: pv_engine::EvalRequestToken,
+    /// 工艺过程卡
+    pub card: Arc<pv_engine::CappProcessCard>,
+    /// 14 列报价核算报告
     pub report: pv_engine::QuoteReport,
 }
 

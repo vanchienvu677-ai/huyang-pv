@@ -53,6 +53,7 @@ pub fn preset_v1101_vertical_ptfe_tank() -> PvDocument {
         }],
         checkpoints: Vec::new(),
         next_node_id: 200,
+        standard_snapshot: None,
     };
 
     let ap_id = doc.alloc_id();
@@ -312,6 +313,7 @@ pub fn preset_y101_spray_tower() -> PvDocument {
         ],
         checkpoints: Vec::new(),
         next_node_id: 900,
+        standard_snapshot: None,
     };
 
     let ap_id = doc.alloc_id();
@@ -960,6 +962,7 @@ pub fn preset_pressure_transfer_drum_10m3() -> PvDocument {
         ],
         checkpoints: Vec::new(),
         next_node_id: 200,
+        standard_snapshot: None,
     };
 
     let ap_id = doc.alloc_id();

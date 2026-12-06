@@ -407,7 +407,7 @@ impl CadIcon {
             Self::TowerInternal => "塔盘/填料",
             Self::TubeLayout2d => "2D交互布管",
             Self::TubeBundle => "管束模板",
-            Self::TubeStress20k => "2万管压测",
+            Self::TubeStress20k => "万管渲染自检",
             Self::UTubeHx => "U形管向导",
             Self::FloatingHeadHx => "浮头/填料函",
             Self::WoundHx => "绕管换热器",

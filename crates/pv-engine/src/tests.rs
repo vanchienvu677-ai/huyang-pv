@@ -1264,7 +1264,7 @@ fn update_reference_mesh_pose_updates_layer_and_scene() -> Result<(), String> {
     use crate::document_tab::ReferenceMeshLayer;
     let mut engine = PvEngine::new();
     let tab = engine.current_mut().ok_or("expected tab")?;
-    tab.reference_meshes.push(ReferenceMeshLayer {
+    Arc::make_mut(&mut tab.reference_meshes).push(ReferenceMeshLayer {
         name: "厂房钢结构.stl".to_string(),
         source_path: "/tmp/厂房钢结构.stl".to_string(),
         raw_mesh: pv_geom::CadMesh {
@@ -1799,7 +1799,7 @@ fn test_imported_brep_edit_and_add_node_rebuilds_parametric() -> Result<(), Stri
         indices: vec![0, 1, 2],
         edge_positions: Vec::new(),
     };
-    tab.imported_brep_parts.insert(
+    Arc::make_mut(&mut tab.imported_brep_parts).insert(
         mc_id,
         document_tab::ImportedBrepPart {
             mesh: dummy_mesh,

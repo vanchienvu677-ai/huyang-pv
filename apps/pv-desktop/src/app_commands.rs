@@ -35,9 +35,6 @@ impl PvStudioApp {
             "attach.add_saddle" => {
                 self.open_new_dialog(ActiveDialog::new_saddle(di));
             }
-            "hx.stress_20k_tubes" => {
-                self.dispatch_core_command(EngineCommand::ToggleStressTubeBundle);
-            }
             "lining.configure" => {
                 self.ui.show_inspector_panel = true;
                 self.ui.inspector_tab = InspectorTab::LiningQuote;

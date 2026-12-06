@@ -1,4 +1,5 @@
 mod openings_and_clash;
+mod stress_tube_bundle;
 
 use super::*;
 #[allow(unused_imports)]
@@ -181,28 +182,6 @@ fn evaluate_u_tube_exchanger_builds_bends_baffles_and_tie_rods() {
     assert_eq!(scene.summary.instance_count % 2, 0);
     assert!(scene.summary.triangle_count > 10_000);
     assert!(scene.total_aabb.is_valid());
-}
-
-#[test]
-fn stress_tube_bundle_reaches_high_density_without_16mm_clamp() {
-    let mut doc = preset_3e_128_kettle_exchanger();
-    for ap in &mut doc.assemblies {
-        for mc in &mut ap.main_chain {
-            for att in &mut mc.attachments {
-                if let AttachmentKind::TubeBundle {
-                    tube_od_mm,
-                    pitch_mm,
-                    ..
-                } = &mut att.kind
-                {
-                    *tube_od_mm = 7.0;
-                    *pitch_mm = 8.4;
-                }
-            }
-        }
-    }
-    let scene = evaluate_document(&doc);
-    assert!(scene.summary.instance_count >= 15_000);
 }
 
 #[test]
@@ -723,6 +702,7 @@ fn head_axial_nozzles_connect_without_floating_gap() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 20,
+        standard_snapshot: None,
     };
     let scene2 = evaluate_document(&doc);
     let db = scene2.parts.iter().find(|p| p.name == "下碟形封头");
@@ -788,6 +768,7 @@ fn cone_radial_nozzle_interpolates_local_radius() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 20,
+        standard_snapshot: None,
     };
     let scene = evaluate_document(&doc);
     let noz = scene.parts.iter().find(|p| p.name == "NC_SMALL");
@@ -984,6 +965,7 @@ fn nozzle_and_equipment_flange_fastener_rules_work_end_to_end() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 1,
+        standard_snapshot: None,
     };
     let shell_id = doc.alloc_id();
     let open_noz_id = doc.alloc_id();
@@ -1187,6 +1169,7 @@ fn nozzle_and_equipment_flange_fastener_rules_work_end_to_end() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 1,
+        standard_snapshot: None,
     };
     let f1 = eq_doc.alloc_id();
     let g1 = eq_doc.alloc_id();
@@ -1733,8 +1716,7 @@ fn closed_box_mesh(triangle_count: usize) -> CadMesh {
 /// 主干不设 `RenderPart.topo_closed` 字段：拓扑闭合语义由 `SharedMesh::is_closed_solid()`
 /// 惰性判定并缓存，GPU（`buffers.rs` → Stencil 实心封口阶段）与 CPU 光栅器直接消费该标记，
 /// 非闭合薄片被排除出封口以防 Stencil 泄漏。本测试在 kernel 的全部构建入口锁定这一语义：
-/// 外部 B-Rep 构件、只读参考底模、文档求值（主链 / 附件 / 实例化批，含增量缓存复用路径）
-/// 产出的网格句柄必须「水密实体判闭合、开口薄片判不闭合」，且缓存标记与对网格的即时重算
+/// 外部 B-Rep 构件、只读参考底模、文档求值（主链 / 附件 / 实例化批，含增量缓存复用路径） 产出的网格句柄必须「水密实体判闭合、开口薄片判不闭合」，且缓存标记与对网格的即时重算
 /// 逐一吻合（防默认值 / 缓存错位造成 Stencil 泄漏或漏封口）。
 #[test]
 fn render_parts_carry_topology_closed_semantics() {
@@ -1860,8 +1842,7 @@ fn render_parts_carry_topology_closed_semantics() {
     }
 }
 
-/// 逐部件核对场景的拓扑闭合语义：缓存标记与对网格的即时重算一致，且场景同时存在
-/// 水密实体（可参与 Stencil 封口）与带三角面的部件；实例化批单元网格必须水密闭合
+/// 逐部件核对场景的拓扑闭合语义：缓存标记与对网格的即时重算一致，且场景同时存在 水密实体（可参与 Stencil 封口）与带三角面的部件；实例化批单元网格必须水密闭合
 fn assert_scene_closed_semantics_consistent(scene: &EvaluatedScene, label: &str) {
     assert!(!scene.parts.is_empty(), "{label}必须产出渲染部件");
     let mut closed_cnt = 0_usize;
@@ -1911,6 +1892,7 @@ fn manhole_standard_table_atmospheric_and_mechanisms_are_watertight() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 1,
+        standard_snapshot: None,
     };
     let shell_id = doc.alloc_id();
     let atm_id = doc.alloc_id();
@@ -2112,6 +2094,7 @@ fn oblong_manhole_21526_builds_watertight_racetrack_and_perimeter_bolts() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 1,
+        standard_snapshot: None,
     };
     let shell_id = doc.alloc_id();
     let mh_450_id = doc.alloc_id();
@@ -2223,6 +2206,7 @@ fn manhole_open_angle_kinematics_rotates_cover_and_stays_watertight() {
             notes: Vec::new(),
             checkpoints: Vec::new(),
             next_node_id: 1,
+            standard_snapshot: None,
         };
         let shell_id = doc.alloc_id();
         let swing_id = doc.alloc_id();

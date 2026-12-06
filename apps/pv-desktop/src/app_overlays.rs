@@ -736,7 +736,7 @@ impl PvStudioApp {
                     let _ = std::fs::create_dir_all(parent);
                 }
                 pv_engine::apply_export_command_target(&mut command, clean_target, clean_extra);
-                if let Some(tab_snap) = self.engine.current().cloned() {
+                if let Some(tab_snap) = self.engine.current().map(|t| t.background_snapshot()) {
                     let kind = match &*command {
                         ExportCommand::ExportStep { .. } => {
                             crate::background_tasks::TaskKind::StepExport

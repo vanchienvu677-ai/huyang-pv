@@ -691,7 +691,6 @@ pub fn infer_nozzle_wall_thickness_mm(dn_mm: f64) -> f64 {
 /// 智能解析管口表 CSV / Excel 制表符粘贴文本（自动跳过表头、支持中英文列、兼容 6~13 列）
 ///
 /// 列顺序：`位号, DN, 外伸H, 壁厚, 轴向距, 方位角[, 补强1/0[, PN[, 材料[, 法兰标准[, 型式[, 密封面[, Class]]]]]]]`
-///
 /// 票4 X2：本函数为兼容旧调用方的薄包装；需要默认值/推断值标注与跳过行原因时，
 /// 请使用 [`parse_nozzle_csv_text_outcome`]。
 #[must_use]
@@ -1018,6 +1017,7 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 100,
+        standard_snapshot: None,
     };
     doc.meta
         .set_insulation_thickness_mm(Some(spec.insulation_thickness_mm));

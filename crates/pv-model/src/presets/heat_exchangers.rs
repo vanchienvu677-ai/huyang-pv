@@ -55,6 +55,7 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
         ],
         checkpoints: Vec::new(),
         next_node_id: 100,
+        standard_snapshot: None,
     };
 
     let ap_id = doc.alloc_id();
@@ -743,6 +744,7 @@ pub fn preset_u_tube_exchanger() -> PvDocument {
         }],
         checkpoints: Vec::new(),
         next_node_id: 400,
+        standard_snapshot: None,
     };
 
     let ap_id = doc.alloc_id();

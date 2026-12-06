@@ -261,6 +261,7 @@ pub fn show_central_workspace_panel(
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.expand_to_include_rect(central_rect);
             show_document_tab_bar(ui, engine, ui_state, actions);
+            show_standard_snapshot_banner(ui, engine, actions);
 
             let events = if let Some(tab) = engine.current_mut() {
                 let scene_arc = Arc::clone(&tab.scene);
@@ -297,6 +298,48 @@ pub fn show_central_workspace_panel(
                 show_empty_doc_onboarding(&ctx, central_rect, actions);
             }
         });
+}
+
+/// 顶部标准快照差异轻量提示条（第 2C-B 批：只读提示，绝不擅自重算改数）
+///
+/// 打开历史工程且其标准快照与当前程序存在差异时展示一行提示：
+/// 默认保持工程原口径不变，仅提供「应用最新标准并锁定」的显式操作入口。
+fn show_standard_snapshot_banner(
+    ui: &mut egui::Ui,
+    engine: &PvEngine,
+    actions: &mut Vec<UiAction>,
+) {
+    let Some(notice) = engine.current_standard_upgrade_notice() else {
+        return;
+    };
+    if !notice.has_diff {
+        return;
+    }
+    let lock_hint = if notice.locked {
+        "已锁定原口径"
+    } else {
+        "未锁定"
+    };
+    let domains = notice.changed_domains.join("；");
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.label(egui::RichText::new("⚠").color(theme::WARN).small());
+        ui.label(
+            egui::RichText::new(format!(
+                "标准快照差异：{domains}（{lock_hint}，未自动重算改数）"
+            ))
+            .small()
+            .color(theme::TEXT_SECONDARY),
+        );
+        if ui
+            .small_button("应用最新标准并锁定")
+            .on_hover_text("仅更新标准目录与公式锁定指纹，不改动任何模型数值")
+            .clicked()
+        {
+            actions.push(UiAction::ApplyLatestStandardsSnapshot);
+        }
+    });
+    ui.separator();
 }
 
 fn show_document_tab_bar(

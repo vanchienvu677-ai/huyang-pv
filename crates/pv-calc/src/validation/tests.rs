@@ -332,6 +332,7 @@ fn spherical_dished_head_uses_gb150_formulas_without_false_positive() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 10,
+        standard_snapshot: None,
     };
     let ok_issues = DocumentValidator::validate(&make_hemi_doc(16.0));
     assert!(
@@ -466,6 +467,7 @@ fn head_and_cone_nozzles_trigger_sec25_and_drc3() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 10,
+        standard_snapshot: None,
     };
     let cone_issues = DocumentValidator::validate(&cone_doc);
     assert!(
@@ -571,6 +573,7 @@ fn drc_flg_paired_equipment_flange_checks_facing_pn_and_bolts() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 20,
+        standard_snapshot: None,
     };
 
     // 1. T 与 G 正确配对且同 PN/螺栓数 → 不报 [DRC-FLG]
@@ -692,6 +695,7 @@ fn top_saddle_does_not_falsely_trigger_drc4_against_bottom_nozzle() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 10,
+        standard_snapshot: None,
     };
     let issues = DocumentValidator::validate(&doc);
     assert!(

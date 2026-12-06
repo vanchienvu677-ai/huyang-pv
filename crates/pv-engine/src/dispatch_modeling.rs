@@ -5,6 +5,8 @@
 
 #![allow(clippy::collapsible_if)]
 
+use std::sync::Arc;
+
 use crate::engine_error::EngineError;
 use crate::{CommandOutcome, PvEngine, ReferenceMeshLayer, lookup_gb150_material, nozzle_schedule};
 use pv_calc::{LadderPlatformPlanner, TowerPlatformBatchConfig};
@@ -590,7 +592,7 @@ impl PvEngine {
             return Err(EngineError::NoActiveDocument);
         };
         let had_valid_aabb = tab.scene.total_aabb.is_valid();
-        tab.reference_meshes.push(ReferenceMeshLayer {
+        Arc::make_mut(&mut tab.reference_meshes).push(ReferenceMeshLayer {
             name: name.clone(),
             source_path: path.clone(),
             raw_mesh,

@@ -46,6 +46,7 @@ fn build_quad_shell_triple_saddle_doc() -> PvDocument {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 9000,
+        standard_snapshot: None,
     };
 
     let saddle_ids = [doc.alloc_id(), doc.alloc_id(), doc.alloc_id()];
@@ -446,6 +447,7 @@ fn build_single_shell_nozzle_doc() -> PvDocument {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 6000,
+        standard_snapshot: None,
     };
     let ap_id = doc.alloc_id();
     let nozzle_id = doc.alloc_id();

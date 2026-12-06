@@ -596,7 +596,7 @@ pub fn show_drawing_2d_preview_window(
                             ) == Some((tab.tab_uid, tab.scene.revision));
                         if !active_matches {
                             *pending_key = Some(desired_key.clone());
-                            let tab_snap = tab.clone();
+                            let tab_snap = tab.background_snapshot();
                             let key_clone = desired_key;
                             let mode_val = *mode;
                             let opts_clone = opts.clone();

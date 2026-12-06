@@ -1,7 +1,6 @@
 //! L1 压力容器三维装配点文档模型（Model + Data）
 //!
-//! 对齐 GHPV V2.1 的 `GHPV Document → 装配点(立/卧/斜) → 主构件链 → 附属件寄生树` 结构，
-//! 并融合智能制造报工状态、特种防腐内衬工艺配方及 3D 检查点/批注能力。
+//! 对齐行业通用「文档 → 装配点(立/卧/斜) → 主构件链 → 附属件寄生树」结构，融合智能制造报工状态、特种防腐内衬工艺配方及 3D 检查点/批注能力。
 
 mod attachment_std_fields;
 mod attachments;
@@ -12,6 +11,7 @@ pub mod presets;
 pub mod skirt_chair;
 pub mod spec;
 mod specs;
+pub mod standard_snapshot;
 pub mod tech_spec_access;
 use attachments::default_true;
 pub use attachments::{
@@ -408,7 +408,7 @@ impl Default for LiningSpec {
     }
 }
 
-/// 设备主材预设（借鉴参考底模`mainmt`：先设定主壳体/接管/锻件/紧固件/垫片/支座默认材质，后续所有新建弹窗自动继承）
+/// 设备主材预设（先设定主壳体/接管/锻件/紧固件/垫片/支座默认材质，后续所有新建弹窗自动继承）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct MaterialPreset {

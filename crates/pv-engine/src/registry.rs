@@ -172,11 +172,12 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "hx.stress_20k_tubes",
-            title: "换热器：切换 20,000 根万管 GPU 实例化压测",
+            title: "换热器：万管渲染开发自检（隔离副本）",
             category: "换热器",
             shortcut: "",
-            description: "验证万管级 60fps 实例化渲染与抽芯爆炸",
-            palette_visible: true,
+            description: "仅在开发模式开放：于独立临时副本上验证万管级实例化渲染，不改动当前工程",
+            // 正式生产界面（命令面板）一律隐藏，仅 --dev 开发模式入口可达
+            palette_visible: false,
         },
         RegisteredCommand {
             id: "lining.configure",

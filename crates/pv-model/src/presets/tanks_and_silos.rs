@@ -38,6 +38,7 @@ pub fn preset_spherical_tank() -> PvDocument {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 300,
+        standard_snapshot: None,
     };
 
     let ap_id = doc.alloc_id();
@@ -164,6 +165,7 @@ pub fn preset_t301_atmospheric_storage_tank() -> PvDocument {
         }],
         checkpoints: Vec::new(),
         next_node_id: 500,
+        standard_snapshot: None,
     };
 
     let ap_id = doc.alloc_id();
@@ -374,6 +376,7 @@ pub fn preset_s401_industrial_silo() -> PvDocument {
         }],
         checkpoints: Vec::new(),
         next_node_id: 600,
+        standard_snapshot: None,
     };
 
     let ap_id = doc.alloc_id();

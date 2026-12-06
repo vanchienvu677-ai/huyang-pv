@@ -1214,7 +1214,7 @@ pub(super) fn try_show_export_and_file_io(
 
                     gh_group_box(
                         ui,
-                        "二、本地工作区默认目录 (projects/ · output/ · backups/)",
+                        "二、项目工作区目录（模型 / 输出 / 备份）",
                         |ui| {
                             ui.label(
                                 RichText::new(format!(

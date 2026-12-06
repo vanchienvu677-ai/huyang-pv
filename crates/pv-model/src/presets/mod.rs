@@ -30,6 +30,7 @@ pub fn empty_document(index: usize) -> PvDocument {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 10,
+        standard_snapshot: None,
     };
     let ap_id = doc.alloc_id();
     doc.assemblies.push(AssemblyPoint {

@@ -289,7 +289,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
             ui.close();
         }
         ui.separator();
-        if ui.button("立即备份至 backups/ 目录").clicked() {
+        if ui.button("立即创建本地备份").clicked() {
             app.perform_backup_now(true);
             ui.close();
         }
@@ -769,7 +769,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         ui.menu_button("插件", |ui| {
             if app.io.plugins.plugins.is_empty() {
                 ui.label(
-                    RichText::new("plugins/ 目录下暂无插件")
+                    RichText::new("扩展目录暂无可用插件")
                         .size(theme::FONT_LABEL)
                         .color(theme::TEXT_MUTED),
                 );
@@ -807,7 +807,7 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 }
             }
             ui.separator();
-            if ui.button("刷新插件列表 (plugins/)").clicked() {
+            if ui.button("刷新扩展插件列表").clicked() {
                 app.reload_plugins();
                 ui.close();
             }

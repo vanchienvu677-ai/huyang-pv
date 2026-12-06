@@ -304,6 +304,11 @@ pub struct PvDocument {
     pub checkpoints: Vec<NamedCheckpoint>,
     /// 下一个分配的节点 ID
     pub next_node_id: NodeId,
+    /// 老项目标准快照锁定（保存/新建时记录的标准目录与公式版本指纹；
+    /// 旧 `.pvdoc` 不带此字段时反序列化为 `None`，100% 向后兼容，
+    /// 打开历史工程默认保持原口径不擅自重算改数）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standard_snapshot: Option<crate::standard_snapshot::StandardSnapshotLock>,
 }
 
 /// 主构件工程计算几何与统计快照（单重、容积、内外表面积、质心偏移、下料展开长）

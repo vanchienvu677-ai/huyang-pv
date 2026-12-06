@@ -4,8 +4,8 @@ use super::{CappWeldsCache, ProjectDialog, ProjectDialogFrameState};
 use crate::PvStudioApp;
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
-    CappEngine, ChamberPlotPoint, IssueSeverity, MediumHazardGroup, QuoteEngine,
-    StrengthReportEngine, Tsg21ClassificationResult, VesselCategory, WeldClass,
+    CappEngine, ChamberPlotPoint, IssueSeverity, MediumHazardGroup, StrengthReportEngine,
+    Tsg21ClassificationResult, VesselCategory, WeldClass,
 };
 use pv_model::policy::csv_escape;
 use pv_ui_kit::theme;
@@ -117,37 +117,33 @@ pub(super) fn try_show_capp_strength(
                 [880.0, 560.0],
                 keep_open,
                 |ui| {
+                    let mut spawn_capp_job = false;
                     if let Some(tab) = app.engine.current() {
                         let need_rebuild = cache.as_ref().is_none_or(|c| {
                             c.tab_uid != tab.tab_uid || c.scene_revision != tab.scene.revision
                         });
                         if need_rebuild {
-                            let data = (|| {
-                                let card = CappEngine::generate(
-                                    &tab.doc,
-                                    &tab.scene,
-                                    &tab.pricing_profile,
-                                )
-                                .ok()?;
-                                let rep = tab.quote_cache.clone().or_else(|| {
-                                    QuoteEngine::evaluate(
-                                        &tab.doc,
-                                        &tab.scene,
-                                        &tab.pricing_profile,
-                                    )
-                                    .ok()
-                                    .map(Arc::new)
-                                })?;
-                                Some((Arc::new(card), rep))
-                            })();
+                            // 第 2C-B 批：工艺卡与报价首次核算迁后台线程（独立槽位），
+                            // 主线程仅展示「计算中…」，回传经三元组令牌校验后回填缓存
+                            spawn_capp_job = true;
                             *cache = Some(Box::new(CappWeldsCache {
                                 tab_uid: tab.tab_uid,
                                 scene_revision: tab.scene.revision,
-                                data,
+                                data: None,
                             }));
                         }
                     } else {
                         *cache = None;
+                    }
+                    if spawn_capp_job {
+                        crate::async_jobs::spawn_capp_process_job(app);
+                    }
+                    if cache.as_ref().is_some_and(|c| c.data.is_none()) {
+                        ui.label(
+                            RichText::new("⏳ 正在后台生成 CAPP 制造工艺过程卡与焊缝汇总…")
+                                .size(12.0)
+                                .color(theme::ACCENT_DARK),
+                        );
                     }
                     if let Some((card, rep)) = cache.as_ref().and_then(|c| c.data.as_ref()) {
                         has_data.set(true);

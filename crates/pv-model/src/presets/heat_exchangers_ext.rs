@@ -48,6 +48,7 @@ pub fn preset_e301_spiral_wound_exchanger() -> PvDocument {
         }],
         checkpoints: Vec::new(),
         next_node_id: 700,
+        standard_snapshot: None,
     };
 
     let ap_id = doc.alloc_id();
@@ -288,6 +289,7 @@ pub fn preset_aes_floating_head_exchanger() -> PvDocument {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 800,
+        standard_snapshot: None,
     };
 
     let ap_id = doc.alloc_id();

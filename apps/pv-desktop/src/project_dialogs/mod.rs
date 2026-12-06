@@ -5,6 +5,8 @@
 mod capp_strength;
 mod file_io;
 mod tech_quote_bom;
+#[cfg(test)]
+mod tech_quote_bom_tests;
 pub(crate) mod tech_spec_dialog;
 
 /// 仅限 crate 内复用的用户配置目录定位（AI 偏好文件同目录落盘）
