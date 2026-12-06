@@ -603,10 +603,11 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
         Some(76.1),
         "自由函数应与 StandardsCatalog 共享唯一查表实现"
     );
-    // GB/T 17395-2024 纠偏后 DN65 系列 2（77.0）已补录，仍要求精确命中、禁止回退相邻 DN
+    // 化工配管 B 系列（GB/T 9124.1-2019 表1 / HG/T 20553 口径）：DN65 B=73.0；
+    // GB/T 17395 系列 2 的 77.0 只存在于独立对照表，禁止串入配管主表
     let pipe_65_b =
         StandardsCatalog::find_steel_pipe(65, PipeSeries::SeriesB).ok_or("pipe DN65 B")?;
-    assert_eq!(pipe_65_b.od_mm, 77.0);
+    assert_eq!(pipe_65_b.od_mm, 73.0);
     assert!(
         StandardsCatalog::find_steel_pipe(500, PipeSeries::SeriesB).is_none(),
         "未收录大口径不得命中最近 DN"
