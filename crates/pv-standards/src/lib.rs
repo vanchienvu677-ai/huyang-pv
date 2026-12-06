@@ -184,9 +184,10 @@ pub use skirt_chair_tables::{
     SKIRT_CHAIR_TRANSCRIPTION_REVIEWED, SkirtChairDimRecord, find_skirt_chair_dim,
 };
 pub use steel_pipes::{
-    PIPE_SCHEDULE_SPECS, PipeScheduleSpec, PipeSeries, STEEL_PIPE_STANDARDS, SteelPipeRecord,
-    find_pipe_schedule_exact, find_steel_pipe, lookup_pipe_od_by_series,
-    lookup_pipe_schedule_wall_mm, pipe_linear_weight_kg_m,
+    Gbt17395PipeOd, PIPE_OD_SERIES_GBT_17395, PIPE_SCHEDULE_SPECS, PipeScheduleSpec, PipeSeries,
+    STEEL_PIPE_STANDARDS, SteelPipeRecord, find_pipe_schedule_exact, find_steel_pipe,
+    lookup_pipe_od_by_series, lookup_pipe_schedule_wall_mm, pipe_linear_weight_kg_m,
+    pipe_od_by_gbt17395_series,
 };
 pub use structural_steel::{
     STRUCTURAL_SECTION_STANDARDS, StructuralSectionKind, StructuralSectionRecord,
