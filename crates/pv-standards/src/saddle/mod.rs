@@ -1,5 +1,6 @@
 pub mod tables;
 pub mod types;
+pub mod zick_nbt47042;
 
 /// 鞍座表（NB/T 47065.1）录入核验旗。
 ///
