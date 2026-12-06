@@ -5,6 +5,7 @@
 //! - 严禁依赖同层 L3 crate（`pv-fab-quote` / `pv-viewport` / `pv-storage`）与任何 GUI/GPU 库
 //! - 全线零 `unsafe`、`unwrap`、`expect`、`panic`、`todo!`
 
+pub mod bom_workbook;
 pub mod csv;
 pub mod dto;
 pub mod dwg;
@@ -17,11 +18,19 @@ pub mod issue_gate;
 pub mod layout_ir;
 pub mod mesh_export;
 pub mod pdms;
+pub mod rev_diff;
 pub mod sei_gate;
 pub mod sha256;
 pub mod step;
 pub mod word;
+pub mod xlsx_writer;
 
+pub use bom_workbook::{
+    BomWorkbookInput, ExcelBomLine, ExcelBomSnapshot, ExcelProcurementRow, ExcelProcurementSource,
+    ExcelProcurementUnit, ExcelQuoteColumns, ExcelQuoteSummary, ExcelStandardMark,
+    derive_procurement_from_snapshot, export_bom_workbook_xlsx_to_bytes,
+    export_bom_workbook_xlsx_to_file,
+};
 pub use csv::{
     TechSpecRow, TechSpecTable, export_tech_spec_csv_to_file, export_tech_spec_csv_to_string,
 };
@@ -60,6 +69,12 @@ pub use mesh_export::{
     export_mesh_to_file,
 };
 pub use pdms::{PdmsExportOptions, export_pdms_macro_to_file, export_pdms_macro_to_string};
+pub use rev_diff::{
+    AffectedComponent, BomChangeSummary, BomLineChange, ChangeKind, CuttingImpact,
+    DesignRevisionSnapshot, FieldChange, ParamChange, QuoteChangeReport, QuoteItemChange, RevParam,
+    RevisionChangeReport, WeldChange, diff_revisions, export_rev_diff_xlsx_to_bytes,
+    export_rev_diff_xlsx_to_file, rev_diff_report_csv, rev_diff_report_markdown,
+};
 pub use step::{
     StepExportMode, StepExportOptions, StepUpAxis, export_step_to_file, export_step_to_string,
 };
