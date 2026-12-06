@@ -2,6 +2,8 @@ name: Release
 
 # 发版产物工作流（票4 泳道 T4-D）：
 # - 手动触发（可显式传版本）或推送 v* 标签触发；
+# - 三个平台使用同一 GITHUB_RUN_NUMBER 作为 PVSTUDIO_BUILD_ID；
+#   SemVer 保持 Cargo 工作区版本，构建号只标识本次工作流产物。
 # - 三平台构建产物：macOS .app（旁装 zip）、Windows Inno Setup 安装包、
 #   Linux 无头 server/cli 二进制包；
 # - 版本号一律实读根 Cargo.toml [workspace.package]（或与显式输入/标签一致），
@@ -97,11 +99,14 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: cargo build --locked --release
+        env:
+          PVSTUDIO_BUILD_ID: ${{ github.run_number }}
         run: cargo build --locked --release -p pv-desktop
 
       - name: 组装 .app（旁装目录 dist/，含签名占位逻辑）
         env:
           PVSTUDIO_SIGN_IDENTITY: ${{ secrets.PVSTUDIO_SIGN_IDENTITY }}
+          PVSTUDIO_BUILD_ID: ${{ github.run_number }}
         run: |
           ./packaging/macos/package-macos-app.sh \
             --skip-build --no-smoke \
@@ -138,6 +143,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: cargo build --locked --release
+        env:
+          PVSTUDIO_BUILD_ID: ${{ github.run_number }}
         run: cargo build --locked --release -p pv-desktop
 
       - name: 安装 Inno Setup
@@ -175,6 +182,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: cargo build --locked --release（无头成员）
+        env:
+          PVSTUDIO_BUILD_ID: ${{ github.run_number }}
         run: cargo build --locked --release -p pv-server -p pv-cli
 
       - name: 打 tar.gz
