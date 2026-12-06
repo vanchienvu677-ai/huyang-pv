@@ -1,14 +1,12 @@
 //! 主构件三段式参数对话框（封头、筒体、锥壳、设备法兰、球冠/碟形封头、膨胀节、裙座、垫片、管板、平盖）
 
 use super::*;
+#[path = "main_parts_head.rs"]
+mod head_standard;
 use crate::dialog_helpers::{
     StandardDrivenHeaderState, gh_conformance_banner_ui, render_material_mech_card,
     render_standard_driven_header,
 };
-use pv_standards::{
-    HeadActual, HeadStandardType, check_head_conformance, check_head_conformance_for_type,
-};
-
 /// 筒体始端/末端相邻承压构件的识别结果：`Some((构件名, 名义壁厚 mm))`。
 ///
 /// 用于不等厚对焊削边校核（GB/T 150.4-2024）。抽成别名是为了避免在闭包签名与
@@ -547,30 +545,14 @@ pub(super) fn try_show_main_part_dialog(
 
             let is_edit = edit_id.is_some();
             let std_id = egui::Id::NULL.with(("pv_eh_std_hdr", edit_id.unwrap_or(0)));
-            let selected_head_type = HeadStandardType::from_code(head_type);
-            let std_head = selected_head_type.and_then(|head_type| {
-                StandardsCatalog::find_head_by_type(head_type, (*di_mm).round() as u32)
-            });
-            let initial_head_actual = HeadActual {
-                inner_diameter_mm: Some(*di_mm),
-                straight_flange_mm: Some(*straight_flange_mm),
-                inner_depth_hi_mm: Some(*di_mm * 0.25),
-                crown_radius_mm: None,
-                knuckle_radius_mm: None,
-            };
-            let init_eh_dev = selected_head_type
-                .map_or_else(
-                    || check_head_conformance(None, initial_head_actual, None),
-                    |head_type| {
-                        check_head_conformance_for_type(
-                            head_type,
-                            std_head,
-                            initial_head_actual,
-                            None,
-                        )
-                    },
-                )
-                .is_non_standard();
+            let (selected_head_type, std_head) = head_standard::selected_record(head_type, *di_mm);
+            let init_eh_dev = head_standard::conformance(
+                selected_head_type,
+                std_head,
+                *di_mm,
+                *straight_flange_mm,
+            )
+            .is_non_standard();
             let mut std_hdr = ctx
                 .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
                 .unwrap_or_else(|| {
@@ -604,23 +586,11 @@ pub(super) fn try_show_main_part_dialog(
                         *straight_flange_mm = rec.straight_flange_h;
                         *standard = std_hdr.standard_code.clone();
                     }
-                    let current_head_actual = HeadActual {
-                        inner_diameter_mm: Some(*di_mm),
-                        straight_flange_mm: Some(*straight_flange_mm),
-                        inner_depth_hi_mm: Some(*di_mm * 0.25),
-                        crown_radius_mm: None,
-                        knuckle_radius_mm: None,
-                    };
-                    let eh_conf = selected_head_type.map_or_else(
-                        || check_head_conformance(None, current_head_actual, None),
-                        |head_type| {
-                            check_head_conformance_for_type(
-                                head_type,
-                                std_head,
-                                current_head_actual,
-                                None,
-                            )
-                        },
+                    let eh_conf = head_standard::conformance(
+                        selected_head_type,
+                        std_head,
+                        *di_mm,
+                        *straight_flange_mm,
                     );
                     gh_conformance_banner_ui(ui, &eh_conf);
                     ui.add_space(3.0);

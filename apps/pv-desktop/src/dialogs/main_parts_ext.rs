@@ -130,7 +130,6 @@ pub(super) fn try_show_main_part_ext_dialog(
                             ui.checkbox(flipped, "作为左/下封头");
                             ui.end_row();
                         });
-
                         let dn_u32 = di_mm.round() as u32;
                         let selected_type = pv_standards::HeadStandardType::from_code(head_type);
                         let selected_type_matches_geometry = selected_type.is_some_and(|selected| {
@@ -176,7 +175,6 @@ pub(super) fn try_show_main_part_ext_dialog(
                                 *standard = h.standard.to_string();
                             }
                         }
-
                         let canvas =
                             diagrams::diagram_zoom_canvas(ui, "spherical_head_zoom", 230.0, 200.0);
                         diagrams::draw_spherical_dished_head_diagram(
@@ -191,7 +189,6 @@ pub(super) fn try_show_main_part_ext_dialog(
                             *straight_flange_mm,
                         );
                     });
-
                     let dn_u32 = di_mm.round() as u32;
                     let selected_type = pv_standards::HeadStandardType::from_code(head_type);
                     let std_head = selected_type.and_then(|selected| {

@@ -437,7 +437,6 @@ pub fn describe_selected_sub_part(
         let att = doc.find_attachment(parent_id)?;
         (att.name.clone(), att.material.clone())
     };
-
     let (category, standard, description) = classify_sub_part(sub_name);
     let (material, rows) = build_sub_part_rows(
         doc,
@@ -448,7 +447,6 @@ pub fn describe_selected_sub_part(
         &parent_name,
         &parent_material,
     );
-
     Some(SubPartInspectorDetail {
         sub_name: sub_name.to_string(),
         category,
@@ -461,7 +459,6 @@ pub fn describe_selected_sub_part(
         rows,
     })
 }
-
 fn find_parent_shell_dn(doc: &PvDocument, att_id: NodeId) -> u32 {
     doc.assemblies
         .iter()

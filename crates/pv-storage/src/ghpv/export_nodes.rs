@@ -1072,7 +1072,6 @@ pub(super) fn build_ghpv_attachment_node(
                     }),
                 );
             }
-
             let mut tube_props = HashMap::new();
             tube_props.insert("PartName".to_string(), ghpv_prop("零件名称", "换热管"));
             tube_props.insert(
