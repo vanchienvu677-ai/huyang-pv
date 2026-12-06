@@ -2660,6 +2660,7 @@ fn make_doc_with_main(kind: MainComponentKind) -> PvDocument {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 100,
+        standard_snapshot: None,
     }
 }
 
@@ -3467,7 +3468,6 @@ fn make_att(kind: &AttachmentKind) -> Attachment {
 // ---------------------------------------------------------------------------
 
 /// 锥壳折边直边高 h1/h2=0 的往返丢失
-///
 /// 证据：`constructors_from_model.rs:721-722` 将 h1/h2 固定反建为 25.0（不从
 /// `MainPartExtraMeta` 读取），而 `constructors.rs:131-136` 的 hydrate 恢复臂仅在
 /// `extra.cone_h1_mm > 0.0` 时生效——用户把直边高填 0（无折边）提交后，

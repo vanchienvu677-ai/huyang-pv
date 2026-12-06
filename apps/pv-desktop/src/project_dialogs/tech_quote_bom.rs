@@ -14,8 +14,8 @@ use crate::dialog_helpers::{
 };
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, ScrollArea, Stroke};
 use pv_engine::{
-    EngineCommand, GrooveParams, GrooveType, PricingProfile, QuoteEngine, TechReqCategory,
-    TechReqClause, TechReqOptions, WeightSource, assemble_document_tech_reqs, compute_groove_area,
+    EngineCommand, GrooveParams, GrooveType, PricingProfile, TechReqCategory, TechReqClause,
+    TechReqOptions, WeightSource, assemble_document_tech_reqs, compute_groove_area,
     format_tech_reqs_numbered, round_cent,
 };
 use pv_model::policy::csv_escape;
@@ -739,16 +739,28 @@ pub(super) fn try_show_tech_quote_bom(
 
                     ui.separator();
                     // 按 (tab_uid, scene_revision, profile) 缓存 14 列报价结果，避免每帧重算
+                    let mut spawn_quote14_job = false;
                     if let Some(tab) = app.engine.current() {
+                        let matches_tab_profile = *profile == tab.pricing_profile;
                         let need_rebuild = cache.as_ref().is_none_or(|c| {
                             c.tab_uid != tab.tab_uid
                                 || c.scene_revision != tab.scene.revision
                                 || c.profile != *profile
+                                // 第 2C-B 批：后台报价落账后（report 由空转有）拾取最新缓存
+                                || (c.report.is_none()
+                                    && matches_tab_profile
+                                    && tab.quote_cache.is_some())
                         });
                         if need_rebuild {
-                            let rep = QuoteEngine::evaluate(&tab.doc, &tab.scene, profile)
-                                .ok()
-                                .map(Arc::new);
+                            // 首次重算迁后台线程（自定义单价表随任务下发独立槽位），
+                            // 主线程只展示「计算中…」，令牌校验回填后下帧自然拾取
+                            spawn_quote14_job = (matches_tab_profile && tab.quote_cache.is_none())
+                                || !matches_tab_profile;
+                            let rep = if matches_tab_profile {
+                                tab.quote_cache.clone()
+                            } else {
+                                None
+                            };
                             *cache = Some(Box::new(Quote14Cache {
                                 tab_uid: tab.tab_uid,
                                 scene_revision: tab.scene.revision,
@@ -758,6 +770,17 @@ pub(super) fn try_show_tech_quote_bom(
                         }
                     } else {
                         *cache = None;
+                    }
+                    if spawn_quote14_job {
+                        let p14 = cache.as_ref().map(|c| c.profile.clone());
+                        crate::async_jobs::spawn_async_quote_compute_for(app, p14);
+                    }
+                    if cache.as_ref().is_some_and(|c| c.report.is_none()) {
+                        ui.label(
+                            RichText::new("⏳ 正在后台核算 14 列报价，完成后自动刷新…")
+                                .size(12.0)
+                                .color(theme::ACCENT_DARK),
+                        );
                     }
                     if let Some(rep) = cache.as_ref().and_then(|c| c.report.as_ref()) {
                         let c = &rep.columns;
@@ -1195,16 +1218,19 @@ pub(super) fn try_show_tech_quote_bom(
                 [1140.0, 600.0],
                 &mut keep_open,
                 |ui| {
+                    let mut spawn_quote_job = false;
                     if let Some(tab) = app.engine.current() {
                         let need_rebuild = cache.as_ref().is_none_or(|c| {
-                            c.tab_uid != tab.tab_uid || c.scene_revision != tab.scene.revision
+                            c.tab_uid != tab.tab_uid
+                                || c.scene_revision != tab.scene.revision
+                                // 第 2C-B 批：后台报价落账后（report 由空转有）拾取最新缓存
+                                || (c.report.is_none() && tab.quote_cache.is_some())
                         });
                         if need_rebuild {
-                            let rep = tab.quote_cache.clone().or_else(|| {
-                                QuoteEngine::evaluate(&tab.doc, &tab.scene, &tab.pricing_profile)
-                                    .ok()
-                                    .map(Arc::new)
-                            });
+                            // 首次报价重算迁后台线程：主线程只展示「计算中…」，
+                            // 回传经三元组令牌校验落账后此处下帧自然拾取
+                            spawn_quote_job = tab.quote_cache.is_none();
+                            let rep = tab.quote_cache.clone();
                             *cache = Some(Box::new(BomDialogCache {
                                 tab_uid: tab.tab_uid,
                                 scene_revision: tab.scene.revision,
@@ -1214,6 +1240,16 @@ pub(super) fn try_show_tech_quote_bom(
                         }
                     } else {
                         *cache = None;
+                    }
+                    if spawn_quote_job {
+                        crate::async_jobs::spawn_async_quote_compute(app);
+                    }
+                    if cache.as_ref().is_some_and(|c| c.report.is_none()) {
+                        ui.label(
+                            RichText::new("⏳ 正在后台核算 14 列报价与 BOM 明细，完成后自动刷新…")
+                                .size(12.0)
+                                .color(theme::ACCENT_DARK),
+                        );
                     }
                     if let Some((eq_name, rep)) = cache
                         .as_ref()
@@ -1327,11 +1363,8 @@ pub(super) fn try_show_tech_quote_bom(
 
                         ui.add_space(4.0);
                         // 三视图切换页签 + 实时过滤
-                        let mut bom_tab_idx = match *active_tab {
-                            BomViewTab::DetailBySection => 0usize,
-                            BomViewTab::MaterialSummary => 1usize,
-                            BomViewTab::NozzleGrouped => 2usize,
-                        };
+                        // C 风格枚举按声明序取判别值（0/1/2），等价于逐变体匹配
+                        let mut bom_tab_idx = *active_tab as usize;
                         gh_tab_bar(
                             ui,
                             &mut bom_tab_idx,
@@ -2584,7 +2617,7 @@ fn cols_extra_ui(
 }
 
 /// 在文档主构件和附属件中匹配最贴近指定 BOM 行（先全树精确名称匹配，再按管口分组/子串回落）的节点 ID
-fn find_matching_node_id(
+pub(crate) fn find_matching_node_id(
     doc: &pv_model::PvDocument,
     item_name: &str,
     nozzle_group: Option<&str>,
@@ -2849,57 +2882,4 @@ fn write_bom_detail_xlsx_to_file(
         let _ = std::fs::create_dir_all(parent);
     }
     std::fs::write(path, bytes).map_err(|e| format!("保存 {path} 失败: {e}"))
-}
-
-#[cfg(test)]
-mod t2c_bom_tests {
-    use super::*;
-    use pv_standards::{DimDeviation, StandardConformance};
-
-    #[test]
-    fn test_bom_excel_export_highlights_nonstandard_and_deviations() {
-        let mut doc = pv_model::presets::preset_v1101_vertical_ptfe_tank();
-        let tab = pv_engine::DocumentTab::from_document(doc.clone());
-        let rep = QuoteEngine::evaluate(&tab.doc, &tab.scene, &tab.pricing_profile);
-        assert!(rep.is_ok());
-        if let Ok(mut report) = rep {
-            // 构造一条偏离标准的非标改制项用于验证 Excel 非标列与红字样式导出
-            if let Some(first) = report.bom.items.first_mut() {
-                first.standard_status = StandardConformance::ModifiedFromStandard {
-                    base_standard: "HG/T 20592-2009".to_string(),
-                    deviations: vec![DimDeviation {
-                        field: "外径D".to_string(),
-                        actual_mm: 230.0,
-                        standard_mm: 220.0,
-                    }],
-                    custom_drawing_no: None,
-                };
-            }
-            let bytes_res = build_bom_detail_xlsx_bytes(&report, "V-1101", "衬氟立式储罐");
-            assert!(bytes_res.is_ok());
-            if let Ok(bytes) = bytes_res {
-                let arch_res = zip::ZipArchive::new(std::io::Cursor::new(bytes));
-                assert!(arch_res.is_ok());
-                if let Ok(mut arch) = arch_res {
-                    use std::io::Read as _;
-                    let mut sheet_xml = String::new();
-                    let s1 = arch.by_name("xl/worksheets/sheet1.xml");
-                    assert!(s1.is_ok());
-                    if let Ok(mut f) = s1 {
-                        let _ = f.read_to_string(&mut sheet_xml);
-                    }
-                    assert!(sheet_xml.contains("标准符合性"));
-                    assert!(sheet_xml.contains("偏差说明"));
-                    assert!(sheet_xml.contains("非标(改自 HG/T 20592-2009)"));
-                    assert!(sheet_xml.contains("s=\"2\""));
-                }
-            }
-        }
-        // 双击聚焦查找可用性测试
-        doc.assemblies[0].name = "主装配".to_string();
-        if let Some(mc) = doc.assemblies[0].main_chain.first() {
-            let found = find_matching_node_id(&doc, &mc.name, None);
-            assert_eq!(found, Some(mc.id));
-        }
-    }
 }

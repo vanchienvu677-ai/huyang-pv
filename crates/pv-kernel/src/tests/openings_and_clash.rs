@@ -281,6 +281,7 @@ fn custom_assembly_frame_evaluates_reverse_vertical_and_rotated_horizontal() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 20,
+        standard_snapshot: None,
     };
 
     let scene = evaluate_document(&doc);
@@ -379,6 +380,7 @@ fn ring_platform_opposite_nozzle_has_no_false_clash() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 10,
+        standard_snapshot: None,
     };
 
     let scene = evaluate_document(&doc);
@@ -470,6 +472,7 @@ fn close_nozzles_distinguish_hard_clash_and_measured_clearance() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 10,
+        standard_snapshot: None,
     };
 
     // 管外壁半径 56mm，两管中心距 132mm => 净距约 20mm（触发净距预警）
@@ -592,6 +595,7 @@ fn eccentric_head_nozzles_separate_cleanly_along_axial_direction() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 10,
+        standard_snapshot: None,
     };
     let scene = evaluate_document(&doc);
     let p0 = scene.parts.iter().find(|p| p.name == "H_0");
@@ -680,6 +684,7 @@ fn stacked_top_and_bottom_saddles_have_zero_clash() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 10,
+        standard_snapshot: None,
     };
     let scene = evaluate_document(&doc);
     let bot = scene.parts.iter().find(|p| p.name == "底部鞍座");
@@ -780,6 +785,7 @@ fn horizontal_vessel_top_platform_clears_top_nozzle_and_bottom_saddle() {
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 10,
+        standard_snapshot: None,
     };
     let scene = evaluate_document(&doc);
     let plat = scene.parts.iter().find(|p| p.name == "卧式平台");

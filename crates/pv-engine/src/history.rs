@@ -114,7 +114,7 @@ pub(crate) fn command_history_meta(cmd: &EngineCommand) -> (&'static str, String
             ("修改内衬配方", "更新特种防腐内衬".to_string(), None)
         }
         EngineCommand::ToggleStressTubeBundle => {
-            ("切换万管模式", "切换万管管束压测模式".to_string(), None)
+            ("万管渲染自检", "在隔离副本上切换万管密度".to_string(), None)
         }
         EngineCommand::AddReviewNote { target_node, .. } => {
             ("添加批注", "新增审图批注".to_string(), *target_node)

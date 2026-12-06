@@ -2293,6 +2293,7 @@ fn nozzle_mating_fasteners_and_manhole_blind_roundtrip() -> Result<(), Box<dyn s
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: 1,
+        standard_snapshot: None,
     };
     let ap_id = doc.alloc_id();
     let shell_id = doc.alloc_id();
@@ -2583,8 +2584,7 @@ fn legacy_chinese_tech_spec_keys_survive_ghpv_export() -> Result<(), StorageErro
     assert_eq!(back.meta.working_temp_c(), Some(110.0));
     // GHPV 根 contrast 始终携带 NDE 原生字段（schema 骨架默认 RT / 100% /
     // NB/T 47013.2-2015 / AB / II）。导入时 bridge_ghpv_root_engineering_params
-    // 按规范把多键合并为单一 NDT 键，旧中文键「RT 100% II级」的信息（检测比例与等级）
-    // 被保留并补充了检测标准/验收级别，故回读值是合并后的规范形式而非原样字节串。
+    // 按规范把多键合并为单一 NDT 键，旧中文键「RT 100% II级」的信息（检测比例与等级） 被保留并补充了检测标准/验收级别，故回读值是合并后的规范形式而非原样字节串。
     assert_eq!(
         back.meta.ndt_requirement(),
         Some("RT 100% | NB/T 47013.2-2015 AB级 II级合格")

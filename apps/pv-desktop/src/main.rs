@@ -12,6 +12,9 @@ mod ai_settings_dialog;
 mod app_commands;
 mod app_overlays;
 mod app_state;
+mod async_jobs;
+#[cfg(test)]
+mod async_jobs_tests;
 mod background_tasks;
 mod control_bridge;
 mod diagnostics;
@@ -39,8 +42,8 @@ use app_state::{
 };
 pub use app_state::{PendingCloseAction, PendingDeleteAction, PendingExportAction};
 use background_tasks::{
-    AsyncDirScanPayload, AsyncMultiLoadedPayload, AsyncPreview2DPayload, AsyncQuotePayload,
-    AsyncStrengthPayload, AsyncTabLoadedPayload, BackgroundJobResult, TaskKind,
+    AsyncCappPayload, AsyncDirScanPayload, AsyncMultiLoadedPayload, AsyncPreview2DPayload,
+    AsyncQuotePayload, AsyncStrengthPayload, AsyncTabLoadedPayload, BackgroundJobResult, TaskKind,
 };
 use diagnostics::{DiagnosticDocSummary, DiagnosticsRuntime};
 use dialogs::{ActiveDialog, show_active_dialog, show_command_palette};
@@ -1055,15 +1058,15 @@ impl PvStudioApp {
         )));
     }
 
-    /// 重新扫描本地 `plugins/` 目录刷新插件清单
+    /// 重新扫描本地扩展插件目录刷新插件清单
     pub fn reload_plugins(&mut self) {
         self.io.plugins = plugins::PluginRegistry::discover_default();
         let cnt = self.io.plugins.plugins.len();
         let warn_cnt = self.io.plugins.load_warnings.len();
         self.engine.status_message = if warn_cnt > 0 {
-            format!("已重新扫描 plugins/：加载 {cnt} 个插件（{warn_cnt} 个清单解析告警）")
+            format!("已重新扫描扩展目录：加载 {cnt} 个插件（{warn_cnt} 个清单解析告警）")
         } else {
-            format!("已重新扫描 plugins/：加载 {cnt} 个插件")
+            format!("已重新扫描扩展目录：加载 {cnt} 个插件")
         };
     }
 
@@ -1526,39 +1529,9 @@ impl PvStudioApp {
         self.spawn_async_dirs_scan(vec![dir_path], open_loaded_batch);
     }
 
-    /// 后台线程异步重算 14 列设备报价与 BOM（过期 revision 自动作废）
+    /// 后台线程异步重算 14 列设备报价与 BOM（统一走 async_jobs 调度，令牌防过期覆盖）
     pub fn spawn_async_quote_compute(&mut self) {
-        let Some(tab) = self.engine.current() else {
-            return;
-        };
-        let tab_uid = tab.tab_uid;
-        let doc_rev = tab.scene.revision;
-        let doc = tab.doc.clone();
-        let scene = Arc::clone(&tab.scene);
-        let profile = tab.pricing_profile.clone();
-        self.io.bg_pipeline.spawn_job_with_payload(
-            TaskKind::BomRecalc,
-            tab_uid,
-            doc_rev,
-            "14 列报价核算".to_string(),
-            Box::new(move |token, progress| {
-                if token.is_cancelled() {
-                    return Err("报价核算已取消".to_string());
-                }
-                progress.set_pct(30);
-                let report = pv_engine::QuoteEngine::evaluate(&doc, &scene, &profile)
-                    .map_err(|e| format!("报价核算失败：{e}"))?;
-                if token.is_cancelled() {
-                    return Err("报价核算已取消".to_string());
-                }
-                progress.set_pct(100);
-                Ok((
-                    "后台 14 列报价与 BOM 核算完成".to_string(),
-                    Box::new(AsyncQuotePayload { report }),
-                ))
-            }),
-        );
-        self.engine.status_message = "正在后台核算 BOM 与 14 列报价…".to_string();
+        async_jobs::spawn_async_quote_compute(self);
     }
 
     fn poll_background_pipeline(&mut self, ctx: &egui::Context) {
@@ -1787,17 +1760,14 @@ impl PvStudioApp {
                         }
                     }
                 }
-                TaskKind::BomRecalc => {
+                TaskKind::BomRecalc | TaskKind::QuoteRecalc => {
+                    // 令牌校验与回填统一走 async_jobs（第 2C-B 批：过期回传直接丢弃）
                     let payload = ev.take_payload::<AsyncQuotePayload>();
-                    if let (Ok(_), Some(payload)) = (&ev.outcome, payload) {
-                        let _ = self.engine.apply_async_quote_if_matching(
-                            ev.key.tab_uid,
-                            ev.key.doc_revision,
-                            payload.report,
-                        );
-                    } else if let Err(err) = ev.outcome {
-                        self.engine.status_message = err;
-                    }
+                    async_jobs::consume_quote_result(self, ev, payload);
+                }
+                TaskKind::CappRecalc => {
+                    let payload = ev.take_payload::<AsyncCappPayload>();
+                    async_jobs::consume_capp_result(self, ev, payload);
                 }
                 TaskKind::StrengthRecalc => {
                     let prev_pending = self.io.pending_strength_key.take();
@@ -1854,6 +1824,9 @@ impl PvStudioApp {
                     }
                 }
                 UiAction::RequestCloseTab(i) => self.request_close_tab(i),
+                UiAction::ApplyLatestStandardsSnapshot => {
+                    self.engine.apply_latest_standards_snapshot();
+                }
                 UiAction::NewEmptyDocument => {
                     self.dispatch_core_command(EngineCommand::NewEmptyDocument);
                 }
@@ -2192,6 +2165,10 @@ fn parse_control_port() -> Option<u16> {
 
 fn main() -> eframe::Result<()> {
     let version = env!("CARGO_PKG_VERSION");
+    // 第 2C-B 批：`--dev` 开发模式开关——万管渲染自检等开发入口仅此模式下可见，
+    // 正式生产界面一律隐藏，避免调试工具污染正常工程操作
+    let dev_mode = std::env::args().skip(1).any(|a| a == "--dev");
+    app_state::set_dev_mode(dev_mode);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(format!(

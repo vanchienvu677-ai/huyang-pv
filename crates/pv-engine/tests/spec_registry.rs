@@ -265,6 +265,8 @@ const API_ONLY_IDS: &[&str] = &[
     "view.isolate_subpart",
     "model.set_standard",
     "view.auto_colors",
+    // 第 2C-B 批：万管渲染自检仅 --dev 开发模式入口可达，正式命令面板必须隐藏
+    "hx.stress_20k_tubes",
     "reference.load_mesh",
     "reference.toggle_visible",
     "reference.update_pose",
@@ -343,4 +345,24 @@ fn registry_text_has_no_vendor_or_company_names() {
             );
         }
     }
+}
+
+/// 第 2C-B 批红线：万管渲染自检命令必须在正式命令面板不可见（仅 --dev 开发模式可达），
+/// 且注册表文案不得向生产用户暴露任何调试/压测字样
+#[test]
+fn stress_bundle_command_hidden_from_production_palette() -> Result<(), String> {
+    let registry = PvEngine::registered_commands();
+    let entry = registry
+        .iter()
+        .find(|c| c.id == "hx.stress_20k_tubes")
+        .ok_or_else(|| "压测命令必须保留在注册表中供开发模式使用".to_string())?;
+    assert!(!entry.palette_visible, "万管渲染自检不得出现在正式命令面板");
+    let text = format!("{} {}", entry.title, entry.description);
+    for banned in ["压测", "GPU"] {
+        assert!(
+            !text.contains(banned),
+            "注册表文案不得出现调试字样「{banned}」"
+        );
+    }
+    Ok(())
 }

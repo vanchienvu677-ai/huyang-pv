@@ -384,7 +384,12 @@ pub(super) fn render_tab_heat_exchanger(app: &mut PvStudioApp, ui: &mut Ui) {
                 key: "3e128".to_string(),
             });
         }
-        if ribbon_large_btn(ui, CadIcon::TubeStress20k, "2 万管压测", false, None).clicked() {
+        // 第 2C-B 批：万管渲染自检仅 --dev 开发模式可见，正式生产界面不再展示；
+        // 注册表口径保持 API-only 隐藏，按钮直发引擎命令，点击后在独立临时
+        // 副本标签页上运行，绝不改写当前工程管束参数
+        if crate::app_state::is_dev_mode()
+            && ribbon_large_btn(ui, CadIcon::TubeStress20k, "万管渲染自检", false, None).clicked()
+        {
             app.dispatch_core_command(EngineCommand::ToggleStressTubeBundle);
         }
         if ribbon_large_btn(ui, CadIcon::Explode, "抽芯爆炸", false, None).clicked()

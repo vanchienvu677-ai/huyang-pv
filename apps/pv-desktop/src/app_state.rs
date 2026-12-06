@@ -22,7 +22,23 @@ use pv_engine::ExportCommand;
 use pv_ui_kit::theme;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
+
+/// 开发模式总开关（启动参数 `--dev` 置位）：仅开发自检入口（如万管渲染自检）
+/// 在此开关下可见，正式生产界面一律隐藏，避免调试工具污染正常工程操作
+static DEV_MODE: AtomicBool = AtomicBool::new(false);
+
+/// 启动时按命令行参数 `--dev` 置位开发模式开关（仅进程初始化调用一次）
+pub fn set_dev_mode(enabled: bool) {
+    DEV_MODE.store(enabled, Ordering::Release);
+}
+
+/// 当前是否处于 `--dev` 开发模式（决定开发自检入口是否在界面可见）
+#[must_use]
+pub fn is_dev_mode() -> bool {
+    DEV_MODE.load(Ordering::Acquire)
+}
 
 /// 待确认的关闭保护动作（存在未保存 dirty 修改时拦截提示）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -414,6 +430,8 @@ pub enum UiAction {
     ResizeTreePanel(f32),
     ResizeInspectorPanel(f32),
     CancelBackgroundJob(crate::background_tasks::TaskKind),
+    /// 显式应用最新标准快照并锁定当前工程口径（第 2C-B 批，不改模型数值）
+    ApplyLatestStandardsSnapshot,
 }
 
 #[cfg(test)]

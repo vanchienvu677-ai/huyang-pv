@@ -319,6 +319,7 @@ pub(super) fn convert_ghpv_to_pvdoc_with_shape_slots(
         notes: Vec::new(),
         checkpoints: Vec::new(),
         next_node_id: next_id,
+        standard_snapshot: None,
     };
 
     // 全链三维空间坐标重合与构件/附件精准定位对齐（锥壳/法兰方向、偏心阶梯、液包基面、反向管束与立式绝对标高局部化）

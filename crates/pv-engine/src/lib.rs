@@ -15,6 +15,7 @@ pub mod selfcheck;
 pub mod spec_builder;
 pub mod step_adopt;
 
+mod async_eval;
 mod attachment_extra_cmd;
 mod commands;
 mod delivery_bundle;
@@ -25,8 +26,11 @@ mod engine_error;
 mod export_commands;
 pub mod ref_mesh_loader;
 mod registry;
+pub mod standard_upgrade;
+mod stress_dev;
 mod wizard;
 
+pub use async_eval::{EpochCounter, EvalOutcome, EvalRequestContext, EvalRequestToken};
 pub use commands::{AiCommand, AppCommand, EngineCommand};
 pub use delivery_bundle::DeliveryBundleSummary;
 pub use dispatch_export::load_document_tab_from_path;
@@ -41,6 +45,7 @@ pub use registry::{
     RegisteredCommand, SHORTCUT_NEW, SHORTCUT_OPEN, SHORTCUT_REDO, SHORTCUT_SAVE, SHORTCUT_SAVE_AS,
     SHORTCUT_UNDO, format_shortcut_for_platform, platform_shortcut,
 };
+pub use standard_upgrade::StandardUpgradeNotice;
 pub use wizard::{
     BatchNozzleParseOutcome, BatchNozzleRowAnnotations, BatchNozzleRowParsed,
     BatchNozzleSkippedLine, BatchNozzleSpec, EquipmentWizardSpec, WIZARD_FIELD_LIMITS,
@@ -203,10 +208,14 @@ impl PvEngine {
     #[must_use]
     pub fn new() -> Self {
         let tabs = vec![
-            DocumentTab::from_document(presets::preset_3e_128_kettle_exchanger()),
-            DocumentTab::from_document(presets::preset_v1101_vertical_ptfe_tank()),
-            DocumentTab::from_document(presets::preset_spherical_tank()),
-            DocumentTab::from_document(presets::preset_y101_spray_tower()),
+            DocumentTab::from_document_with_current_snapshot(
+                presets::preset_3e_128_kettle_exchanger(),
+            ),
+            DocumentTab::from_document_with_current_snapshot(
+                presets::preset_v1101_vertical_ptfe_tank(),
+            ),
+            DocumentTab::from_document_with_current_snapshot(presets::preset_spherical_tank()),
+            DocumentTab::from_document_with_current_snapshot(presets::preset_y101_spray_tower()),
         ];
         Self {
             tabs,
@@ -464,7 +473,8 @@ impl PvEngine {
                 let doc = presets::empty_document(self.untitled_counter);
                 self.untitled_counter += 1;
                 let title = doc.title.clone();
-                self.tabs.push(DocumentTab::from_document(doc));
+                self.tabs
+                    .push(DocumentTab::from_document_with_current_snapshot(doc));
                 self.active_tab = self.tabs.len().saturating_sub(1);
                 let msg = format!("已新建文档「{title}」");
                 self.status_message = msg.clone();
@@ -484,7 +494,8 @@ impl PvEngine {
                     _ => presets::preset_spherical_tank(),
                 };
                 let title = doc.title.clone();
-                self.tabs.push(DocumentTab::from_document(doc));
+                self.tabs
+                    .push(DocumentTab::from_document_with_current_snapshot(doc));
                 self.active_tab = self.tabs.len().saturating_sub(1);
                 let msg = format!("已打开模板「{title}」");
                 self.status_message = msg.clone();
@@ -532,9 +543,9 @@ impl PvEngine {
                     };
                     ap.custom_frame = None;
                     for mc in &ap.main_chain {
-                        tab.imported_brep_parts.remove(&mc.id);
+                        Arc::make_mut(&mut tab.imported_brep_parts).remove(&mc.id);
                         for att in &mc.attachments {
-                            tab.imported_brep_parts.remove(&att.id);
+                            Arc::make_mut(&mut tab.imported_brep_parts).remove(&att.id);
                         }
                     }
                     tab.doc.dirty = true;
@@ -636,7 +647,7 @@ impl PvEngine {
                 mc.material = material;
                 mc.density_kg_m3 = mat_density;
                 mc.kind = kind;
-                tab.imported_brep_parts.remove(&node_id);
+                Arc::make_mut(&mut tab.imported_brep_parts).remove(&node_id);
                 tab.doc.dirty = true;
                 tab.rebuild_scene();
                 let msg = format!("已更新主构件「{name}」，全链坐标与重量已实时刷新");
@@ -703,9 +714,9 @@ impl PvEngine {
                 }
                 tab.push_undo();
                 if tab.doc.delete_node(node_id) {
-                    tab.imported_brep_parts.remove(&node_id);
+                    Arc::make_mut(&mut tab.imported_brep_parts).remove(&node_id);
                     for cid in child_ids {
-                        tab.imported_brep_parts.remove(&cid);
+                        Arc::make_mut(&mut tab.imported_brep_parts).remove(&cid);
                     }
                     if tab.selected_node == Some(node_id) {
                         tab.selected_node = None;
@@ -742,7 +753,7 @@ impl PvEngine {
                 if let MainComponentKind::EllipticalHead { flipped, .. } = &mut mc.kind {
                     *flipped = !*flipped;
                 }
-                tab.imported_brep_parts.remove(&node_id);
+                Arc::make_mut(&mut tab.imported_brep_parts).remove(&node_id);
                 tab.doc.dirty = true;
                 tab.rebuild_scene();
                 let msg = "已翻转椭圆封头朝向".to_string();
@@ -850,64 +861,8 @@ impl PvEngine {
                 Ok(self.ok_outcome(msg))
             }
             EngineCommand::ToggleStressTubeBundle => {
-                let Some(tab) = self.current_mut() else {
-                    return Err(EngineError::NoActiveDocument);
-                };
-                let has_bundle = tab.doc.assemblies.iter().any(|ap| {
-                    ap.main_chain.iter().any(|mc| {
-                        mc.attachments
-                            .iter()
-                            .any(|att| matches!(att.kind, AttachmentKind::TubeBundle { .. }))
-                    })
-                });
-                if !has_bundle {
-                    let msg =
-                        "当前文档不含换热管束（请切至 3E-128.pvdoc 体验万管渲染）".to_string();
-                    self.status_message = msg.clone();
-                    return Ok(self.ok_outcome(msg));
-                }
-                tab.push_undo();
-                let mut toggled = false;
-                let mut high_density = false;
-                for ap in &mut tab.doc.assemblies {
-                    for mc in &mut ap.main_chain {
-                        for att in &mut mc.attachments {
-                            if let AttachmentKind::TubeBundle {
-                                tube_od_mm,
-                                pitch_mm,
-                                ..
-                            } = &mut att.kind
-                            {
-                                if *pitch_mm > 20.0 {
-                                    *tube_od_mm = 7.0;
-                                    *pitch_mm = 8.4; // 约 18,000 ~ 20,000 根！
-                                    high_density = true;
-                                } else {
-                                    *tube_od_mm = 25.0;
-                                    *pitch_mm = 44.0;
-                                    high_density = false;
-                                }
-                                toggled = true;
-                            }
-                        }
-                    }
-                }
-                if toggled {
-                    tab.rebuild_scene();
-                    let count = tab.scene.summary.instance_count;
-                    let msg = if high_density {
-                        format!("万管 GPU Instancing 压测已开启：当前实例化渲染 {count} 根换热管")
-                    } else {
-                        format!("已恢复标准管束密度：{count} 根换热管")
-                    };
-                    self.status_message = msg.clone();
-                    Ok(self.ok_outcome(msg))
-                } else {
-                    let msg =
-                        "当前文档不含换热管束（请切至 3E-128.pvdoc 体验万管渲染）".to_string();
-                    self.status_message = msg.clone();
-                    Ok(self.ok_outcome(msg))
-                }
+                // 隔离运行：在独立临时副本标签页上自检，严禁原地改写当前工程管束参数
+                self.run_stress_tube_bundle_isolated()
             }
             EngineCommand::AddReviewNote {
                 target_node,
@@ -1288,9 +1243,9 @@ impl PvEngine {
                         ap.main_chain.swap(src, dst);
                         moved_name = ap.main_chain[dst].name.clone();
                         for mc in &ap.main_chain {
-                            tab.imported_brep_parts.remove(&mc.id);
+                            Arc::make_mut(&mut tab.imported_brep_parts).remove(&mc.id);
                             for att in &mc.attachments {
-                                tab.imported_brep_parts.remove(&att.id);
+                                Arc::make_mut(&mut tab.imported_brep_parts).remove(&att.id);
                             }
                         }
                     }
@@ -1347,7 +1302,7 @@ impl PvEngine {
                 {
                     tab.doc.set_component_standard(node_id, standard_code);
                 }
-                tab.imported_brep_parts.remove(&node_id);
+                Arc::make_mut(&mut tab.imported_brep_parts).remove(&node_id);
                 tab.doc.dirty = true;
                 tab.rebuild_scene();
                 let msg = format!("已更新附属件「{name}」参数与三维定位");
@@ -1377,9 +1332,9 @@ impl PvEngine {
                     }
                     ap.orientation = orientation;
                     for mc in &ap.main_chain {
-                        tab.imported_brep_parts.remove(&mc.id);
+                        Arc::make_mut(&mut tab.imported_brep_parts).remove(&mc.id);
                         for att in &mc.attachments {
-                            tab.imported_brep_parts.remove(&att.id);
+                            Arc::make_mut(&mut tab.imported_brep_parts).remove(&att.id);
                         }
                     }
                     tab.doc.dirty = true;
@@ -1458,7 +1413,8 @@ impl PvEngine {
             EngineCommand::GenerateFromWizard { spec } => {
                 let doc = wizard::build_wizard_document(&spec);
                 let title = doc.title.clone();
-                self.tabs.push(DocumentTab::from_document(doc));
+                self.tabs
+                    .push(DocumentTab::from_document_with_current_snapshot(doc));
                 self.active_tab = self.tabs.len().saturating_sub(1);
                 // 票1 P4：完成提示按实际生成值（收敛后的 Di/L/δn），超限参数显式提示不再静默
                 let (di, len, _thk) = effective_wizard_dimensions(&spec);
@@ -1687,7 +1643,7 @@ impl PvEngine {
                     Ok(self.ok_outcome(msg))
                 } else {
                     let next = !tab.reference_meshes.iter().any(|r| r.visible);
-                    for r in &mut tab.reference_meshes {
+                    for r in Arc::make_mut(&mut tab.reference_meshes).iter_mut() {
                         r.visible = next;
                     }
                     tab.rebuild_scene();
@@ -1711,7 +1667,8 @@ impl PvEngine {
                 // 票1 E4②：参考底模是引擎侧 tab.reference_meshes 图层（非 PvDocument 节点），
                 // 不进撤销栈；位姿调整仅影响比对显示层，不影响设备重量/BOM/强度计算
                 let (name, applied_scale) = {
-                    let Some(layer) = tab.reference_meshes.get_mut(index) else {
+                    let Some(layer) = Arc::make_mut(&mut tab.reference_meshes).get_mut(index)
+                    else {
                         return Err(EngineError::NotFound {
                             message: format!("未找到索引 {index} 对应的参考底模图层"),
                         });
@@ -1737,7 +1694,7 @@ impl PvEngine {
                     return Err(EngineError::NoActiveDocument);
                 };
                 let cnt = tab.reference_meshes.len();
-                tab.reference_meshes.clear();
+                Arc::make_mut(&mut tab.reference_meshes).clear();
                 tab.rebuild_scene();
                 let msg = format!("已清空 {cnt} 个只读参考底模");
                 self.status_message = msg.clone();

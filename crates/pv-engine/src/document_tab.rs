@@ -86,10 +86,10 @@ pub struct DocumentTab {
     pub pricing_profile: PricingProfile,
     /// 最近一次 14 列报价核算缓存（模型变更后自动失效，避免展示过期报价）
     pub quote_cache: Option<Arc<QuoteReport>>,
-    /// 外部只读参考底模叠加层（不进入 PvDocument/BOM/强度计算）
-    pub reference_meshes: Vec<ReferenceMeshLayer>,
-    /// 外部高保真 B-Rep 工程包（如 `.sc`）解码缓存，非空时优先直出精确网格并保留完整树/视口交互
-    pub imported_brep_parts: HashMap<NodeId, ImportedBrepPart>,
+    /// 外部只读参考底模叠加层（不进入 PvDocument/BOM/强度计算；Arc 共享，后台快照零深拷贝）
+    pub reference_meshes: Arc<Vec<ReferenceMeshLayer>>,
+    /// 外部高保真 B-Rep 工程包（如 `.sc`）解码缓存，非空时优先直出精确网格并保留完整树/视口交互（Arc 共享，后台快照零深拷贝）
+    pub imported_brep_parts: Arc<HashMap<NodeId, ImportedBrepPart>>,
     /// SEC-27：最近一次 SW6-2011 计算书核对单（随文档标签隔离，供图样附件与特检院提资复用）
     pub last_sw6_sheet: Option<pv_calc::sw6_bridge::CrossCheckSheet>,
     /// 构件节点级增量几何缓存（局部编辑时跳过未变更壳体与万管管束重建）
@@ -207,8 +207,8 @@ impl DocumentTab {
             selected_node: first_node,
             pricing_profile: PricingProfile::default(),
             quote_cache: None,
-            reference_meshes: Vec::new(),
-            imported_brep_parts: HashMap::new(),
+            reference_meshes: Arc::new(Vec::new()),
+            imported_brep_parts: Arc::new(HashMap::new()),
             last_sw6_sheet: None,
             geom_cache,
             undo_stack: VecDeque::new(),
@@ -223,6 +223,19 @@ impl DocumentTab {
             last_ref_mesh_sig: 0,
             cached_ref_parts: Vec::new(),
         }
+    }
+
+    /// 以当前程序标准快照构造标签页（新建工程 / 打开预设 / 向导建模专用：
+    /// 写入标准目录与公式锁定指纹；磁盘加载走 `from_document`，原样保留
+    /// 工程既有快照，不擅自重算改数）
+    #[must_use]
+    pub fn from_document_with_current_snapshot(doc: PvDocument) -> Self {
+        let mut tab = Self::from_document(doc);
+        if tab.doc.standard_snapshot.is_none() {
+            tab.doc.standard_snapshot =
+                Some(pv_model::standard_snapshot::StandardSnapshotLock::capture_current(true));
+        }
+        tab
     }
 
     /// Attach imported GHPV shape slots to their document nodes as read-only mesh geometry.
@@ -331,7 +344,7 @@ impl DocumentTab {
             );
         }
         let count = imported_parts.len();
-        self.imported_brep_parts = imported_parts;
+        self.imported_brep_parts = Arc::new(imported_parts);
         self.rebuild_scene();
         self.viewport.camera.fit_aabb(&self.scene.total_aabb);
         Ok(count)
@@ -366,6 +379,7 @@ impl DocumentTab {
             notes: Vec::new(),
             checkpoints: Vec::new(),
             next_node_id: 1,
+            standard_snapshot: None,
         };
 
         let mut overall_aabb = Aabb::empty();
@@ -535,8 +549,8 @@ impl DocumentTab {
             selected_node: first_node,
             pricing_profile: PricingProfile::default(),
             quote_cache: None,
-            reference_meshes: Vec::new(),
-            imported_brep_parts,
+            reference_meshes: Arc::new(Vec::new()),
+            imported_brep_parts: Arc::new(imported_brep_parts),
             last_sw6_sheet: None,
             geom_cache: GeometryCache::default(),
             undo_stack: VecDeque::new(),
