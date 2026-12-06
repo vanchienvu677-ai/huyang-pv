@@ -236,6 +236,52 @@ impl StrengthReportEngine {
             }
         }
 
+        if let Some(sz) = &rep.saddle_zick {
+            let status_txt = |v: Option<bool>| match v {
+                Some(true) => "合格",
+                Some(false) => "超限",
+                None => "未校核",
+            };
+            let _ = writeln!(
+                out,
+                "## 卧式容器双鞍座 Zick 局部应力校核（{}）\n",
+                sz.standard
+            );
+            let _ = writeln!(
+                out,
+                "- 平均半径 Ra：{:.1} mm | 有效宽度 b2：{:.1} mm | 跨中弯矩 M1：{:.2} kN·m | 支座弯矩 M2：{:.2} kN·m",
+                sz.mean_radius_ra_mm,
+                sz.effective_width_b2_mm,
+                sz.midspan_moment_nmm / 1.0e6,
+                sz.saddle_moment_nmm / 1.0e6
+            );
+            let _ = writeln!(
+                out,
+                "- 校核结论：{}（{}）\n",
+                status_txt(sz.passed),
+                sz.note
+            );
+            if !sz.checks.is_empty() {
+                out.push_str(
+                    "| 分项 | 公式/表格出处 | 实算应力(MPa) | 许用限值(MPa) | 结论 | 说明 |\n",
+                );
+                out.push_str("|---|---|---:|---:|---|---|\n");
+                for item in &sz.checks {
+                    let _ = writeln!(
+                        out,
+                        "| {} | {} | {:.2} | {:.2} | {} | {} |",
+                        item.name,
+                        item.formula_ref,
+                        item.actual_mpa,
+                        item.limit_mpa,
+                        status_txt(item.passed),
+                        item.note
+                    );
+                }
+                let _ = writeln!(out);
+            }
+        }
+
         let _ = writeln!(out, "## 四、受压主构件壁厚与 MAWP 逐件校核明细\n");
         if rep.design_pressure_mpa < 0.0 {
             // 如实声明：GB/T 150.3 外压圆筒设计为图算法（A→B 曲线查图），本机未实现；
