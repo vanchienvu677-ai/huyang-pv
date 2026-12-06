@@ -237,7 +237,7 @@ fn make_trapezoid_ear_rib(
 
 /// 生成开孔（圆孔或腰形长圆孔）矩形底板（X 为径向 [-b1/2..+b1/2]，Y 为切向 [-l1/2..+l1/2]，Z ∈ [0..thk]）
 #[must_use]
-fn make_perforated_ear_base_plate(
+pub(crate) fn make_perforated_ear_base_plate(
     base_b1: f32,
     base_l1: f32,
     base_t: f32,
@@ -981,98 +981,6 @@ pub(crate) fn build_support_leg_mesh(
         );
         if let Some(ref pad) = pad_proto {
             local_mesh.append_transformed(pad, rot);
-        }
-    }
-    local_mesh
-}
-
-/// 构造 U 型折弯钣金铭牌支架及独立可调接地板（SH/T 3097-2017 + JB/T 4711）
-#[must_use]
-pub(crate) fn build_nameplate_and_ground_mesh(
-    r_out: f32,
-    att: &Attachment,
-    lug_count: usize,
-    lug_len: f32,
-    extra: &AttachmentExtraSpec,
-) -> CadMesh {
-    use crate::mesh_builders::make_standard_hex_bolt_assembly;
-    let AttachmentKind::NameplateAndGround {
-        axial_offset_mm,
-        angle_deg,
-        insulation_thickness_mm,
-        has_ground_lug,
-    } = att.kind
-    else {
-        return CadMesh::default();
-    };
-    let insul = if extra.insulation_gap_mm > 1.0 {
-        extra.insulation_gap_mm as f32
-    } else {
-        insulation_thickness_mm as f32
-    };
-    let standoff = (insul + 40.0).clamp(40.0, 260.0);
-    let ang = (angle_deg as f32).to_radians();
-    let rot = Mat4::from_rotation_z(ang);
-    let z_pos = axial_offset_mm as f32;
-    let mut local_mesh = CadMesh::default();
-
-    // U 型折弯薄壁钣金支架（上下折边壁厚 3mm，总宽 200mm，高 175mm）
-    let st_h = 175.0_f32;
-    let st_w = 200.0_f32;
-    let wall_t = 3.0_f32;
-    let back_flange = make_box(wall_t, st_w * 0.85, st_h);
-    local_mesh.append_transformed(
-        &back_flange,
-        rot * Mat4::from_translation(Vec3::new(r_out + wall_t * 0.5, 0.0, z_pos)),
-    );
-    for sz in [-(st_h * 0.5 - wall_t * 0.5), st_h * 0.5 - wall_t * 0.5] {
-        let side_arm = make_box(standoff, st_w * 0.85, wall_t);
-        local_mesh.append_transformed(
-            &side_arm,
-            rot * Mat4::from_translation(Vec3::new(r_out + standoff * 0.5, 0.0, z_pos + sz)),
-        );
-    }
-    let front_plate = make_box(wall_t, st_w, st_h);
-    local_mesh.append_transformed(
-        &front_plate,
-        rot * Mat4::from_translation(Vec3::new(r_out + standoff, 0.0, z_pos)),
-    );
-    let nameplate = make_box(1.5, 180.0, 168.0);
-    local_mesh.append_transformed(
-        &nameplate,
-        rot * Mat4::from_translation(Vec3::new(r_out + standoff + 2.2, 0.0, z_pos)),
-    );
-
-    if has_ground_lug && lug_count > 0 {
-        let z_lug = if extra.ground_independent_z_mm > 1.0 {
-            extra.ground_independent_z_mm as f32
-        } else {
-            z_pos - 220.0
-        };
-        let eff_len = lug_len.clamp(60.0, 260.0);
-        let lug = make_perforated_ear_base_plate(
-            eff_len,
-            50.0,
-            10.0,
-            &[0.0],
-            eff_len * 0.5 - 22.0,
-            5.5,
-            false,
-        );
-        let bolt = make_standard_hex_bolt_assembly(10, 35.0, -5.0, 5.0);
-        let bolt_x = r_out + eff_len - 22.0;
-        for i in 0..lug_count {
-            let lug_ang = ang + (i as f32) * (TAU / lug_count as f32);
-            let lug_rot = Mat4::from_rotation_z(lug_ang);
-            local_mesh.append_transformed(
-                &lug,
-                lug_rot
-                    * Mat4::from_translation(Vec3::new(r_out + eff_len * 0.5, 0.0, z_lug - 5.0)),
-            );
-            local_mesh.append_transformed(
-                &bolt,
-                lug_rot * Mat4::from_translation(Vec3::new(bolt_x, 0.0, z_lug)),
-            );
         }
     }
     local_mesh

@@ -728,12 +728,16 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
                     AttachmentKind::BracketSupport { .. } => {
                         push_unique("NB/T 47065.4-2018 《容器支座 第4部分：支承式支座》");
                     }
-                    AttachmentKind::NameplateAndGround { .. } => {
+                    AttachmentKind::NameplateAndGround { .. }
+                    | AttachmentKind::NameplateBracket { .. } => {
                         if doc.meta.design_pressure_a_mpa <= 0.0 {
                             push_unique("NB/T 47003.1-2022 《钢制焊接常压容器》");
                         } else {
                             push_unique("TSG 21-2016 《固定式压力容器安全技术监察规程》");
                         }
+                    }
+                    AttachmentKind::GroundLug { .. } => {
+                        push_unique("SH/T 3097-2017 《石油化工静电接地设计规范》");
                     }
                     AttachmentKind::SafetyReliefDevice { .. } => {
                         push_unique("GB/T 12243-2021 《弹簧直接载荷式安全阀》");

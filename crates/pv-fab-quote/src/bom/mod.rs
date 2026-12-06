@@ -8,6 +8,7 @@
 mod builder;
 mod builder_attachments;
 mod helpers;
+mod nameplate_ground_bom;
 #[cfg(test)]
 mod net_length_tests;
 #[cfg(test)]
@@ -18,6 +19,9 @@ mod snapshot_tests;
 mod std_attachments_bom;
 #[cfg(test)]
 mod tests;
+mod tube_bundle_gate;
+
+pub use nameplate_ground_bom::is_nameplate_family;
 
 pub mod net_length;
 pub mod procurement;

@@ -6,6 +6,7 @@ use super::std_attachments_bom::{
     push_coil_supports_bom, push_lifting_lug_bom, push_manhole_baffle_bom, push_support_leg_bom,
     push_support_lug_bom,
 };
+use super::tube_bundle_gate;
 use super::{BomCategory, BomItem, WeightSource};
 use crate::material::{MaterialGroup, parse_material};
 use pv_kernel::EvaluatedScene;
@@ -877,44 +878,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 standard_status: saddle_conf,
             });
         }
-        AttachmentKind::TubeBundle {
-            tube_od_mm,
-            tube_wall_thickness_mm,
-            length_mm,
-            baffle_count,
-            ..
-        } => {
-            ctx.internal_node_ids.insert(att.id);
-            let wt =
-                pv_model::effective_tube_wall_thickness_mm(*tube_od_mm, *tube_wall_thickness_mm);
-            ctx.items.push(BomItem {
-                node_id: att.id,
-                name: att.name.clone(),
-                category: BomCategory::TubeBundle,
-                material: att_cls.normalized_grade,
-                material_group: att_cls.group,
-                spec: att.kind.spec_description(),
-                cutting_size: format!(
-                    "Φ{tube_od_mm:.0}×{wt:.1} L={length_mm:.0} ({baffle_count}折流板)"
-                ),
-                net_length_mm: Some(*length_mm),
-                pipe_section_mm: Some((*tube_od_mm, wt)),
-                quantity: 1,
-                spare_quantity: 0,
-                unit_weight_kg: att_props.weight_kg,
-                total_weight_kg: att_props.weight_kg,
-                weight_source: WeightSource::GeometricFallback,
-                outer_area_m2: att_props.outer_area_m2,
-                inner_area_m2: att_props.inner_area_m2,
-                internal_volume_m3: att_props.internal_volume_m3,
-                process_route: "切管→穿管→胀焊→试压 (GB/T 151-2026)".to_string(),
-                nozzle_group: None,
-                is_standard_purchased: false,
-                bolt_count: None,
-                extended_bolt_length_mm: None,
-                remarks: String::new(),
-                standard_status: StandardConformance::default(),
-            });
+        AttachmentKind::TubeBundle { .. } => {
+            tube_bundle_gate::append_tube_bundle_bom_item(ctx, att, &att_props, att_cls);
         }
         AttachmentKind::SupportLug { count, .. } => {
             push_support_lug_bom(ctx, att, &att_props, att_cls, att_std_ov.as_ref(), *count);
@@ -1222,44 +1187,55 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 standard_status: StandardConformance::default(),
             });
         }
-        AttachmentKind::NameplateAndGround {
+        AttachmentKind::NameplateBracket {
+            plate_width_mm,
+            plate_height_mm,
             insulation_thickness_mm,
-            has_ground_lug,
+            standoff_mm,
             ..
-        } => {
-            ctx.items.push(BomItem {
-                node_id: att.id,
-                name: att.name.clone(),
-                category: BomCategory::SupportAndRing,
-                material: att_cls.normalized_grade,
-                material_group: att_cls.group,
-                spec: att.kind.spec_description(),
-                cutting_size: format!(
-                    "210×140 支架高{:.0}{}",
-                    insulation_thickness_mm + 45.0,
-                    if *has_ground_lug { "+M10接地极" } else { "" }
-                ),
-                quantity: 1,
-                pipe_section_mm: None,
-                net_length_mm: None,
-                spare_quantity: 0,
-                unit_weight_kg: att_props.weight_kg,
-                total_weight_kg: att_props.weight_kg,
-                weight_source: WeightSource::StandardTable {
-                    standard: "TSG 21-2016 《固定式压力容器安全技术监察规程》 铭牌与静电接地"
-                        .to_string(),
-                },
-                outer_area_m2: att_props.outer_area_m2,
-                inner_area_m2: 0.0,
-                internal_volume_m3: 0.0,
-                process_route: "标牌刻制→支架组焊".to_string(),
-                nozzle_group: None,
-                is_standard_purchased: true,
-                bolt_count: None,
-                extended_bolt_length_mm: None,
-                remarks: String::new(),
-                standard_status: StandardConformance::default(),
-            });
+        } => super::nameplate_ground_bom::emit_nameplate_bracket_bom(
+            ctx,
+            att,
+            att_props,
+            &att_cls,
+            att.id,
+            super::nameplate_ground_bom::NameplateBracketBomDims {
+                plate_width_mm: *plate_width_mm,
+                plate_height_mm: *plate_height_mm,
+                insulation_thickness_mm: *insulation_thickness_mm,
+                standoff_mm: *standoff_mm,
+            },
+        ),
+        AttachmentKind::GroundLug {
+            count,
+            effective_length_mm,
+            plate_width_mm,
+            plate_thickness_mm,
+            bolt_spec,
+            ..
+        } => super::nameplate_ground_bom::emit_ground_lug_bom(
+            ctx,
+            att,
+            att_props,
+            &att_cls,
+            att.id,
+            *count,
+            super::nameplate_ground_bom::GroundLugBomDims {
+                effective_length_mm: *effective_length_mm,
+                plate_width_mm: *plate_width_mm,
+                plate_thickness_mm: *plate_thickness_mm,
+                bolt_spec: bolt_spec.clone(),
+            },
+        ),
+        AttachmentKind::NameplateAndGround { has_ground_lug, .. } => {
+            super::nameplate_ground_bom::emit_legacy_nameplate_and_ground_bom(
+                ctx,
+                att,
+                att_props,
+                &att_cls,
+                att.id,
+                *has_ground_lug,
+            );
         }
         AttachmentKind::LevelGauge {
             dn_mm,

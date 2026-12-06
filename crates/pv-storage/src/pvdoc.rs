@@ -102,12 +102,22 @@ pub fn load_pvdoc(path: impl AsRef<Path>) -> Result<PvDocument, StorageError> {
         return Err(StorageError::UnsupportedSchemaVersion(doc.schema_version));
     }
     doc.dirty = false;
+    // 修复历史漏口：桌面端 `load_document_tab_from_path` 等直调本函数打开 `.pvdoc`，
+    // 必须与 `load_document` 同样对旧 `NameplateAndGround` 组合节点做无损拆分迁移
+    // （幂等：已迁移文档零变化；发生迁移时置 dirty 提示保存）
+    pv_model::migrate_legacy_attachments(&mut doc);
     Ok(doc)
 }
 
 /// 通用设备文档加载器：支持 `.pvdoc` 与高惠 `.ghpv` 格式
+///
+/// 加载成功后统一执行旧档无损迁移：旧 `NameplateAndGround` 组合节点自动拆分为
+/// 独立铭牌支架与独立静电接地板（迁移已下沉至 `load_pvdoc` 与全部 `ghpv`
+/// 加载入口，此处幂等重放，已迁移文档零变化）。
 pub fn load_document(path: impl AsRef<Path>) -> Result<PvDocument, StorageError> {
-    load_pvdoc(path)
+    let mut doc = load_pvdoc(path)?;
+    pv_model::migrate_legacy_attachments(&mut doc);
+    Ok(doc)
 }
 
 /// 通用设备文档保存器：支持 `.pvdoc` 与高惠 `.ghpv` 格式

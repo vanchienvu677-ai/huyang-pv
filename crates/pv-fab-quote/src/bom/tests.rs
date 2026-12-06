@@ -2,7 +2,9 @@ use super::*;
 use crate::FabQuoteError;
 use pv_kernel::evaluate_document;
 use pv_model::presets::preset_3e_128_kettle_exchanger;
-use pv_model::{AttachmentKind, MainComponentKind, TowerInternalKind};
+use pv_model::{
+    AttachmentKind, MainComponentKind, TowerInternalKind, TubeBundleKind, TubeLayoutPattern,
+};
 
 /// 项目开关「塔内件不计入重量与报价」：关闭后明细剔除、净重减少，并给出提示；默认计入
 #[test]
@@ -786,6 +788,8 @@ fn bom_reflects_e2_gasket_expand_and_p2_attachment_details() -> Result<(), FabQu
                 axial_offset_mm: 600.0,
                 angle_deg: 0.0,
                 axial_datum: pv_model::AxialDatum::HeadTangent,
+                burst_pressure_mpa: None,
+                relief_supply_mode: pv_model::ReliefSupplyMode::Unspecified,
             },
             visual: Default::default(),
             mfg: Default::default(),
@@ -1015,5 +1019,69 @@ fn test_flange_modified_od_marked_nonstandard_with_deviations_in_bom() -> Result
 
     let csv = bom.to_gaohui_detail_csv(&doc.meta.equipment_tag, &doc.meta.equipment_name);
     assert!(csv.contains("非标(改自 "));
+    Ok(())
+}
+
+/// 布管阻断门禁：孔桥为负的管束行量记 0 并降级为「布管校核阻断」，不得直通正式 BOM 与下料
+#[test]
+fn tube_bundle_negative_bridge_is_blocked_in_bom() -> Result<(), FabQuoteError> {
+    let mut doc = preset_3e_128_kettle_exchanger();
+    let id = doc.alloc_id();
+    let host = doc
+        .assemblies
+        .iter_mut()
+        .flat_map(|a| a.main_chain.iter_mut())
+        .find(|m| matches!(m.kind, MainComponentKind::Cylinder { .. }))
+        .ok_or_else(|| FabQuoteError::InvalidParameter("夹具前提：需要筒体".to_string()))?;
+    host.attachments.push(pv_model::Attachment {
+        id,
+        name: "问题管束".to_string(),
+        material: "20#".to_string(),
+        density_kg_m3: 7850.0,
+        kind: AttachmentKind::TubeBundle {
+            bundle_kind: TubeBundleKind::FixedTubesheet,
+            layout_pattern: TubeLayoutPattern::Triangular30,
+            tube_od_mm: 25.0,
+            tube_wall_thickness_mm: 2.5,
+            pitch_mm: 18.0,
+            length_mm: 4000.0,
+            outer_limit_dia_mm: 600.0,
+            baffle_count: 8,
+            baffle_cut_ratio: 0.25,
+            tie_rod_count: 6,
+            tie_rod_dia_mm: 12.0,
+            pass_partition_lanes: 0,
+            u_bend_min_radius_mm: 0.0,
+            axial_start_mm: 0.0,
+            center_exclude_dia_mm: 0.0,
+            disabled_tube_indices: Vec::new(),
+            tie_rod_tube_indices: Vec::new(),
+            hx_assembly_group_id: None,
+        },
+        visual: pv_model::PartVisual::default(),
+        mfg: Default::default(),
+    });
+    let scene = evaluate_document(&doc);
+    let table = BomBuilder::build(&doc, &scene, false)?;
+    let row = table
+        .items
+        .iter()
+        .find(|it| it.node_id == id)
+        .ok_or_else(|| FabQuoteError::InvalidParameter("阻断行仍应保留以便人工处置".to_string()))?;
+    assert_eq!(row.quantity, 0, "孔桥为负不得产出采购/下料数量");
+    assert!(
+        matches!(
+            &row.standard_status,
+            StandardConformance::CustomNonStandard { reason, .. }
+                if reason.contains("布管校核阻断")
+        ),
+        "应降级为布管校核阻断待核状态，实际 {:?}",
+        row.standard_status
+    );
+    assert!(
+        row.remarks.contains("布管校核阻断"),
+        "备注应写明阻断原因，实际 {:?}",
+        row.remarks
+    );
     Ok(())
 }

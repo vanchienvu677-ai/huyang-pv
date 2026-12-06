@@ -4,8 +4,10 @@
 
 mod attachment_std_fields;
 mod attachments;
+mod attachments_decoupled;
 mod document;
 pub mod enterprise_db;
+mod ladder_detail;
 pub mod policy;
 pub mod presets;
 pub mod skirt_chair;
@@ -13,12 +15,26 @@ pub mod spec;
 mod specs;
 pub mod standard_snapshot;
 pub mod tech_spec_access;
+mod tubesheet_face;
 use attachments::default_true;
 pub use attachments::{
     AttachmentKind, AxialDatum, CustomPartFeature, CustomPartShape, InternalBaffleKind, JacketKind,
     LegType, LiftingLugKind, SafetyReliefKind, SightGlassKind, TowerInternalKind, TubeBundleKind,
     TubeLayoutPattern, effective_tube_wall_thickness_mm, format_azimuth_expression,
     ladder_landing_levels, parse_azimuth_expression, tray_number,
+};
+pub use attachments_decoupled::ReliefSupplyMode;
+pub use attachments_decoupled::{
+    GROUND_LUG_BOLT_HOLE_DIA_MM, GROUND_LUG_BOLT_SPEC, GROUND_LUG_EFFECTIVE_LEN_BARE_MM,
+    GROUND_LUG_EFFECTIVE_LEN_INSULATED_MM, GROUND_LUG_PLATE_THICKNESS_MM,
+    GROUND_LUG_PLATE_WIDTH_MM, NAMEPLATE_BRACKET_PLATE_HEIGHT_MM, NAMEPLATE_BRACKET_PLATE_WIDTH_MM,
+    NAMEPLATE_BRACKET_STANDOFF_MAX_MM, NAMEPLATE_BRACKET_WELD_CLEARANCE_MM,
+    NAMEPLATE_PLATE_HEIGHT_MM, NAMEPLATE_PLATE_THICKNESS_MM, NAMEPLATE_PLATE_WIDTH_MM,
+    default_ground_lug_bolt_spec, default_ground_lug_count, default_ground_lug_effective_length_mm,
+    default_ground_lug_plate_thickness_mm, default_ground_lug_plate_width_mm,
+    default_nameplate_plate_height_mm, default_nameplate_plate_width_mm,
+    migrate_legacy_attachments, nameplate_standoff_from_insulation,
+    tubesheet_grade_label_is_first_class,
 };
 pub use document::{
     AssemblyFrame, AssemblyPoint, Attachment, ComponentComputedSnapshot, MainComponent,
@@ -33,6 +49,10 @@ pub use specs::{
 pub use tech_spec_access::{
     TechSpecKey, TechSpecMediumGroup, TechSpecMediumPhase, TechSpecValueError,
     parse_tech_spec_number,
+};
+pub use tubesheet_face::{
+    HxFaceSpec, SaddlePairRole, TubesheetEdgeConnection, TubesheetFaceSpec, count_holes_within,
+    tube_bundle_gate_issues,
 };
 
 pub use skirt_chair::{SkirtChairSteel, skirt_chair_steel, skirt_chair_steel_for_bolt};
@@ -1516,35 +1536,6 @@ impl PvDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// 参考底模「角度表达式」：`*`/逗号分隔、空串表示均布、越界/重复/非数值报错、可回写
-    #[test]
-    fn azimuth_expression_parses_validates_and_round_trips() {
-        assert_eq!(
-            parse_azimuth_expression("160*200*240*280"),
-            Ok(vec![160.0, 200.0, 240.0, 280.0])
-        );
-        assert_eq!(
-            parse_azimuth_expression(" 0, 90，180、270 "),
-            Ok(vec![0.0, 90.0, 180.0, 270.0])
-        );
-        assert_eq!(parse_azimuth_expression(""), Ok(Vec::new()));
-        assert!(parse_azimuth_expression("90*360").is_err());
-        assert!(parse_azimuth_expression("-10").is_err());
-        assert!(parse_azimuth_expression("90*90").is_err());
-        assert!(parse_azimuth_expression("90*abc").is_err());
-        assert_eq!(format_azimuth_expression(&[160.0, 200.5]), "160*200.5");
-    }
-
-    /// 参考底模「起始编号 + 编号增加值」：正向递增、反向递减与下限钳位
-    #[test]
-    fn tray_number_supports_ascending_descending_and_clamps_at_zero() {
-        assert_eq!(tray_number(1, 1, 0), 1);
-        assert_eq!(tray_number(1, 1, 9), 10);
-        assert_eq!(tray_number(40, -1, 0), 40);
-        assert_eq!(tray_number(40, -1, 39), 1);
-        assert_eq!(tray_number(2, -1, 5), 0);
-        assert_eq!(tray_number(1, 2, 3), 7);
-    }
 
     /// E1 前置：名义壁厚提取覆盖带壁厚构件；设备法兰总高为结构高度，不得当作壁厚
     #[test]

@@ -277,6 +277,7 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
                     center_exclude_dia_mm: 0.0,
                     disabled_tube_indices: Vec::new(),
                     tie_rod_tube_indices: Vec::new(),
+                    hx_assembly_group_id: None,
                 },
                 visual: PartVisual::rgb(208, 148, 86),
                 mfg: MfgStatus {
@@ -905,6 +906,7 @@ pub fn preset_u_tube_exchanger() -> PvDocument {
                     center_exclude_dia_mm: 0.0,
                     disabled_tube_indices: Vec::new(),
                     tie_rod_tube_indices: Vec::new(),
+                    hx_assembly_group_id: None,
                 },
                 visual: PartVisual::rgb(208, 148, 86),
                 mfg: MfgStatus::default(),

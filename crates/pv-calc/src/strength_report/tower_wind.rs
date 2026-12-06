@@ -380,6 +380,9 @@ pub(super) fn evaluate_tower_wind_if_applicable(
                     ..
                 } => 120.0 + motor_power_kw * 18.0 + (shaft_length_mm / 1000.0) * 35.0,
                 AttachmentKind::NameplateAndGround { .. } => 8.0,
+                // 独立拆分节点参考重：支架 2.4 kg、接地板保温型双处 2×0.85 kg（与 3D 同源）
+                AttachmentKind::NameplateBracket { .. } => 2.4,
+                AttachmentKind::GroundLug { .. } => 1.7,
                 _ => 30.0,
             };
         }

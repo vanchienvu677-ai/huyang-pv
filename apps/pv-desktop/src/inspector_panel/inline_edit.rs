@@ -1,4 +1,11 @@
 //! 右侧属性栏构件核心几何原地直接编辑与单构件覆盖设计条件 (`ComponentDesignCondition`) 面板
+//!
+//! 行级拖值/布尔切换控件拆分至子模块 `rows`（行为零变更）。
+
+#[path = "inline_edit_rows.rs"]
+mod rows;
+
+use rows::{bool_toggle_row, drag_f64_row};
 
 use super::properties::{
     PROP_CUSTOM_ROW_H, PropGridUi, cad_prop_grid, glossary_custom_row, glossary_prop_row,
@@ -69,62 +76,6 @@ impl DragRange {
             decimals,
         }
     }
-}
-
-fn drag_f64_row(
-    ui: &mut PropGridUi<'_>,
-    key: &str,
-    val: &mut f64,
-    spec: DragRange,
-    ctx: &mut FieldEditCtx<'_>,
-) {
-    glossary_custom_row(
-        ui,
-        key,
-        PROP_CUSTOM_ROW_H,
-        ctx.ak,
-        ctx.hovered_hint,
-        |ui, hovered_hint| {
-            let r = ui.add(
-                egui::DragValue::new(val)
-                    .range(spec.min..=spec.max)
-                    .speed(spec.speed)
-                    .max_decimals(spec.decimals),
-            );
-            track_field_hover(&r, key, hovered_hint);
-            if r.dragged() || r.has_focus() {
-                *ctx.editing = true;
-            }
-            if r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged() && !r.has_focus())
-            {
-                *ctx.commit = true;
-            }
-        },
-    );
-}
-
-fn bool_toggle_row(
-    ui: &mut PropGridUi<'_>,
-    key: &str,
-    flag: &mut bool,
-    labels: (&str, &str),
-    ctx: &mut FieldEditCtx<'_>,
-) {
-    glossary_custom_row(
-        ui,
-        key,
-        PROP_CUSTOM_ROW_H,
-        ctx.ak,
-        ctx.hovered_hint,
-        |ui, hovered_hint| {
-            let lbl = if *flag { labels.0 } else { labels.1 };
-            let r = ui.checkbox(flag, lbl);
-            track_field_hover(&r, key, hovered_hint);
-            if r.changed() {
-                *ctx.commit = true;
-            }
-        },
-    );
 }
 
 /// 在选中构件属性表下方渲染「参数原地直改」及主构件「单构件设计条件覆盖」模块
@@ -1194,6 +1145,18 @@ fn render_att_inline_fields(
             );
         }
         AttachmentKind::NameplateAndGround {
+            axial_offset_mm,
+            angle_deg,
+            insulation_thickness_mm,
+            ..
+        }
+        | AttachmentKind::NameplateBracket {
+            axial_offset_mm,
+            angle_deg,
+            insulation_thickness_mm,
+            ..
+        }
+        | AttachmentKind::GroundLug {
             axial_offset_mm,
             angle_deg,
             insulation_thickness_mm,

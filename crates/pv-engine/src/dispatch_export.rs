@@ -44,6 +44,30 @@ fn atomic_write_bytes(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
     }
 }
 
+/// 汇总当前文档全部换热管束的布管阻断告警（导出/报价入口消息后缀；空串 = 无阻断）。
+///
+/// 门禁口径：`pv_model::tube_bundle_gate_issues` 非空（孔桥为负 / 布管参数非法 /
+/// 有效换热管数为 0）时，DXF 布管图与 BOM 管束行已在各自链路降级（跳过绘制 /
+/// 行量记 0 并标注），此处把同一口径透出到 STEP / DXF / 报价入口的完成消息，
+/// 消除「导出看似成功但管束被静默剔除」的盲区。
+fn tube_bundle_gate_warning(doc: &pv_model::PvDocument) -> String {
+    let mut issues: Vec<String> = Vec::new();
+    for ap in &doc.assemblies {
+        for mc in &ap.main_chain {
+            for att in &mc.attachments {
+                for issue in pv_model::tube_bundle_gate_issues(&att.kind) {
+                    issues.push(format!("「{}」{issue}", att.name));
+                }
+            }
+        }
+    }
+    if issues.is_empty() {
+        String::new()
+    } else {
+        format!("（⚠ 布管校核阻断：{}）", issues.join("；"))
+    }
+}
+
 impl PvEngine {
     /// 基于单个文档快照构造隔离引擎实例（供桌面端异步导出线程独立跑出图与校核而不阻塞主线程）
     #[must_use]
@@ -120,7 +144,8 @@ impl PvEngine {
         };
         match tab.recompute_quote(profile_override.as_ref()) {
             Ok(report) => {
-                let msg = format_quote_summary(&report);
+                let gate_warning = tube_bundle_gate_warning(&tab.doc);
+                let msg = format!("{}{gate_warning}", format_quote_summary(&report));
                 self.status_message = msg.clone();
                 Ok(self.ok_outcome(msg))
             }
@@ -408,10 +433,11 @@ impl PvEngine {
             return Err(EngineError::NoActiveDocument);
         };
         let tech = build_export_tech_summary(tab);
+        let gate_warning = tube_bundle_gate_warning(&tab.doc);
         match export_step_ap214(&path, &tab.doc, &tab.scene, Some(&tech), &options) {
             Ok(report) => {
                 let msg = format!(
-                    "STEP AP214 已导出至 {}（{} 实体，{} 字节，复用管束 {} 根/{} 原型）",
+                    "STEP AP214 已导出至 {}（{} 实体，{} 字节，复用管束 {} 根/{} 原型）{gate_warning}",
                     path,
                     report.stats.entity_count,
                     report.stats.byte_len,
@@ -441,6 +467,7 @@ impl PvEngine {
         // 导出与预览必须共用同一 BOM 来源，否则「是否点过计算报价」会改变图纸明细表
         let bom = ExportBomTable::from_document_and_scene(&tab.doc, &tab.scene);
         let compliance = ExportComplianceContext::draft(options.sei_gate.clone());
+        let gate_warning = tube_bundle_gate_warning(&tab.doc);
         match export_dxf_r12(
             &path,
             &tab.doc,
@@ -456,7 +483,7 @@ impl PvEngine {
                     return Err(EngineError::IoFailed { message: msg });
                 }
                 let msg = format!(
-                    "AC1009 DXF 工程图已导出至 {}（{} 图元，{} 字节）",
+                    "AC1009 DXF 工程图已导出至 {}（{} 图元，{} 字节）{gate_warning}",
                     path, report.stats.entity_count, report.stats.byte_len,
                 );
                 self.status_message = msg.clone();

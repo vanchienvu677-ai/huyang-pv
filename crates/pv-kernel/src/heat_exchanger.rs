@@ -973,6 +973,50 @@ mod tests {
         assert!(tri.heat_transfer_area_m2 > sq.heat_transfer_area_m2);
     }
 
+    /// `pv_model::count_holes_within`（行内区间代数）与本生成器逐点网格在
+    /// 四种排列 × 多组工程参数下孔数严格一致（布管门禁核的口径对齐依据）
+    #[test]
+    fn count_holes_within_matches_generator_grid() {
+        const LAYOUTS: [TubeLayoutPattern; 4] = [
+            TubeLayoutPattern::Triangular30,
+            TubeLayoutPattern::RotatedTriangular60,
+            TubeLayoutPattern::Square90,
+            TubeLayoutPattern::RotatedSquare45,
+        ];
+        for &pattern in &LAYOUTS {
+            for &(limit_dia, pitch) in &[
+                (920.0_f32, 32.0_f32),
+                (575.0, 25.4),
+                (1025.4, 32.0),
+                (193.0, 25.0),
+                (687.8, 48.0),
+            ] {
+                let max_center_r = limit_dia * 0.5 - 25.0 * 0.5;
+                let max_center_r2 = max_center_r * max_center_r;
+                let mut out = Vec::new();
+                generate_grid_points(
+                    pattern,
+                    pitch,
+                    max_center_r,
+                    max_center_r2,
+                    0.0,
+                    0,
+                    &mut out,
+                );
+                let counted = pv_model::count_holes_within(
+                    f64::from(max_center_r),
+                    pattern,
+                    f64::from(pitch),
+                );
+                assert_eq!(
+                    counted,
+                    out.len(),
+                    "排列 {pattern:?} 限定圆 {limit_dia} 管心距 {pitch} 门禁计数与生成器网格不一致"
+                );
+            }
+        }
+    }
+
     #[test]
     fn u_tube_enforces_symmetric_legs_and_min_bend_radius() {
         let u = solve_tube_layout(&base_spec(

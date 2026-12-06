@@ -88,10 +88,15 @@ pub(super) fn build_tubesheet_part_sheet(
         })
         .unwrap_or((25.0, 32.0, true));
 
-    let grade = match ts_meta.tubesheet_grade.trim().to_ascii_uppercase().as_str() {
-        "TI" | "TI级" | "TI 级" => TubeBundleGrade::GradeTI,
-        "I" | "I级" | "I 级" | "Ⅰ级" => TubeBundleGrade::GradeI,
-        _ => TubeBundleGrade::GradeII,
+    // TI 级整支独立判定（main 引入的换热器等级分支），其余级别走精确匹配核
+    // （历史 contains("I级") 会把 II级/III级 误判为 I级）
+    let grade_upper = ts_meta.tubesheet_grade.trim().to_ascii_uppercase();
+    let grade = if matches!(grade_upper.as_str(), "TI" | "TI级" | "TI 级") {
+        TubeBundleGrade::GradeTI
+    } else if pv_model::tubesheet_grade_label_is_first_class(&ts_meta.tubesheet_grade) {
+        TubeBundleGrade::GradeI
+    } else {
+        TubeBundleGrade::GradeII
     };
     let hole = bundle
         .filter(|_| standard == GB151_CURRENT_STANDARD)

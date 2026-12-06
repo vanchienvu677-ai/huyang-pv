@@ -598,6 +598,7 @@ pub(super) fn build_process_attachment_ext(
             axial_offset_mm,
             angle_deg,
             axial_datum,
+            ..
         } => {
             let eff_axial_mm =
                 ap.resolve_attachment_axial_mm(parent.id, *axial_offset_mm, *axial_datum);
@@ -766,6 +767,7 @@ pub(super) fn build_process_attachment_ext(
             gap_or_pipe_dn_mm,
             wall_thickness_mm,
             coil_pitch_mm,
+            ..
         } => {
             let r_shell = parent_radius_mm as f32 + shell_wall_thickness_mm(&parent.kind) as f32;
             let z0 = *axial_start_mm as f32;

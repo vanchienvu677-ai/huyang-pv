@@ -205,6 +205,48 @@ impl ActiveDialog {
                 insulation_thickness_mm: *insulation_thickness_mm,
                 has_ground_lug: *has_ground_lug,
             }),
+            AttachmentKind::NameplateBracket {
+                axial_offset_mm,
+                angle_deg,
+                insulation_thickness_mm,
+                plate_width_mm,
+                plate_height_mm,
+                standoff_mm,
+                ..
+            } => Some(Self::NameplateBracket {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+                insulation_thickness_mm: *insulation_thickness_mm,
+                plate_width_mm: *plate_width_mm,
+                plate_height_mm: *plate_height_mm,
+                standoff_mm: *standoff_mm,
+            }),
+            AttachmentKind::GroundLug {
+                axial_offset_mm,
+                angle_deg,
+                count,
+                effective_length_mm,
+                plate_width_mm,
+                plate_thickness_mm,
+                bolt_spec,
+                insulation_thickness_mm,
+                ..
+            } => Some(Self::GroundLug {
+                edit_id: Some(att.id),
+                name: att.name.clone(),
+                material: att.material.clone(),
+                axial_offset_mm: *axial_offset_mm,
+                angle_deg: *angle_deg,
+                count: *count,
+                effective_length_mm: *effective_length_mm,
+                plate_width_mm: *plate_width_mm,
+                plate_thickness_mm: *plate_thickness_mm,
+                bolt_spec: bolt_spec.clone(),
+                insulation_thickness_mm: *insulation_thickness_mm,
+            }),
             AttachmentKind::LevelGauge {
                 dn_mm,
                 center_distance_mm,
@@ -308,6 +350,7 @@ impl ActiveDialog {
                 axial_offset_mm,
                 angle_deg,
                 axial_datum,
+                ..
             } => Some(Self::SafetyReliefDevice {
                 edit_id: Some(att.id),
                 name: att.name.clone(),
@@ -328,6 +371,7 @@ impl ActiveDialog {
                 gap_or_pipe_dn_mm,
                 wall_thickness_mm,
                 coil_pitch_mm,
+                ..
             } => Some(Self::ExternalJacketOrCoil {
                 edit_id: Some(att.id),
                 name: att.name.clone(),

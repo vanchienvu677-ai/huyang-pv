@@ -452,8 +452,8 @@ impl PvDocument {
         false
     }
 
-    /// 全部 10 类构件级侧表键前缀（挂于 `meta.extra_params`）
-    const NODE_EXTRA_PREFIXES: [&'static str; 10] = [
+    /// 全部 11 类构件级侧表键前缀（挂于 `meta.extra_params`）
+    const NODE_EXTRA_PREFIXES: [&'static str; 11] = [
         "__clad.",
         "__dcond.",
         "__plat.",
@@ -464,9 +464,10 @@ impl PvDocument {
         "__mc_place.",
         "__ladder.",
         "__att_extra.",
+        "__hx_face.",
     ];
 
-    /// 删除指定构件节点（主构件或附属件，同时清理关联的全部 10 类侧表键及主构件下所有子附件的侧表键）
+    /// 删除指定构件节点（主构件或附属件，同时清理关联的全部 11 类侧表键及主构件下所有子附件的侧表键）
     pub fn delete_node(&mut self, id: NodeId) -> bool {
         for ap in &mut self.assemblies {
             if let Some(pos) = ap.main_chain.iter().position(|m| m.id == id) {
@@ -680,7 +681,10 @@ impl PvDocument {
             AttachmentKind::LiftingLug { .. } => "HG/T 21574-2018".to_string(),
             AttachmentKind::SightGlass { .. } => "NB/T 47017-2011".to_string(),
             AttachmentKind::TowerInternal { .. } => "NB/T 47041-2014".to_string(),
-            AttachmentKind::NameplateAndGround { .. } => "TSG 21-2016".to_string(),
+            AttachmentKind::NameplateAndGround { .. } | AttachmentKind::NameplateBracket { .. } => {
+                "TSG 21-2016".to_string()
+            }
+            AttachmentKind::GroundLug { .. } => "SH/T 3097-2017".to_string(),
             AttachmentKind::LevelGauge { .. } => "HG/T 21584-2016".to_string(),
             // 按 PN / 是否快开落 HG/T 21528~21535-2014 分册；超族时退总则（审计 P0-7）
             AttachmentKind::Handhole {
@@ -1089,23 +1093,8 @@ impl PvDocument {
     }
 }
 
-/// 判断当前主构件是否为套入前一件裙座顶部搭接焊的下封头（切线位于裙座顶标高）
-#[must_use]
-pub fn is_skirt_nested_bottom_head(prev: Option<&MainComponent>, curr: &MainComponent) -> bool {
-    let prev_is_overlap_skirt = matches!(
-        prev.map(|m| &m.kind),
-        Some(MainComponentKind::Skirt {
-            overlap_bottom_head: true,
-            ..
-        })
-    );
-    let curr_is_bottom_head = matches!(
-        curr.kind,
-        MainComponentKind::EllipticalHead { flipped: true, .. }
-            | MainComponentKind::SphericalDishedHead { flipped: true, .. }
-    );
-    prev_is_overlap_skirt && curr_is_bottom_head
-}
+// 裙座套底封头判定已拆至解耦模块（第 2C 批行数棘轮），转发保持旧路径
+pub use crate::attachments_decoupled::is_skirt_nested_bottom_head;
 
 #[cfg(test)]
 mod hidden_count_tests {

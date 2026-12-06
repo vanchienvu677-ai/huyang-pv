@@ -5,6 +5,7 @@
 
 mod aux_views;
 mod front_view;
+mod nameplate_ground_front;
 
 pub use aux_views::{
     AnchorBoltTemplateSpec, project_anchor_bolt_template_view, project_nozzle_orientation_view,
@@ -352,7 +353,7 @@ fn cone_local_outer_radius(kind: &MainComponentKind, axial_offset_mm: f64, fallb
 }
 
 /// 与 `nozzle_front_mode` 统一的主视图左右/上下投影方向
-fn front_view_side_sign(is_vertical: bool, angle_deg: f64) -> f64 {
+pub(super) fn front_view_side_sign(is_vertical: bool, angle_deg: f64) -> f64 {
     match nozzle_front_mode(is_vertical, angle_deg) {
         NozzleFrontMode::Side(s) => s,
         NozzleFrontMode::FrontFace => 1.0,

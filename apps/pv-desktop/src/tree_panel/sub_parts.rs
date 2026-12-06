@@ -554,6 +554,62 @@ pub(super) fn attachment_sub_parts(att: &Attachment) -> Vec<(&'static str, Strin
             }
             out
         }
+        AttachmentKind::NameplateBracket {
+            plate_width_mm,
+            plate_height_mm,
+            insulation_thickness_mm,
+            standoff_mm,
+            ..
+        } => {
+            let standoff_text = if *standoff_mm > 0.0 {
+                format!("{standoff_mm:.0}")
+            } else {
+                format!("自动{:.0}", insulation_thickness_mm + 40.0)
+            };
+            vec![
+                (
+                    "铭牌支架立板",
+                    format!("{plate_width_mm:.0}×{plate_height_mm:.0} mm"),
+                ),
+                (
+                    "支架外伸",
+                    format!("{standoff_text}mm（保温 + 40 焊脚余量）"),
+                ),
+                (
+                    "挂装铭牌片",
+                    format!(
+                        "{:.0}×{:.0}×δ{:.0} mm",
+                        pv_model::NAMEPLATE_PLATE_WIDTH_MM,
+                        pv_model::NAMEPLATE_PLATE_HEIGHT_MM,
+                        pv_model::NAMEPLATE_PLATE_THICKNESS_MM
+                    ),
+                ),
+            ]
+        }
+        AttachmentKind::GroundLug {
+            count,
+            effective_length_mm,
+            plate_width_mm,
+            plate_thickness_mm,
+            bolt_spec,
+            ..
+        } => {
+            vec![
+                (
+                    "接地板",
+                    format!(
+                        "{effective_length_mm:.0}×{plate_width_mm:.0}×δ{plate_thickness_mm:.0} mm ×{count} 处"
+                    ),
+                ),
+                (
+                    "接地螺栓副",
+                    format!(
+                        "{bolt_spec} 双孔 φ{:.0}",
+                        pv_model::GROUND_LUG_BOLT_HOLE_DIA_MM
+                    ),
+                ),
+            ]
+        }
         _ => Vec::new(),
     }
 }

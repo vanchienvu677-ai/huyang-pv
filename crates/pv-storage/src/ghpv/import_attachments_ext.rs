@@ -705,6 +705,8 @@ pub(super) fn convert_extended_attachment_kind_full(
                     gap_or_pipe_dn_mm,
                     wall_thickness_mm,
                     coil_pitch_mm,
+                    jacket_radial_gap_mm: None,
+                    half_pipe_dn_mm: None,
                 },
                 platform_spec: None,
                 ladder_spec: None,
