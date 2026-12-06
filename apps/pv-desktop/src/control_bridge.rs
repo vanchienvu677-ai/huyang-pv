@@ -659,6 +659,7 @@ fn handle_http_connection(
             "ok": true,
             "app": "pv-desktop",
             "version": env!("CARGO_PKG_VERSION"),
+            "build": option_env!("PVSTUDIO_BUILD_ID").unwrap_or("dev"),
             "pid": std::process::id(),
             "port": port,
             "auth": "bearer",

@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   PVStudio macOS bundle 清单模板（票4 泳道 T4-D）。
-  版本字段（CFBundleShortVersionString / CFBundleVersion）由
-  package-macos-app.sh 用 PlistBuddy 从 Cargo.toml [workspace.package] 实读
+  版本字段（CFBundleShortVersionString / CFBundleVersion）由唯一打包脚本
+  从 Cargo.toml 读取 SemVer，并写入本次构建号。
   后写入，模板中的 0.0.0 仅为占位，严禁在模板里硬编码发版版本号。
 -->
 <plist version="1.0">

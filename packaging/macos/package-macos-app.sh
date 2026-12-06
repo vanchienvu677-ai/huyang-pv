@@ -5,12 +5,13 @@
 #
 # 用法：
 #   ./packaging/macos/package-macos-app.sh [--out <安装目录>] [--name <.app 名>]
-#       [--skip-build] [--no-smoke]
+#       [--skip-build] [--no-smoke] [--self-test-build-number]
 #     --out        安装目录，默认 ~/Applications
 #     --name       产物名，默认 PVStudio-v<版本>.app（版本实读 Cargo.toml
 #                  [workspace.package]，脚本内零硬编码版本）
 #     --skip-build 复用已有 release 产物（$CARGO_TARGET_DIR/release/pv-desktop）
 #     --no-smoke   跳过启动冒烟（CI 无头环境使用）
+#     --self-test-build-number 仅自检构建号校验与本地计数器，不执行打包
 #
 # 红线（务必保持）：本脚本绝不写入、替换或移动 /Applications/PVStudio.app——
 # 那是现用生产安装位。试用包一律旁装：默认输出 ~/Applications，--out 指向
@@ -34,17 +35,71 @@ DEFAULT_PORT=27888
 PLISTBUDDY="/usr/libexec/PlistBuddy"
 
 usage() {
-  sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,31p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 log()  { printf '==> %s\n' "$*"; }
 die()  { printf '❌ %s\n' "$*" >&2; exit 1; }
+
+is_valid_build_id() {
+  [[ "$1" =~ ^[1-9][0-9]*$ ]]
+}
+
+next_local_build_id() {
+  local counter_file="${CARGO_TARGET_DIR}/.pvstudio-build-number"
+  local lock_dir="${counter_file}.lock"
+  local attempts=0
+  local previous=0
+  local next
+
+  mkdir -p "$CARGO_TARGET_DIR" || return 1
+  until mkdir "$lock_dir" 2>/dev/null; do
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt 200 ] || return 1
+    sleep 0.05
+  done
+
+  PVSTUDIO_BUILD_LOCK_DIR="$lock_dir"
+  trap 'if [ -n "${PVSTUDIO_BUILD_LOCK_DIR:-}" ]; then rmdir "$PVSTUDIO_BUILD_LOCK_DIR" 2>/dev/null || true; unset PVSTUDIO_BUILD_LOCK_DIR; fi' EXIT
+  if [ -f "$counter_file" ]; then
+    previous="$(cat "$counter_file")" || return 1
+    [[ "$previous" =~ ^[0-9]+$ ]] || return 1
+  fi
+  next=$((10#$previous + 1))
+  printf '%s\n' "$next" >"${counter_file}.tmp.$$" || return 1
+  mv -f "${counter_file}.tmp.$$" "$counter_file" || return 1
+  rmdir "$lock_dir" || return 1
+  unset PVSTUDIO_BUILD_LOCK_DIR
+  trap - EXIT
+  printf '%s\n' "$next"
+}
+
+run_build_number_self_test() {
+  local test_dir
+  local first
+  local second
+  test_dir="$(mktemp -d)" || return 1
+  CARGO_TARGET_DIR="$test_dir"
+  if ! is_valid_build_id 1 || is_valid_build_id 0 || is_valid_build_id 2.5.0.1 || is_valid_build_id build-7; then
+    rm -rf "$test_dir"
+    return 1
+  fi
+  first="$(next_local_build_id)" || return 1
+  second="$(next_local_build_id)" || return 1
+  if [ "$first" != 1 ] || [ "$second" != 2 ] || [ "$(cat "$test_dir/.pvstudio-build-number")" != 2 ]; then
+    rm -rf "$test_dir"
+    return 1
+  fi
+  rm -rf "$test_dir"
+  printf '构建号自检通过：显式值校验与本地序号递增正常。\n'
+}
 
 # ---- 参数解析 -------------------------------------------------------------
 out_dir="$HOME/Applications"
 app_name=""
 skip_build=false
 no_smoke=false
+self_test_build_number=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,11 +107,17 @@ while [ $# -gt 0 ]; do
     --name)     [ $# -ge 2 ] || die "--name 需要参数"; app_name="$2"; shift ;;
     --skip-build) skip_build=true ;;
     --no-smoke) no_smoke=true ;;
+    --self-test-build-number) self_test_build_number=true ;;
     -h|--help)  usage; exit 0 ;;
     *)          die "未知参数 $1（--help 查看用法）" ;;
   esac
   shift
 done
+
+if [ "$self_test_build_number" = true ]; then
+  run_build_number_self_test || die "构建号自检失败"
+  exit 0
+fi
 
 # ---- 仓库定位与工具链 ------------------------------------------------------
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -69,6 +130,17 @@ fi
 # 共享编译缓存：尊重调用方已导出的 CARGO_TARGET_DIR（守则要求并行时指向主仓
 # target），未导出时回落到本仓 target。
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_root/target}"
+
+# ---- 统一构建号 ------------------------------------------------------------
+if [ -n "${PVSTUDIO_BUILD_ID:-}" ]; then
+  build_id="$PVSTUDIO_BUILD_ID"
+elif [ -n "${GITHUB_RUN_NUMBER:-}" ]; then
+  build_id="$GITHUB_RUN_NUMBER"
+else
+  build_id="$(next_local_build_id)" || die "无法递增本地构建号"
+fi
+is_valid_build_id "$build_id" || die "构建号必须是正整数（PVSTUDIO_BUILD_ID=${build_id}）"
+export PVSTUDIO_BUILD_ID="$build_id"
 
 # ---- 版本读取（Cargo.toml [workspace.package].version，不硬编码）-----------
 version="$(awk '
@@ -176,9 +248,9 @@ cp "$bin" "$app_dir/Contents/MacOS/$APP_EXECUTABLE"
 chmod 755 "$app_dir/Contents/MacOS/$APP_EXECUTABLE"
 
 cp "$script_dir/Info.plist" "$app_dir/Contents/Info.plist"
-log "PlistBuddy 写入版本 ${version}（CFBundleShortVersionString / CFBundleVersion）"
+log "PlistBuddy 写入版本 ${version} 与构建号 ${build_id}（CFBundleShortVersionString / CFBundleVersion）"
 "$PLISTBUDDY" -c "Set :CFBundleShortVersionString $version" "$app_dir/Contents/Info.plist"
-"$PLISTBUDDY" -c "Set :CFBundleVersion $version" "$app_dir/Contents/Info.plist"
+"$PLISTBUDDY" -c "Set :CFBundleVersion $build_id" "$app_dir/Contents/Info.plist"
 
 # ---- 签名（正式证书占位 + ad-hoc 兜底）--------------------------------------
 if [ -n "${PVSTUDIO_SIGN_IDENTITY:-}" ]; then
@@ -201,7 +273,7 @@ codesign --verify --deep "$app_dir"
 log "xattr -cr 清理隔离/扩展属性"
 xattr -cr "$app_dir" 2>/dev/null || true
 
-echo "✅ 打包完成：${app_dir}（版本 ${version}）"
+echo "✅ 打包完成：${app_dir}（版本 ${version}，构建号 ${build_id}）"
 
 # ---- 启动冒烟 --------------------------------------------------------------
 if [ "$no_smoke" = true ]; then
