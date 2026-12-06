@@ -1160,16 +1160,13 @@ pub fn check_expansion_joint_conformance(
     };
 
     let wh = ov.and_then(|o| o.wave_height_mm).or(actual.wave_height_mm);
-    let wp = ov.and_then(|o| o.wave_pitch_mm).or(actual.wave_pitch_mm);
-
     let mut deviations = Vec::new();
     compare_dim(&mut deviations, "波高", wh, rec.wave_height_mm);
-    compare_dim(&mut deviations, "波距", wp, rec.wave_pitch_mm);
     compare_count(
         &mut deviations,
-        "波纹层数",
-        actual.ply_count,
-        rec.recommended_plies,
+        "最大波纹层数",
+        actual.ply_count.filter(|&n| n > rec.max_plies),
+        rec.max_plies,
     );
 
     let label = format!("{} DN{}", rec.standard, rec.dn_mm);

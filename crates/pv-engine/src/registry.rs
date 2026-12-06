@@ -556,7 +556,7 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
         },
         RegisteredCommand {
             id: "hx.floating_head",
-            title: "换热器：新建 AES 浮头式换热器模板 (GB/T 151-2014)",
+            title: "换热器：新建 AES 浮头式换热器模板 (GB/T 151-2026)",
             category: "换热器",
             shortcut: "",
             description: "打开 E-208 AES 浮头式换热器（含平盖/固定管板/可抽芯浮头管束/外头盖）",

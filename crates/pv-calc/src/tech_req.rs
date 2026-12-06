@@ -257,15 +257,20 @@ pub fn assemble_document_tech_reqs(doc: &PvDocument, opts: &TechReqOptions) -> V
         }
     }
 
-    // 02 换热器专有条款（对标 VCAD `data/techreq/02 换热器/`）
+    // GB/T 151-2026，第 7、8 章及 9.14（印刷 129~130 / PDF 143~144）。
+    let hx_standard = pv_standards::gb151_project_standard(&doc.meta.design_code);
     if is_hx {
         push(TechReqClause {
             id: "HX-01".to_string(),
             category: TechReqCategory::HeatExchanger,
             title: "换热器制造与分级试压".to_string(),
-            text_zh: "换热器管板钻孔公差、孔桥最小宽度（96%/4% 要求）、折流板最小厚度及间距、换热管与管板胀焊及壳/管程分级耐压试验按 GB/T 151-2014 执行；管板密封面与壳体轴线垂直度公差 <= 1 mm。".to_string(),
-            text_en: "Tubesheet drilling tolerances, ligament widths, baffle spacing, tube-to-tubesheet joints, and separate shell/tube hydrostatic tests per GB/T 151-2014; tubesheet perpendicularity <= 1 mm.".to_string(),
-            standard_ref: "GB/T 151-2014".to_string(),
+            text_zh: format!(
+                "管板管孔、孔桥、折流板尺寸与间距、换热管与管板连接及耐压试验按 {hx_standard} 和设计文件执行。"
+            ),
+            text_en: format!(
+                "Tubesheet holes and ligaments, baffle dimensions and spacing, tube-to-tubesheet joints, and pressure tests shall follow {hx_standard} and the design documents."
+            ),
+            standard_ref: hx_standard.to_string(),
             mandatory: true,
         });
     }
@@ -274,20 +279,29 @@ pub fn assemble_document_tech_reqs(doc: &PvDocument, opts: &TechReqOptions) -> V
             id: "HX-FLOATING-01".to_string(),
             category: TechReqCategory::HeatExchanger,
             title: "浮头盖与钩圈试压".to_string(),
-            text_zh: "浮头式换热器浮头管板、对开钩圈与浮头盖组装后须先采用试压环进行管程耐压试验，检查换热管与管板连接接头及浮头法兰密封无渗漏后，再装配外头盖进行壳程耐压试验。".to_string(),
-            text_en: "Floating-head exchanger requires tube-side hydrostatic test with test ring prior to installing shell cover for shell-side pressure test.".to_string(),
-            standard_ref: "GB/T 151-2014 / GB/T 29465-2023".to_string(),
+            text_zh: format!(
+                "浮头式换热器耐压试验顺序和检漏按 {hx_standard} 及设计文件执行，浮头式热交换器用法兰按 GB/T 29465-2023 选用。"
+            ),
+            text_en: format!(
+                "Follow {hx_standard} and the design documents for the floating-head exchanger pressure test sequence and leak checks. Select floating-head exchanger flanges per GB/T 29465-2023."
+            ),
+            standard_ref: format!("{hx_standard} / GB/T 29465-2023"),
             mandatory: true,
         });
     }
+    // GB/T 151-2026 7.6、9.3.3、9.11.5，弯管耐压试验见印刷 120 / PDF 134。
     if has_u_tube {
         push(TechReqClause {
             id: "HX-UTUBE-01".to_string(),
             category: TechReqCategory::HeatExchanger,
             title: "U 形管弯管与热处理".to_string(),
-            text_zh: "U 形换热管最小弯曲半径及弯管段圆度、减薄率按 GB/T 151-2014 验收，冷弯后弯管段及相邻至少 150 mm 直管段应按材料规范进行消除应力热处理并逐根进行水压试验。".to_string(),
-            text_en: "U-bend tube minimum radius, ovality, wall thinning, stress-relief heat treatment (bend + >=150 mm straight leg), and individual hydro-test per GB/T 151-2014.".to_string(),
-            standard_ref: "GB/T 151-2014".to_string(),
+            text_zh: format!(
+                "U 形管弯曲半径、弯管质量及成形后热处理按 {hx_standard} 和设计文件执行。弯制后逐根进行耐压试验。"
+            ),
+            text_en: format!(
+                "Follow {hx_standard} and the design documents for U-bend radius, bend quality, and post-forming heat treatment. Pressure-test each tube after bending."
+            ),
+            standard_ref: hx_standard.to_string(),
             mandatory: true,
         });
     }
@@ -298,7 +312,7 @@ pub fn assemble_document_tech_reqs(doc: &PvDocument, opts: &TechReqOptions) -> V
             title: "管箱分程隔板与密封槽".to_string(),
             text_zh: "管箱分程隔板与管箱内壁采用双面连续角焊缝焊牢，隔板密封端面应与管箱法兰密封面平齐并与管板分程隔板槽对中贴合，严禁串程泄漏。".to_string(),
             text_en: "Channel pass partition plate shall be continuously fillet welded on both sides and machined flush with channel flange face to seat cleanly into tubesheet pass groove.".to_string(),
-            standard_ref: "GB/T 151-2014".to_string(),
+            standard_ref: hx_standard.to_string(),
             mandatory: false,
         });
     }

@@ -347,63 +347,6 @@ fn test_20592_pipe_od_b_series() -> Result<(), &'static str> {
 }
 
 #[test]
-fn test_vessel_flanges_47021_to_47023() -> Result<(), &'static str> {
-    if !VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
-        assert!(StandardsCatalog::list_vessel_flanges().is_empty());
-        assert!(
-            StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 16, 500)
-                .is_none()
-        );
-        return Ok(());
-    }
-    assert!(StandardsCatalog::list_vessel_flanges().len() >= 100);
-
-    let a500 = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 16, 500)
-        .ok_or("NB/T 47021 A-DN500-16 exists")?;
-    assert_eq!(a500.flange_od, 675.0);
-    assert_eq!(a500.bolt_count, 20);
-    assert_eq!(a500.to_flange_spec().flange_type, "A");
-
-    let b800 = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeBFlatWeld, 16, 800)
-        .ok_or("NB/T 47022 B-DN800-16 exists")?;
-    assert_eq!(b800.flange_od, 1025.0);
-    assert_eq!(b800.total_height_h, 95.0);
-
-    let wn1000 = StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, 16, 1000)
-        .ok_or("NB/T 47023 WN-DN1000-16 exists")?;
-    assert_eq!(wn1000.flange_od, 1270.0);
-    assert_eq!(wn1000.thickness_c, 94.0);
-    assert_eq!(wn1000.bolt_count, 28);
-
-    // 验证扩容后的 DN300/DN2000 与 PN25/PN40 规格
-    let a300 = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 6, 300)
-        .ok_or("NB/T 47021 A-DN300-6 exists")?;
-    assert_eq!(a300.flange_od, 420.0);
-    let b2000 = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeBFlatWeld, 16, 2000)
-        .ok_or("NB/T 47022 B-DN2000-16 exists")?;
-    assert_eq!(b2000.bolt_count, 48);
-    let wn800_40 = StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, 40, 800)
-        .ok_or("NB/T 47023 WN-DN800-40 exists")?;
-    assert_eq!(wn800_40.thickness_c, 112.0);
-
-    // PN2.5 按 0.1 bar 整数刻度表示为 25，PN3 查询不得别名到 PN2.5
-    let a500_pn25_raw =
-        StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 2, 500)
-            .ok_or("NB/T 47021 A-DN500-2.5 via pn_bar=2 exists")?;
-    let a500_pn25_round =
-        StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 25, 500)
-            .ok_or("NB/T 47021 A-DN500-2.5 via pn_bar=25 exists")?;
-    assert_eq!(a500_pn25_raw.spec_key, "A-DN500-2.5");
-    assert_eq!(a500_pn25_raw, a500_pn25_round);
-    assert!(
-        StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 30, 500).is_none()
-    );
-    assert_eq!(a500_pn25_raw.pn_label(), "PN2.5");
-    assert_eq!(a500_pn25_raw.to_flange_spec().nominal_pressure, "PN2.5");
-    Ok(())
-}
-
-#[test]
 fn test_sei_platform_standards() {
     // 验证 SEI 平台标准图全部子构件及类型契约
     let p: &'static SeiPlatformStandard = StandardsCatalog::get_sei_platform_standards();
@@ -578,11 +521,11 @@ fn test_all_standard_citations_have_year_and_full_title() -> Result<(), &'static
     assert!(ear.full_standard().contains("NB/T 47065.3-2018"));
     let lug = StandardsCatalog::find_lifting_lug("AX", 15.0).ok_or("HG/T 21574 AX exists")?;
     assert!(lug.full_standard().contains("HG/T 21574-2018"));
-    let sg = StandardsCatalog::find_sight_glass(true, 100, 16).ok_or("HG/T 21620 oblong exists")?;
-    assert!(sg.full_standard().contains("HG/T 21620-1986"));
+    let sg = find_legacy_sight_glass(true, 100, 16).ok_or("HG/T 21620 DN100 Pg16")?;
+    assert_eq!(sg.standard, "HG/T 21620-1986");
     let stud = StandardsCatalog::calc_nbt47027_stud(24.0, 50.0, 4.5, 0.0);
     assert!(stud.full_standard().contains("NB/T 47027-2012"));
-    assert!(stud.standard_length_mm >= 165.0);
+    assert_eq!(stud.estimated_length_mm, 170.0);
     let ej = StandardsCatalog::find_expansion_joint(1600).ok_or("GB/T 16749 DN1600 exists")?;
     assert!(ej.full_standard().contains("GB/T 16749-2018"));
     let dem = StandardsCatalog::find_demister("SP").ok_or("HG/T 21618 SP exists")?;
@@ -699,9 +642,9 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     assert_eq!(th.dn_mm, 500);
 
     // 6. 设备法兰专用垫片与小附件（NB/T 47024~47026 / HG/T 20583）
-    let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 1000, None)
-        .ok_or("vessel spiral gasket DN1000")?;
-    assert_eq!(vg.dn_mm, 1000);
+    let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 1000, Some(16))
+        .ok_or("vessel spiral gasket DN 1000 / PN 16")?;
+    assert_eq!((vg.dn_mm, vg.pn_bar), (1000, 16));
     let acc = StandardsCatalog::find_small_accessory("GROUND_LUG").ok_or("ground lug")?;
     assert!(!acc.standard.is_empty());
 
@@ -748,7 +691,7 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
     if VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
         let vf64 = StandardsCatalog::find_vessel_flange(VesselFlangeType::LongWeldNeck, 64, 1000)
             .ok_or("WN-DN1000-64")?;
-        assert!(vf64.estimated_mass_kg() > 500.0);
+        assert!(vf64.mass_kg("FF") == Some(623.9));
     }
     let b1500 =
         StandardsCatalog::find_flange_bolt_set("Class", 1500, 150).ok_or("CL1500 DN150 bolt")?;

@@ -401,7 +401,7 @@ pub fn show_tube_layout_window(
     crate::dialog_helpers::cad_modal_window_canvas(
         ctx,
         "pv_dlg_tube_layout",
-        "换热器 2D 交互式布管画布 — GB/T 151-2014 《热交换器》",
+        "换热器 2D 交互式布管画布 — GB/T 151-2026 《热交换器》",
         [1060.0, 650.0],
         &mut keep_open,
         |ui| {
@@ -649,7 +649,7 @@ pub fn show_tube_layout_window(
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new("GB/T 151-2014 实时校核")
+                                RichText::new("GB/T 151-2026 实时校核")
                                     .size(11.5)
                                     .strong()
                                     .color(theme::ACCENT_DARK),
@@ -724,7 +724,7 @@ pub fn show_tube_layout_window(
                                 );
                             } else {
                                 ui.label(
-                                    RichText::new("✓ 符合 GB/T 151-2014 管心距与限定圆校核")
+                                    RichText::new("✓ 符合 GB/T 151-2026 管心距与限定圆校核")
                                         .size(11.0)
                                         .color(theme::WORKSHOP_GREEN),
                                 );

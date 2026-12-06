@@ -802,7 +802,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 outer_area_m2: att_props.outer_area_m2,
                 inner_area_m2: att_props.inner_area_m2,
                 internal_volume_m3: att_props.internal_volume_m3,
-                process_route: "切管→穿管→胀焊→试压 (GB/T 151-2014)".to_string(),
+                process_route: "切管→穿管→胀焊→试压 (GB/T 151-2026)".to_string(),
                 nozzle_group: None,
                 is_standard_purchased: false,
                 bolt_count: None,
@@ -907,17 +907,6 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
         } => {
             ctx.internal_node_ids.insert(att.id);
             ctx.tower_internal_ids.insert(att.id);
-            let src = if *internal_kind == TowerInternalKind::MeshDemister {
-                if let Some(rec) = StandardsCatalog::find_demister("SP") {
-                    WeightSource::StandardTable {
-                        standard: format!("{} {}型", rec.full_standard(), rec.mesh_type),
-                    }
-                } else {
-                    WeightSource::GeometricFallback
-                }
-            } else {
-                WeightSource::GeometricFallback
-            };
             let mut ti_notes = Vec::new();
             if *support_ring_width_mm > 0.0 && *support_ring_thickness_mm > 0.0 {
                 ti_notes.push(format!(
@@ -947,7 +936,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
-                weight_source: src,
+                weight_source: WeightSource::GeometricFallback,
                 outer_area_m2: att_props.outer_area_m2,
                 inner_area_m2: 0.0,
                 internal_volume_m3: 0.0,
@@ -1247,16 +1236,28 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             is_quick_open,
             ..
         } => {
-            let n_bolts = if *dn_mm >= 250.0 { 12 } else { 8 };
+            let hh_row = pv_standards::find_handhole_table_row(*dn_mm, *pn_mpa, *is_quick_open);
+            let hh_rec = hh_row.map(|row| &row.assembly);
+            let n_bolts = hh_rec.map_or(0, |rec| rec.bolt_count);
             *ctx.total_bolts = ctx.total_bolts.saturating_add(n_bolts);
-            let dn_u = dn_mm.round().max(100.0) as u32;
-            let hh_rec = StandardsCatalog::find_handhole(dn_u, *pn_mpa, *is_quick_open);
             let hh_conf = check_manhole_handhole_conformance(
                 hh_rec,
                 ManholeHandholeActual::default(),
                 att_std_ov.as_ref(),
             );
-            let (wt, mut wt_src) = if let Some(rec) = hh_rec {
+            let table_mass = hh_row.filter(|row| {
+                matches!(hh_conf, StandardConformance::StandardExact { .. })
+                    && match row.material_classes {
+                        "碳钢或不锈钢" => matches!(
+                            att_cls.group,
+                            MaterialGroup::CarbonSteel | MaterialGroup::StainlessSteel
+                        ),
+                        "碳钢" => att_cls.group == MaterialGroup::CarbonSteel,
+                        _ => false,
+                    }
+            });
+            let (wt, mut wt_src) = if let Some(row) = table_mass {
+                let rec = &row.assembly;
                 (
                     rec.mass_kg,
                     WeightSource::StandardTable {
@@ -1275,7 +1276,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 (
                     att_props.weight_kg,
                     WeightSource::Estimated {
-                        basis: format!("{fallback_std}（超标准表范围，按3D几何估算重）"),
+                        basis: if hh_row.is_some() {
+                            format!("{fallback_std}（材料方案或尺寸待确认，按三维几何估重）")
+                        } else {
+                            format!("{fallback_std}（超出原表范围，按三维几何估重）")
+                        },
                     },
                 )
             };
@@ -1299,8 +1304,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 internal_volume_m3: att_props.internal_volume_m3,
                 process_route: "外购成套→开孔组焊".to_string(),
                 nozzle_group: Some(att.name.clone()),
-                is_standard_purchased: true,
-                bolt_count: Some(n_bolts),
+                is_standard_purchased: matches!(hh_conf, StandardConformance::StandardExact { .. }),
+                bolt_count: (n_bolts > 0).then_some(n_bolts),
                 extended_bolt_length_mm: None,
                 remarks: hh_remarks,
                 standard_status: hh_conf,

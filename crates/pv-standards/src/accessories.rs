@@ -1275,7 +1275,7 @@ pub const SP_LUG_DETAIL_STANDARDS: &[SpLugDetailRecord] = &[
     },
 ];
 
-/// HG/T 21619~21620-1986 视镜标准记录
+/// NB/T 47017-2011 视镜标准记录
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SightGlassRecord {
     pub standard: &'static str,
@@ -1289,7 +1289,7 @@ pub struct SightGlassRecord {
     pub unit_weight_kg: f64,
 }
 
-/// NB/T 47017-2011 与 HG/T 21619~21620-1986 视镜标准系列表
+/// NB/T 47017-2011 视镜标准系列表
 pub const SIGHT_GLASS_STANDARDS: &[SightGlassRecord] = &[
     // 现行 NB/T 47017-2011 《压力容器视镜》 带颈/平焊圆形视镜 (PN0.6 / PN1.0 / PN1.6 / PN2.5)
     SightGlassRecord {
@@ -1380,117 +1380,6 @@ pub const SIGHT_GLASS_STANDARDS: &[SightGlassRecord] = &[
         bolt_count: 12,
         unit_weight_kg: 41.2,
     },
-    // 传统 HG/T 21619(圆形) & HG/T 21620(长圆形)
-    SightGlassRecord {
-        standard: "HG/T 21619-1986",
-        is_oblong: false,
-        dn_mm: 50,
-        pn_bar: 16,
-        slot_length_mm: 0.0,
-        outer_dia_or_width_mm: 165.0,
-        bolt_spec: "M16",
-        bolt_count: 4,
-        unit_weight_kg: 6.2,
-    },
-    SightGlassRecord {
-        standard: "HG/T 21619-1986",
-        is_oblong: false,
-        dn_mm: 80,
-        pn_bar: 16,
-        slot_length_mm: 0.0,
-        outer_dia_or_width_mm: 200.0,
-        bolt_spec: "M16",
-        bolt_count: 8,
-        unit_weight_kg: 10.5,
-    },
-    SightGlassRecord {
-        standard: "HG/T 21619-1986",
-        is_oblong: false,
-        dn_mm: 100,
-        pn_bar: 16,
-        slot_length_mm: 0.0,
-        outer_dia_or_width_mm: 220.0,
-        bolt_spec: "M16",
-        bolt_count: 8,
-        unit_weight_kg: 13.8,
-    },
-    SightGlassRecord {
-        standard: "HG/T 21619-1986",
-        is_oblong: false,
-        dn_mm: 125,
-        pn_bar: 16,
-        slot_length_mm: 0.0,
-        outer_dia_or_width_mm: 250.0,
-        bolt_spec: "M16",
-        bolt_count: 8,
-        unit_weight_kg: 18.6,
-    },
-    SightGlassRecord {
-        standard: "HG/T 21619-1986",
-        is_oblong: false,
-        dn_mm: 150,
-        pn_bar: 16,
-        slot_length_mm: 0.0,
-        outer_dia_or_width_mm: 285.0,
-        bolt_spec: "M20",
-        bolt_count: 8,
-        unit_weight_kg: 25.4,
-    },
-    SightGlassRecord {
-        standard: "HG/T 21619-1986",
-        is_oblong: false,
-        dn_mm: 100,
-        pn_bar: 25,
-        slot_length_mm: 0.0,
-        outer_dia_or_width_mm: 235.0,
-        bolt_spec: "M20",
-        bolt_count: 8,
-        unit_weight_kg: 17.5,
-    },
-    SightGlassRecord {
-        standard: "HG/T 21619-1986",
-        is_oblong: false,
-        dn_mm: 150,
-        pn_bar: 25,
-        slot_length_mm: 0.0,
-        outer_dia_or_width_mm: 300.0,
-        bolt_spec: "M24",
-        bolt_count: 8,
-        unit_weight_kg: 32.0,
-    },
-    SightGlassRecord {
-        standard: "HG/T 21620-1986",
-        is_oblong: true,
-        dn_mm: 80,
-        pn_bar: 16,
-        slot_length_mm: 240.0,
-        outer_dia_or_width_mm: 140.0,
-        bolt_spec: "M16",
-        bolt_count: 10,
-        unit_weight_kg: 16.5,
-    },
-    SightGlassRecord {
-        standard: "HG/T 21620-1986",
-        is_oblong: true,
-        dn_mm: 100,
-        pn_bar: 16,
-        slot_length_mm: 320.0,
-        outer_dia_or_width_mm: 165.0,
-        bolt_spec: "M16",
-        bolt_count: 12,
-        unit_weight_kg: 24.0,
-    },
-    SightGlassRecord {
-        standard: "HG/T 21620-1986",
-        is_oblong: true,
-        dn_mm: 125,
-        pn_bar: 16,
-        slot_length_mm: 400.0,
-        outer_dia_or_width_mm: 195.0,
-        bolt_spec: "M20",
-        bolt_count: 14,
-        unit_weight_kg: 34.5,
-    },
     SightGlassRecord {
         standard: "NB/T 47017-2011",
         is_oblong: true,
@@ -1504,314 +1393,78 @@ pub const SIGHT_GLASS_STANDARDS: &[SightGlassRecord] = &[
     },
 ];
 
-/// NB/T 47027-2012 等长双头螺柱与螺母标准参数
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct StudBoltThreadSpec {
-    pub diameter_mm: u32,
-    pub pitch_mm: f64,
-    /// NB/T 47027 配套重型六角螺母厚度 m（mm）
-    pub nut_height_mm: f64,
-    /// 配套垫圈厚度（mm）
-    pub washer_thickness_mm: f64,
-    /// 螺柱长度递进步长（mm，M16~M30 常用 5mm，M33 以上常用 10mm）
-    pub length_step_mm: f64,
-}
+mod nbt47027;
+pub use nbt47027::{NBT47027_THREAD_SPECS, StudBoltThreadSpec, find_nbt47027_thread};
 
-/// NB/T 47027-2012 常用公称直径系列（M16 ~ M52）
-pub const NBT47027_THREAD_SPECS: &[StudBoltThreadSpec] = &[
-    StudBoltThreadSpec {
-        diameter_mm: 16,
-        pitch_mm: 2.0,
-        nut_height_mm: 16.0,
-        washer_thickness_mm: 3.0,
-        length_step_mm: 5.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 20,
-        pitch_mm: 2.5,
-        nut_height_mm: 20.0,
-        washer_thickness_mm: 3.0,
-        length_step_mm: 5.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 22,
-        pitch_mm: 2.5,
-        nut_height_mm: 22.0,
-        washer_thickness_mm: 4.0,
-        length_step_mm: 5.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 24,
-        pitch_mm: 3.0,
-        nut_height_mm: 24.0,
-        washer_thickness_mm: 4.0,
-        length_step_mm: 5.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 27,
-        pitch_mm: 3.0,
-        nut_height_mm: 27.0,
-        washer_thickness_mm: 4.0,
-        length_step_mm: 5.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 30,
-        pitch_mm: 3.5,
-        nut_height_mm: 30.0,
-        washer_thickness_mm: 4.0,
-        length_step_mm: 5.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 33,
-        pitch_mm: 3.5,
-        nut_height_mm: 33.0,
-        washer_thickness_mm: 5.0,
-        length_step_mm: 10.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 36,
-        pitch_mm: 4.0,
-        nut_height_mm: 36.0,
-        washer_thickness_mm: 5.0,
-        length_step_mm: 10.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 39,
-        pitch_mm: 4.0,
-        nut_height_mm: 39.0,
-        washer_thickness_mm: 5.0,
-        length_step_mm: 10.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 42,
-        pitch_mm: 4.5,
-        nut_height_mm: 42.0,
-        washer_thickness_mm: 6.0,
-        length_step_mm: 10.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 45,
-        pitch_mm: 4.5,
-        nut_height_mm: 45.0,
-        washer_thickness_mm: 6.0,
-        length_step_mm: 10.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 48,
-        pitch_mm: 5.0,
-        nut_height_mm: 48.0,
-        washer_thickness_mm: 6.0,
-        length_step_mm: 10.0,
-    },
-    StudBoltThreadSpec {
-        diameter_mm: 52,
-        pitch_mm: 5.0,
-        nut_height_mm: 52.0,
-        washer_thickness_mm: 6.0,
-        length_step_mm: 10.0,
-    },
-];
-
-/// NB/T 47027-2012 双头螺柱算长结果
+/// 双头螺柱装配估算。螺母尺寸优先采用 NB/T 47027-2012 对应规格。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StudBoltCalcResult {
     pub standard: &'static str,
     pub bolt_dia_mm: u32,
     pub grip_length_mm: f64,
-    pub standard_length_mm: f64,
+    pub estimated_length_mm: f64,
     pub one_side_protrusion_mm: f64,
     pub designation: String,
     pub unit_assembly_weight_kg: f64,
 }
 
-/// 严格按 NB/T 47027-2012 计算配对法兰用等长双头螺柱标准长度与一侧露头长
+/// 估算配对法兰的螺柱装配长度。NB/T 47027 表 1 规定单端螺纹长度，
+/// 总长按夹紧厚度、双螺母和外露余量估算，向上取到 5 mm。
 pub fn calc_nbt47027_stud(
     bolt_dia_mm: f64,
     flange_ring_t_mm: f64,
     gasket_t_mm: f64,
     lining_extra_mm: f64,
 ) -> StudBoltCalcResult {
-    let target = bolt_dia_mm.round().max(16.0) as u32;
-    let spec = NBT47027_THREAD_SPECS
-        .iter()
-        .min_by_key(|s| s.diameter_mm.abs_diff(target))
-        .copied()
-        .unwrap_or(NBT47027_THREAD_SPECS[3]);
-
-    let grip = 2.0 * flange_ring_t_mm.max(16.0) + gasket_t_mm.max(1.5) + lining_extra_mm.max(0.0);
-    // 两侧各含 1 个重型螺母 + 1 个垫圈 + 2.5 倍螺距外露丝扣
-    let min_len =
-        grip + 2.0 * (spec.nut_height_mm + spec.washer_thickness_mm + 2.5 * spec.pitch_mm);
-    let step = spec.length_step_mm;
+    let diameter = bolt_dia_mm.round().max(0.0) as u32;
+    let diameter_mm = f64::from(diameter);
+    let spec = find_nbt47027_thread(diameter);
+    let nut_height = spec.map_or(diameter_mm, StudBoltThreadSpec::max_nut_height_mm);
+    let thread_allowance = spec.map_or(0.2 * diameter_mm, |s| 2.5 * s.pitch_mm);
+    let thread = spec.map_or_else(|| format!("M{diameter}"), |s| s.thread.to_string());
+    let grip = 2.0 * flange_ring_t_mm.max(0.0) + gasket_t_mm.max(0.0) + lining_extra_mm.max(0.0);
+    let min_len = grip + 2.0 * (nut_height + thread_allowance);
+    let step = 5.0;
     let std_len = (min_len / step).ceil() * step;
     let protrusion = (std_len - grip) * 0.5;
-    let d_m = f64::from(spec.diameter_mm) / 1000.0;
+    let d_m = diameter_mm / 1000.0;
     let stud_vol = std::f64::consts::PI * (d_m * 0.5).powi(2) * (std_len / 1000.0);
-    let nut_vol = 2.0 * 1.9 * d_m * d_m * (spec.nut_height_mm / 1000.0);
+    let nut_vol = 2.0 * 1.9 * d_m * d_m * (nut_height / 1000.0);
     let weight_kg = (stud_vol + nut_vol) * 7850.0;
 
     StudBoltCalcResult {
-        standard: "NB/T 47027-2012",
-        bolt_dia_mm: spec.diameter_mm,
+        standard: if spec.is_some() {
+            "NB/T 47027-2012"
+        } else {
+            "非标估算"
+        },
+        bolt_dia_mm: diameter,
         grip_length_mm: grip,
-        standard_length_mm: std_len,
+        estimated_length_mm: std_len,
         one_side_protrusion_mm: protrusion,
-        designation: format!("NB/T 47027-2012 螺柱 M{}×{:.0}", spec.diameter_mm, std_len),
+        designation: format!("螺柱 {thread}×{std_len:.0}（估算）"),
         unit_assembly_weight_kg: (weight_kg * 100.0).round() / 100.0,
     }
 }
 
-/// GB/T 16749-2018 压力容器 U 形波形膨胀节标准推荐参数
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct ExpansionJointStandardRecord {
-    pub standard: &'static str,
-    pub dn_mm: u32,
-    pub wave_height_mm: f64,
-    pub wave_pitch_mm: f64,
-    pub ply_thickness_mm: f64,
-    pub recommended_plies: u32,
-    pub recommended_waves: u32,
-    pub axial_comp_per_wave_mm: f64,
-}
+mod bellows;
+mod demister;
+mod demister_assemblies;
+mod legacy_sight_glass;
 
-/// GB/T 16749-2018 压力容器波形膨胀节常用系列表
-pub const EXPANSION_JOINT_STANDARDS: &[ExpansionJointStandardRecord] = &[
-    ExpansionJointStandardRecord {
-        standard: "GB/T 16749-2018",
-        dn_mm: 400,
-        wave_height_mm: 32.0,
-        wave_pitch_mm: 40.0,
-        ply_thickness_mm: 1.0,
-        recommended_plies: 1,
-        recommended_waves: 4,
-        axial_comp_per_wave_mm: 3.5,
-    },
-    ExpansionJointStandardRecord {
-        standard: "GB/T 16749-2018",
-        dn_mm: 600,
-        wave_height_mm: 38.0,
-        wave_pitch_mm: 48.0,
-        ply_thickness_mm: 1.2,
-        recommended_plies: 1,
-        recommended_waves: 4,
-        axial_comp_per_wave_mm: 4.5,
-    },
-    ExpansionJointStandardRecord {
-        standard: "GB/T 16749-2018",
-        dn_mm: 800,
-        wave_height_mm: 44.0,
-        wave_pitch_mm: 56.0,
-        ply_thickness_mm: 1.2,
-        recommended_plies: 2,
-        recommended_waves: 4,
-        axial_comp_per_wave_mm: 5.5,
-    },
-    ExpansionJointStandardRecord {
-        standard: "GB/T 16749-2018",
-        dn_mm: 1000,
-        wave_height_mm: 48.0,
-        wave_pitch_mm: 60.0,
-        ply_thickness_mm: 1.5,
-        recommended_plies: 2,
-        recommended_waves: 4,
-        axial_comp_per_wave_mm: 6.0,
-    },
-    ExpansionJointStandardRecord {
-        standard: "GB/T 16749-2018",
-        dn_mm: 1200,
-        wave_height_mm: 52.0,
-        wave_pitch_mm: 64.0,
-        ply_thickness_mm: 1.5,
-        recommended_plies: 2,
-        recommended_waves: 4,
-        axial_comp_per_wave_mm: 6.5,
-    },
-    ExpansionJointStandardRecord {
-        standard: "GB/T 16749-2018",
-        dn_mm: 1600,
-        wave_height_mm: 56.0,
-        wave_pitch_mm: 72.0,
-        ply_thickness_mm: 1.5,
-        recommended_plies: 2,
-        recommended_waves: 4,
-        axial_comp_per_wave_mm: 7.5,
-    },
-    ExpansionJointStandardRecord {
-        standard: "GB/T 16749-2018",
-        dn_mm: 2000,
-        wave_height_mm: 64.0,
-        wave_pitch_mm: 80.0,
-        ply_thickness_mm: 2.0,
-        recommended_plies: 2,
-        recommended_waves: 4,
-        axial_comp_per_wave_mm: 8.5,
-    },
-    ExpansionJointStandardRecord {
-        standard: "GB/T 16749-2018",
-        dn_mm: 2600,
-        wave_height_mm: 72.0,
-        wave_pitch_mm: 90.0,
-        ply_thickness_mm: 2.0,
-        recommended_plies: 2,
-        recommended_waves: 4,
-        axial_comp_per_wave_mm: 9.5,
-    },
-    ExpansionJointStandardRecord {
-        standard: "GB/T 16749-2018",
-        dn_mm: 3000,
-        wave_height_mm: 80.0,
-        wave_pitch_mm: 100.0,
-        ply_thickness_mm: 2.0,
-        recommended_plies: 2,
-        recommended_waves: 4,
-        axial_comp_per_wave_mm: 10.5,
-    },
-];
-
-/// HG/T 21618-1998 丝网除沫器标准系列参数
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct DemisterStandardRecord {
-    pub standard: &'static str,
-    /// 型式代号："SP"(标准型)、"HP"(高效型)、"DP"(高穿透型)
-    pub mesh_type: &'static str,
-    pub thickness_mm: f64,
-    /// 丝网堆密度（kg/m³）
-    pub bulk_density_kg_m3: f64,
-    /// 比表面积（m²/m³）
-    pub specific_surface_m2_m3: f64,
-}
-
-/// HG/T 21618-1998 丝网除沫器标准表
-pub const DEMISTER_STANDARDS: &[DemisterStandardRecord] = &[
-    DemisterStandardRecord {
-        standard: "HG/T 21618-1998",
-        mesh_type: "SP",
-        thickness_mm: 100.0,
-        bulk_density_kg_m3: 128.0,
-        specific_surface_m2_m3: 325.0,
-    },
-    DemisterStandardRecord {
-        standard: "HG/T 21618-1998",
-        mesh_type: "SP",
-        thickness_mm: 150.0,
-        bulk_density_kg_m3: 128.0,
-        specific_surface_m2_m3: 325.0,
-    },
-    DemisterStandardRecord {
-        standard: "HG/T 21618-1998",
-        mesh_type: "HP",
-        thickness_mm: 150.0,
-        bulk_density_kg_m3: 182.0,
-        specific_surface_m2_m3: 626.0,
-    },
-    DemisterStandardRecord {
-        standard: "HG/T 21618-1998",
-        mesh_type: "DP",
-        thickness_mm: 100.0,
-        bulk_density_kg_m3: 98.0,
-        specific_surface_m2_m3: 313.0,
-    },
-];
+pub use bellows::{
+    BellowsForm, EXPANSION_JOINT_STANDARDS, ExpansionJointStandardRecord, find_bellows_wave,
+    find_expansion_joint,
+};
+pub use demister::{
+    DEMISTER_REFERENCE_DENSITY_KG_M3, DEMISTER_STANDARDS, DemisterStandardRecord, find_demister,
+};
+pub use demister_assemblies::{
+    DEMISTER_ASSEMBLY_ROWS, DemisterAssemblyRow, DemisterInstallation, find_demister_assembly,
+};
+pub use legacy_sight_glass::{
+    LEGACY_SIGHT_GLASS_STANDARDS, LegacySightGlassRecord, find_legacy_sight_glass,
+};
 
 /// 按系列与规格尺寸查找最近的 NB/T 47065.2-2018 腿式支座记录
 pub fn find_leg_support(
@@ -1857,7 +1510,7 @@ pub fn find_sp_lug_detail(rated_load_ton: f64) -> Option<&'static SpLugDetailRec
         .find(|r| r.rated_load_ton >= rated_load_ton)
 }
 
-/// 按型式（圆形/长圆形）、DN 与 PN(bar) 查找 HG/T 21619~21620 / NB/T 47017 视镜记录；先按压力下限过滤（审计 P1 修正，2026-12-04：修复前 (DN150,PN10) 会静默降级 PN6），请求压力超收录上限返回 `None`。
+/// 按形状、DN 与压力下限查 NB/T 47017。旧标准的 Pg 规格使用独立入口。
 pub fn find_sight_glass(
     is_oblong: bool,
     dn_mm: u32,
@@ -1865,15 +1518,8 @@ pub fn find_sight_glass(
 ) -> Option<&'static SightGlassRecord> {
     SIGHT_GLASS_STANDARDS
         .iter()
-        .filter(|r| r.is_oblong == is_oblong && r.pn_bar >= pn_bar)
-        .min_by_key(|r| r.dn_mm.abs_diff(dn_mm) * 10 + r.pn_bar.abs_diff(pn_bar))
-}
-
-/// 按公称直径查找最近的 GB/T 16749-2018 波形膨胀节标准推荐参数
-pub fn find_expansion_joint(dn_mm: u32) -> Option<&'static ExpansionJointStandardRecord> {
-    EXPANSION_JOINT_STANDARDS
-        .iter()
-        .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
+        .filter(|r| r.is_oblong == is_oblong && r.dn_mm == dn_mm && r.pn_bar >= pn_bar)
+        .min_by_key(|r| r.pn_bar)
 }
 
 /// 国家标准 / 行业标准完整引用条目（严格包含年号与完整标准名称）
@@ -1905,7 +1551,7 @@ pub const ALL_STANDARD_CITATIONS: &[StandardCitation] = &[
         full_title: "压力容器 第3部分：设计",
     },
     StandardCitation {
-        code_with_year: "GB/T 151-2014",
+        code_with_year: crate::GB151_CURRENT_STANDARD,
         full_title: "热交换器",
     },
     StandardCitation {
@@ -2563,7 +2209,7 @@ pub fn standard_options_for_component(type_label: &str) -> &'static [&'static st
         ]
     } else if type_label.contains("管板") || type_label.contains("管束") {
         &[
-            "GB/T 151-2014",
+            crate::GB151_CURRENT_STANDARD,
             "GB/T 150.3-2024",
             "GB/T 13296-2023",
             "GB/T 9948-2025",
@@ -2802,12 +2448,6 @@ impl DemisterStandardRecord {
     pub fn full_standard(&self) -> String {
         format!("{} 《丝网除沫器》", self.standard)
     }
-}
-
-/// 按型式查找 HG/T 21618-1998 丝网除沫器参数（未知型式返回 `None`；SP 命中首个 100mm 档，按厚度选型遍历 [`DEMISTER_STANDARDS`]；SP/HP/DP 参数疑列错位见审计 P0-8，待原文终核前不得计重）。
-pub fn find_demister(mesh_type: &str) -> Option<&'static DemisterStandardRecord> {
-    let code = mesh_type.trim().to_uppercase();
-    DEMISTER_STANDARDS.iter().find(|r| r.mesh_type == code)
 }
 
 #[cfg(test)]

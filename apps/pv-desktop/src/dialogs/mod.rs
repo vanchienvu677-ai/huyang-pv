@@ -1183,28 +1183,6 @@ impl ActiveDialog {
     }
 }
 
-/// 根据 NB/T 47021~47023 螺栓孔直径 L (mm) 反推标准螺柱规格 M (mm)
-pub(super) fn vessel_flange_bolt_dia_from_hole(hole_dia_mm: f64) -> f64 {
-    match hole_dia_mm.round() as u32 {
-        0..=15 => 12.0,
-        16..=19 => 16.0,
-        20..=23 => 20.0,
-        24..=27 => 24.0,
-        28..=31 => 27.0,
-        32..=34 => 30.0,
-        35..=37 => 33.0,
-        38..=40 => 36.0,
-        41..=43 => 39.0,
-        44..=46 => 42.0,
-        47..=50 => 45.0,
-        51..=54 => 48.0,
-        55..=59 => 52.0,
-        60..=64 => 56.0,
-        65..=68 => 60.0,
-        _ => 64.0,
-    }
-}
-
 /// 二次编辑设备法兰时，根据现有 Do/H/PN/Di 自动推断最接近的 NB/T 47021~47023 型式
 pub(super) fn infer_vessel_flange_type(
     pn_mpa: f64,
@@ -1274,7 +1252,7 @@ pub(super) struct VesselFlangeDetailDefaults {
     pub stud_length_mm: f64,
 }
 
-/// 计算设备法兰细部尺寸与配对螺柱默认标准长度（用于新建初始化、反建兜底与按国标同步）
+/// 提供设备法兰细部尺寸与配对螺柱估长。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn vessel_flange_detail_defaults(
     flange_type: VesselFlangeType,
@@ -1286,47 +1264,51 @@ pub(super) fn vessel_flange_detail_defaults(
     gasket_thickness_mm: f64,
     bolt_dia_mm: f64,
 ) -> VesselFlangeDetailDefaults {
-    let pn_bar = (pn_mpa * 10.0).round() as u32;
-    let dn_u32 = di_mm.round() as u32;
-    let std_vf = StandardsCatalog::find_vessel_flange(flange_type, pn_bar, dn_u32);
+    let std_vf = StandardsCatalog::select_vessel_flange(flange_type, pn_mpa, di_mm);
     let ring_thickness_mm = std_vf
         .map(|vf| vf.thickness_c)
         .unwrap_or((height_mm * 0.45).max(20.0));
     let rem_h = (height_mm - ring_thickness_mm).max(0.0);
-    let straight_height_h1_mm = match flange_type {
-        VesselFlangeType::LongWeldNeck if rem_h > 10.0 => (rem_h * 0.25).clamp(8.0, 25.0).round(),
-        _ => 0.0,
-    };
-    let neck_height_h2_mm = (rem_h - straight_height_h1_mm).max(0.0).round();
-    let fillet_r_mm = match flange_type {
-        VesselFlangeType::LongWeldNeck => 8.0,
-        VesselFlangeType::TypeBFlatWeld => 6.0,
-        VesselFlangeType::TypeAFlatWeld => 4.0,
+    let (straight_height_h1_mm, neck_height_h2_mm, fillet_r_mm) = match std_vf.map(|vf| vf.neck) {
+        Some(pv_standards::VesselFlangeNeck::Integral {
+            taper_height_mm,
+            fillet_radius_mm,
+            ..
+        }) => {
+            let taper = f64::from(taper_height_mm);
+            ((rem_h - taper).max(0.0), taper, f64::from(fillet_radius_mm))
+        }
+        Some(pv_standards::VesselFlangeNeck::WeldedStub { .. }) => (rem_h, 0.0, 8.0),
+        _ => (0.0, rem_h, 0.0),
     };
     let facing_d_mm = std_vf
-        .map(|vf| vf.rf_dia_d)
+        .map(|vf| {
+            if matches!(facing, "M" | "T") {
+                vf.convex_od_mm
+            } else {
+                vf.rf_dia_d
+            }
+        })
         .unwrap_or_else(|| (di_mm + (do_mm - di_mm) * 0.48).round());
     let facing_f1_mm = std_vf.map(|vf| vf.rf_height_f1).unwrap_or(2.0);
-    let (facing_f2_mm, facing_f3_mm) = std_vf
-        .map(|vf| {
-            let (_, _, _, _, f2, f3) = vf.mfm_tg_interface_dims();
-            (f2, f3)
-        })
-        .unwrap_or((5.0, 4.0));
-    let stud_length_mm = std_vf
-        .map(|vf| {
-            vf.recommended_stud(facing, gasket_thickness_mm)
-                .standard_length_mm
-        })
-        .unwrap_or_else(|| {
-            StandardsCatalog::calc_nbt47027_stud(
-                bolt_dia_mm,
-                ring_thickness_mm,
-                gasket_thickness_mm,
-                0.0,
-            )
-            .standard_length_mm
-        });
+    let (facing_f2_mm, facing_f3_mm) =
+        if std_vf.is_some() && matches!(facing, "MFM" | "FM" | "M" | "TG" | "T" | "G") {
+            // NB/T 47021 图 2、47022/47023 图 2、3，非衬环凹凸及榫槽面。
+            (6.0, 6.0)
+        } else {
+            (0.0, 0.0)
+        };
+    let stud_length_mm = StandardsCatalog::calc_nbt47027_stud(
+        bolt_dia_mm,
+        ring_thickness_mm,
+        gasket_thickness_mm,
+        if facing_f2_mm > 0.0 {
+            facing_f2_mm
+        } else {
+            2.0 * facing_f1_mm
+        },
+    )
+    .estimated_length_mm;
     VesselFlangeDetailDefaults {
         ring_thickness_mm,
         neck_height_h2_mm,

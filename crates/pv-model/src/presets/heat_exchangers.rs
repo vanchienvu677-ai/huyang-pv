@@ -17,7 +17,7 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
             equipment_name: "卧式釜式固定管板换热器".to_string(),
             client: "中国寰球工程有限公司北京分公司".to_string(),
             company_name: String::new(),
-            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》"
+            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2026 《热交换器》"
                 .to_string(),
             design_life_years: 20,
             equipment_type: "GB卧式换热器".to_string(),
@@ -713,7 +713,7 @@ pub fn preset_u_tube_exchanger() -> PvDocument {
             equipment_name: "卧式 U 形管管壳式换热器".to_string(),
             client: "化工工艺装置".to_string(),
             company_name: String::new(),
-            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》"
+            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2026 《热交换器》"
                 .to_string(),
             design_life_years: 20,
             equipment_type: "GB U形管换热器".to_string(),

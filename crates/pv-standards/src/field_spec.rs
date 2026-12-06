@@ -825,13 +825,13 @@ mod tests {
     fn vessel_flange_group_defaults_match_record() -> Result<(), String> {
         if !crate::vessel_flange::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
             assert!(
-                vessel_flange_field_spec_group(VesselFlangeType::TypeAFlatWeld, 16, 1000).is_none()
+                vessel_flange_field_spec_group(VesselFlangeType::TypeAFlatWeld, 16, 500).is_none()
             );
             return Ok(());
         }
-        let group = vessel_flange_field_spec_group(VesselFlangeType::TypeAFlatWeld, 16, 1000)
-            .ok_or("NB/T 47021 应收录 DN1000/PN16")?;
-        let rec = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 16, 1000)
+        let group = vessel_flange_field_spec_group(VesselFlangeType::TypeAFlatWeld, 16, 500)
+            .ok_or("NB/T 47021 应收录 DN500/PN16")?;
+        let rec = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 16, 500)
             .ok_or("标准表应收录该规格")?;
         let checks = [
             ("do_mm", rec.flange_od),
@@ -867,7 +867,7 @@ mod tests {
         assert!((p - f64::from(rec.pn_bar) / 10.0).abs() < 1e-6);
         // 长圆形组才含长圆视窗长字段；圆形组不含
         assert!(group.spec("slot_length_mm").is_none());
-        let ob = sight_glass_field_spec_group(true, 250, 6);
+        let ob = sight_glass_field_spec_group(true, 100, 6);
         assert!(ob.spec("slot_length_mm").is_some());
         // 玻璃材质为枚举集校验
         let gm = ob.spec("glass_material").ok_or("缺玻璃材质")?;
@@ -920,7 +920,7 @@ mod tests {
         vals.set_num("center_height_h", 800.0);
         assert!(group.validate(&vals).is_empty(), "合规值不应报错");
 
-        let ob = sight_glass_field_spec_group(true, 250, 6);
+        let ob = sight_glass_field_spec_group(true, 100, 6);
         let mut bad = FieldValues::new();
         bad.set_text("glass_material", "普通玻璃");
         let errs2 = ob.validate(&bad);
@@ -937,7 +937,7 @@ mod tests {
             let group = vessel_flange_full_field_spec_group(
                 VesselFlangeType::TypeAFlatWeld,
                 16,
-                1000,
+                500,
                 &VesselFlangeCurrentValues {
                     do_mm: 500.0,
                     height_mm: 50.0,
@@ -959,8 +959,8 @@ mod tests {
             assert!(group.spec_summary.contains("未命中"));
             return Ok(());
         }
-        let rec = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 16, 1000)
-            .ok_or("NB/T 47021 应收录 DN1000/PN16")?;
+        let rec = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 16, 500)
+            .ok_or("NB/T 47021 应收录 DN500/PN16")?;
         let detail = VesselFlangeDetailDerived {
             ring_thickness_mm: rec.thickness_c,
             neck_height_h2_mm: 40.0,
@@ -975,7 +975,7 @@ mod tests {
         let g = vessel_flange_full_field_spec_group(
             VesselFlangeType::TypeAFlatWeld,
             16,
-            1000,
+            500,
             &VesselFlangeCurrentValues {
                 do_mm: rec.flange_od,
                 height_mm: rec.total_height_h,

@@ -134,7 +134,7 @@ impl StandardsStorage {
                 pn_bar: vf.pn_bar,
                 dn_mm: vf.dn_mm,
             };
-            vessel_flanges.insert(key, vf.clone());
+            vessel_flanges.insert(key, *vf);
         }
 
         Self {
@@ -455,7 +455,7 @@ impl StandardsCatalog {
     }
 
     /// NB/T 47021~47023-2012 压力容器设备法兰检索 (O(1))。
-    /// 仅当 `pn_bar` 是表内等级值时命中，PN2.5 使用整数化 bar 表示 25。
+    /// 仅当 `pn_bar` 是表内等级值时命中。0.25 MPa 为历史键 2，2.5 MPa 为 25。
     #[inline]
     #[must_use]
     pub fn find_vessel_flange(
@@ -471,6 +471,28 @@ impl StandardsCatalog {
             pn_bar,
             dn_mm,
         })
+    }
+
+    /// NB/T 47020-2012 表 1（印刷 7 / PDF 7）明确指定的替用压力档。
+    /// 返回实际采用的原表记录，其公称压力可能高于请求值。
+    #[must_use]
+    pub fn select_vessel_flange(
+        flange_type: VesselFlangeType,
+        pn_mpa: f64,
+        dn_mm: f64,
+    ) -> Option<&'static VesselFlangeRecord> {
+        let pn = crate::vessel_flange_pressure_key(pn_mpa)?;
+        let dn = dn_mm as u32;
+        if (dn_mm - f64::from(dn)).abs() >= 1e-8 || !dn_mm.is_finite() {
+            return None;
+        }
+        let table_pn = match (flange_type, pn, dn) {
+            (VesselFlangeType::TypeAFlatWeld, 2, 300..=650)
+            | (VesselFlangeType::TypeAFlatWeld, 6, 300..=400) => 10,
+            (VesselFlangeType::TypeBFlatWeld, 2, 2200 | 2400) => 6,
+            _ => pn,
+        };
+        Self::find_vessel_flange(flange_type, table_pn, dn)
     }
 
     /// 获取全部已收录容器设备法兰列表

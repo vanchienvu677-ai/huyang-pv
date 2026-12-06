@@ -605,7 +605,7 @@ impl ActiveDialog {
                         vf.flange_od,
                         vf.total_height_h,
                         vf.bolt_count,
-                        vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia),
+                        vf.bolt_diameter_mm(),
                     )
                 })
                 .unwrap_or((
