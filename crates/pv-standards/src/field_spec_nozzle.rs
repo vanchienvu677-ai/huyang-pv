@@ -56,9 +56,12 @@ fn pipe_flange_type_code(ft: FlangeType) -> &'static str {
 #[must_use]
 fn pipe_flange_allowed_type_codes(std: FlangeStandard) -> Vec<&'static str> {
     match std {
-        FlangeStandard::Hgt20592_2009 => vec!["WN", "SO", "PL", "BL", "IF"],
+        FlangeStandard::Hgt20592_2009 | FlangeStandard::Gb9124_1_2019 => {
+            vec!["WN", "SO", "PL", "BL", "IF"]
+        }
         FlangeStandard::Hgt20615_2009 => vec!["WN", "SO", "LWN", "BL", "SW", "Th"],
         FlangeStandard::Hgt20623A_2009 | FlangeStandard::Hgt20623B_2009 => vec!["WN", "BL"],
+        FlangeStandard::Gb9124_2_2019 => vec!["WN", "SO", "IF"],
     }
 }
 

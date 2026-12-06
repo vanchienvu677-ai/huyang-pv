@@ -4,7 +4,7 @@
 //! - `GB/T 9124.1-2019`（PN 系列）与 `HG/T 20592-2009` 连接尺寸（外径 D、中心圆 K、螺栓孔数与孔径）在常规 PN2.5~PN160 完全一致；
 //! - `GB/T 9124.2-2019`（Class 系列）与 `SH/T 3406-2022`（Class 系列）连接尺寸与 `HG/T 20615-2009` / `HG/T 20623-2009`（ASME B16.5 / B16.47）完全对齐。
 //!
-//! 本模块复用底层 1,866 条全量法兰索引，提供零冗余 O(1) 跨标准查表接口。
+//! 本模块复用底层 3,157 条全量法兰索引，提供零冗余 O(1) 跨标准查表接口。
 
 use crate::catalog::StandardsCatalog;
 use crate::flange::{FlangeStandard, FlangeType, UnifiedFlangeRecord};

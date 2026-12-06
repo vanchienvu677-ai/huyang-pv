@@ -167,7 +167,7 @@ impl StandardsCatalog {
         ALL_STANDARD_CITATIONS
     }
 
-    /// 获取底层标准数据源中收录的法兰总原始记录数 (确切为 1,866 条)
+    /// 获取底层标准数据源中收录的法兰总原始记录数 (确切为 3,157 条)
     #[inline]
     pub fn raw_flange_count() -> usize {
         STORAGE.raw_flange_count

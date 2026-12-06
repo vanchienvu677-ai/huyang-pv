@@ -23,6 +23,8 @@ pub enum FlangeStandard {
     Hgt20615_2009,  // 美标/英制 (Class 体系)
     Hgt20623A_2009, // 大直径 A 系列 (ASME B16.47 Series A)
     Hgt20623B_2009, // 大直径 B 系列 (ASME B16.47 Series B)
+    Gb9124_1_2019,  // 国标 PN 系列 (GB/T 9124.1-2019，DN10~4000)
+    Gb9124_2_2019,  // 国标 Class 系列 (GB/T 9124.2-2019)
 }
 
 impl FlangeStandard {
@@ -33,9 +35,13 @@ impl FlangeStandard {
             class_series.then_some(Self::Hgt20623A_2009)
         } else if name.contains("20623B") {
             class_series.then_some(Self::Hgt20623B_2009)
-        } else if name.contains("20615") || name.contains("9124.2") {
+        } else if name.contains("9124.2") {
+            class_series.then_some(Self::Gb9124_2_2019)
+        } else if name.contains("20615") {
             class_series.then_some(Self::Hgt20615_2009)
-        } else if name.contains("20592") || name.contains("9124.1") {
+        } else if name.contains("9124.1") {
+            (!class_series).then_some(Self::Gb9124_1_2019)
+        } else if name.contains("20592") {
             (!class_series).then_some(Self::Hgt20592_2009)
         } else if name.contains("3406") {
             Some(if class_series {
@@ -178,6 +184,8 @@ impl UnifiedFlangeRecord {
                 FlangeStandard::Hgt20615_2009 => "HG/T 20615-2009".to_string(),
                 FlangeStandard::Hgt20623A_2009 => "HG/T 20623A-2009".to_string(),
                 FlangeStandard::Hgt20623B_2009 => "HG/T 20623B-2009".to_string(),
+                FlangeStandard::Gb9124_1_2019 => "GB/T 9124.1-2019".to_string(),
+                FlangeStandard::Gb9124_2_2019 => "GB/T 9124.2-2019".to_string(),
             },
             flange_type: match self.flange_type {
                 FlangeType::WeldNeck => "WN".to_string(),
@@ -285,10 +293,13 @@ impl PressureDesignation {
         }
 
         match standard {
-            FlangeStandard::Hgt20592_2009 => Some(Self::Pn((value * 100.0).round() as i64)),
+            FlangeStandard::Hgt20592_2009 | FlangeStandard::Gb9124_1_2019 => {
+                Some(Self::Pn((value * 100.0).round() as i64))
+            }
             FlangeStandard::Hgt20615_2009
             | FlangeStandard::Hgt20623A_2009
-            | FlangeStandard::Hgt20623B_2009 => {
+            | FlangeStandard::Hgt20623B_2009
+            | FlangeStandard::Gb9124_2_2019 => {
                 let rounded = value.round();
                 ((value - rounded).abs() <= 1e-6).then_some(Self::Class(rounded.max(0.0) as u32))
             }

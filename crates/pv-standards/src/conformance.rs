@@ -487,6 +487,8 @@ pub fn check_pipe_flange_conformance(
             crate::flange::FlangeStandard::Hgt20615_2009 => "HG/T 20615-2009",
             crate::flange::FlangeStandard::Hgt20623A_2009 => "HG/T 20623A-2009",
             crate::flange::FlangeStandard::Hgt20623B_2009 => "HG/T 20623B-2009",
+            crate::flange::FlangeStandard::Gb9124_1_2019 => "GB/T 9124.1-2019",
+            crate::flange::FlangeStandard::Gb9124_2_2019 => "GB/T 9124.2-2019",
         };
         let type_code = match rec.flange_type {
             crate::flange::FlangeType::WeldNeck => "WN",

@@ -1398,6 +1398,8 @@ pub(super) fn flange_standard_label(std: FlangeStandard) -> &'static str {
         FlangeStandard::Hgt20615_2009 => "HG/T 20615-2009 (Class)",
         FlangeStandard::Hgt20623A_2009 => "HG/T 20623A (大口径A)",
         FlangeStandard::Hgt20623B_2009 => "HG/T 20623B (大口径B)",
+        FlangeStandard::Gb9124_1_2019 => "GB/T 9124.1-2019 (PN)",
+        FlangeStandard::Gb9124_2_2019 => "GB/T 9124.2-2019 (Class)",
     }
 }
 
@@ -1436,6 +1438,18 @@ pub(super) fn flange_types_for_standard(std: FlangeStandard) -> &'static [Flange
         FlangeStandard::Hgt20623A_2009 | FlangeStandard::Hgt20623B_2009 => {
             &[FlangeType::WeldNeck, FlangeType::Blind]
         }
+        FlangeStandard::Gb9124_1_2019 => &[
+            FlangeType::WeldNeck,
+            FlangeType::SlipOn,
+            FlangeType::PlateWeld,
+            FlangeType::Blind,
+            FlangeType::Integral,
+        ],
+        FlangeStandard::Gb9124_2_2019 => &[
+            FlangeType::WeldNeck,
+            FlangeType::SlipOn,
+            FlangeType::Integral,
+        ],
     }
 }
 
