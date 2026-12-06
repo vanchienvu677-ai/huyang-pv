@@ -1596,14 +1596,12 @@ mod tests {
             assert_eq!(v.alpha, 255);
             assert!(v.visible);
         }
-
         let json_stage = r#""Pending""#;
         let st: Result<MfgStage, _> = serde_json::from_str(json_stage);
         assert!(st.is_ok());
         if let Ok(s) = st {
             assert_eq!(s, MfgStage::NotStarted);
         }
-
         let json_lining = r#"{"kind": "None", "thickness_mm": 0.0, "spark_test_kv": 0.0}"#;
         let lining: Result<LiningSpec, _> = serde_json::from_str(json_lining);
         assert!(lining.is_ok());

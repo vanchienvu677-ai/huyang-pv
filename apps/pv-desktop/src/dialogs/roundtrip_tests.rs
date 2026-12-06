@@ -13,32 +13,13 @@
 //!    LiftingLug 校核输入）均以 `#[ignore]` 登记；五泳道修复后已全部转绿，当前 0 ignored。
 
 use super::*;
+#[path = "roundtrip_support.rs"]
+mod support;
 use pv_model::{
     AssemblyPoint, Attachment, LiningSpec, MainComponent, MainPartExtraMeta, MfgStatus,
     ProjectMeta, PvDocument, WorkMode,
 };
-
-/// 浮点比较容差（mm/%/°），容忍 `from_* → 提交 → 再反建` 的往返浮点误差
-const F64_TOL: f64 = 1e-6;
-
-/// 差异清单工具：为空即往返无损
-type Diffs = Vec<String>;
-
-fn feq(a: f64, b: f64) -> bool {
-    (a - b).abs() <= F64_TOL.max(a.abs() * F64_TOL)
-}
-
-fn f64_diff(name: &str, a: f64, b: f64, diffs: &mut Diffs) {
-    if !feq(a, b) {
-        diffs.push(format!("{name}: {a} ≠ {b}"));
-    }
-}
-
-fn eq_diff<T: PartialEq + std::fmt::Debug>(name: &str, a: &T, b: &T, diffs: &mut Diffs) {
-    if a != b {
-        diffs.push(format!("{name}: {a:?} ≠ {b:?}"));
-    }
-}
+use support::*;
 
 // ---------------------------------------------------------------------------
 // 穷举样本构造（新增变体不入矩阵即编译失败）

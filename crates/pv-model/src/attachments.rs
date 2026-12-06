@@ -549,7 +549,6 @@ pub enum AttachmentKind {
         remark: String,
     },
 }
-
 const fn default_custom_scale() -> f64 {
     1.0
 }
@@ -601,7 +600,6 @@ pub enum CustomPartFeature {
         height_mm: f64,
     },
 }
-
 impl CustomPartShape {
     /// 形态中文名称
     #[must_use]
@@ -799,7 +797,6 @@ pub enum LegType {
     /// C 型支腿（H 型钢）
     TypeC,
 }
-
 impl LegType {
     /// 中文名称
     #[must_use]
