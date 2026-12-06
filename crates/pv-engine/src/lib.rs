@@ -15,6 +15,7 @@ pub mod selfcheck;
 pub mod spec_builder;
 pub mod step_adopt;
 
+mod attachment_extra_cmd;
 mod commands;
 mod delivery_bundle;
 mod dispatch_export;
@@ -1617,28 +1618,7 @@ impl PvEngine {
                 Ok(self.ok_outcome(msg))
             }
             EngineCommand::SetAttachmentExtraSpec { node_id, extra } => {
-                let Some(tab) = self.current_mut() else {
-                    return Err(EngineError::NoActiveDocument);
-                };
-                let nid = if node_id == 0 {
-                    tab.selected_node
-                } else {
-                    Some(node_id)
-                }
-                .ok_or_else(|| EngineError::ValidationFailed {
-                    message: "请先选中一个附属件节点再设置国标扩展参数".to_string(),
-                })?;
-                if tab.doc.find_attachment(nid).is_none() {
-                    return Err(EngineError::NotFound {
-                        message: format!("节点 {nid} 不是已存在的附属件，未写入扩展参数"),
-                    });
-                }
-                tab.push_undo();
-                tab.doc.set_attachment_extra(nid, &extra);
-                tab.rebuild_scene();
-                let msg = format!("已保存附属件细部参数 (#{nid})");
-                self.status_message = msg.clone();
-                Ok(self.ok_outcome(msg))
+                self.apply_attachment_extra_spec(node_id, &extra)
             }
             EngineCommand::BatchTransaction { label, commands } => {
                 self.handle_batch_transaction_cow(label, commands)
