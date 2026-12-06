@@ -13,6 +13,7 @@ pub mod compliance;
 pub mod handbook;
 pub mod ladder_platform;
 pub mod lifting_lug;
+pub mod lining_tubesheet;
 pub mod liquid;
 pub mod nozzle_drc;
 pub mod saddle_zick;
@@ -56,6 +57,9 @@ pub use ladder_platform::{
 pub use lifting_lug::{
     LiftingLugCalcInput, LiftingLugCalcResult, LiftingLugEngine, LiftingLugGeometry, LugHeadKind,
     MAX_SLING_ANGLE_DEG,
+};
+pub use lining_tubesheet::{
+    TubesheetLiningAreaInput, compute_tubesheet_lining_area_m2, tubesheet_effective_diameter_mm,
 };
 pub use liquid::{
     LiquidLevelResult, document_max_level_mm, liquid_level_for_document, sat_vapor_pressure_mpa,
@@ -304,6 +308,29 @@ pub fn evaluate_document_lining_area_with_mode(
                     outer_diameter_mm, ..
                 } => {
                     input.flat_covers_dia_mm.push(outer_diameter_mm);
+                }
+                MainComponentKind::Tubesheet {
+                    outer_diameter_mm,
+                    tube_od_mm,
+                    hole_count,
+                    ..
+                } => {
+                    // 管板内衬/耐蚀覆层：按外径保守扣两侧垫片占位宽(8mm)估算有效覆层径，
+                    // 默认仅管程侧单面覆层（浮头/U型管式管板常规做法），扣有效穿管孔面积。
+                    let ts_input = TubesheetLiningAreaInput {
+                        effective_diameter_mm: tubesheet_effective_diameter_mm(
+                            outer_diameter_mm,
+                            8.0,
+                        ),
+                        lining_sides: 1,
+                        tube_od_mm,
+                        tube_pitch_mm: 0.0,
+                        hole_count,
+                    };
+                    let area = compute_tubesheet_lining_area_m2(&ts_input);
+                    if area > 0.0 {
+                        input.tubesheet_areas_m2.push(area);
+                    }
                 }
                 _ => {}
             }
@@ -677,6 +704,53 @@ mod tests {
         assert!(
             (tori - 0.9900).abs() < 0.01,
             "Di=1000/Ri=1000/r=100 碟形精确积分面积应约 0.990 m²，实际 {tori}"
+        );
+    }
+
+    /// 端到端回归：换热器管板内衬/覆层面积不得归零（U 型管换热器 preset 含 1 块
+    /// 管板 outer=1180/tube_od=25/hole_count=540，有效覆层面积应约 0.79 m²）
+    #[test]
+    fn test_exchanger_tubesheet_lining_area_not_zero() {
+        let mut doc = pv_model::presets::preset_u_tube_exchanger();
+        doc.lining = LiningSpec {
+            kind: LiningKind::Ptfe,
+            thickness_mm: 4.0,
+            spark_test_kv: 15.0,
+            vent_hole: true,
+            extend_bolts: true,
+        };
+        let with_ts = evaluate_document_lining_area(&doc);
+        assert!(
+            with_ts.tubesheet_area_m2 > 0.5,
+            "换热器管板覆层面积不得归零，实际 {}",
+            with_ts.tubesheet_area_m2
+        );
+
+        // 手工核算口径：有效径 1180-2*8=1164 → 毛面 PI/4*1.164^2≈1.0647 m²；
+        // 扣 540 孔 PI/4*25.5^2*540≈0.2758 m² → 净约 0.7889 m²
+        let expected = PI / 4.0 * (1.164_f64.powi(2) - 540.0 * 0.0255_f64.powi(2));
+        assert!(
+            (with_ts.tubesheet_area_m2 - expected).abs() < 1e-9,
+            "管板面积与手工核算不符：计算 {} vs 期望 {}",
+            with_ts.tubesheet_area_m2,
+            expected
+        );
+
+        // 剔除管板后整机总面积应精确减少管板覆层面积
+        let mut doc_no_ts = doc.clone();
+        for ap in &mut doc_no_ts.assemblies {
+            ap.main_chain
+                .retain(|mc| !matches!(mc.kind, MainComponentKind::Tubesheet { .. }));
+        }
+        let without_ts = evaluate_document_lining_area(&doc_no_ts);
+        assert!(
+            without_ts.tubesheet_area_m2 == 0.0,
+            "剔除管板后管板面积应为 0"
+        );
+        assert!(
+            with_ts.total_net_area_m2 - without_ts.total_net_area_m2 - with_ts.tubesheet_area_m2
+                < 1e-9,
+            "整机面积差应恰等于管板覆层面积"
         );
     }
 }

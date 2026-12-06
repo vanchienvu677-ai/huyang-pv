@@ -340,6 +340,9 @@ pub struct VesselLiningAreaInput {
     pub cones: Vec<(f64, f64, f64, f64)>,
     /// 平盖 `(内径或翻边外径 mm)`
     pub flat_covers_dia_mm: Vec<f64>,
+    /// 管板内衬/耐蚀覆层有效面积列表（m²，由 L2 桥接层按换热器管板核算后传入）
+    #[serde(default)]
+    pub tubesheet_areas_m2: Vec<f64>,
     /// 接管列表
     pub nozzles: Vec<NozzleLiningInput>,
 }
@@ -358,6 +361,9 @@ pub struct VesselLiningAreaSummary {
     pub cone_area_m2: f64,
     /// 平盖内衬面积（m²）
     pub flat_cover_area_m2: f64,
+    /// 管板内衬/耐蚀覆层有效面积（m²，换热器管板端面扣孔后折算）
+    #[serde(default)]
+    pub tubesheet_area_m2: f64,
     /// 接管内壁与翻边环几何净面积（m²，不含 20% 成型下料余量）
     pub nozzle_area_m2: f64,
     /// 整机内衬净面积（m²）
@@ -779,11 +785,19 @@ impl LiningLayoutEngine {
             }
         }
 
+        // 管板内衬/覆层面积由上游按换热管孔布局精确核算后逐台传入（非法值钳制为 0）
+        let tubesheet_area_m2: f64 = input
+            .tubesheet_areas_m2
+            .iter()
+            .map(|&a| if a.is_finite() && a > 0.0 { a } else { 0.0 })
+            .sum();
+
         let total_net_area_m2 = cylinder_area_m2
             + head_area_m2
             + sphere_shell_area_m2
             + cone_area_m2
             + flat_cover_area_m2
+            + tubesheet_area_m2
             + nozzle_area_m2;
 
         // 工艺备料损耗系数（湖阳厂内排板经验值；后续可接入车间定额表微调）
@@ -817,6 +831,7 @@ impl LiningLayoutEngine {
             sphere_shell_area_m2,
             cone_area_m2,
             flat_cover_area_m2,
+            tubesheet_area_m2,
             nozzle_area_m2,
             total_net_area_m2,
             total_gross_area_m2,

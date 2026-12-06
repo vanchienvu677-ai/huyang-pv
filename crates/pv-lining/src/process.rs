@@ -1,5 +1,6 @@
 //! 湖阳工业 8 大特种防腐内衬标准化制造工艺卡与 9 步 ITP 见证点引擎
 
+use crate::vent_and_card::LiningDetailSupplement;
 use crate::{LiningSystem, PolyolefinGrade};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -154,6 +155,10 @@ pub struct LiningFabricationCard {
     pub itp_steps: Vec<ItpStep>,
     /// 特殊施工注意事项与质量红线
     pub critical_quality_redlines: Vec<String>,
+    /// 细部补充信息（通气检漏孔清单、分段法兰建议、翻边有效通径汇总与异常提醒；
+    /// 由调用方按设备实况组装后回填，工艺卡引擎默认置 None，保持序列化向后兼容）
+    #[serde(default)]
+    pub detail_supplement: Option<LiningDetailSupplement>,
 }
 
 impl LiningFabricationCard {
@@ -488,6 +493,7 @@ impl LiningProcessEngine {
             inspection_criteria: inspection_crit,
             itp_steps: itp,
             critical_quality_redlines: spec.special_instructions,
+            detail_supplement: None,
         })
     }
 
