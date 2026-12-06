@@ -26,27 +26,27 @@
         "platform.railTube"
       ],
       "ladder": {
-        "railDepth": 0.0,
-        "railThick": 0.0,
+        "railDepth": 63.0,
+        "railThick": 6.0,
         "width": 450.0,
         "rungSpacing": 300.0,
-        "rungDiameter": 0.0,
+        "rungDiameter": 20.0,
         "rungLengthExtra": 0.0,
-        "handrailDiameter": 0.0,
-        "handrailWall": 0.0,
+        "handrailDiameter": 38.0,
+        "handrailWall": 2.5,
         "handrailHeight": 1050.0,
-        "_note": "常规直梯净宽 450、踏棍间距 300、上端扶手高 1050（对齐 GB 4053.1-2009）；TODO(原册核定): railDepth/railThick/rungDiameter/handrailDiameter/handrailWall 待对照 HG/T 21543-2009 原图补录"
+        "_note": "常规直梯净宽 450、踏棍间距 300、上端扶手高 1050（对齐 GB 4053.1-2009）；梯梁 L63×6 角钢、踏棍 φ20 圆钢、梯顶扶手管 φ38×2.5（HG/T 21543-2009 直梯详图(一) 页 31、直梯详图(二) 页 32，梯梁中心距 500）；rungLengthExtra 原图未标注保持 0.0"
       },
       "cage": {
-        "hoopHeight": 0.0,
-        "hoopThick": 0.0,
+        "hoopHeight": 50.0,
+        "hoopThick": 5.0,
         "rodLength": 0.0,
-        "rodThick": 0.0,
-        "width": 0.0,
-        "depth": 0.0,
-        "hoopSpacing": 0.0,
+        "rodThick": 5.0,
+        "width": 700.0,
+        "depth": 700.0,
+        "hoopSpacing": 700.0,
         "rodSpacing": 0.0,
-        "_note": "TODO(原册核定): 护笼扁钢规格与箍间距待对照 HG/T 21543-2009 原图逐项录入（暂置 0.0 防误引用 SEI 口径）"
+        "_note": "圆形护笼 R=350（直径 700）、箍带扁钢 −50×5@700、竖杆扁钢 −40×5、护笼顶栏 φ38×2.5（HG/T 21543-2009 直梯详图(一) 页 31 剖面 6-6/7-7/10-10）；竖杆定长与圆周间距原图未标注，rodLength/rodSpacing 保留 0.0 防误引用"
       },
       "lugCenter": {
         "padDiameter": 230.0,
@@ -68,35 +68,46 @@
         "_note": "中线单件支耳组（HG/T 21543 图 18-18）：φ230×10 垫板 + φ168×7 管 + 360×240×12 端板 + 2×M16 @±140 + U 形板 −120×10"
       },
       "bracket": {
-        "plateWidth": 0.0,
-        "plateThick": 0.0,
-        "sideHeight": 0.0,
-        "sideThick": 0.0,
+        "plateWidth": 100.0,
+        "plateThick": 10.0,
+        "sideHeight": 63.0,
+        "sideThick": 6.0,
         "boltSpacing": 0.0,
-        "boltDiameter": 0.0,
-        "_note": "TODO(原册核定): HG/T 21543-2009 梯梁侧向托架分档规格待对照原图录入"
+        "boltDiameter": 16.0,
+        "_note": "直梯支耳 TZE-1：U 形板 −100×10（塔顶，页 32 节点 19/22）或 −120×10（塔周 [14a 槽钢边梁，页 32 节点 19a/23），M16 普通螺栓、边梁留孔 φ17、U 形板留长孔 φ17×40（螺母固定后能滑动，凿毛螺纹）；TZE-2 钢管支耳按伸出长度 S 分档（页 36 数据表）：200<S≤500 主体 φ180×7/套管 φ240×10、500<S≤1000 φ203×7/φ260×10；plateWidth/plateThick 取 TZE-1 塔顶 U 形板，sideHeight/sideThick 取梯梁 L63×6；螺栓孔距原图未统一标注，boltSpacing 保留 0.0"
       },
       "platform": {
         "treadDepth": 900.0,
         "widthExtra": 0.0,
         "openingClearance": 0.0,
-        "edgeAngleLeg": 0.0,
-        "edgeAngleThick": 0.0,
-        "gratingBarPitch": 0.0,
-        "gratingBarThick": 0.0,
-        "gratingBarHeight": 0.0,
-        "gratingCrossPitch": 0.0,
+        "edgeAngleLeg": 100.0,
+        "edgeAngleThick": 6.0,
+        "gratingBarPitch": 30.0,
+        "gratingBarThick": 5.0,
+        "gratingBarHeight": 25.0,
+        "gratingCrossPitch": 100.0,
         "gratingCrossThick": 0.0,
         "gratingCrossHeight": 0.0,
         "gratingOffset": 0.0,
         "railHeight": 1050.0,
         "postSpacing": 0.0,
-        "railTubeDiameter": 0.0,
-        "railTubeWall": 0.0,
-        "supportedWidths": [600.0, 800.0, 900.0, 1000.0, 1200.0, 1400.0, 1500.0],
-        "designLoadsKnM2": [2.0, 4.0],
+        "railTubeDiameter": 38.0,
+        "railTubeWall": 2.5,
+        "supportedWidths": [
+          600.0,
+          800.0,
+          900.0,
+          1000.0,
+          1200.0,
+          1400.0,
+          1500.0
+        ],
+        "designLoadsKnM2": [
+          2.0,
+          4.0
+        ],
         "maxBracketChordMm": 1600.0,
-        "_note": "平台常规走道宽 600~1500（默认 900）、载荷 2.0/4.0 kN/m²、托架最大弦距参考 1500~1600 mm、常规栏杆高 1050（≥20m 按 GB 4053.3 取 1200）；TODO(原册核定): 包边角钢/格栅型号/栏杆立柱管径及间距待对照原图补录"
+        "_note": "平台常规走道宽 600~1500（默认 900）、载荷 2.0/4.0 kN/m²、托架最大弦距参考 1500~1600 mm、常规栏杆高 1050（≥20m 按 GB 4053.3 取 1200）；边梁/包边角钢内外边梁及端头梁 L100×80×6（页 12 剖面 1-1/2-2，edgeAngleLeg 取长腿 100）；铺板 6mm 花纹钢板或 25mm 厚 G255/30/100 镀锌钢格板（说明 8.1 条，格栅扁钢 25 高×5 厚 @30、横杆 @100）；栏杆扶手管 φ38×2.5、立柱角钢 L50×5、横杆 −30×4、挡板 −100×5（页 12/14/15）；栏杆立柱设于托架方位线随托架分档布置，原图无固定间距，postSpacing 保留 0.0；格栅横杆规格原图未标注，gratingCrossThick/gratingCrossHeight 保留 0.0；h 值：6mm 花纹板 16、25mm 钢格板 35（页 15 表）；W>1.5m 钢格板加 [12.6 次梁、花纹板加 −60×6 加劲板（页 10 附注）"
       },
       "gate": {
         "widthReduction": 75.0,
