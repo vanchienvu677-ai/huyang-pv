@@ -1,0 +1,232 @@
+{
+  "build_profile": "release",
+  "generated_at_utc": "2026-12-06T04:47:45Z",
+  "git_sha": "aa1a885a91bbf5f8037496d27bed6015c70c1b0b",
+  "hardware": {
+    "architecture": "arm64",
+    "cpu": "Apple M4",
+    "kernel": "27.2.0",
+    "logical_cores": 10,
+    "memory_bytes": 17179869184,
+    "os": "Darwin"
+  },
+  "sampling": {
+    "measured_rounds": 10,
+    "percentile_method": "nearest_rank",
+    "rss_method": "ps RSS sampled every 100 ms, KiB",
+    "warmup_rounds": 1
+  },
+  "scenarios": [
+    {
+      "correctness": {
+        "aabb": {
+          "max_mm": [
+            3292.084716796875,
+            3289.859375,
+            30007.5078125
+          ],
+          "min_mm": [
+            -2689.65380859375,
+            -3298.80322265625,
+            -150.0
+          ]
+        },
+        "clash_count": 8,
+        "instance_count": 32,
+        "node_count": 128,
+        "render_batch_count": 0,
+        "triangle_count": 732628,
+        "warning_count": 1
+      },
+      "file_read_decode_ms": {
+        "p50_ms": 0.419542,
+        "p95_ms": 1.667667,
+        "samples": 10
+      },
+      "initial_scene_build_ms": {
+        "p50_ms": 12292.515958,
+        "p95_ms": 12872.248000000001,
+        "samples": 10
+      },
+      "latency_ms": {
+        "p50_ms": 12297.487791,
+        "p95_ms": 12880.456125,
+        "samples": 10
+      },
+      "name": "tower_pvdoc_fresh_process_load",
+      "parameters": {
+        "fixture": "Y101 spray tower with 96 fixed nozzles",
+        "fixture_bytes": 258028,
+        "os_file_cache_cleared": false,
+        "process_restarted_each_round": true
+      },
+      "peak_rss_kib": 127824
+    },
+    {
+      "correctness": {
+        "aabb": {
+          "max_mm": [
+            3292.084716796875,
+            3289.859375,
+            30007.5078125
+          ],
+          "min_mm": [
+            -2689.65380859375,
+            -3298.80322265625,
+            -150.0
+          ]
+        },
+        "cache": {
+          "attachment_hits": 23400,
+          "attachment_misses": 800,
+          "main_hits": 1000,
+          "main_misses": 200
+        },
+        "final_projection_mm": 1323.25,
+        "node_count": 128,
+        "triangle_count": 732628
+      },
+      "name": "single_nozzle_parameter_edit_rebuild",
+      "parameters": {
+        "geometry_cache_enabled": true,
+        "measured_updates": 2000,
+        "model": "Y101 spray tower with 96 fixed nozzles",
+        "repeated_rounds": 10,
+        "updates_per_round": 200
+      },
+      "peak_rss_kib": 155776,
+      "single_update_rebuild_ms": {
+        "p50_ms": 10.938540999999999,
+        "p95_ms": 12.866875,
+        "samples": 2000
+      },
+      "total_per_200_updates_ms": {
+        "p50_ms": 2194.251209,
+        "p95_ms": 2559.475458,
+        "samples": 10
+      }
+    },
+    {
+      "correctness": {
+        "aabb": {
+          "max_mm": [
+            8703.9990234375,
+            2631.487548828125,
+            2627.035888671875
+          ],
+          "min_mm": [
+            -0.000027418136596679688,
+            -2631.487548828125,
+            -2627.03564453125
+          ]
+        },
+        "batch_count": 1,
+        "node_count": 32,
+        "prepared_instance_count": 10000,
+        "prepared_world_aabb_count": 10000,
+        "scene_total_instance_count": 10108,
+        "triangle_count": 191096,
+        "tube_instance_count": 10000,
+        "visible_instanced_draw_calls": 1
+      },
+      "name": "ten_thousand_tube_scene_and_render_batch_prepare",
+      "parameters": {
+        "gpu_frames_sampled": 0,
+        "render_mode": "headless shared-instance world-AABB batch preparation",
+        "tube_instances": 10000
+      },
+      "peak_rss_kib": 86880,
+      "render_batch_prepare_ms": {
+        "p50_ms": 0.031708,
+        "p95_ms": 0.038375,
+        "samples": 10
+      },
+      "scene_build_ms": {
+        "p50_ms": 5.977708,
+        "p95_ms": 6.0629170000000006,
+        "samples": 10
+      },
+      "scene_plus_batch_prepare_ms": {
+        "p50_ms": 6.01025,
+        "p95_ms": 6.095666,
+        "samples": 10
+      }
+    },
+    {
+      "correctness": {
+        "amount_cny": 0.0,
+        "bom_row_count": 231,
+        "bom_total_weight_kg": 28844.194391754296,
+        "bom_warning_count": 0,
+        "column_invariants_ok": true,
+        "columns": {
+          "cent_rounding_diff_cny": 0.0,
+          "col01_main_material": 0.0,
+          "col02_standard_parts": 0.0,
+          "col03_lining_cost": 0.0,
+          "col04_welding_consumables": 0.0,
+          "col05_cold_machining": 0.0,
+          "col06_welding_labor": 0.0,
+          "col07_ndt_inspection": 0.0,
+          "col08_pwht": 0.0,
+          "col09_surface_coating": 0.0,
+          "col10_packing_transport": 0.0,
+          "col11_design_mgmt": 0.0,
+          "col12_total_cost": 0.0,
+          "col13_profit": 0.0,
+          "col14_tax_inclusive_total": 0.0,
+          "tax_excluded_total": 0.0,
+          "unit_cost_cny_per_ton": 0.0,
+          "vat_amount": 0.0,
+          "vat_rate": 0.13
+        },
+        "quote_warning_count": 4,
+        "tbd_field_count": 35,
+        "weld_length_m": 434.47564074208327,
+        "weld_seam_count": 168
+      },
+      "latency_ms": {
+        "p50_ms": 0.352167,
+        "p95_ms": 0.368917,
+        "samples": 10
+      },
+      "name": "full_bom_14_column_quote_and_weld_recalculation",
+      "parameters": {
+        "model": "Y101 spray tower with 96 fixed nozzles",
+        "pricing_profile": "默认定价配置",
+        "quote_cache_reused": false,
+        "weld_extraction_included": true
+      },
+      "peak_rss_kib": 87648
+    },
+    {
+      "correctness": {
+        "entity_count": 1707630,
+        "file_bytes": 79846716,
+        "instanced_tube_count": 0,
+        "step_structure_markers_valid": true,
+        "warnings": 0
+      },
+      "export_stats": {
+        "byte_len": 79846716,
+        "entity_count": 1707630,
+        "instanced_tube_count": 0,
+        "tube_prototype_count": 0
+      },
+      "latency_ms": {
+        "p50_ms": 243.660125,
+        "p95_ms": 259.766875,
+        "samples": 10
+      },
+      "name": "step_mesh_cleanup_generation_and_disk_write",
+      "parameters": {
+        "fresh_temp_file_each_round": true,
+        "mesh_weld_tolerance_mm": 0.0001,
+        "mode": "AssemblyInstanced",
+        "model": "Y101 spray tower with 96 fixed nozzles"
+      },
+      "peak_rss_kib": 745264
+    }
+  ],
+  "schema_version": 1
+}
