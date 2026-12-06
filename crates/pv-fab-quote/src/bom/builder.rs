@@ -9,7 +9,6 @@ use super::{BomBuilder, BomCategory, BomItem, BomSummary, WeightSource};
 use crate::error::FabQuoteError;
 use crate::material::{MaterialGroup, parse_material};
 use pv_kernel::EvaluatedScene;
-use pv_lining::compute_extended_bolt_length;
 use pv_model::{MainComponentKind, PvDocument, SphericalHeadKind};
 use pv_standards::CARBON_STEEL_DENSITY_KG_M3;
 use pv_standards::{
@@ -349,26 +348,21 @@ impl BomBuilder {
                             (WeightSource::GeometricFallback, geom_props.weight_kg)
                         };
                         let n_bolts = *bolt_count;
-                        let base_bolt_len = fl_meta
-                            .flange_stud_length_mm
-                            .filter(|v| *v > 0.0)
-                            .or_else(|| {
-                                vf_hit.filter(|_| conf.is_exact()).map(|vf| {
-                                    StandardsCatalog::calc_nbt47027_stud(
-                                        vf.bolt_diameter_mm(),
-                                        vf.thickness_c,
-                                        0.0,
-                                        0.0,
-                                    )
-                                    .estimated_length_mm
-                                })
-                            })
-                            .unwrap_or(height_mm * 1.6);
                         total_bolts = total_bolts.saturating_add(n_bolts);
-                        let ext = extend_bolts.then(|| {
-                            compute_extended_bolt_length(base_bolt_len, doc.lining.thickness_mm, 2)
-                                .recommended_bolt_length_mm
-                        });
+                        // 内衬加长螺栓（同源口径）：侧表覆写 → NB/T 47023 标准实算 → 侧表几何实算
+                        let ext = extend_bolts
+                            .then(|| {
+                                super::lining_bolt_source::vessel_flange_lining_bolt(
+                                    &fl_meta,
+                                    vf_hit,
+                                    conf.is_exact(),
+                                    doc.lining.thickness_mm,
+                                    &mc.name,
+                                    &mut warnings,
+                                )
+                                .map(|r| r.recommended_bolt_length_mm)
+                            })
+                            .flatten();
                         (
                             BomCategory::VesselFlange,
                             true,
@@ -446,29 +440,20 @@ impl BomBuilder {
                 };
 
                 let clad = doc.get_clad(mc.id);
-                // 管板覆层补偿：pv-kernel 对 Tubesheet 置 inner_area_m2=0（管孔面不参与壳体
-                // 衬里面积），但覆层重量按内表面积计。此处按管板几何（外径 D、管孔 n×Φd）
-                // 精确重建有效覆层面积：π/4·(D² - n·d²)，与内核实心扣除口径同源。
-                let clad_effective_area_m2 =
-                    if clad.is_active() && matches!(mc.kind, MainComponentKind::Tubesheet { .. }) {
-                        match &mc.kind {
-                            MainComponentKind::Tubesheet {
-                                outer_diameter_mm,
-                                tube_od_mm,
-                                hole_count,
-                                ..
-                            } => {
-                                let d = outer_diameter_mm / 1000.0;
-                                let tube_d = tube_od_mm / 1000.0;
-                                (std::f64::consts::FRAC_PI_4
-                                    * (d * d - f64::from(*hole_count) * tube_d * tube_d))
-                                    .max(0.0)
-                            }
-                            _ => 0.0,
-                        }
-                    } else {
-                        geom_props.inner_area_m2
-                    };
+                let has_doc_lining =
+                    doc.lining.kind != pv_model::LiningKind::None && doc.lining.thickness_mm > 0.0;
+                // 管板覆层/内衬净面积直接消费 pv-calc::lining_tubesheet（外径扣两侧垫片占位 8mm、
+                // 单面、扣穿管孔 +0.5mm 裕量），与整机衬里面积唯一口径同源。
+                let ts_net_area = super::lining_bolt_source::tubesheet_lining_net_area_m2(&mc.kind);
+                let clad_effective_area_m2 = if clad.is_active() {
+                    ts_net_area.unwrap_or(geom_props.inner_area_m2)
+                } else {
+                    geom_props.inner_area_m2
+                };
+                let item_inner_area_m2 = match ts_net_area {
+                    Some(a) if a > 0.0 && (clad.is_active() || has_doc_lining) => a,
+                    _ => geom_props.inner_area_m2,
+                };
                 let (mc_material, mc_group, mc_spec, mc_remarks) = if clad.is_active() {
                     let clad_wt = clad.clad_weight_kg(clad_effective_area_m2);
                     let spec_str = if let MainComponentKind::EllipticalHead {
@@ -494,6 +479,13 @@ impl BomBuilder {
                             clad.clad_thickness_mm
                         )
                     };
+                    let area_note = if ts_net_area.is_some() {
+                        format!(
+                            "S.S={clad_wt:.3}（管板覆层净面积 {clad_effective_area_m2:.3} m²，扣垫片占位与穿管孔）"
+                        )
+                    } else {
+                        format!("S.S={clad_wt:.3}（覆层有效面积 {clad_effective_area_m2:.3} m²）")
+                    };
                     (
                         clad.combined_material(&mat_cls.normalized_grade),
                         MaterialGroup::CladPlate {
@@ -502,16 +494,14 @@ impl BomBuilder {
                             clad_thickness_mm: clad.clad_thickness_mm,
                         },
                         spec_str,
-                        format!(
-                            "S.S={clad_wt:.3}（覆层有效面积 {clad_effective_area_m2:.3} m²，管板按 π/4(D²-n·d²) 重建）"
-                        ),
+                        area_note,
                     )
                 } else {
                     (
                         mat_cls.normalized_grade.clone(),
                         mat_cls.group.clone(),
                         doc.main_component_spec_description(mc),
-                        String::new(),
+                        super::lining_bolt_source::tubesheet_lining_remark(doc, ts_net_area),
                     )
                 };
                 let main_item_idx = items.len();
@@ -556,7 +546,7 @@ impl BomBuilder {
                     total_weight_kg: unit_wt,
                     weight_source: wt_src,
                     outer_area_m2: geom_props.outer_area_m2,
-                    inner_area_m2: geom_props.inner_area_m2,
+                    inner_area_m2: item_inner_area_m2,
                     internal_volume_m3: geom_props.internal_volume_m3,
                     process_route,
                     nozzle_group: None,

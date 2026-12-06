@@ -1,16 +1,12 @@
-//! 自定义件加工图与衬里法兰翻边加工图
+//! 自定义件加工图（企业非标件 / 外购件）
 //!
 //! - `CustomPart`（企业非标件 / 外购件）：按几何形态（长方体 / 圆柱管 /
-//!   回转截面）出主视图与侧视线框 + 特征表；
-//! - 衬里法兰翻边加工图：消费 `pv_lining::compute_extended_bolt_length`
-//!   （翻边侧数 × 衬里厚度加长并按 HG/T 20613 螺柱系列圆整），出翻边
-//!   剖面示意与螺栓加长参数表（`LiningSpec.extend_bolts` 启用时触发）。
+//!   回转截面）出主视图与侧视线框 + 特征表。
 
 use super::PartDrawOverrides;
 use super::common::{draw_part_notes, setup_part_sheet_frame};
 use crate::dxf::PaperSize;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
-use pv_lining::BoltExtensionResult;
 use pv_model::{CustomPartShape, PvDocument};
 
 /// 企业非标自定义件加工图（Box / Cylinder / 回转截面形态主视 + 侧视线框与特征表）
@@ -237,114 +233,6 @@ pub(super) fn build_custom_part_sheet(
     draw_part_notes(
         &mut sheet,
         ix0 + 8.0 * scale,
-        iy1 - 8.0 * scale,
-        scale,
-        &notes,
-    );
-    let _ = (iy0, ix1);
-    sheet
-}
-
-/// 衬里法兰翻边加工图（翻边剖面示意 + 螺栓加长参数表）
-///
-/// 翻边口径：衬里在配对法兰密封面处向外翻边包覆，螺栓长度加长量 =
-/// `翻边侧数 × 衬里厚度`，并按 HG/T 20613 螺柱系列向上圆整。
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_lining_flange_sheet(
-    doc: &PvDocument,
-    part_no: &str,
-    part_name: &str,
-    lining_label: &str,
-    lining_thickness_mm: f64,
-    bolt_ext: &BoltExtensionResult,
-    quantity: u32,
-    over: &PartDrawOverrides,
-) -> DrawingSheet {
-    let paper = over.paper.unwrap_or(PaperSize::A3);
-    let scale = over.forced_scale.unwrap_or(4.0);
-    let vm = |v: f64| v * scale;
-    let (mut sheet, (ix0, iy0, ix1, iy1)) = setup_part_sheet_frame(
-        paper,
-        scale,
-        doc,
-        part_no,
-        part_name,
-        &format!("衬里 {lining_label}"),
-        quantity,
-        "HG/T 20613-2009",
-        over.lang,
-    );
-    let th = 3.0 * scale;
-    let cx = ix0 + (ix1 - ix0) * 0.40;
-    let base_y = iy0 + (iy1 - iy0) * 0.30;
-
-    // 翻边剖面示意：法兰盘 + 螺柱 + 衬里翻边包覆线
-    let fl_w = vm(60.0);
-    let fl_h = vm(24.0);
-    sheet.add_rect("PV_OUTLINE", cx - fl_w * 0.5, base_y + fl_h, fl_w, fl_h);
-    sheet.add_rect("PV_OUTLINE", cx - fl_w * 0.5, base_y, fl_w * 0.32, fl_h);
-    // 衬里翻边（法兰面外侧包覆折线）
-    sheet.add_polyline(
-        "PV_LINING",
-        vec![
-            (cx - fl_w * 0.5 - vm(10.0), base_y + fl_h + vm(6.0)),
-            (cx - fl_w * 0.5 - vm(10.0), base_y + fl_h + vm(2.0)),
-            (cx + fl_w * 0.5 + vm(10.0), base_y + fl_h + vm(2.0)),
-            (cx + fl_w * 0.5 + vm(10.0), base_y + fl_h + vm(6.0)),
-        ],
-        false,
-    );
-    // 螺柱（穿过法兰中心示意竖线 + 加长段）
-    let bolt_top = base_y + fl_h * 2.0 + vm(18.0);
-    sheet.add_line("PV_HOLE", cx, base_y, cx, bolt_top);
-    sheet.add_line(
-        "PV_WELD",
-        cx - vm(3.0),
-        bolt_top - vm(bolt_ext.added_length_mm * 0.5).max(vm(6.0)),
-        cx + vm(3.0),
-        bolt_top - vm(bolt_ext.added_length_mm * 0.5).max(vm(6.0)),
-    );
-    sheet.add_vertical_dim(
-        base_y + fl_h * 2.0,
-        bolt_top,
-        cx + fl_w * 0.5 + vm(24.0),
-        cx + fl_w * 0.5 + vm(38.0),
-        th,
-        format!(
-            "螺栓 {}(原{:.0}+{:.0})",
-            bolt_ext.recommended_bolt_length_mm,
-            bolt_ext.base_bolt_length_mm,
-            bolt_ext.added_length_mm
-        ),
-    );
-    sheet.add_text(
-        "PV_TEXT",
-        cx,
-        base_y - vm(24.0),
-        th * 1.05,
-        0.0,
-        TextAlign::Center,
-        format!(
-            "{lining_label} 翻边厚 {lining_thickness_mm:.1}mm  螺栓加长 {0:.1}mm×翻边侧数",
-            bolt_ext.added_length_mm
-        ),
-    );
-
-    let notes = vec![
-        format!(
-            "衬里在配对法兰密封面处翻边包覆，翻边圆角半径按衬里体系最小圆角半径执行，翻边厚 {lining_thickness_mm:.1}mm。"
-        ),
-        format!(
-            "紧固螺栓由原 {}mm 加长至推荐 {}mm（加长 {:.1}mm，按 HG/T 20613 螺柱长度系列圆整）。",
-            bolt_ext.base_bolt_length_mm,
-            bolt_ext.recommended_bolt_length_mm,
-            bolt_ext.added_length_mm
-        ),
-        "衬里翻边面不得有接缝与修补痕迹；安装后按衬里体系规定电压做电火花针孔检测。".to_string(),
-    ];
-    draw_part_notes(
-        &mut sheet,
-        ix1 - 118.0 * scale,
         iy1 - 8.0 * scale,
         scale,
         &notes,

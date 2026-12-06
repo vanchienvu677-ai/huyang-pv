@@ -31,6 +31,7 @@ mod common;
 mod custom_nonstd;
 mod flange_manhole;
 mod hx_parts;
+mod lining_flange;
 mod lug_ring_internals;
 mod machining;
 mod platform_ladder;
@@ -474,11 +475,9 @@ enum PartBuildSpec {
         enterprise_no: String,
         remark: String,
     },
-    /// 衬里法兰翻边加工图
+    /// 衬里法兰翻边加工图（实算加长螺栓 + 翻边有效通径 + 通气检漏孔）
     LiningFlange {
-        lining_label: String,
-        lining_thickness_mm: f64,
-        bolt_ext: pv_lining::BoltExtensionResult,
+        spec: Box<lining_flange::LiningFlangeSheetSpec>,
     },
 }
 
@@ -925,19 +924,8 @@ impl PartBuildSpec {
                 remark,
                 over,
             ),
-            Self::LiningFlange {
-                lining_label,
-                lining_thickness_mm,
-                bolt_ext,
-            } => custom_nonstd::build_lining_flange_sheet(
-                doc,
-                part_no,
-                part_name,
-                lining_label,
-                *lining_thickness_mm,
-                bolt_ext,
-                quantity,
-                over,
+            Self::LiningFlange { spec } => lining_flange::build_lining_flange_sheet(
+                doc, part_no, part_name, spec, quantity, over,
             ),
         }
     }
@@ -2654,62 +2642,24 @@ pub fn collect_part_drawings_with_options(
         }
     }
 
-    // 衬里法兰翻边加工图（LiningSpec.extend_bolts 启用时全局追加一张；
-    // 锚定第一台设备法兰的图号件号，无设备法兰时锚定首件主构件）
-    if doc.lining.kind != pv_model::LiningKind::None
-        && doc.lining.extend_bolts
-        && doc.lining.thickness_mm > 0.0
-    {
-        let anchor = doc
-            .assemblies
-            .iter()
-            .flat_map(|a| a.main_chain.iter())
-            .find(|m| matches!(m.kind, MainComponentKind::EquipmentFlange { .. }))
-            .or_else(|| {
-                doc.assemblies
-                    .iter()
-                    .flat_map(|a| a.main_chain.iter())
-                    .next()
-            });
-        if let Some(anchor) = anchor {
-            // TODO(溯源): 基准螺柱长度 80mm 按 HG/T 20613 常用 M24 双头螺柱初值取，
-            // 精确基准长度应由法兰装配图紧固件明细回填。
-            let bolt_ext =
-                pv_lining::compute_extended_bolt_length(80.0, doc.lining.thickness_mm, 2);
-            let flange_qty = doc
-                .assemblies
-                .iter()
-                .flat_map(|a| a.main_chain.iter())
-                .filter(|m| matches!(m.kind, MainComponentKind::EquipmentFlange { .. }))
-                .count()
-                .max(1);
-            let fp = format!(
-                "LiningFlg|{}|t{:.1}|x{}",
-                doc.lining.kind.label(),
-                doc.lining.thickness_mm,
-                flange_qty
-            );
-            push_group(
-                &mut groups,
-                fp,
-                anchor.id,
-                PartDrawingKind::CustomOrLining,
-                "衬里法兰翻边加工图".to_string(),
-                doc.lining.kind.label().to_string(),
-                0.0,
-                format!(
-                    "翻边厚 {:.1} 螺栓→{}",
-                    doc.lining.thickness_mm, bolt_ext.recommended_bolt_length_mm
-                ),
-                "HG/T 20613-2009".to_string(),
-                u32::try_from(flange_qty).unwrap_or(1),
-                PartBuildSpec::LiningFlange {
-                    lining_label: doc.lining.kind.label().to_string(),
-                    lining_thickness_mm: doc.lining.thickness_mm,
-                    bolt_ext,
-                },
-            );
-        }
+    // 衬里法兰翻边加工图（消费 pv-lining 实算加长螺栓、接管翻边有效通径与通气检漏孔）
+    if let Some(seed) = lining_flange::build_lining_flange_group_seed(doc) {
+        let lining_mat = seed.spec.lining_label.clone();
+        push_group(
+            &mut groups,
+            seed.fingerprint,
+            seed.anchor_id,
+            PartDrawingKind::CustomOrLining,
+            "衬里法兰翻边加工图".to_string(),
+            lining_mat,
+            0.0,
+            seed.cutting_size,
+            "HG/T 20613-2009".to_string(),
+            seed.quantity,
+            PartBuildSpec::LiningFlange {
+                spec: Box::new(seed.spec),
+            },
+        );
     }
 
     // 聚合组 → 独立部件图（图号 = {设备位号}-{总图件号}；加工图追加 M 后缀、
