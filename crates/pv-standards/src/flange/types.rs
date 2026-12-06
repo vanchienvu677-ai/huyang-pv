@@ -12,7 +12,7 @@ pub struct FlangeSpec {
     pub bolt_count: u32,
     pub bolt_hole_dia: f64,
     pub thickness_c: f64,
-    pub total_height_h: f64,
+    pub total_height_h: Option<f64>,
 }
 
 #[allow(non_camel_case_types)]
@@ -23,6 +23,32 @@ pub enum FlangeStandard {
     Hgt20615_2009,  // 美标/英制 (Class 体系)
     Hgt20623A_2009, // 大直径 A 系列 (ASME B16.47 Series A)
     Hgt20623B_2009, // 大直径 B 系列 (ASME B16.47 Series B)
+}
+
+impl FlangeStandard {
+    #[must_use]
+    pub fn from_standard_name(standard_name: &str, class_series: bool) -> Option<Self> {
+        let name = standard_name.trim().to_ascii_uppercase();
+        if name.contains("20623A") {
+            class_series.then_some(Self::Hgt20623A_2009)
+        } else if name.contains("20623B") {
+            class_series.then_some(Self::Hgt20623B_2009)
+        } else if name.contains("20615") || name.contains("9124.2") {
+            class_series.then_some(Self::Hgt20615_2009)
+        } else if name.contains("20592") || name.contains("9124.1") {
+            (!class_series).then_some(Self::Hgt20592_2009)
+        } else if name.contains("3406") {
+            Some(if class_series {
+                Self::Hgt20615_2009
+            } else {
+                Self::Hgt20592_2009
+            })
+        } else if class_series && name.contains("B16.5") {
+            Some(Self::Hgt20615_2009)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -38,6 +64,25 @@ pub enum FlangeType {
     LooseRingWelded, // LFSE 对焊环松套
     LooseRingFlat,   // PJ/SE 平焊环松套
     LongWeldNeck,    // LWN 长高颈法兰 (HG/T 20615 特有)
+}
+
+impl FlangeType {
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code.trim().to_ascii_uppercase().as_str() {
+            "WN" => Some(Self::WeldNeck),
+            "SO" => Some(Self::SlipOn),
+            "PL" => Some(Self::PlateWeld),
+            "BL" => Some(Self::Blind),
+            "IF" => Some(Self::Integral),
+            "SW" => Some(Self::SocketWeld),
+            "TH" => Some(Self::Threaded),
+            "LFSE" => Some(Self::LooseRingWelded),
+            "PJ/SE" | "PJ" | "SE" => Some(Self::LooseRingFlat),
+            "LWN" => Some(Self::LongWeldNeck),
+            _ => None,
+        }
+    }
 }
 
 /// 管法兰全密封面特征尺寸（RF / MFM / TG / RJ）
@@ -93,7 +138,7 @@ pub struct UnifiedFlangeRecord {
     pub pressure_value: f64,        // 16.0 或 300.0
     pub dn_mm: f64,                 // 公称通径 mm
     pub nps_inch: Option<f64>,      // 美标/大口径公称口径 inch
-    pub pipe_od: f64,               // 钢管外径 A (mm)
+    pub pipe_od: Option<f64>,       // 钢管外径 A (mm)
     pub pipe_od_b: Option<f64>,     // 钢管外径 B（公制国标管径系列，HG/T 20592 适用）(mm)
     pub flange_od: f64,             // 法兰外径 D (mm)
     pub bolt_circle: f64,           // 螺栓孔中心圆直径 K (mm)
@@ -101,7 +146,7 @@ pub struct UnifiedFlangeRecord {
     pub bolt_hole_dia: f64,         // 螺栓孔直径 L (mm)
     pub bolt_spec: String,          // 螺栓规格，如 "M16", "M24x2"
     pub flange_thickness: f64,      // 法兰厚度 C (mm)
-    pub total_height: f64,          // 法兰总高 H (mm)
+    pub total_height: Option<f64>,  // 法兰总高 H (mm)
     pub neck_diameter: Option<f64>, // 法兰颈大端直径 (mm)
     pub rf_diameter: Option<f64>,   // 突面密封面外径 d (mm)
     pub rf_height: Option<f64>,     // 突面高度 (mm)
@@ -161,7 +206,7 @@ impl UnifiedFlangeRecord {
     pub fn pn_bar(&self) -> f64 {
         self.pressure_value
     }
-    pub fn pipe_od_a(&self) -> f64 {
+    pub fn pipe_od_a(&self) -> Option<f64> {
         self.pipe_od
     }
     pub fn pipe_od_b(&self) -> Option<f64> {
@@ -182,7 +227,7 @@ impl UnifiedFlangeRecord {
     pub fn thickness_c(&self) -> f64 {
         self.flange_thickness
     }
-    pub fn total_height_h(&self) -> f64 {
+    pub fn total_height_h(&self) -> Option<f64> {
         self.total_height
     }
     pub fn rf_dia_d(&self) -> f64 {
@@ -191,8 +236,8 @@ impl UnifiedFlangeRecord {
 
     /// 优先返回标准法兰有效内径（bore_a -> bore_b -> dn_mm）
     #[must_use]
-    pub fn effective_bore(&self) -> f64 {
-        self.bore_a.or(self.bore_b).unwrap_or(self.dn_mm)
+    pub fn effective_bore(&self) -> Option<f64> {
+        self.bore_a.or(self.bore_b)
     }
 
     /// 按密封面代号（RF/FF/MFM/TG/RJ）直接从 JSON 真源查询对应标准螺柱长度（mm）
@@ -219,8 +264,36 @@ impl UnifiedFlangeRecord {
 pub struct FlangeIndexKey {
     pub standard: FlangeStandard,
     pub flange_type: FlangeType,
-    pub pressure_fixed: i64, // (pressure * 100.0).round() as i64
-    pub dn_fixed: i64,       // dn.round() as i64
+    pub pressure: PressureDesignation,
+    pub dn_fixed: i64, // dn.round() as i64
+}
+
+/// 管法兰压力等级的强类型键，隔离 PN 与 Class 数值空间。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PressureDesignation {
+    /// PN 等级按 0.01 精度保存，例如 PN2.5 为 `Pn(250)`。
+    Pn(i64),
+    /// ASME Class 压力等级。
+    Class(u32),
+}
+
+impl PressureDesignation {
+    #[must_use]
+    pub fn for_standard(standard: FlangeStandard, value: f64) -> Option<Self> {
+        if !value.is_finite() {
+            return None;
+        }
+
+        match standard {
+            FlangeStandard::Hgt20592_2009 => Some(Self::Pn((value * 100.0).round() as i64)),
+            FlangeStandard::Hgt20615_2009
+            | FlangeStandard::Hgt20623A_2009
+            | FlangeStandard::Hgt20623B_2009 => {
+                let rounded = value.round();
+                ((value - rounded).abs() <= 1e-6).then_some(Self::Class(rounded.max(0.0) as u32))
+            }
+        }
+    }
 }
 
 /// 向后兼容类型别名

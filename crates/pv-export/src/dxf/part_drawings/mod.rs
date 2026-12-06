@@ -1692,8 +1692,14 @@ pub fn collect_part_drawings_with_options(
                         // 非标自动加工图（支腿，NB/T 47065.2-2018 比对）
                         let ov = doc.get_standard_override(att.id);
                         let series_group = match leg_type {
-                            pv_model::LegType::TypeA => "AN",
+                            pv_model::LegType::TypeA => "A",
+                            pv_model::LegType::TypeB => "B",
                             pv_model::LegType::TypeC => "CN",
+                        };
+                        let series_group = if series_group == "CN" {
+                            "C"
+                        } else {
+                            series_group
                         };
                         let leg_rec =
                             StandardsCatalog::find_leg_support(series_group, *section_size_mm);
@@ -2242,7 +2248,7 @@ pub fn collect_part_drawings_with_options(
                             }
                         }
                         // 接管法兰零件图（勾选生成；普通接管默认不生成，非标自动出图见提交3）
-                        if !*is_manhole && flange_spec.should_generate_part_drawing(false) {
+                        if !*is_manhole {
                             let is_cls = flange_spec.is_class_series();
                             let query_p = if is_cls {
                                 f64::from(flange_spec.class_rating.unwrap_or(150))
@@ -2289,27 +2295,29 @@ pub fn collect_part_drawings_with_options(
                                 fmt(*dn_mm),
                                 flange_spec.effective_flange_material(&att.material).trim(),
                             );
-                            push_group(
-                                &mut groups,
-                                fp,
-                                att.id,
-                                PartDrawingKind::FlangeOrManhole,
-                                format!("{}（接管法兰部件图）", att.name),
-                                flange_spec
-                                    .effective_flange_material(&att.material)
-                                    .to_string(),
-                                att_wt,
-                                format!("DN{}×Φ{:.0}×{:.0}", fmt(*dn_mm), od, thk),
-                                std_ref.clone(),
-                                1,
-                                PartBuildSpec::NozzleFlange {
-                                    dn_mm: *dn_mm,
-                                    od_mm: od,
-                                    thickness_mm: thk,
-                                    facing: facing.clone(),
-                                    std_ref,
-                                },
-                            );
+                            if flange_spec.should_generate_part_drawing(false) {
+                                push_group(
+                                    &mut groups,
+                                    fp,
+                                    att.id,
+                                    PartDrawingKind::FlangeOrManhole,
+                                    format!("{}（接管法兰部件图）", att.name),
+                                    flange_spec
+                                        .effective_flange_material(&att.material)
+                                        .to_string(),
+                                    att_wt,
+                                    format!("DN{}×Φ{:.0}×{:.0}", fmt(*dn_mm), od, thk),
+                                    std_ref.clone(),
+                                    1,
+                                    PartBuildSpec::NozzleFlange {
+                                        dn_mm: *dn_mm,
+                                        od_mm: od,
+                                        thickness_mm: thk,
+                                        facing: facing.clone(),
+                                        std_ref,
+                                    },
+                                );
+                            }
                             // 非标自动加工图（管法兰，pv_standards::conformance 比对）：
                             // 显式取消常规零件图（generate_part_drawing=false）不影响非标加工图自动出图
                             let ov = doc.get_standard_override(att.id);
@@ -3579,24 +3587,37 @@ mod tests {
     }
 
     #[test]
-    fn test_modified_flange_auto_generates_a4_machining_drawing() {
+    fn test_modified_flange_auto_generates_a4_machining_drawing() -> Result<(), String> {
         let mut doc = build_single_shell_nozzle_doc();
         // 对 N1 管口法兰塞非标覆写：外径较 HG/T 20592 标准表 +25mm，触发 ModifiedFromStandard
         let nozzle_id = doc.assemblies[0].main_chain[0].attachments[0].id;
-        let std_od = StandardsCatalog::find_flange_by_standard_name(
+        let std_rec = StandardsCatalog::find_flange_by_standard_name(
             "HG/T 20592-2009",
             pv_standards::FlangeType::WeldNeck,
             25.0,
             200.0,
         )
-        .map(|x| x.record.flange_od)
-        .unwrap_or(360.0);
+        .map(|x| x.record)
+        .ok_or_else(|| "WN DN200 PN25 应能从统一表精确命中".to_string())?;
+        let std_od = std_rec.flange_od;
         doc.set_standard_override(
             nozzle_id,
             Some(&pv_standards::StandardDimOverride {
                 outer_diameter_mm: Some(std_od + 25.0),
                 ..pv_standards::StandardDimOverride::default()
             }),
+        );
+        let test_override = doc.get_standard_override(nozzle_id);
+        assert!(test_override.is_some(), "法兰尺寸覆写应写入文档侧表");
+        let test_conformance = pv_standards::check_pipe_flange_conformance(
+            Some(std_rec),
+            "",
+            test_override.as_ref(),
+            false,
+        );
+        assert!(
+            test_conformance.is_modified(),
+            "覆写应得到改制状态: {test_conformance:?}"
         );
         let scene = evaluate_document(&doc);
         let entries = collect_part_drawings_with_options(&doc, &scene, &default_collect_options());
@@ -3614,7 +3635,11 @@ mod tests {
                 .map(|e| (e.part_no.as_str(), e.title.as_str()))
                 .collect::<Vec<_>>()
         );
-        let mach = machining[0];
+        let mach = machining
+            .iter()
+            .copied()
+            .find(|entry| entry.standard_ref.contains("非标(改自 HG/T 20592-2009"))
+            .ok_or_else(|| "标准改制法兰应生成对应的非标加工图".to_string())?;
         // 2) 加工图目标图幅为 A4 语义
         assert_eq!(
             mach.paper_target,
@@ -3648,6 +3673,7 @@ mod tests {
             !mach.sheet.entities.is_empty(),
             "加工图应包含参数表/视图实体"
         );
+        Ok(())
     }
 
     #[test]

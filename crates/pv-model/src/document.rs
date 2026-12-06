@@ -861,6 +861,49 @@ impl PvDocument {
             .unwrap_or_default()
     }
 
+    /// 读取主构件含封头型式元数据的规格描述。
+    #[must_use]
+    pub fn main_component_spec_description(&self, component: &MainComponent) -> String {
+        match &component.kind {
+            MainComponentKind::EllipticalHead {
+                inner_diameter_mm,
+                thickness_mm,
+                min_formed_thickness_mm,
+                ..
+            } => {
+                let stored_type = self.get_main_extra_meta(component.id).head_type;
+                let head_type = match stored_type.trim() {
+                    "EHB" => "EHB",
+                    "EHA" | "" => "EHA",
+                    _ => "椭圆封头",
+                };
+                format!(
+                    "{head_type} Di{inner_diameter_mm:.0}×{thickness_mm:.0}({min_formed_thickness_mm:.1})"
+                )
+            }
+            MainComponentKind::SphericalDishedHead {
+                head_kind,
+                inner_diameter_mm,
+                thickness_mm,
+                crown_radius_mm,
+                ..
+            } => {
+                let stored_type = self.get_main_extra_meta(component.id).head_type;
+                let head_type = match (head_kind, stored_type.trim()) {
+                    (crate::SphericalHeadKind::Hemispherical, "" | "HHA") => "HHA",
+                    (crate::SphericalHeadKind::Torispherical, "" | "THA") => "THA",
+                    (crate::SphericalHeadKind::Torispherical, "THB") => "THB",
+                    (crate::SphericalHeadKind::SphericalCap, "" | "SDH") => "SDH",
+                    _ => head_kind.label(),
+                };
+                format!(
+                    "{head_type} Di{inner_diameter_mm:.0}×{thickness_mm:.0} Ri={crown_radius_mm:.0}"
+                )
+            }
+            _ => component.kind.spec_description(),
+        }
+    }
+
     /// 写入主构件工艺扩展元数据（全空时自动清理侧表键）
     pub fn set_main_extra_meta(&mut self, node_id: NodeId, meta: &MainPartExtraMeta) {
         let key = format!("__main_extra.{node_id}");

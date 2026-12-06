@@ -1034,45 +1034,15 @@ mod tests {
     fn test_format_pipe_spec_manhole_and_standards() {
         use super::layout::format_pipe_spec;
 
-        // 1. 公制 (Series B) 人孔大通径规格精确匹配（消除死代码检验）
-        // DN500 -> Φ530×8
-        let spec_500 = format_pipe_spec(500.0, 0.0, false);
-        assert_eq!(
-            spec_500, "Φ530×8",
-            "DN500 公制人孔外径应为 Φ530×8，实际输出为: {spec_500}"
-        );
+        let a65 = format_pipe_spec(65.0, 5.0, Some(pv_standards::PipeSeries::SeriesA));
+        assert_eq!(a65, "Φ76.1×5", "A 系列外径须来自 HG/T 20592 原表");
+        let b65 = format_pipe_spec(65.0, 5.0, Some(pv_standards::PipeSeries::SeriesB));
+        assert_eq!(b65, "Φ76.0×5", "B 系列外径须来自 HG/T 20592 原表");
 
-        // DN600 -> Φ630×8
-        let spec_600 = format_pipe_spec(600.0, 0.0, false);
-        assert_eq!(
-            spec_600, "Φ630×8",
-            "DN600 公制人孔外径应为 Φ630×8，实际输出为: {spec_600}"
-        );
-
-        // DN800 -> 800 + 30 = Φ830×8
-        let spec_800 = format_pipe_spec(800.0, 0.0, false);
-        assert_eq!(
-            spec_800, "Φ830×8",
-            "DN800 公制人孔外径应为 Φ830×8，实际输出为: {spec_800}"
-        );
-
-        // 2. 显式壁厚覆盖测试
-        let spec_500_custom_thk = format_pipe_spec(500.0, 10.0, false);
-        assert_eq!(spec_500_custom_thk, "Φ530×10", "显式指定壁厚 10mm 应生效");
-
-        // 3. 常规 Series B 无缝钢管查表测试 (DN100 -> Φ108×5 依据 GB/T 8163-2018)
-        let spec_100 = format_pipe_spec(100.0, 0.0, false);
-        assert_eq!(
-            spec_100, "Φ108×5",
-            "DN100 Series B 应匹配无缝钢管标准尺寸 Φ108×5"
-        );
-
-        // 4. Series A (美标/Class 系列) 查表测试 (DN100 -> Φ114 系列)
-        let spec_100_a = format_pipe_spec(100.0, 0.0, true);
-        assert!(
-            spec_100_a.starts_with("Φ114"),
-            "DN100 Series A 外径应为 Φ114 系列"
-        );
+        let missing_wall = format_pipe_spec(100.0, 0.0, Some(pv_standards::PipeSeries::SeriesA));
+        assert_eq!(missing_wall, "Φ114.3×壁厚待核");
+        let missing_series = format_pipe_spec(65.0, 5.0, None);
+        assert_eq!(missing_series, "DN65×5（管外径系列待选）");
     }
 
     #[test]
@@ -1092,7 +1062,7 @@ mod tests {
                 kind: pv_model::AttachmentKind::Nozzle {
                     dn_mm: 500.0,
                     projection_mm: 350.0,
-                    wall_thickness_mm: 0.0,
+                    wall_thickness_mm: 8.0,
                     axial_offset_mm: 500.0,
                     angle_deg: 0.0,
                     has_repad: true,
@@ -1102,6 +1072,9 @@ mod tests {
                         flange_type: "WN".to_string(),
                         facing: "RF".to_string(),
                         standard: "HG/T 20592-2009".to_string(),
+                        manhole_standard: "HG/T 21517-2014".to_string(),
+                        manhole_facing: "RF".to_string(),
+                        pipe_series: "B".to_string(),
                         service_purpose: "公称通径人孔".to_string(),
                         ..Default::default()
                     },
@@ -1146,14 +1119,17 @@ mod tests {
         assert!(dxf_cn.contains("Φ"), "管口表应包含接管规格 Φ 前缀");
         // 核心死代码消灭断言：DN500 人孔应包含 Φ530×8
         assert!(
-            dxf_cn.contains("Φ530×8"),
-            "管口表中 DN500 人孔外径规格必须输出为 Φ530×8"
+            dxf_cn.contains("Φ530.0×8"),
+            "管口表中 DN500 人孔外径规格必须输出为 Φ530.0×8"
         );
         assert!(
             dxf_cn.contains("标高自基准面算起"),
             "底部注记应说明标高基准"
         );
-        assert!(dxf_cn.contains("HG/T21515"), "人孔标准应标注 HG/T21515");
+        assert!(
+            dxf_cn.contains("HG/T 21517-2014"),
+            "人孔标准应标注 HG/T 21517-2014"
+        );
 
         // 2. 英文模式 (English)：断言包含 12 列英文列头与英文注记
         let (dxf_en, _) = export_dxf_to_string(

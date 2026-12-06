@@ -1071,7 +1071,9 @@ impl MainComponentKind {
                 min_formed_thickness_mm,
                 ..
             } => {
-                format!("EHA{inner_diameter_mm:.0}×{thickness_mm:.0}({min_formed_thickness_mm:.1})")
+                format!(
+                    "椭圆封头 Di{inner_diameter_mm:.0}×{thickness_mm:.0}({min_formed_thickness_mm:.1})"
+                )
             }
             Self::Cone {
                 d1_mm,
@@ -1157,7 +1159,7 @@ impl MainComponentKind {
                 ..
             } => format!(
                 "{}{inner_diameter_mm:.0}×{thickness_mm:.0} Ri={crown_radius_mm:.0}",
-                head_kind.code()
+                head_kind.label()
             ),
             Self::ExpansionJoint {
                 inner_diameter_mm,

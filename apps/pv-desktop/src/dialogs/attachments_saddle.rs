@@ -8,19 +8,6 @@ use crate::dialog_helpers::{
 };
 use pv_standards::{SaddleActual, check_saddle_conformance, saddle_field_spec_group};
 
-/// 纯函数：鞍座型式切换后按标准表回正包角（新选型式未收录当前包角时切至已收录包角）
-fn saddle_align_wrap_angle(series: &str, wrap_angle_deg: u32, dn: u32, current: &mut f64) {
-    if StandardsCatalog::find_saddle(series, wrap_angle_deg, dn).is_some() {
-        return;
-    }
-    for a in [150_u32, 120] {
-        if StandardsCatalog::find_saddle(series, a, dn).is_some() {
-            *current = f64::from(a);
-            break;
-        }
-    }
-}
-
 /// 纯函数：根据父筒体长与首座鞍座轴向位置计算对侧对称位置（避免右端定位时反推回同侧）
 #[must_use]
 pub(crate) fn compute_symmetric_saddle_axial(parent_length_mm: f64, axial_offset_mm: f64) -> f64 {
@@ -177,16 +164,11 @@ pub(super) fn try_show_saddle_dialog(
             .map(|p| p.parent_di_mm)
             .unwrap_or_else(|| app.suggested_diameter_mm());
         let init_ang = if *wrap_angle_deg >= 135.0 { 150 } else { 120 };
-        let init_series = if spec.saddle_type.trim().is_empty() {
-            "BI"
-        } else {
-            spec.saddle_type.trim()
-        };
-        let init_std_sad =
-            StandardsCatalog::find_saddle(init_series, init_ang, init_di.round() as u32)
-                .or_else(|| StandardsCatalog::find_saddle("BI", init_ang, init_di.round() as u32))
-                .or_else(|| StandardsCatalog::find_saddle("BII", init_ang, init_di.round() as u32))
-                .or_else(|| StandardsCatalog::find_saddle("A", init_ang, init_di.round() as u32));
+        let init_std_sad = StandardsCatalog::find_saddle(
+            spec.saddle_type.trim(),
+            init_ang,
+            init_di.round() as u32,
+        );
         let init_sad_dev = check_saddle_conformance(
             init_std_sad,
             SaddleActual {
@@ -246,18 +228,12 @@ pub(super) fn try_show_saddle_dialog(
                     let angle_u32 = if *wrap_angle_deg >= 135.0 { 150 } else { 120 };
                     // 注意：必须取得所有权（to_string）而非持有 &str 借用——
                     // 下方 UI 闭包内要写回 spec.saddle_type，若此处借用到闭包外会触发 E0502。
-                    let series_code: String = if spec.saddle_type.trim().is_empty() {
-                        "BI".to_string()
-                    } else {
-                        spec.saddle_type.trim().to_string()
-                    };
-                    let sad_a = StandardsCatalog::find_saddle("A", angle_u32, parent_di.round() as u32);
-                    let sad_bi = StandardsCatalog::find_saddle("BI", angle_u32, parent_di.round() as u32);
-                    let sad_bii = StandardsCatalog::find_saddle("BII", angle_u32, parent_di.round() as u32);
-                    let std_sad = StandardsCatalog::find_saddle(&series_code, angle_u32, parent_di.round() as u32)
-                        .or(sad_bi)
-                        .or(sad_bii)
-                        .or(sad_a);
+                    let series_code = spec.saddle_type.trim().to_string();
+                    let std_sad = StandardsCatalog::find_saddle(
+                        &series_code,
+                        angle_u32,
+                        parent_di.round() as u32,
+                    );
                     let hdr_out =
                         render_standard_driven_header(ui, "saddle_std_hdr_cb", "鞍座", &mut std_hdr, std_sad.is_some());
                     // ② 联动：标准头应用转为待刷新标记（接入件消费后按规格组重取默认值）
@@ -298,7 +274,6 @@ pub(super) fn try_show_saddle_dialog(
                                 };
                                 if type_picker_button_ui(ui, tp_key, &opts, &mut sel, &params) {
                                     spec.saddle_type = sel;
-                                    saddle_align_wrap_angle(spec.saddle_type.trim(), angle_tp, parent_di.round() as u32, wrap_angle_deg);
                                     ctx.data_mut(|d| d.insert_temp(trig_key, true));
                                 }
                                 ui.separator();
@@ -309,6 +284,11 @@ pub(super) fn try_show_saddle_dialog(
                                 ui.radio_value(&mut spec.web_on_left, false, "腹板居右");
                                 ui.separator();
                                 ui.checkbox(&mut spec.is_transport_saddle, "运输鞍座(临时)");
+                                if parent_di > 2000.0
+                                    && !pv_standards::SADDLE_TRANSCRIPTION_REVIEWED
+                                {
+                                    ui.label("该口径段的鞍座表项待原文签核，当前按设计输入并标记为待核。");
+                                }
                                 if let Some(rec) = std_sad
                                     && ui
                                         .small_button("★ 推荐 (NB/T 47065.1)")

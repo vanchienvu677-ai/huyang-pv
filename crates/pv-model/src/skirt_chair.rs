@@ -9,9 +9,7 @@
 //! 取整 / 下限 / 回退规则只在本模块实现一处。
 //!
 //! 溯源说明：筋板高度、厚度、盖板厚度优先取设计输入（`SkirtChairSpec`）并做防退化钳位；
-//! 当传入地脚螺栓规格且命中 `pv_standards::SKIRT_CHAIR_DIM_STANDARDS`（源自 `qzlsz.dat` 工程标准表，
-//! M24~M90 共 12 档）时，筋板内净距 `L3`、单座盖板宽度 `D` 与垫板外宽 `L1` 直接按标准表取值；
-//! 超出表范围或未指定螺栓规格时，安全回退为螺栓弦距几何推导。
+//! 裙座螺栓座参考数据待原文签核，当前不参与正式选型，几何按用户输入和布置关系计算。
 
 use std::f64::consts::{PI, TAU};
 
@@ -40,7 +38,7 @@ pub struct SkirtChairSteel {
     pub pad_width_mm: f64,
     /// 垫板厚度（mm，钳位 8~50）
     pub pad_thickness_mm: f64,
-    /// 筋板间距/盖板宽度/垫板宽度是否来自 `pv_standards::SKIRT_CHAIR_DIM_STANDARDS` 标准表
+    /// 筋板间距/盖板宽度/垫板宽度是否来自已签核的标准表
     pub from_standard_table: bool,
     /// 是否为圈座（整圈上盖环板）
     pub is_ring_cap: bool,
@@ -98,8 +96,8 @@ pub fn skirt_chair_steel(
 
 /// 结合地脚螺栓规格（如 `"M36"`）查表解析裙座螺栓座派生尺寸并计算钢材量。
 ///
-/// 命中 `pv_standards::SKIRT_CHAIR_DIM_STANDARDS`（`qzlsz.dat`）时，直接取标准表 `L3`（筋板内净距）、
-/// `D`（单座盖板宽）与 `L1`（垫板外宽），同时防相邻螺栓座切向重叠；未命中时退回弦距几何推导。
+/// 命中已签核的裙座螺栓座表时，使用表内 `L3`、`D` 与 `L1`；待签核记录不参与正式选型。
+/// 未命中时按螺栓弦距和用户输入推导几何尺寸。
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn skirt_chair_steel_for_bolt(
@@ -133,7 +131,7 @@ pub fn skirt_chair_steel_for_bolt(
         0.5 * (skirt_r + base_ring_r)
     };
     let chord_pitch_mm = TAU * bolt_circle_radius_mm / f64::from(bolt_count);
-    let std_dim = anchor_bolt_size.and_then(pv_standards::find_skirt_chair_dim);
+    let std_dim = anchor_bolt_size.and_then(pv_standards::StandardsCatalog::find_skirt_chair_dim);
     let from_standard_table = std_dim.is_some();
     let rib_half_span_mm = if let Some(rec) = std_dim {
         let max_half = (chord_pitch_mm * 0.44).max(38.0);
@@ -353,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn standard_table_bolt_spec_drives_rib_span_cap_and_pad_width() {
+    fn pending_source_table_does_not_drive_standard_dimensions() {
         let s = skirt_chair_steel_for_bolt(
             CASE.0,
             CASE.1,
@@ -366,11 +364,12 @@ mod tests {
         );
         assert!(s.is_some());
         if let Some(s) = s {
-            assert!(s.from_standard_table);
-            // M36: L3=85, δg=16 => rib_half_span = (85+16)/2 = 50.5; D=200; L1=160
-            assert!((s.rib_half_span_mm - 50.5).abs() < 1e-9);
-            assert!((s.cap_width_mm - 200.0).abs() < 1e-9);
-            assert!((s.pad_width_mm - 160.0).abs() < 1e-9);
+            assert!(!s.from_standard_table);
+            assert_eq!(s.pad_width_mm, 0.0);
+            assert_eq!(
+                s.rib_half_span_mm,
+                (TAU * s.bolt_circle_radius_mm / 12.0 * 0.36).clamp(38.0, 95.0)
+            );
         }
     }
 }

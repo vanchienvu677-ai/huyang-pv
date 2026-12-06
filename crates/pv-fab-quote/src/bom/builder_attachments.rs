@@ -196,34 +196,15 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     standard_status: StandardConformance::default(),
                 });
             } else {
-                let flg_std = if flange_spec.standard.contains("20623A") {
-                    FlangeStandard::Hgt20623A_2009
-                } else if flange_spec.standard.contains("20623B") {
-                    FlangeStandard::Hgt20623B_2009
-                } else if flange_spec.standard.contains("20615")
-                    || flange_spec.standard.contains("9124.2")
-                    || (flange_spec.standard.contains("3406") && flange_spec.is_class_series())
-                {
-                    FlangeStandard::Hgt20615_2009
-                } else {
-                    FlangeStandard::Hgt20592_2009
-                };
-                let flg_type = match flange_spec.flange_type.trim().to_ascii_uppercase().as_str() {
-                    "SO" => FlangeType::SlipOn,
-                    "PL" => FlangeType::PlateWeld,
-                    "BL" => FlangeType::Blind,
-                    "IF" => FlangeType::Integral,
-                    "SW" => FlangeType::SocketWeld,
-                    "TH" => FlangeType::Threaded,
-                    "LFSE" => FlangeType::LooseRingWelded,
-                    "PJ/SE" => FlangeType::LooseRingFlat,
-                    "LWN" => FlangeType::LongWeldNeck,
-                    _ => FlangeType::WeldNeck,
-                };
+                let flg_std = FlangeStandard::from_standard_name(
+                    &flange_spec.standard,
+                    flange_spec.is_class_series(),
+                );
+                let flg_type = FlangeType::from_code(&flange_spec.flange_type);
                 let query_p = if flange_spec.is_class_series() {
-                    f64::from(flange_spec.class_rating.unwrap_or(150))
+                    flange_spec.class_rating.map(f64::from)
                 } else {
-                    (pn_mpa * 10.0).round()
+                    Some(*pn_mpa * 10.0)
                 };
                 let p_disp = flange_spec.pressure_display(*pn_mpa);
                 // 配对 90° 弯头重预先核算：pv-kernel 已将弯头弧段计入 att_props.weight_kg，
@@ -263,10 +244,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     "DN{dn_mm:.0} {p_disp} {} {}",
                     flange_spec.flange_type, flange_spec.facing
                 );
-                let flg_rec_opt = StandardsCatalog::find_flange(flg_std, flg_type, query_p, *dn_mm)
-                    .or_else(|| {
-                        StandardsCatalog::find_flange_20592_wn((pn_mpa * 10.0).round(), *dn_mm)
-                    });
+                let flg_rec_opt = flg_std.zip(flg_type).zip(query_p).and_then(
+                    |((standard, flange_type), pressure)| {
+                        StandardsCatalog::find_flange(standard, flange_type, pressure, *dn_mm)
+                    },
+                );
                 let pipe_series_b = matches!(
                     flange_spec.effective_pipe_series(),
                     pv_standards::PipeSeries::SeriesB
@@ -581,8 +563,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 }
                 // 配对盲板法兰盖 (BL) 独立 BOM 行
                 if has_blind {
-                    let bl_rec =
-                        StandardsCatalog::find_flange(flg_std, FlangeType::Blind, query_p, *dn_mm);
+                    let bl_rec = flg_std.zip(query_p).and_then(|(standard, pressure)| {
+                        StandardsCatalog::find_flange(standard, FlangeType::Blind, pressure, *dn_mm)
+                    });
                     let bl_wt = bl_rec
                         .and_then(|r| r.mass_kg)
                         .unwrap_or((flange_wt * 0.95).max(1.0));
@@ -698,36 +681,36 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             ..
         } => {
             let angle = wrap_angle_deg.round().max(0.0) as u32;
-            let req_type = if spec.saddle_type.trim().is_empty() {
-                "BI"
-            } else {
-                spec.saddle_type.trim()
-            };
-            let srec_opt = if !saddle_use_solid_weight_override {
-                StandardsCatalog::find_saddle(req_type, angle, parent_dn)
-                    .or_else(|| StandardsCatalog::find_saddle("BI", angle, parent_dn))
-                    .or_else(|| StandardsCatalog::find_saddle("A", angle, parent_dn))
-                    .or_else(|| StandardsCatalog::find_saddle("BII", angle, parent_dn))
-            } else {
-                None
-            };
-            let saddle_ref = srec_opt.or_else(|| {
-                StandardsCatalog::find_saddle(req_type, angle, parent_dn)
-                    .or_else(|| StandardsCatalog::find_saddle("BI", angle, parent_dn))
-                    .or_else(|| StandardsCatalog::find_saddle("A", angle, parent_dn))
-                    .or_else(|| StandardsCatalog::find_saddle("BII", angle, parent_dn))
-            });
+            let req_type = spec.saddle_type.trim();
+            let srec_opt = (!saddle_use_solid_weight_override)
+                .then(|| StandardsCatalog::find_saddle(req_type, angle, parent_dn))
+                .flatten();
+            let saddle_ref = srec_opt;
             let axis_h = (*center_height_mm - f64::from(parent_dn) * 0.5).max(0.0);
-            let saddle_conf = check_saddle_conformance(
-                saddle_ref,
-                SaddleActual {
-                    axis_height_h_mm: (axis_h > 0.0).then_some(axis_h),
-                    wrap_angle_deg: (*wrap_angle_deg > 0.0).then_some(*wrap_angle_deg),
-                    base_plate_len_b1_mm: (*width_mm > 0.0).then_some(*width_mm),
-                    base_plate_width_b2_mm: None,
-                },
-                att_std_ov.as_ref(),
-            );
+            let saddle_conf = if saddle_ref.is_none()
+                && parent_dn > 2000
+                && !pv_standards::SADDLE_TRANSCRIPTION_REVIEWED
+            {
+                StandardConformance::CustomNonStandard {
+                    reason: format!(
+                        "NB/T 47065.1-2018 鞍座 DN{parent_dn} 表项待原文签核，当前规格按设计输入待核"
+                    ),
+                    custom_drawing_no: att_std_ov
+                        .as_ref()
+                        .and_then(|override_spec| override_spec.custom_drawing_no.clone()),
+                }
+            } else {
+                check_saddle_conformance(
+                    saddle_ref,
+                    SaddleActual {
+                        axis_height_h_mm: (axis_h > 0.0).then_some(axis_h),
+                        wrap_angle_deg: (*wrap_angle_deg > 0.0).then_some(*wrap_angle_deg),
+                        base_plate_len_b1_mm: (*width_mm > 0.0).then_some(*width_mm),
+                        base_plate_width_b2_mm: None,
+                    },
+                    att_std_ov.as_ref(),
+                )
+            };
             let (wt, mut src) = if let Some(srec) = srec_opt {
                 (
                     srec.weight_kg,
@@ -737,6 +720,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 )
             } else {
                 (att_props.weight_kg, WeightSource::GeometricFallback)
+            };
+            let type_label = if req_type.is_empty() {
+                "型式待选"
+            } else {
+                req_type
             };
             let end_lbl = if spec.is_sliding {
                 "S滑动端"
@@ -767,7 +755,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 material_group: att_cls.group,
                 spec: att.kind.spec_description(),
                 cutting_size: format!(
-                    "{req_type}型({end_lbl}) 宽{width_mm:.0} H={center_height_mm:.0} {wrap_angle_deg:.0}°{pad_note}"
+                    "{type_label}型({end_lbl}) 宽{width_mm:.0} H={center_height_mm:.0} {wrap_angle_deg:.0}°{pad_note}"
                 ),
                 quantity: 1,
                 spare_quantity: 0,

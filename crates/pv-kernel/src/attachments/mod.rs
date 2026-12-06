@@ -77,8 +77,7 @@ pub(crate) fn build_attachment(
             } else {
                 spec.saddle_type.trim()
             };
-            let std_saddle = pv_standards::StandardsCatalog::find_saddle(s_type, wrap_u32, dn_u32)
-                .or_else(|| pv_standards::StandardsCatalog::find_saddle("BI", 120, dn_u32));
+            let std_saddle = pv_standards::StandardsCatalog::find_saddle(s_type, wrap_u32, dn_u32);
             let h = (*center_height_mm as f32).max(shell_r_out + 120.0);
             let w = *width_mm as f32;
             let pad_thk = std_saddle

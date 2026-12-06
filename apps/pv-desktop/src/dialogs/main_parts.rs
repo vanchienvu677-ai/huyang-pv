@@ -5,7 +5,9 @@ use crate::dialog_helpers::{
     StandardDrivenHeaderState, gh_conformance_banner_ui, render_material_mech_card,
     render_standard_driven_header,
 };
-use pv_standards::{HeadActual, check_head_conformance};
+use pv_standards::{
+    HeadActual, HeadStandardType, check_head_conformance, check_head_conformance_for_type,
+};
 
 /// 筒体始端/末端相邻承压构件的识别结果：`Some((构件名, 名义壁厚 mm))`。
 ///
@@ -545,19 +547,30 @@ pub(super) fn try_show_main_part_dialog(
 
             let is_edit = edit_id.is_some();
             let std_id = egui::Id::NULL.with(("pv_eh_std_hdr", edit_id.unwrap_or(0)));
-            let std_head = StandardsCatalog::find_head_eha((*di_mm).round() as u32);
-            let init_eh_dev = check_head_conformance(
-                std_head,
-                HeadActual {
-                    inner_diameter_mm: Some(*di_mm),
-                    straight_flange_mm: Some(*straight_flange_mm),
-                    inner_depth_hi_mm: Some(*di_mm * 0.25),
-                    crown_radius_mm: None,
-                    knuckle_radius_mm: None,
-                },
-                None,
-            )
-            .is_non_standard();
+            let selected_head_type = HeadStandardType::from_code(head_type);
+            let std_head = selected_head_type.and_then(|head_type| {
+                StandardsCatalog::find_head_by_type(head_type, (*di_mm).round() as u32)
+            });
+            let initial_head_actual = HeadActual {
+                inner_diameter_mm: Some(*di_mm),
+                straight_flange_mm: Some(*straight_flange_mm),
+                inner_depth_hi_mm: Some(*di_mm * 0.25),
+                crown_radius_mm: None,
+                knuckle_radius_mm: None,
+            };
+            let init_eh_dev = selected_head_type
+                .map_or_else(
+                    || check_head_conformance(None, initial_head_actual, None),
+                    |head_type| {
+                        check_head_conformance_for_type(
+                            head_type,
+                            std_head,
+                            initial_head_actual,
+                            None,
+                        )
+                    },
+                )
+                .is_non_standard();
             let mut std_hdr = ctx
                 .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
                 .unwrap_or_else(|| {
@@ -591,16 +604,23 @@ pub(super) fn try_show_main_part_dialog(
                         *straight_flange_mm = rec.straight_flange_h;
                         *standard = std_hdr.standard_code.clone();
                     }
-                    let eh_conf = check_head_conformance(
-                        std_head,
-                        HeadActual {
-                            inner_diameter_mm: Some(*di_mm),
-                            straight_flange_mm: Some(*straight_flange_mm),
-                            inner_depth_hi_mm: Some(*di_mm * 0.25),
-                            crown_radius_mm: None,
-                            knuckle_radius_mm: None,
+                    let current_head_actual = HeadActual {
+                        inner_diameter_mm: Some(*di_mm),
+                        straight_flange_mm: Some(*straight_flange_mm),
+                        inner_depth_hi_mm: Some(*di_mm * 0.25),
+                        crown_radius_mm: None,
+                        knuckle_radius_mm: None,
+                    };
+                    let eh_conf = selected_head_type.map_or_else(
+                        || check_head_conformance(None, current_head_actual, None),
+                        |head_type| {
+                            check_head_conformance_for_type(
+                                head_type,
+                                std_head,
+                                current_head_actual,
+                                None,
+                            )
                         },
-                        None,
                     );
                     gh_conformance_banner_ui(ui, &eh_conf);
                     ui.add_space(3.0);
@@ -805,7 +825,12 @@ pub(super) fn try_show_main_part_dialog(
                                 );
                                 ui.add_space(4.0);
 
-                                let std_head = StandardsCatalog::find_head_eha(di_mm.round() as u32);
+                                let std_head = selected_head_type.and_then(|head_type| {
+                                    StandardsCatalog::find_head_by_type(
+                                        head_type,
+                                        di_mm.round() as u32,
+                                    )
+                                });
                                 crate::dialog_helpers::cad_result_card(
                                     ui,
                                     "查询结果 (GB/T 25198-2023)",

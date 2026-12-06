@@ -194,8 +194,9 @@ pub(super) fn build_manhole_part_sheet(
     let rec = candidate.filter(|r| {
         r.dn_mm == requested_dn
             && (r.pn_mpa - pn_mpa).abs() <= 1e-6
-            && std_opt.is_none_or(|standard| {
-                r.standard.contains(standard) || r.series_code.eq_ignore_ascii_case(standard)
+            && std_opt.is_some_and(|standard| {
+                r.standard.eq_ignore_ascii_case(standard)
+                    || r.series_code.eq_ignore_ascii_case(standard)
             })
             && face_opt.is_none_or(|facing| r.facing.eq_ignore_ascii_case(facing))
     });

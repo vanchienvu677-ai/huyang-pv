@@ -621,6 +621,12 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 || name.contains("槽钢")
             {
                 LegType::TypeC
+            } else if leg_type_raw.contains('B')
+                || leg_type_raw.contains("钢管")
+                || name.contains("B型")
+                || name.contains('Φ')
+            {
+                LegType::TypeB
             } else {
                 LegType::TypeA
             };

@@ -194,12 +194,21 @@ pub(super) fn push_support_leg_bom(
         return;
     };
     let extra = ctx.doc.get_attachment_extra(att.id);
-    let grp = match leg_type {
-        LegType::TypeA => "A",
-        LegType::TypeC => "C",
+    let is_pipe_leg = leg_type == LegType::TypeB
+        || extra.std_model_code.starts_with('B')
+        || att.name.contains("B型")
+        || att.name.contains('Φ');
+    let grp = if is_pipe_leg {
+        "B"
+    } else {
+        match leg_type {
+            LegType::TypeA => "A",
+            LegType::TypeB => "B",
+            LegType::TypeC => "C",
+        }
     };
     let leg_rec = StandardsCatalog::find_leg_support(grp, section_size_mm);
-    let leg_detail = if extra.std_model_code.starts_with('B') || att.name.contains("B型") {
+    let leg_detail = if is_pipe_leg {
         find_leg_support_detail("B", ctx.parent_dn)
     } else if extra.std_model_code.starts_with('A') {
         find_leg_support_detail("A", ctx.parent_dn)

@@ -56,6 +56,7 @@ pub(super) fn build_process_attachment(
             scene.total_aabb.union(&aabb);
             let unit_area_m2 = match leg_type {
                 LegType::TypeA => PI * (*section_size_mm / 1000.0) * 0.008,
+                LegType::TypeB => PI * (*section_size_mm / 1000.0) * 0.008,
                 LegType::TypeC => (*section_size_mm / 1000.0) * 0.022,
             };
             let solid_vol = f64::from(n) * (unit_area_m2 * (*leg_height_mm / 1000.0) + 0.0018);

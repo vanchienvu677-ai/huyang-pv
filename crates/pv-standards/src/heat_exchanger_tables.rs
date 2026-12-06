@@ -493,22 +493,13 @@ pub fn gb151_hx_tolerance_summary(
     {
         return None;
     }
-    let hole = find_gb151_tubesheet_hole_tolerance(tube_od_mm, grade);
-    let (ts_hole, ts_tol, bf_hole, bf_tol) = match hole {
-        Some(h) => (
-            h.tubesheet_hole_dia_mm,
-            h.tubesheet_hole_upper_tol_mm,
-            h.baffle_hole_dia_mm,
-            h.baffle_hole_upper_tol_mm,
-        ),
-        None => {
-            let add = match grade {
-                TubeBundleGrade::GradeI => 0.25,
-                TubeBundleGrade::GradeII => 0.40,
-            };
-            (tube_od_mm + add, 0.20, tube_od_mm + add + 0.20, 0.40)
-        }
-    };
+    let hole = find_gb151_tubesheet_hole_tolerance(tube_od_mm, grade)?;
+    let (ts_hole, ts_tol, bf_hole, bf_tol) = (
+        hole.tubesheet_hole_dia_mm,
+        hole.tubesheet_hole_upper_tol_mm,
+        hole.baffle_hole_dia_mm,
+        hole.baffle_hole_upper_tol_mm,
+    );
 
     let (radial_clearance_mm, baffle_od_lower_tol_mm) = if shell_dn_mm <= 400.0 {
         (3.0, 0.5)
@@ -525,14 +516,14 @@ pub fn gb151_hx_tolerance_summary(
     };
     let baffle_od_mm = (shell_dn_mm - radial_clearance_mm).max(shell_dn_mm * 0.95);
     let baffle_min_thickness_mm =
-        gb151_baffle_min_thickness_mm(shell_dn_mm, unsupported_span_mm.max(300.0)).unwrap_or(6.0);
+        gb151_baffle_min_thickness_mm(shell_dn_mm, unsupported_span_mm.max(300.0))?;
 
     let nom_lig = (pitch_mm - ts_hole).max(1.0);
     let min_ligament_96pct_mm = (nom_lig - 0.8).max(nom_lig * 0.78);
     let min_ligament_4pct_mm = (nom_lig * 0.60).max(2.5).min(min_ligament_96pct_mm);
 
-    let partition_adjacent_pitch_mm = find_gb151_tube_pitch(tube_od_mm)
-        .map_or((pitch_mm * 1.45).round(), |r| r.partition_adjacent_pitch_mm);
+    let partition_adjacent_pitch_mm =
+        find_gb151_tube_pitch(tube_od_mm)?.partition_adjacent_pitch_mm;
     let tie_rod = find_gb151_tie_rod(tube_od_mm, shell_dn_mm);
 
     Some(Gb151HxToleranceSummary {
@@ -755,13 +746,16 @@ pub const GB29465_SHELL_FLANGE_STANDARDS: &[FloatingHeadShellFlangeRecord] = &[
     },
 ];
 
-/// 查询 GB/T 29465-2023 浮头外头盖侧法兰（按 `pn_bar` 向上取档，精确匹配 `shell_dn_mm`）
+/// 查询 GB/T 29465-2023 浮头外头盖侧法兰（精确匹配压力等级与 `shell_dn_mm`）
 #[must_use]
 pub fn find_gb29465_shell_flange(
     pn_bar: u32,
     shell_dn_mm: u32,
 ) -> Option<&'static FloatingHeadShellFlangeRecord> {
-    let eff_pn = if pn_bar <= 16 { 16 } else { 25 };
+    let eff_pn = match pn_bar {
+        16 | 25 => pn_bar,
+        _ => return None,
+    };
     GB29465_SHELL_FLANGE_STANDARDS
         .iter()
         .find(|r| r.pn_bar == eff_pn && r.shell_dn_mm == shell_dn_mm)
@@ -930,13 +924,16 @@ pub const FLOATING_HEAD_HOOK_RING_STANDARDS: &[FloatingHeadHookRingRecord] = &[
     },
 ];
 
-/// 查询 B 型浮头勾圈标准参考系列（按 `pn_bar` 向上取档，精确匹配 `shell_dn_mm`）
+/// 查询 B 型浮头勾圈标准参考系列（精确匹配压力等级与 `shell_dn_mm`）
 #[must_use]
 pub fn find_floating_head_hook_ring(
     pn_bar: u32,
     shell_dn_mm: u32,
 ) -> Option<&'static FloatingHeadHookRingRecord> {
-    let eff_pn = if pn_bar <= 16 { 16 } else { 25 };
+    let eff_pn = match pn_bar {
+        16 | 25 => pn_bar,
+        _ => return None,
+    };
     FLOATING_HEAD_HOOK_RING_STANDARDS
         .iter()
         .find(|r| r.pn_bar == eff_pn && r.shell_dn_mm == shell_dn_mm)
@@ -1137,6 +1134,12 @@ mod tests {
         let hr = find_floating_head_hook_ring(16, 500).ok_or("B-type hook ring DN500 exists")?;
         assert_eq!(hr.floating_tubesheet_od_mm, 490.0);
         assert!(hr.hook_ring_od_mm > 500.0 && hr.hook_ring_od_mm < 600.0);
+        assert!(find_gb29465_shell_flange(25, 500).is_some());
+        assert!(find_floating_head_hook_ring(25, 500).is_some());
+        for unverified_pn in [40, 63] {
+            assert!(find_gb29465_shell_flange(unverified_pn, 500).is_none());
+            assert!(find_floating_head_hook_ring(unverified_pn, 500).is_none());
+        }
         Ok(())
     }
 

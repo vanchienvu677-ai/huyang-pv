@@ -1879,7 +1879,7 @@ impl PvStudioApp {
                             self.engine.status_message = format!(
                                 "3D 拾取主构件「{}」— {}",
                                 m.name,
-                                m.kind.spec_description()
+                                tab.doc.main_component_spec_description(m)
                             );
                         } else if let Some(a) = tab.doc.find_attachment(picked) {
                             self.engine.status_message = format!(

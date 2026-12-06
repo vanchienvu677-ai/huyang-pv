@@ -289,8 +289,7 @@ impl FieldValues {
 
 /// NB/T 47065.1-2018 鞍座关联参数规格组。
 ///
-/// 默认值链：按 `(型式, 包角, DN)` 查原表；未命中时沿既有弹窗回退链
-/// `BI → BII → A` 在标准表内回退，全部取自查询结果，无凭空数值。
+/// 默认值链：按 `(型式, 包角, DN)` 精确查原表，未命中时保留自定义尺寸。
 #[must_use]
 pub fn saddle_field_spec_group(
     series: &str,
@@ -298,10 +297,7 @@ pub fn saddle_field_spec_group(
     dn_mm: u32,
     parent_di_mm: f64,
 ) -> FieldSpecGroup {
-    let rec = StandardsCatalog::find_saddle(series, wrap_angle_deg, dn_mm)
-        .or_else(|| StandardsCatalog::find_saddle("BI", wrap_angle_deg, dn_mm))
-        .or_else(|| StandardsCatalog::find_saddle("BII", wrap_angle_deg, dn_mm))
-        .or_else(|| StandardsCatalog::find_saddle("A", wrap_angle_deg, dn_mm));
+    let rec = StandardsCatalog::find_saddle(series, wrap_angle_deg, dn_mm);
     let mut group = FieldSpecGroup::new("NB/T 47065.1 鞍座关联参数", "NB/T 47065.1-2018")
         .with_triggers(&["saddle_type", "wrap_angle_deg", "parent_di_mm"]);
     if let Some(rec) = rec {
@@ -813,18 +809,13 @@ mod tests {
         Ok(())
     }
 
-    /// 鞍座型式未命中原表时按既有弹窗回退链 BI→BII→A 取数，绝不凭空造数
+    /// 鞍座型式未命中原表时不跨型式回退
     #[test]
-    fn saddle_group_falls_back_within_standard_table() -> Result<(), String> {
-        // A 型为 120° 包角轻型，传 150° 应在标准表内回退命中
+    fn saddle_group_keeps_unmatched_type_custom() -> Result<(), String> {
         let group = saddle_field_spec_group("A", 150, 1200, 1200.0);
-        let source = group
-            .spec("base_width_b1")
-            .map(|f| f.default_source.clone())
-            .unwrap_or_default();
         assert!(
-            source.contains("NB/T 47065.1"),
-            "回退命中仍须引用标准编号: {source}"
+            group.spec("base_width_b1").is_none(),
+            "未命中型式不得继承其他型式的标准尺寸"
         );
         Ok(())
     }
@@ -832,6 +823,12 @@ mod tests {
     /// 设备法兰规格组默认值与 NB/T 47021~47023 原表记录逐值一致
     #[test]
     fn vessel_flange_group_defaults_match_record() -> Result<(), String> {
+        if !crate::vessel_flange::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
+            assert!(
+                vessel_flange_field_spec_group(VesselFlangeType::TypeAFlatWeld, 16, 1000).is_none()
+            );
+            return Ok(());
+        }
         let group = vessel_flange_field_spec_group(VesselFlangeType::TypeAFlatWeld, 16, 1000)
             .ok_or("NB/T 47021 应收录 DN1000/PN16")?;
         let rec = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 16, 1000)
@@ -936,6 +933,32 @@ mod tests {
     /// 设备法兰全量规格组：基础字段对齐原表、细部字段取传入派生载荷、默认值过校验
     #[test]
     fn vessel_flange_full_group_tracks_record_and_detail() -> Result<(), String> {
+        if !crate::vessel_flange::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
+            let group = vessel_flange_full_field_spec_group(
+                VesselFlangeType::TypeAFlatWeld,
+                16,
+                1000,
+                &VesselFlangeCurrentValues {
+                    do_mm: 500.0,
+                    height_mm: 50.0,
+                    bolt_count: 16,
+                    bolt_dia_mm: 20.0,
+                },
+                &VesselFlangeDetailDerived {
+                    ring_thickness_mm: 20.0,
+                    neck_height_h2_mm: 0.0,
+                    straight_height_h1_mm: 0.0,
+                    fillet_r_mm: 0.0,
+                    facing_d_mm: 250.0,
+                    facing_f1_mm: 0.0,
+                    facing_f2_mm: 0.0,
+                    facing_f3_mm: 0.0,
+                    stud_length_mm: 100.0,
+                },
+            );
+            assert!(group.spec_summary.contains("未命中"));
+            return Ok(());
+        }
         let rec = StandardsCatalog::find_vessel_flange(VesselFlangeType::TypeAFlatWeld, 16, 1000)
             .ok_or("NB/T 47021 应收录 DN1000/PN16")?;
         let detail = VesselFlangeDetailDerived {

@@ -36,6 +36,7 @@ pub(super) fn try_show_main_part_ext_dialog(
             knuckle_radius_mm,
             straight_flange_mm,
             flipped,
+            head_type,
             standard,
         } => {
             let is_edit = edit_id.is_some();
@@ -76,6 +77,18 @@ pub(super) fn try_show_main_part_ext_dialog(
                                     }
                                 });
                             ui.end_row();
+                            if matches!(*head_kind, SphericalHeadKind::Torispherical) {
+                                ui.label("碟形封头基准:");
+                                ui.horizontal(|ui| {
+                                    if ui.radio_value(head_type, "THA".to_string(), "THA (以内径)").clicked() {
+                                        std_key_changed = true;
+                                    }
+                                    if ui.radio_value(head_type, "THB".to_string(), "THB (以外径)").clicked() {
+                                        std_key_changed = true;
+                                    }
+                                });
+                                ui.end_row();
+                            }
                             ui.label("名称:");
                             ui.text_edit_singleline(name).on_hover_text("封头型式或内径变更后，球面半径/转角半径/直边按 GB/T 25198 表自动回填");
                             ui.end_row();
@@ -119,11 +132,24 @@ pub(super) fn try_show_main_part_ext_dialog(
                         });
 
                         let dn_u32 = di_mm.round() as u32;
-                        let std_head = match *head_kind {
-                            SphericalHeadKind::Hemispherical => StandardsCatalog::find_head_hha(dn_u32),
-                            SphericalHeadKind::Torispherical => StandardsCatalog::find_head_tha(dn_u32),
-                            SphericalHeadKind::SphericalCap => StandardsCatalog::find_head_sdh(dn_u32),
-                        };
+                        let selected_type = pv_standards::HeadStandardType::from_code(head_type);
+                        let selected_type_matches_geometry = selected_type.is_some_and(|selected| {
+                            match *head_kind {
+                                SphericalHeadKind::Hemispherical => selected == pv_standards::HeadStandardType::HHA,
+                                SphericalHeadKind::Torispherical => matches!(
+                                    selected,
+                                    pv_standards::HeadStandardType::THA | pv_standards::HeadStandardType::THB
+                                ),
+                                SphericalHeadKind::SphericalCap => selected == pv_standards::HeadStandardType::SDH,
+                            }
+                        });
+                        if !selected_type_matches_geometry {
+                            *head_type = head_kind.code().to_string();
+                        }
+                        let selected_type = pv_standards::HeadStandardType::from_code(head_type);
+                        let std_head = selected_type.and_then(|selected| {
+                            StandardsCatalog::find_head_by_type(selected, dn_u32)
+                        });
                         if std_key_changed {
                             match *head_kind {
                                 SphericalHeadKind::Hemispherical => {
@@ -132,9 +158,13 @@ pub(super) fn try_show_main_part_ext_dialog(
                                     *straight_flange_mm = std_head.map(|h| h.straight_flange_h).unwrap_or(0.0);
                                 }
                                 SphericalHeadKind::Torispherical => {
-                                    *crown_radius_mm = *di_mm * 0.9;
-                                    *knuckle_radius_mm = *di_mm * 0.1;
-                                    *straight_flange_mm = std_head.map(|h| h.straight_flange_h).unwrap_or(40.0);
+                                    if *head_type == "THA" {
+                                        *crown_radius_mm = *di_mm * 0.9;
+                                        *knuckle_radius_mm = *di_mm * 0.1;
+                                        *straight_flange_mm = std_head
+                                            .map(|h| h.straight_flange_h)
+                                            .unwrap_or(40.0);
+                                    }
                                 }
                                 SphericalHeadKind::SphericalCap => {
                                     *crown_radius_mm = *di_mm;
@@ -163,11 +193,10 @@ pub(super) fn try_show_main_part_ext_dialog(
                     });
 
                     let dn_u32 = di_mm.round() as u32;
-                    let std_head = match *head_kind {
-                        SphericalHeadKind::Hemispherical => StandardsCatalog::find_head_hha(dn_u32),
-                        SphericalHeadKind::Torispherical => StandardsCatalog::find_head_tha(dn_u32),
-                        SphericalHeadKind::SphericalCap => StandardsCatalog::find_head_sdh(dn_u32),
-                    };
+                    let selected_type = pv_standards::HeadStandardType::from_code(head_type);
+                    let std_head = selected_type.and_then(|selected| {
+                        StandardsCatalog::find_head_by_type(selected, dn_u32)
+                    });
                     if let Some(h) = std_head {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
@@ -205,6 +234,14 @@ pub(super) fn try_show_main_part_ext_dialog(
                                 }
                             }
                         });
+                    } else if matches!(
+                        selected_type,
+                        Some(pv_standards::HeadStandardType::THB)
+                    ) {
+                        ui.colored_label(
+                            Color32::from_rgb(196, 108, 16),
+                            "THB 以外径为基准，当前按图输入尺寸列示，未套用 THA 标准行。",
+                        );
                     }
                     Frame::new()
                         .fill(theme::SURFACE_TOP)
@@ -242,6 +279,13 @@ pub(super) fn try_show_main_part_ext_dialog(
                     flipped: *flipped,
                     standard: standard.clone(),
                 };
+                extra_cmds.push(EngineCommand::SetMainPartExtraMeta {
+                    node_id: edit_id.unwrap_or(0),
+                    meta: pv_model::MainPartExtraMeta {
+                        head_type: head_type.clone(),
+                        ..Default::default()
+                    },
+                });
                 submit_cmd = Some(if let Some(id) = *edit_id {
                     queue_diameter_cascade(app, id, &kind, &mut extra_cmds);
                     EngineCommand::UpdateMainComponent {

@@ -83,6 +83,7 @@ fn sync_pipe_flange_standard_from_code(
     flange_standard_code: &mut String,
     flange_standard: &mut FlangeStandard,
     flange_type: &mut FlangeType,
+    flange_type_raw: &mut String,
     pn_mpa: &mut f64,
     class_rating: u32,
 ) {
@@ -94,8 +95,9 @@ fn sync_pipe_flange_standard_from_code(
         *flange_standard_code = (*code).to_string();
         *flange_standard = *raw_std;
         let allowed = flange_types_for_standard(*raw_std);
-        if !allowed.contains(flange_type) {
+        if !allowed.contains(flange_type) || FlangeType::from_code(flange_type_raw).is_none() {
             *flange_type = FlangeType::WeldNeck;
+            *flange_type_raw = "WN".to_string();
         }
         if *is_cls {
             *pn_mpa = class_to_pn_mpa(class_rating);
@@ -244,6 +246,7 @@ pub(super) fn try_show_nozzle_dialog(
             flange_standard,
             flange_standard_code,
             flange_type,
+            flange_type_raw,
             class_rating,
             facing,
             flange_material,
@@ -344,7 +347,9 @@ pub(super) fn try_show_nozzle_dialog(
             } else {
                 *pn_mpa * 10.0
             };
-            let std_flg_lookup = if *pn_mpa > 0.0 || is_class_std {
+            let std_flg_lookup = if (*pn_mpa > 0.0 || is_class_std)
+                && FlangeType::from_code(flange_type_raw).is_some()
+            {
                 StandardsCatalog::find_flange_by_standard_name(
                     flange_standard_code,
                     *flange_type,
@@ -400,9 +405,7 @@ pub(super) fn try_show_nozzle_dialog(
             );
             let mut flg_form =
                 spec_form_session(ctx, noz_flg_key, Some(noz_flg_trig_key), &flg_group, &[]);
-            flg_form
-                .values
-                .set_text("flange_type", flange_type_code(*flange_type));
+            flg_form.values.set_text("flange_type", flange_type_raw);
             flg_form.values.set_text("facing", facing);
             flg_form.values.set_text("flange_material", flange_material);
             let mut mh_group = pv_standards::manhole_field_spec_group(
@@ -432,7 +435,7 @@ pub(super) fn try_show_nozzle_dialog(
             rp_form.values.set_text("reinforce_type", rp_mode);
             rp_form.values.set_text("repad_material", repad_material);
             // 播种基线：骨架写回以「偏离基线」为准（行编辑/联动刷新生效，直接编辑不受影响）
-            let flg_seed_type = flg_form.text("flange_type").unwrap_or_default().to_owned();
+            let flg_seed_type = flange_type_raw.clone();
             let flg_seed_facing = flg_form.text("facing").unwrap_or_default().to_owned();
             let flg_seed_mat = flg_form
                 .text("flange_material")
@@ -514,12 +517,13 @@ pub(super) fn try_show_nozzle_dialog(
                             flange_standard_code,
                             flange_standard,
                             flange_type,
+                            flange_type_raw,
                             pn_mpa,
                             *class_rating,
                         );
                         *wall_thickness_mm = recommended_nozzle_wall_mm(*dn_mm);
                         // 「按标准同步」= 回归标准口径：骨架镜像并解除覆盖标记，随后按新标准联动刷新
-                        flg_form.values.set_text("flange_type", flange_type_code(*flange_type));
+                        flg_form.values.set_text("flange_type", flange_type_raw);
                         flg_form.values.set_text("facing", facing);
                         flg_form.touched.remove("flange_type");
                         flg_form.touched.remove("facing");
@@ -709,6 +713,23 @@ pub(super) fn try_show_nozzle_dialog(
                                     });
                                     ui.add_space(4.0);
                                     gh_group_box(ui, "管法兰标准、压力等级与密封面", |ui| {
+                        if FlangeStandard::from_standard_name(
+                            flange_standard_code,
+                            is_class_std,
+                        )
+                        .is_none()
+                        {
+                            ui.colored_label(
+                                Color32::from_rgb(176, 82, 20),
+                                format!("法兰标准「{}」未识别，保留原值且不参与标准查表。", if flange_standard_code.trim().is_empty() { "未指定" } else { flange_standard_code.as_str() }),
+                            );
+                        }
+                        if FlangeType::from_code(flange_type_raw).is_none() {
+                            ui.colored_label(
+                                Color32::from_rgb(176, 82, 20),
+                                format!("法兰型式「{}」未识别，保留原值且不参与标准查表。", if flange_type_raw.trim().is_empty() { "未指定" } else { flange_type_raw.as_str() }),
+                            );
+                        }
                                         Grid::new("noz_tab0_flg").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                                             ui.label("法兰标准:");
                                             egui::ComboBox::from_id_salt("noz_flange_std_cb")
@@ -725,8 +746,9 @@ pub(super) fn try_show_nozzle_dialog(
                                                             *flange_standard = raw_std;
                                                             std_hdr.standard_code = code.to_string();
                                                             let allowed = flange_types_for_standard(raw_std);
-                                                            if !allowed.contains(flange_type) {
+                                                            if !allowed.contains(flange_type) || FlangeType::from_code(flange_type_raw).is_none() {
                                                                 *flange_type = FlangeType::WeldNeck;
+                                                                *flange_type_raw = "WN".to_string();
                                                             }
                                                             if is_cls {
                                                                 *pn_mpa = class_to_pn_mpa(*class_rating);
@@ -752,7 +774,9 @@ pub(super) fn try_show_nozzle_dialog(
                                             .into_iter()
                                             .filter(|o| vessel_option_to_pipe_flange(&o.id).is_some_and(|ft| flange_types_for_standard(*flange_standard).contains(&ft)))
                                             .collect();
-                                            if !ft_opts.is_empty() {
+                                            if !ft_opts.is_empty()
+                                                && std_flg.is_none_or(|flange| flange.total_height.is_some())
+                                            {
                                                 ui.label("型式示意选型:");
                                                 ui.horizontal(|ui| {
                                                     let tp_key = egui::Id::NULL.with(("pv_noz_ft_type_picker", edit_id.unwrap_or(0)));
@@ -769,7 +793,9 @@ pub(super) fn try_show_nozzle_dialog(
                                                         flange_od_mm: std_flg.map_or(*dn_mm + 90.0, |f| f.flange_od),
                                                         bolt_circle_mm: std_flg.map_or(*dn_mm * 0.92, |f| f.bolt_circle),
                                                         thickness_mm: std_flg.map_or(22.0, |f| f.flange_thickness),
-                                                        total_height_mm: std_flg.map_or(55.0, |f| f.total_height),
+                                                        total_height_mm: std_flg
+                                                            .and_then(|flange| flange.total_height)
+                                                            .unwrap_or(55.0),
                                                         bolt_count: std_flg.map_or(16, |f| f.bolt_count),
                                                         bolt_label: std_flg.map_or_else(|| "M16".to_string(), |f| f.bolt_spec.to_string()),
                                                         ..TypeDiagramParams::default()
@@ -778,11 +804,15 @@ pub(super) fn try_show_nozzle_dialog(
                                                         && let Some(ft) = vessel_option_to_pipe_flange(&sel)
                                                     {
                                                         *flange_type = ft;
+                                                        *flange_type_raw = flange_type_code(ft).to_string();
                                                         // 显式选型 = 回归标准选型口径（镜像骨架并解除覆盖标记）
-                                                        flg_form.values.set_text("flange_type", flange_type_code(ft));
+                                                        flg_form.values.set_text("flange_type", flange_type_raw);
                                                         flg_form.touched.remove("flange_type");
                                                     }
                                                 });
+                                                ui.end_row();
+                                            } else if !ft_opts.is_empty() {
+                                                ui.label("标准表未提供总高 H，型式示意暂不可用");
                                                 ui.end_row();
                                             }
                                             if is_class_std {
@@ -869,8 +899,8 @@ pub(super) fn try_show_nozzle_dialog(
                                         {
                                             ui.label(
                                                 RichText::new(format!(
-                                                    "✓ {}：内径 d1={:.0} / 外径 D2={:.0} / 推荐厚 δn={:.0} / 检漏孔 {} / 单重 {:.1}kg",
-                                                    rp.standard, rp.pad_id_mm, rp.pad_od_mm, rp.typical_thk_mm, rp.telltale_hole, rp.mass_kg,
+                                                    "✓ {} 附录 A 表 A.1：DN{} D2={:.0} mm，质量按 4–30 mm 厚度档查表",
+                                                    rp.standard, rp.dn_mm, rp.pad_od_mm,
                                                 ))
                                                 .size(10.5)
                                                 .color(theme::WORKSHOP_GREEN),
@@ -898,7 +928,10 @@ pub(super) fn try_show_nozzle_dialog(
                                         let avail_a2 = (2.0 * h1 * (noz_eff_t - noz_calc_t) * fr_s).max(0.0);
                                         let rp_add = if *has_repad {
                                             find_reinforcing_pad(dn_mm.round() as u32)
-                                                .map(|r| (r.pad_od_mm - *dn_mm) * r.typical_thk_mm)
+                                                .map(|r| {
+                                                    (r.pad_od_mm - *dn_mm).max(0.0)
+                                                        * parent_thk_calc.clamp(8.0, 20.0)
+                                                })
                                                 .unwrap_or((*dn_mm * 0.45) * parent_thk_calc.min(14.0))
                                         } else {
                                             0.0
@@ -1446,13 +1479,13 @@ pub(super) fn try_show_nozzle_dialog(
                                 );
                                 if effective_mode == 2
                                     && let Some(flg) = std_flg
-                                {
-                                    let rf_dia = flg
+                                    && let Some(total_height_h_mm) = flg.total_height
+                                    && let Some(rf_dia) = flg
                                         .facing_dims
                                         .mfmtg_dia_d
                                         .or(flg.rf_diameter)
-                                        .unwrap_or(flg.dn_mm + 30.0);
-                                    let rf_height = flg.rf_height.unwrap_or(0.0);
+                                    && let Some(rf_height) = flg.rf_height
+                                {
                                     let params_hash = sheet_params_hash(|h| {
                                         use std::hash::Hash;
                                         2_u8.hash(h);
@@ -1467,7 +1500,7 @@ pub(super) fn try_show_nozzle_dialog(
                                         flg.bolt_count.hash(h);
                                         flg.bolt_spec.hash(h);
                                         flg.flange_thickness.to_bits().hash(h);
-                                        flg.total_height.to_bits().hash(h);
+                                        total_height_h_mm.to_bits().hash(h);
                                         rf_dia.to_bits().hash(h);
                                         rf_height.to_bits().hash(h);
                                     });
@@ -1496,7 +1529,7 @@ pub(super) fn try_show_nozzle_dialog(
                                                     bolt_count: flg.bolt_count,
                                                     bolt_spec: &flg.bolt_spec,
                                                     thickness_c_mm: flg.flange_thickness,
-                                                    total_height_h_mm: flg.total_height,
+                                                    total_height_h_mm,
                                                     rf_dia_d_mm: rf_dia,
                                                     f1_mm: rf_height,
                                                     gasket_thk_mm: 3.0,
@@ -1504,6 +1537,8 @@ pub(super) fn try_show_nozzle_dialog(
                                             )
                                         },
                                     );
+                                } else if effective_mode == 2 {
+                                    ui.label("标准法兰缺少 H 或密封面尺寸，无法生成完整标准图");
                                 } else {
                                     let is_mh_view = *is_manhole || effective_mode == 3;
                                     let mh_std_str = matched_mh.map(|m| m.standard).unwrap_or(
@@ -1514,22 +1549,31 @@ pub(super) fn try_show_nozzle_dialog(
                                         },
                                     );
                                     let flg_std = if is_mh_view { mh_std_str } else { std_lbl };
-                                    let flg_od = std_flg
-                                        .map(|f| f.flange_od)
-                                        .or_else(|| matched_mh.map(|m| m.flange_od_mm))
-                                        .unwrap_or(*dn_mm + 90.0);
-                                    let flg_c = std_flg.map(|f| f.flange_thickness).unwrap_or(22.0);
-                                    let flg_h = std_flg
-                                        .map(|f| f.total_height)
-                                        .or_else(|| matched_mh.map(|m| m.total_height_mm))
-                                        .unwrap_or(if is_mh_view {
-                                            noz_ui.manhole_h1_mm
-                                        } else {
-                                            55.0
-                                        });
-                                    let pipe_od = std_flg
-                                        .map(|f| f.pipe_od)
-                                        .unwrap_or(*dn_mm + *wall_thickness_mm * 2.0);
+                                    let drawing_dimensions = if is_mh_view {
+                                        matched_mh.map(|manhole| {
+                                            (
+                                                manhole.flange_od_mm,
+                                                manhole.flange_thk_mm,
+                                                manhole.total_height_mm,
+                                                manhole.neck_od_mm,
+                                            )
+                                        })
+                                    } else {
+                                        std_flg.and_then(|flange| {
+                                            let pipe_od = match (flange.pipe_od, flange.pipe_od_b) {
+                                                (Some(pipe_od), None) => Some(pipe_od),
+                                                (None, Some(pipe_od)) => Some(pipe_od),
+                                                _ => None,
+                                            }?;
+                                            Some((
+                                                flange.flange_od,
+                                                flange.flange_thickness,
+                                                flange.total_height?,
+                                                pipe_od,
+                                            ))
+                                        })
+                                    };
+                                    if let Some((flg_od, flg_c, flg_h, pipe_od)) = drawing_dimensions {
                                     let params_hash = sheet_params_hash(|h| {
                                         use std::hash::Hash;
                                         effective_mode.hash(h);
@@ -1594,6 +1638,9 @@ pub(super) fn try_show_nozzle_dialog(
                                             )
                                         },
                                     );
+                                    } else {
+                                        ui.label("当前标准规格缺少图纸必需尺寸，无法生成标准装配图");
+                                    }
                                 }
                             } else {
                             // 接管 / 人孔示意图：滚轮缩放、左键拖动、双击复位
@@ -1611,33 +1658,59 @@ pub(super) fn try_show_nozzle_dialog(
                                         let fd = &flg.facing_dims;
                                         let ft_code = flange_type_code(*flange_type);
                                         let std_lbl = flange_standard_label_by_code(flange_standard_code, *flange_standard);
-                                        diagrams::draw_pipe_flange_detail_diagram(
-                                            painter,
-                                            rect,
-                                            &diagrams::PipeFlangeDiagramInput {
-                                                standard: std_lbl,
-                                                flange_type: ft_code,
-                                                facing,
-                                                dn_mm: flg.dn_mm,
-                                                pressure_label: &flg.pressure_str,
-                                                flange_od_mm: flg.flange_od,
-                                                bolt_circle_k_mm: flg.bolt_circle,
-                                                bolt_hole_l_mm: flg.bolt_hole_dia,
-                                                bolt_count: flg.bolt_count,
-                                                bolt_spec: &flg.bolt_spec,
-                                                thickness_c_mm: flg.flange_thickness,
-                                                total_height_h_mm: flg.total_height,
-                                                rf_dia_d_mm: fd.mfmtg_dia_d.or(flg.rf_diameter).unwrap_or(flg.dn_mm + 30.0),
-                                                w_mm: fd.w,
-                                                x_mm: fd.x,
-                                                y_mm: fd.y,
-                                                z_mm: fd.z,
-                                                f1_mm: flg.rf_height,
-                                                f2_mm: fd.f2,
-                                                rj_ring_no: fd.rj_ring_no.as_deref(),
-                                                rj_p_mm: fd.rj_p,
-                                            },
-                                        );
+                                        if let (Some(total_height_h_mm), Some(rf_dia_d_mm), Some(f1_mm)) = (
+                                            flg.total_height,
+                                            fd.mfmtg_dia_d.or(flg.rf_diameter),
+                                            flg.rf_height,
+                                        ) {
+                                            diagrams::draw_pipe_flange_detail_diagram(
+                                                painter,
+                                                rect,
+                                                &diagrams::PipeFlangeDiagramInput {
+                                                    standard: std_lbl,
+                                                    flange_type: ft_code,
+                                                    facing,
+                                                    dn_mm: flg.dn_mm,
+                                                    pressure_label: &flg.pressure_str,
+                                                    flange_od_mm: flg.flange_od,
+                                                    bolt_circle_k_mm: flg.bolt_circle,
+                                                    bolt_hole_l_mm: flg.bolt_hole_dia,
+                                                    bolt_count: flg.bolt_count,
+                                                    bolt_spec: &flg.bolt_spec,
+                                                    thickness_c_mm: flg.flange_thickness,
+                                                    total_height_h_mm,
+                                                    rf_dia_d_mm,
+                                                    w_mm: fd.w,
+                                                    x_mm: fd.x,
+                                                    y_mm: fd.y,
+                                                    z_mm: fd.z,
+                                                    f1_mm: Some(f1_mm),
+                                                    f2_mm: fd.f2,
+                                                    rj_ring_no: fd.rj_ring_no.as_deref(),
+                                                    rj_p_mm: fd.rj_p,
+                                                },
+                                            );
+                                        } else {
+                                            diagrams::draw_nozzle_detail_diagram(
+                                                painter,
+                                                rect,
+                                                &diagrams::NozzleDetailInput {
+                                                    name,
+                                                    host_kind: host_kind_label,
+                                                    dn_mm: *dn_mm,
+                                                    proj_mm: *projection_mm,
+                                                    internal_proj_mm: *internal_projection_mm,
+                                                    eccentricity_mm: *eccentricity_mm,
+                                                    tilt_angle_deg: *tilt_angle_deg,
+                                                    angle_deg: *angle_deg,
+                                                    has_repad: *has_repad,
+                                                    has_blind: *has_blind_flange,
+                                                    has_elbow: *has_elbow,
+                                                    flange_type: ft_code,
+                                                    facing,
+                                                },
+                                            );
+                                        }
                                     } else {
                                         diagrams::draw_nozzle_detail_diagram(
                                             painter,
@@ -1737,9 +1810,34 @@ pub(super) fn try_show_nozzle_dialog(
                                     gh_kv_chip(ui, "标准/压力", &format!("{std_cit} {} {} {}", flange_type_label(*flange_type), flg.pressure_str, facing), true);
                                     gh_kv_chip(ui, "外径 D / 孔圆 K", &format!("{:.0} / {:.0} mm", flg.flange_od, flg.bolt_circle), false);
                                     gh_kv_chip(ui, "孔数 n-ΦL", &format!("{}-Φ{:.0} ({})", flg.bolt_count, flg.bolt_hole_dia, flg.bolt_spec), false);
-                                    gh_kv_chip(ui, "厚 C / 总高 H", &format!("{:.1} / {:.1} mm", flg.flange_thickness, flg.total_height), false);
+                                    gh_kv_chip(
+                                        ui,
+                                        "厚 C / 总高 H",
+                                        &format!(
+                                            "{:.1} / {} mm",
+                                            flg.flange_thickness,
+                                            flg.total_height.map_or_else(
+                                                || "待核".into(),
+                                                |height| format!("{height:.1}"),
+                                            ),
+                                        ),
+                                        false,
+                                    );
                                     let pipe_b_s = flg.pipe_od_b.map(|b| format!("/B:{b:.1}")).unwrap_or_default();
-                                    gh_kv_chip(ui, "管径 Ia / 通孔", &format!("Φ{:.1}{pipe_b_s} / 孔Φ{:.1}", flg.pipe_od, flg.effective_bore()), false);
+                                    let pipe_od_a = flg.pipe_od.map_or_else(
+                                        || "待核".into(),
+                                        |diameter| format!("{diameter:.1}"),
+                                    );
+                                    let bore = flg.effective_bore().map_or_else(
+                                        || "待核".into(),
+                                        |diameter| format!("{diameter:.1}"),
+                                    );
+                                    gh_kv_chip(
+                                        ui,
+                                        "管径 Ia / 通孔",
+                                        &format!("Φ{pipe_od_a}{pipe_b_s} / 孔Φ{bore}"),
+                                        false,
+                                    );
                                     let fd = &flg.facing_dims;
                                     match facing.trim().to_ascii_uppercase().as_str() {
                                         "MFM" | "M" | "FM" | "TG" | "T" | "G" => {
@@ -1895,8 +1993,10 @@ pub(super) fn try_show_nozzle_dialog(
                     // —— ② 骨架写回：三段表单值偏离播种基线的字段落回弹窗真实字段 ——
                     if flg_form.text("flange_type") != Some(flg_seed_type.as_str())
                         && let Some(c) = flg_form.text("flange_type")
+                        && let Some(parsed_type) = flange_type_from_code(c)
                     {
-                        *flange_type = flange_type_from_code(c);
+                        *flange_type = parsed_type;
+                        *flange_type_raw = c.to_string();
                     }
                     spec_wb_text(&flg_form, "facing", &flg_seed_facing, facing);
                     spec_wb_text(&flg_form, "flange_material", &flg_seed_mat, flange_material);
@@ -1964,6 +2064,7 @@ pub(super) fn try_show_nozzle_dialog(
                 *flange_standard,
                 flange_standard_code,
                 *flange_type,
+                flange_type_raw,
                 *class_rating,
                 facing,
                 flange_material,
@@ -2255,12 +2356,14 @@ mod t2c_nozzle_tests {
         let mut code = "HG/T 20592-2009".to_string();
         let mut flg_std = FlangeStandard::Hgt20592_2009;
         let mut flg_type = FlangeType::WeldNeck;
+        let mut flg_type_raw = "WN".to_string();
         let mut pn = 0.0;
         sync_pipe_flange_standard_from_code(
             "HG/T 20615-2009",
             &mut code,
             &mut flg_std,
             &mut flg_type,
+            &mut flg_type_raw,
             &mut pn,
             300,
         );

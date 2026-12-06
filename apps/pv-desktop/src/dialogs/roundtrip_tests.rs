@@ -1981,6 +1981,7 @@ fn submit_attachment_kind(dlg: &ActiveDialog) -> Option<AttachmentKind> {
             flange_standard,
             flange_standard_code,
             flange_type,
+            flange_type_raw,
             class_rating,
             facing,
             flange_material,
@@ -2026,6 +2027,7 @@ fn submit_attachment_kind(dlg: &ActiveDialog) -> Option<AttachmentKind> {
                     *flange_standard,
                     flange_standard_code,
                     *flange_type,
+                    flange_type_raw,
                     *class_rating,
                     facing,
                     flange_material,
@@ -2587,6 +2589,10 @@ fn submit_extra_meta(dlg: &ActiveDialog) -> MainPartExtraMeta {
             head_type: head_type.clone(),
             forming_method: forming_method.clone(),
             thinning_pct: *thinning_pct,
+            ..MainPartExtraMeta::default()
+        },
+        ActiveDialog::SphericalDishedHead { head_type, .. } => MainPartExtraMeta {
+            head_type: head_type.clone(),
             ..MainPartExtraMeta::default()
         },
         ActiveDialog::Cylinder { shell_kind, .. } => MainPartExtraMeta {

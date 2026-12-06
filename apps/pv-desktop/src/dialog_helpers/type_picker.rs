@@ -145,52 +145,58 @@ pub fn sight_glass_type_options(dn_mm: u32, pn_bar: u32) -> Vec<TypeOption> {
 
 /// 人孔标准系列型式选项（HG/T 21515~21599-2014 原表驱动）。
 ///
-/// 遍历人孔真源表按首记录顺序归集系列，经 `find_manhole_handhole_exact` 真源过滤：
-/// 当前 DN/PN 下该系列无命中即不出现（手孔系列恒不入选）；首项 `""` 为既有弹窗
-/// 「全部系列自动匹配」口径。scope 由原表查询结果归纳命中 DN 与密封面集。
+/// 遍历人孔真源表归集系列，仅展示当前 DN/PN 精确收录的系列。
 #[must_use]
 pub fn manhole_type_options(dn_mm: u32, pn_mpa: f64) -> Vec<TypeOption> {
     let mut opts = vec![TypeOption {
         id: String::new(),
-        label: "全部系列自动匹配".to_string(),
-        scope: format!("按 DN{dn_mm} PN{pn_mpa:.1} 就近检索人孔原表"),
+        label: "选择人孔分册".to_string(),
+        scope: format!("显示 DN{dn_mm} PN{pn_mpa:.1} 精确收录规格"),
         diagram: TypeDiagramKind::Manhole {
             series: String::new(),
         },
     }];
-    let mut seen: Vec<&'static str> = Vec::new();
-    for r in pv_standards::MANHOLE_HANDHOLE_STANDARDS
-        .iter()
+    let records: Vec<_> = StandardsCatalog::iter_manhole_handhole_records()
         .filter(|r| !r.is_handhole)
-    {
+        .collect();
+    let mut seen: Vec<&'static str> = Vec::new();
+    for r in records.iter().copied() {
         if seen.contains(&r.series_code) {
             continue;
         }
         seen.push(r.series_code);
-        let Some(hit) = StandardsCatalog::find_manhole_handhole_exact(
-            false,
-            Some(r.series_code),
-            None,
-            dn_mm,
-            pn_mpa,
-        ) else {
-            continue;
-        };
-        // 该系列在当前 DN/PN 下命中的密封面集（由原表查询结果归纳）
         let mut faces: Vec<&str> = Vec::new();
-        for r2 in pv_standards::MANHOLE_HANDHOLE_STANDARDS
-            .iter()
-            .filter(|r2| {
-                !r2.is_handhole
-                    && r2.series_code == r.series_code
-                    && r2.dn_mm >= dn_mm
-                    && r2.pn_mpa + 1e-6 >= pn_mpa
-            })
-        {
+        for r2 in records.iter().copied().filter(|r2| {
+            r2.series_code == r.series_code
+                && r2.dn_mm == dn_mm
+                && (r2.pn_mpa - pn_mpa).abs() <= 1e-6
+        }) {
+            if StandardsCatalog::find_manhole_handhole_exact(
+                false,
+                Some(r.series_code),
+                Some(r2.facing),
+                dn_mm,
+                pn_mpa,
+            )
+            .is_none()
+            {
+                continue;
+            }
             if !faces.contains(&r2.facing) {
                 faces.push(r2.facing);
             }
         }
+        let Some(hit) = faces.first().and_then(|face| {
+            StandardsCatalog::find_manhole_handhole_exact(
+                false,
+                Some(r.series_code),
+                Some(face),
+                dn_mm,
+                pn_mpa,
+            )
+        }) else {
+            continue;
+        };
         let face_txt = if faces.is_empty() {
             String::new()
         } else {
@@ -454,6 +460,10 @@ mod tests {
     fn vessel_flange_type_options_filtered_by_standard_table() -> Result<(), String> {
         let opts = vessel_flange_type_options(16, 1000);
         let ids: Vec<&str> = opts.iter().map(|o| o.id.as_str()).collect();
+        if !pv_standards::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
+            assert!(ids.is_empty(), "未签核设备法兰表不得提供标准型式选项");
+            return Ok(());
+        }
         assert!(ids.contains(&"A"), "DN1000/PN16 应含甲型平焊: {ids:?}");
         assert!(
             ids.contains(&"WN") || ids.contains(&"TypeB"),
@@ -475,8 +485,8 @@ mod tests {
         Ok(())
     }
 
-    /// 人孔型式选项由 HG/T 21515~21599 原表过滤：每个入选系列都可查真源命中，
-    /// 手孔系列（21528/21529 等）恒不入选，首项为全部系列自动匹配口径
+    /// 人孔型式选项由统一目录过滤，每个系列/密封面都可精确命中真源记录。
+    /// 手孔系列（21528/21529 等）恒不入选。
     #[test]
     fn manhole_type_options_filtered_by_standard_table() -> Result<(), String> {
         let opts = manhole_type_options(450, 2.5);
@@ -485,20 +495,21 @@ mod tests {
             "DN450 PN2.5 应命中 HG/T 21518 系列: {:?}",
             opts.iter().map(|o| o.id.as_str()).collect::<Vec<_>>()
         );
-        assert!(
-            opts.iter().any(|o| o.id.is_empty()),
-            "首项应为全部系列自动匹配口径"
-        );
+        assert!(opts.iter().any(|o| o.id.is_empty()), "首项应为分册选择项");
         for o in opts.iter().skip(1) {
             assert!(
-                StandardsCatalog::find_manhole_handhole_exact(
-                    false,
-                    Some(o.id.as_str()),
-                    None,
-                    450,
-                    2.5
-                )
-                .is_some(),
+                StandardsCatalog::iter_manhole_handhole_records()
+                    .filter(|r| !r.is_handhole && r.series_code == o.id)
+                    .any(|r| {
+                        StandardsCatalog::find_manhole_handhole_exact(
+                            false,
+                            Some(o.id.as_str()),
+                            Some(r.facing),
+                            450,
+                            2.5,
+                        )
+                        .is_some()
+                    }),
                 "入选系列 {} 必须经真源命中过滤",
                 o.id
             );

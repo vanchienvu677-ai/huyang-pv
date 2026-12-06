@@ -208,35 +208,46 @@ pub fn show_stiffening_ring_dialog(
                                         }
                                     });
                                 } else {
-                                    let list = match section.profile_kind.as_str() {
-                                        "等边角钢" => crate::dialogs::lug_standard_tables::ANGLE_STEEL_SPECS,
-                                        "槽钢" => crate::dialogs::lug_standard_tables::CHANNEL_STEEL_SPECS,
-                                        _ => crate::dialogs::lug_standard_tables::I_BEAM_STEEL_SPECS,
+                                    let skind = match section.profile_kind.as_str() {
+                                        "等边角钢" => pv_standards::StructuralSectionKind::EqualAngle,
+                                        "槽钢" => pv_standards::StructuralSectionKind::Channel,
+                                        _ => pv_standards::StructuralSectionKind::IBeam,
                                     };
+                                    let list: Vec<_> = pv_standards::STRUCTURAL_SECTION_STANDARDS
+                                        .iter()
+                                        .filter(|record| record.kind == skind)
+                                        .collect();
                                     let cur_spec = list
                                         .iter()
-                                        .find(|s| s.model == section.section_model)
-                                        .or_else(|| list.iter().find(|s| (*height_mm - s.h_mm).abs() < 0.5 && (*thickness_mm - s.d_web_mm).abs() < 0.5));
+                                        .find(|record| {
+                                            record.designation.eq_ignore_ascii_case(&section.section_model)
+                                        })
+                                        .or_else(|| {
+                                            list.iter().find(|record| {
+                                                (*height_mm - record.height_h_mm).abs() < 0.5
+                                                    && (*thickness_mm - record.web_thk_mm).abs() < 0.5
+                                            })
+                                        });
                                     egui::ComboBox::from_id_salt("sring_vcad_sec_cb")
                                         .selected_text(
                                             cur_spec
-                                                .map(|s| format!("{} ({:.0}×{:.0}×{:.1}, {:.2}kg/m)", s.model, s.h_mm, s.b_mm, s.d_web_mm, s.kg_per_m))
+                                                .map(|record| format!("{} ({:.0}×{:.0}×{:.1}, {:.2}kg/m)", record.designation, record.height_h_mm, record.width_b_mm, record.web_thk_mm, record.weight_kg_m))
                                                 .unwrap_or_else(|| "选择国标型钢规格".to_string()),
                                         )
                                         .width(245.0)
                                         .show_ui(ui, |ui| {
-                                            for s in list {
+                                            for record in &list {
                                                 let lbl = format!(
                                                     "{} — h={:.0} b={:.0} d={:.1} t={:.1} ({:.2} kg/m)",
-                                                    s.model, s.h_mm, s.b_mm, s.d_web_mm, s.t_flange_mm, s.kg_per_m
+                                                    record.designation, record.height_h_mm, record.width_b_mm, record.web_thk_mm, record.flange_thk_mm, record.weight_kg_m
                                                 );
-                                                if ui.selectable_label(cur_spec.is_some_and(|c| c.model == s.model), lbl).clicked() {
-                                                    *height_mm = s.h_mm;
-                                                    *thickness_mm = s.d_web_mm;
-                                                    section.section_model = s.model.to_string();
-                                                    section.flange_width_mm = s.b_mm;
-                                                    section.flange_thickness_mm = s.t_flange_mm;
-                                                    section.kg_per_m = s.kg_per_m;
+                                                if ui.selectable_label(cur_spec.is_some_and(|current| current.designation == record.designation), lbl).clicked() {
+                                                    *height_mm = record.height_h_mm;
+                                                    *thickness_mm = record.web_thk_mm;
+                                                    section.section_model = record.designation.to_string();
+                                                    section.flange_width_mm = record.width_b_mm;
+                                                    section.flange_thickness_mm = record.flange_thk_mm;
+                                                    section.kg_per_m = record.weight_kg_m;
                                                 }
                                             }
                                         });
@@ -1196,7 +1207,7 @@ mod t2b_dialog_tests {
     };
 
     #[test]
-    fn test_five_standard_headers_apply_lookup_and_lock() {
+    fn test_standard_headers_apply_lookup_and_lock_with_pending_sources() {
         // 0) 公共编辑态自动解锁逻辑：已有非标参数首帧不锁定、不被覆写，新建或一致则默认锁定
         let ctx = egui::Context::default();
         let hdr_edit_nonstd = load_dialog_std_hdr(
@@ -1224,7 +1235,7 @@ mod t2b_dialog_tests {
         let mut base_thk = 12.0;
         let mut bcd = 0.0;
         let mut chair = pv_model::SkirtChairSpec::default();
-        assert!(apply_skirt_standard_chair(
+        assert!(!apply_skirt_standard_chair(
             "M30",
             1200.0,
             &mut base_od,
@@ -1232,12 +1243,14 @@ mod t2b_dialog_tests {
             &mut bcd,
             &mut chair
         ));
-        assert!(base_od > 1200.0 && bcd > 1200.0 && chair.rib_height_mm > 150.0);
+        assert_eq!(base_od, 0.0);
+        assert_eq!(base_thk, 12.0);
+        assert_eq!(bcd, 0.0);
         let sk_ok = eval_skirt_chair_conformance("M30", 1200.0, base_od, base_thk, bcd, &chair);
-        assert!(!sk_ok.is_non_standard());
+        assert!(sk_ok.is_non_standard(), "未签核尺寸不得标为标准件");
         let sk_dev =
             eval_skirt_chair_conformance("M30", 1200.0, base_od + 30.0, base_thk, bcd, &chair);
-        assert!(sk_dev.is_non_standard(), "基础环OD偏离必须被检出");
+        assert!(sk_dev.is_non_standard(), "待签核尺寸必须保持待核状态");
 
         // 2) 垫片：设备法兰垫片查表与偏离标定
         let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 600, None);
@@ -1329,23 +1342,27 @@ mod t2b_dialog_tests {
             16,
             600,
         );
-        assert!(vf.is_some());
-        if let Some(frec) = vf {
-            let fc = check_vessel_flange_conformance(
-                Some(frec),
-                VesselFlangeActual {
-                    outer_diameter_mm: Some(frec.flange_od + 20.0),
-                    bolt_circle_mm: Some(frec.bolt_circle),
-                    bolt_hole_dia_mm: Some(frec.bolt_hole_dia),
-                    bolt_count: Some(frec.bolt_count),
-                    thickness_c_mm: None,
-                    total_height_h_mm: Some(frec.total_height_h),
-                    rf_dia_d_mm: None,
-                    rf_height_f1_mm: None,
-                },
-                None,
-            );
-            assert!(fc.is_non_standard());
+        if !pv_standards::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
+            assert!(vf.is_none(), "未签核设备法兰不得进入标准件校核路径");
+        } else {
+            assert!(vf.is_some());
+            if let Some(frec) = vf {
+                let fc = check_vessel_flange_conformance(
+                    Some(frec),
+                    VesselFlangeActual {
+                        outer_diameter_mm: Some(frec.flange_od + 20.0),
+                        bolt_circle_mm: Some(frec.bolt_circle),
+                        bolt_hole_dia_mm: Some(frec.bolt_hole_dia),
+                        bolt_count: Some(frec.bolt_count),
+                        thickness_c_mm: None,
+                        total_height_h_mm: Some(frec.total_height_h),
+                        rf_dia_d_mm: None,
+                        rf_height_f1_mm: None,
+                    },
+                    None,
+                );
+                assert!(fc.is_non_standard());
+            }
         }
     }
 

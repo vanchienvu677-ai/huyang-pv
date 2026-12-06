@@ -84,7 +84,7 @@ impl ExportBomTable {
                     item_no,
                     standard_or_drawing: PvDocument::default_standard_for_main(&mc.kind),
                     name: mc.name.clone(),
-                    spec: mc.kind.spec_description(),
+                    spec: doc.main_component_spec_description(mc),
                     quantity: 1,
                     material: mc.material.clone(),
                     unit_weight_kg: wt,

@@ -18,7 +18,8 @@ use crate::fasteners::{
     find_hex_nut_washer, round_hgt20613_stud_length_mm, stud_length_for_facing_mm,
 };
 use crate::flange::{
-    FlangeIndexKey, FlangeStandard, FlangeType, UnifiedFlangeRecord, load_all_flanges_with_count,
+    FlangeIndexKey, FlangeStandard, FlangeType, PressureDesignation, UnifiedFlangeRecord,
+    load_all_flanges_with_count,
 };
 use crate::flange_compat::{
     AliasedFlangeLookup, FlangeStandardAlias, find_flange_by_alias, find_flange_by_standard_name,
@@ -31,7 +32,7 @@ use crate::groove_tables::{
 use crate::head::tables::{
     HEAD_DN_LIST, compute_eha_spec, compute_hha_spec, compute_sdh_spec, compute_tha_spec,
 };
-use crate::head::types::HeadSpecRecord;
+use crate::head::types::{HeadSpecRecord, HeadStandardType};
 use crate::instrumentation_safety::{
     BreatherArrestorRecord, LevelGaugeStandardRecord, RuptureDiscStandardRecord,
     SafetyValveStandardRecord, TankHatchRecord, find_breather_arrestor, find_level_gauge,
@@ -53,9 +54,13 @@ use crate::platform::parser::{load_all_platform_standards, load_platform_standar
 use crate::platform::types::{PlatformStandardItem, SeiPlatformStandard};
 use crate::saddle::tables::SADDLE_STANDARDS;
 use crate::saddle::types::{SaddleIndexKey, SaddleStandardRecord};
+use crate::skirt_chair_tables::{
+    SKIRT_CHAIR_DIM_PENDING_SOURCE, SKIRT_CHAIR_TRANSCRIPTION_REVIEWED, SkirtChairDimRecord,
+    find_skirt_chair_dim,
+};
 use crate::steel_pipes::{
     PipeScheduleSpec, PipeSeries, SteelPipeRecord, find_pipe_schedule_exact, find_steel_pipe,
-    lookup_pipe_od_by_series, lookup_pipe_schedule_wall_mm,
+    lookup_pipe_schedule_wall_mm,
 };
 use crate::structural_steel::{
     StructuralSectionKind, StructuralSectionRecord, find_structural_section,
@@ -78,6 +83,7 @@ use crate::vessel_gaskets::{
 pub(crate) struct StandardsStorage {
     pub(crate) flanges: HashMap<FlangeIndexKey, UnifiedFlangeRecord>,
     pub(crate) raw_flange_count: usize,
+    pub(crate) flange_load_error: Option<String>,
     pub(crate) heads_eha: HashMap<u32, HeadSpecRecord>,
     pub(crate) heads_tha: HashMap<u32, HeadSpecRecord>,
     pub(crate) heads_hha: HashMap<u32, HeadSpecRecord>,
@@ -91,7 +97,10 @@ pub(crate) struct StandardsStorage {
 
 impl StandardsStorage {
     fn load_all() -> Self {
-        let (flanges, raw_flange_count) = load_all_flanges_with_count();
+        let (flanges, raw_flange_count, flange_load_error) = match load_all_flanges_with_count() {
+            Ok((flanges, count)) => (flanges, count, None),
+            Err(error) => (HashMap::new(), 0, Some(error)),
+        };
 
         let mut heads_eha = HashMap::new();
         let mut heads_tha = HashMap::new();
@@ -131,6 +140,7 @@ impl StandardsStorage {
         Self {
             flanges,
             raw_flange_count,
+            flange_load_error,
             heads_eha,
             heads_tha,
             heads_hha,
@@ -163,6 +173,14 @@ impl StandardsCatalog {
         STORAGE.raw_flange_count
     }
 
+    /// 法兰表加载状态，失败时返回带资产名和行定位的解析错误。
+    pub fn flange_data_status() -> Result<usize, &'static str> {
+        match STORAGE.flange_load_error.as_deref() {
+            Some(error) => Err(error),
+            None => Ok(STORAGE.raw_flange_count),
+        }
+    }
+
     /// 核心通用法兰多维检索 (O(1))
     #[inline]
     pub fn find_flange(
@@ -171,13 +189,26 @@ impl StandardsCatalog {
         pressure: f64,
         dn: f64,
     ) -> Option<&'static UnifiedFlangeRecord> {
-        if !pressure.is_finite() || !dn.is_finite() {
+        let designation = PressureDesignation::for_standard(std, pressure)?;
+        Self::find_flange_designated(std, ftype, designation, dn)
+    }
+
+    /// 以明确的 PN / Class 压力等级查询管法兰。
+    #[inline]
+    #[must_use]
+    pub fn find_flange_designated(
+        std: FlangeStandard,
+        ftype: FlangeType,
+        pressure: PressureDesignation,
+        dn: f64,
+    ) -> Option<&'static UnifiedFlangeRecord> {
+        if !dn.is_finite() {
             return None;
         }
         let key = FlangeIndexKey {
             standard: std,
             flange_type: ftype,
-            pressure_fixed: (pressure * 100.0).round() as i64,
+            pressure,
             dn_fixed: dn.round() as i64,
         };
         STORAGE.flanges.get(&key)
@@ -262,6 +293,24 @@ impl StandardsCatalog {
         STORAGE.heads_sdh.get(&dn)
     }
 
+    /// 按 GB/T 25198-2023 强类型型式键查询标准尺寸记录。
+    ///
+    /// EHB 与 THB 按表 1 以外径为基准，尺寸关系依赖名义厚度与直边参数，不能复用
+    /// EHA / THA 的内径基准静态行。当前目录尚未录入这两类的参数化关系式，因此返回 `None`。
+    #[inline]
+    pub fn find_head_by_type(
+        head_type: HeadStandardType,
+        nominal_diameter_mm: u32,
+    ) -> Option<&'static HeadSpecRecord> {
+        match head_type {
+            HeadStandardType::EHA => Self::find_head_eha(nominal_diameter_mm),
+            HeadStandardType::THA => Self::find_head_tha(nominal_diameter_mm),
+            HeadStandardType::HHA => Self::find_head_hha(nominal_diameter_mm),
+            HeadStandardType::SDH => Self::find_head_sdh(nominal_diameter_mm),
+            HeadStandardType::EHB | HeadStandardType::THB => None,
+        }
+    }
+
     /// NB/T 47065.1-2018 《容器支座 第1部分：鞍式支座》标准规格检索
     #[inline]
     pub fn find_saddle(
@@ -269,6 +318,9 @@ impl StandardsCatalog {
         wrap_angle_deg: u32,
         dn: u32,
     ) -> Option<&'static SaddleStandardRecord> {
+        if dn > 2000 && !crate::saddle::SADDLE_TRANSCRIPTION_REVIEWED {
+            return None;
+        }
         let key = SaddleIndexKey {
             saddle_type: saddle_type.trim().to_uppercase(),
             wrap_angle_deg,
@@ -284,6 +336,22 @@ impl StandardsCatalog {
         section_size_mm: f64,
     ) -> Option<&'static LegSupportRecord> {
         find_leg_support(series_group, section_size_mm)
+    }
+
+    /// 查询已签核的裙座螺栓座尺寸。来源待核时不返回工程参考数据。
+    #[must_use]
+    pub fn find_skirt_chair_dim(bolt_spec: &str) -> Option<&'static SkirtChairDimRecord> {
+        find_skirt_chair_dim(bolt_spec)
+    }
+
+    /// 列出已签核的裙座螺栓座尺寸。
+    #[must_use]
+    pub fn list_skirt_chair_dims() -> &'static [SkirtChairDimRecord] {
+        if SKIRT_CHAIR_TRANSCRIPTION_REVIEWED {
+            SKIRT_CHAIR_DIM_PENDING_SOURCE
+        } else {
+            &[]
+        }
     }
 
     /// NB/T 47065.3-2018 《容器支座 第3部分：耳式支座》标准规格检索
@@ -386,9 +454,8 @@ impl StandardsCatalog {
             .find(|p| p.standard.eq_ignore_ascii_case(standard_code.trim()))
     }
 
-    /// NB/T 47021~47023-2012 压力容器设备法兰检索 (O(1))
-    ///
-    /// 兼容下游按 `(0.25_f64 * 10.0).round() as u32 == 3` 传入 PN2.5（表内以 `pn_bar = 2` 存储）。
+    /// NB/T 47021~47023-2012 压力容器设备法兰检索 (O(1))。
+    /// 仅当 `pn_bar` 是表内等级值时命中，PN2.5 使用整数化 bar 表示 25。
     #[inline]
     #[must_use]
     pub fn find_vessel_flange(
@@ -396,10 +463,12 @@ impl StandardsCatalog {
         pn_bar: u32,
         dn_mm: u32,
     ) -> Option<&'static VesselFlangeRecord> {
-        let lookup_pn = if pn_bar == 3 { 2 } else { pn_bar };
+        if !crate::vessel_flange::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
+            return None;
+        }
         STORAGE.vessel_flanges.get(&VesselFlangeIndexKey {
             flange_type,
-            pn_bar: lookup_pn,
+            pn_bar,
             dn_mm,
         })
     }
@@ -407,7 +476,11 @@ impl StandardsCatalog {
     /// 获取全部已收录容器设备法兰列表
     #[inline]
     pub fn list_vessel_flanges() -> &'static [VesselFlangeRecord] {
-        VESSEL_FLANGE_STANDARDS
+        if crate::vessel_flange::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
+            VESSEL_FLANGE_STANDARDS
+        } else {
+            &[]
+        }
     }
 
     /// GB/T 9124.1/.2-2019 与 SH/T 3406-2022 管法兰兼容别名检索 (O(1))
@@ -452,6 +525,11 @@ impl StandardsCatalog {
         find_manhole_handhole(is_handhole, dn_mm, pn_mpa)
     }
 
+    /// 遍历人孔与手孔统一目录，含主表和补充表记录。
+    pub fn iter_manhole_handhole_records() -> impl Iterator<Item = &'static ManholeHandholeRecord> {
+        crate::component_tables::all_manhole_handhole_records()
+    }
+
     /// 手孔标准行检索：只按 DN / PN / 是否快开归入的分册内就近扩容，分册无收录行返回 `None`
     #[inline]
     #[must_use]
@@ -480,7 +558,8 @@ impl StandardsCatalog {
         )
     }
 
-    /// 按标准、密封面、DN 与 PN 多条件精确/最近检索人孔或手孔标准表
+    /// 按完整标准号或分册号、密封面、DN、PN 精确检索人孔或手孔标准表。
+    /// 标准号或密封面未指定时返回 `None`。
     #[inline]
     #[must_use]
     pub fn find_manhole_handhole_exact(
@@ -592,7 +671,24 @@ impl StandardsCatalog {
     #[inline]
     #[must_use]
     pub fn lookup_pipe_od_by_series(dn_mm: u32, series: PipeSeries) -> Option<f64> {
-        lookup_pipe_od_by_series(dn_mm, series)
+        let dn = f64::from(dn_mm);
+        let values: Vec<f64> = STORAGE
+            .flanges
+            .values()
+            .filter(|record| {
+                record.standard == FlangeStandard::Hgt20592_2009
+                    && (record.dn_mm - dn).abs() <= 1e-6
+            })
+            .filter_map(|record| match series {
+                PipeSeries::SeriesA => record.pipe_od_a(),
+                PipeSeries::SeriesB => record.pipe_od_b(),
+            })
+            .collect();
+        let first = *values.first()?;
+        values
+            .iter()
+            .all(|value| (value - first).abs() <= 1e-6)
+            .then_some(first)
     }
 
     /// 按 DN 与 SCH 壁厚代号精确查询壁厚（mm）

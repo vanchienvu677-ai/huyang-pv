@@ -1142,6 +1142,7 @@ pub(super) fn build_ghpv_attachment_node(
                 "LegType".to_string(),
                 match leg_type {
                     LegType::TypeC => "C",
+                    LegType::TypeB => "B",
                     LegType::TypeA => "A",
                 }
                 .to_string(),

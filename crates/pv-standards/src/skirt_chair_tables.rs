@@ -1,7 +1,7 @@
-//! 塔器裙座地脚螺栓座工程推荐尺寸表（M24 ~ M90，12 档）
+//! 塔器裙座地脚螺栓座待签核尺寸表（M24 ~ M90，12 档）。
 //!
-//! 交叉核对来源：NB/T 47041-2014 第 6.8 节结构原则与 VCAD `data/skirt/qzlsz.dat` 工程标准尺寸表。
-//! 严格遵循零编造、超表返回 `None` 原则。
+//! 数据来自内部工程参考表，NB/T 47041-2014 第 6.8 节仅核对结构原则，不能据此作为官方尺寸。
+//! 在原表来源与适用范围签核前，目录查询不返回这些记录。
 
 use serde::{Deserialize, Serialize};
 
@@ -46,8 +46,11 @@ pub struct SkirtChairDimRecord {
     pub base_ring_ref_thk_mm: f64,
 }
 
-/// 塔器裙座地脚螺栓座工程推荐尺寸表（M24×3 ~ M90×6，12 档，源自 `qzlsz.dat`）
-pub const SKIRT_CHAIR_DIM_STANDARDS: &[SkirtChairDimRecord] = &[
+/// 裙座螺栓座原文签核状态。
+pub const SKIRT_CHAIR_TRANSCRIPTION_REVIEWED: bool = false;
+
+/// 待签核裙座螺栓座参考记录（M24×3 ~ M90×6，12 档）。
+pub(crate) const SKIRT_CHAIR_DIM_PENDING_SOURCE: &[SkirtChairDimRecord] = &[
     SkirtChairDimRecord {
         bolt_spec: "M24×3",
         bolt_dia_mm: 24,
@@ -296,6 +299,16 @@ pub const SKIRT_CHAIR_DIM_STANDARDS: &[SkirtChairDimRecord] = &[
 /// 直接从首个数字解析会错取数量（审计 P1 修正，2026-12-04）。
 #[must_use]
 pub fn find_skirt_chair_dim(bolt_spec: &str) -> Option<&'static SkirtChairDimRecord> {
+    if !SKIRT_CHAIR_TRANSCRIPTION_REVIEWED {
+        return None;
+    }
+    find_skirt_chair_dim_in_records(SKIRT_CHAIR_DIM_PENDING_SOURCE, bolt_spec)
+}
+
+pub(crate) fn find_skirt_chair_dim_in_records(
+    records: &'static [SkirtChairDimRecord],
+    bolt_spec: &str,
+) -> Option<&'static SkirtChairDimRecord> {
     let trimmed = bolt_spec.trim();
     let digits: String = match trimmed.find(['M', 'm']) {
         // "4-M36" / "M36×4" → 从 M 后取数字
@@ -311,9 +324,7 @@ pub fn find_skirt_chair_dim(bolt_spec: &str) -> Option<&'static SkirtChairDimRec
             .collect(),
     };
     let dia: u32 = digits.parse().ok()?;
-    SKIRT_CHAIR_DIM_STANDARDS
-        .iter()
-        .find(|r| r.bolt_dia_mm == dia)
+    records.iter().find(|r| r.bolt_dia_mm == dia)
 }
 
 #[cfg(test)]
@@ -322,17 +333,20 @@ mod tests {
 
     #[test]
     fn skirt_chair_dim_lookup_matches_qzlsz_table() -> Result<(), &'static str> {
-        let m36 = find_skirt_chair_dim("M36").ok_or("M36 should exist")?;
+        let m36 = find_skirt_chair_dim_in_records(SKIRT_CHAIR_DIM_PENDING_SOURCE, "M36")
+            .ok_or("M36 should exist in pending-source reference data")?;
         assert_eq!(m36.rib_clear_span_l3_mm, 85.0);
         assert_eq!(m36.cap_width_d_mm, 200.0);
         assert_eq!(m36.pad_width_l1_mm, 160.0);
 
-        let m48 = find_skirt_chair_dim("M48×5").ok_or("M48×5 should exist")?;
+        let m48 = find_skirt_chair_dim_in_records(SKIRT_CHAIR_DIM_PENDING_SOURCE, "M48×5")
+            .ok_or("M48×5 should exist in pending-source reference data")?;
         assert_eq!(m48.rib_clear_span_l3_mm, 100.0);
         assert_eq!(m48.height_a_mm, 300.0);
 
-        assert!(find_skirt_chair_dim("M16").is_none());
+        assert!(find_skirt_chair_dim_in_records(SKIRT_CHAIR_DIM_PENDING_SOURCE, "M16").is_none());
         assert!(find_skirt_chair_dim("").is_none());
+        assert!(find_skirt_chair_dim("M36").is_none());
         Ok(())
     }
 }

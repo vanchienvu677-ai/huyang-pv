@@ -794,7 +794,9 @@ fn build_attachment_sub_part_rows(
                     format!("{wall_thickness_mm:.1} mm"),
                 );
                 if let Some(r) = rec {
-                    push_row(&mut rows, "匹配钢管外径", format!("Φ{:.1} mm", r.pipe_od));
+                    if let Some(pipe_od) = r.pipe_od {
+                        push_row(&mut rows, "匹配钢管外径", format!("Φ{pipe_od:.1} mm"));
+                    }
                 }
                 push_row(&mut rows, "外伸高度 L1", format!("{projection_mm:.0} mm"));
                 push_row(
@@ -823,10 +825,13 @@ fn build_attachment_sub_part_rows(
                         "螺栓孔中心圆 BCD",
                         format!("{:.1} mm", r.bolt_circle),
                     );
+                    let total_height = r
+                        .total_height
+                        .map_or_else(|| "待核".to_string(), |height| format!("{height:.1}"));
                     push_row(
                         &mut rows,
                         "法兰厚度 C / 总高 H",
-                        format!("{:.1} / {:.1} mm", r.flange_thickness, r.total_height),
+                        format!("{:.1} / {} mm", r.flange_thickness, total_height),
                     );
                     push_row(
                         &mut rows,
@@ -851,15 +856,13 @@ fn build_attachment_sub_part_rows(
                 push_row(&mut rows, "配对密封面", &flange_spec.facing);
                 push_row(&mut rows, "推荐材质", "柔性石墨复合垫 / 缠绕垫");
                 if let Some(r) = rec {
-                    push_row(
-                        &mut rows,
-                        "参考定位直径",
-                        format!(
-                            "内径≈{:.0} / 突面 d={:.0} mm",
-                            r.pipe_od,
-                            r.rf_diameter.unwrap_or(r.pipe_od + 30.0)
-                        ),
-                    );
+                    if let (Some(pipe_od), Some(rf_diameter)) = (r.pipe_od, r.rf_diameter) {
+                        push_row(
+                            &mut rows,
+                            "参考定位直径",
+                            format!("内径≈{pipe_od:.0} / 突面 d={rf_diameter:.0} mm"),
+                        );
+                    }
                 }
                 return ("柔性石墨复合垫".to_string(), rows);
             }

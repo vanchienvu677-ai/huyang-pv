@@ -164,7 +164,7 @@ pub(crate) fn export_step_with_solidcore(
                 Err(e) => warnings.push(format!("主构件 {} 构建 SolidCore 实体失败: {e}", mc.name)),
             }
 
-            let mc_title = format!("{} [{}]", mc.name, mc.kind.spec_description());
+            let mc_title = format!("{} [{}]", mc.name, doc.main_component_spec_description(mc));
             products_list.push(PendingProduct {
                 name: mc_title,
                 bodies: mc_bodies,

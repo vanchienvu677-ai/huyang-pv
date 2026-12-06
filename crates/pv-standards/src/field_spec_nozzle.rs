@@ -149,9 +149,8 @@ pub fn manhole_field_spec_group(
 /// HG/T 20592 / 20615 / 20623 接管法兰关联参数规格组（接管法兰段表驱动真源）。
 ///
 /// `query_pressure` 与弹窗层管法兰检索同口径（PN 体系传 bar，Class 体系传 CL 档位号）。
-/// DN/PN 变更后由弹窗层联动刷新：`flange_type` 默认值按管法兰真源带出——当前型式命中
-/// 即保持；未命中时沿 `WN→SO→PL→IF→LWN` 顺序检索首个命中型式（真源过滤）；
-/// 全部未命中保留当前型式且不参与联动（不造数）；`facing` 默认值为既有弹窗 RF 突面口径。
+/// DN/PN 变更后仍以已选型式精确查询。未命中时保留用户选择并关闭标准联动，不猜测其他型式。
+/// `facing` 默认值为既有弹窗 RF 突面口径。
 #[must_use]
 pub fn nozzle_flange_field_spec_group(
     flange_standard: FlangeStandard,
@@ -165,48 +164,28 @@ pub fn nozzle_flange_field_spec_group(
     let code = standard_code.trim();
     let hit =
         StandardsCatalog::find_flange_by_standard_name(code, flange_type, query_pressure, dn_f);
-    // 未命中当前型式时沿常用接管型式序检索首个命中型式（不含 BL 盲板用途型式）
-    let derived_type = if hit.is_some() {
-        flange_type
-    } else {
-        [
-            FlangeType::WeldNeck,
-            FlangeType::SlipOn,
-            FlangeType::PlateWeld,
-            FlangeType::Integral,
-            FlangeType::LongWeldNeck,
-        ]
-        .into_iter()
-        .find(|t| {
-            StandardsCatalog::find_flange_by_standard_name(code, *t, query_pressure, dn_f).is_some()
-        })
-        .unwrap_or(flange_type)
-    };
     let type_src = if hit.is_some() {
         format!(
             "{code} 原表命中 {} 组合回填",
             pipe_flange_type_code(flange_type)
         )
-    } else if derived_type != flange_type {
-        format!(
-            "{code} 原表沿型式序检索首个命中 {} 带出",
-            pipe_flange_type_code(derived_type)
-        )
     } else {
-        "未命中原表，保留当前型式（不参与联动）".to_string()
+        format!(
+            "{code} 未命中所选 {} 型式，保留当前值且不参与联动",
+            pipe_flange_type_code(flange_type)
+        )
     };
-    // 摘要与联动以「默认型式的命中记录」为锚：当前型式命中或派生型式命中均可溯源
-    let anchor_hit = hit.or_else(|| {
-        (derived_type != flange_type).then(|| {
-            StandardsCatalog::find_flange_by_standard_name(code, derived_type, query_pressure, dn_f)
-        })?
-    });
+    let anchor_hit = hit;
     let linkage = if anchor_hit.is_some() { "std" } else { "" };
     let mut group = FieldSpecGroup::new("管法兰关联参数（HG/T 20592 / 20615 / 20623）", code)
         .with_triggers(&["dn_mm", "pn_mpa"]);
     if let Some(lk) = anchor_hit {
+        let total_height = lk
+            .record
+            .total_height
+            .map_or_else(|| "待核".to_string(), |height| format!("{height:.0}"));
         group = group.with_summary(&format!(
-            "{} {} DN{:.0} — D={:.0} K={:.0} {}-Φ{:.0} C={:.0} H={:.0}",
+            "{} {} DN{:.0} — D={:.0} K={:.0} {}-Φ{:.0} C={:.0} H={}",
             lk.target_standard,
             lk.record.pressure_str,
             lk.record.dn_mm,
@@ -215,7 +194,7 @@ pub fn nozzle_flange_field_spec_group(
             lk.record.bolt_count,
             lk.record.bolt_hole_dia,
             lk.record.flange_thickness,
-            lk.record.total_height,
+            total_height,
         ));
     }
     let allowed = pipe_flange_allowed_type_codes(flange_standard);
@@ -223,7 +202,7 @@ pub fn nozzle_flange_field_spec_group(
         .with_field(FieldSpec::choice(
             "flange_type",
             "法兰型式",
-            pipe_flange_type_code(derived_type),
+            pipe_flange_type_code(flange_type),
             &allowed,
             &type_src,
             linkage,
@@ -245,11 +224,10 @@ pub fn nozzle_flange_field_spec_group(
         ))
 }
 
-/// NB/T 11025-2022 补强圈关联参数规格组（补强圈段表驱动真源）。
+/// NB/T 11025-2022 补强圈关联参数规格组（表 A.1 精确 DN 查表）。
 ///
-/// 检索为最近邻匹配（恒命中）：默认值严格取自命中记录，非精确收录时在来源说明中
-/// 显式披露最近邻 DN；`reinforce_type` 参与 DN 联动（真源命中即联动补强圈型式），
-/// 用户触控覆盖后不被刷新；`repad_material` 为独立分材字段不联动。
+/// 表 A.1 只提供 D2 与按厚度的质量矩阵，厚度由设计输入确定；未收录 DN 按图设计，
+/// 不从邻档继承标准尺寸。`repad_material` 为独立分材字段，不参与标准联动。
 #[must_use]
 pub fn repad_field_spec_group(
     dn_mm: u32,
@@ -263,33 +241,25 @@ pub fn repad_field_spec_group(
     )
     .with_triggers(&["dn_mm"]);
     if let Some(rp) = rec {
-        let exact = rp.dn_mm == dn_mm;
-        let neigh = if exact {
-            String::new()
-        } else {
-            format!("（最近邻 DN{} 原表）", rp.dn_mm)
-        };
+        let mass_rows = crate::component_tables::REINFORCING_PAD_THICKNESSES_MM
+            .iter()
+            .filter_map(|thickness| {
+                rp.mass_for_thickness(f64::from(*thickness))
+                    .map(|mass| format!("{thickness} mm: {mass:.2} kg"))
+            })
+            .collect::<Vec<_>>()
+            .join(" / ");
         group = group
             .with_summary(&format!(
-                "{} DN{} — d1={:.0} / D2={:.0} / δn={:.0} / 检漏孔 {} / 单重 {:.1}kg{}",
-                rp.standard,
-                rp.dn_mm,
-                rp.pad_id_mm,
-                rp.pad_od_mm,
-                rp.typical_thk_mm,
-                rp.telltale_hole,
-                rp.mass_kg,
-                neigh,
+                "{} 附录 A 表 A.1 DN{} — D2={:.0} mm；分厚度质量 {}",
+                rp.standard, rp.dn_mm, rp.pad_od_mm, mass_rows,
             ))
             .with_field(FieldSpec::choice(
                 "reinforce_type",
                 "补强型式",
                 "补强圈",
                 &REINFORCE_TYPE_OPTIONS,
-                &format!(
-                    "{} DN{} 原表命中，联动默认补强圈型式{neigh}",
-                    rp.standard, rp.dn_mm
-                ),
+                &format!("{} 附录 A 表 A.1 DN{} 原表命中", rp.standard, rp.dn_mm),
                 "std",
             ));
     } else {
@@ -460,9 +430,9 @@ mod nozzle_migration_tests {
         Ok(())
     }
 
-    /// 接管法兰 DN/PN 联动带出：当前型式未命中时沿真源检索首个命中型式作为默认
+    /// 接管法兰 DN/PN 联动不应在当前型式未命中时猜选其他型式
     #[test]
-    fn nozzle_flange_group_derives_first_hit_type_on_miss() -> Result<(), String> {
+    fn nozzle_flange_group_keeps_current_type_on_miss() -> Result<(), String> {
         // 真源网格实测：HG/T 20592 PN2.5 档 WN/SO 未收录而 PL 收录
         assert!(
             StandardsCatalog::find_flange_by_standard_name(
@@ -474,13 +444,15 @@ mod nozzle_migration_tests {
             .is_none(),
             "WN PN2.5 DN150 应未收录"
         );
-        let pl_hit = StandardsCatalog::find_flange_by_standard_name(
-            "HG/T 20592-2009",
-            FlangeType::PlateWeld,
-            2.5,
-            150.0,
-        )
-        .ok_or("PL PN2.5 DN150 应收录")?;
+        assert!(
+            StandardsCatalog::find_flange_by_standard_name(
+                "HG/T 20592-2009",
+                FlangeType::PlateWeld,
+                2.5,
+                150.0,
+            )
+            .is_some()
+        );
         let group = nozzle_flange_field_spec_group(
             FlangeStandard::Hgt20592_2009,
             "HG/T 20592-2009",
@@ -493,8 +465,8 @@ mod nozzle_migration_tests {
         let FieldValue::Text(c) = &ft.default else {
             return Err("法兰型式默认值应为文本".to_string());
         };
-        assert_eq!(c, "PL", "未命中型式应沿真源带出首个命中型式 PL");
-        assert!(group.spec_summary.contains(pl_hit.target_standard));
+        assert_eq!(c, "WN", "未命中时必须保留用户选择的 WN 型式");
+        assert!(ft.linkage_group.is_empty(), "未命中型式不得参与标准联动");
         Ok(())
     }
 
@@ -529,6 +501,26 @@ mod nozzle_migration_tests {
         Ok(())
     }
 
+    #[test]
+    fn nozzle_flange_group_does_not_alias_unknown_standard() -> Result<(), String> {
+        let group = nozzle_flange_field_spec_group(
+            FlangeStandard::Hgt20592_2009,
+            "未识别标准",
+            FlangeType::WeldNeck,
+            160.0,
+            100,
+            "16MnIII",
+        );
+        let flange_type = group.spec("flange_type").ok_or("缺 flange_type 字段")?;
+        let FieldValue::Text(code) = &flange_type.default else {
+            return Err("法兰型式默认值应为文本".to_string());
+        };
+        assert_eq!(code, "WN");
+        assert!(flange_type.linkage_group.is_empty());
+        assert!(group.spec_summary.is_empty());
+        Ok(())
+    }
+
     /// 补强圈规格组默认值与 NB/T 11025 原表记录一致（最近邻检索在来源中显式披露）
     #[test]
     fn repad_group_defaults_match_standard_record() -> Result<(), String> {
@@ -550,24 +542,25 @@ mod nozzle_migration_tests {
         }
         assert!(group.spec_summary.contains(rp.standard), "摘要应引用标准号");
         assert!(
-            group.spec_summary.contains("360"),
-            "摘要应引用原表外径 D2=360"
+            group.spec_summary.contains("400"),
+            "摘要应引用原表外径 D2=400"
         );
         let mat = group
             .spec("repad_material")
             .ok_or("缺 repad_material 字段")?;
         assert_eq!(mat.linkage_group, "", "补强材料为独立分材字段不联动");
-        // 超表 DN 走最近邻：命中记录 DN 与请求不一致时来源须显式披露
-        let near = repad_field_spec_group(1300, "补强圈", "Q345R");
-        let near_hit = StandardsCatalog::find_reinforcing_pad(1300).ok_or("最近邻应命中")?;
-        assert_ne!(near_hit.dn_mm, 1300, "DN1300 应为最近邻命中而非精确收录");
-        let near_rt = near.spec("reinforce_type").ok_or("缺字段")?;
+        let out_of_table = repad_field_spec_group(700, "补强圈", "Q345R");
+        assert!(StandardsCatalog::find_reinforcing_pad(700).is_none());
+        let out_of_table_type = out_of_table.spec("reinforce_type").ok_or("缺字段")?;
         assert!(
-            near_rt.default_source.contains("最近邻"),
-            "最近邻命中来源须显式披露: {}",
-            near_rt.default_source
+            out_of_table_type.default_source.contains("未命中原表"),
+            "表外 DN 应明确标为未命中原表: {}",
+            out_of_table_type.default_source,
         );
-        let _ = near_hit;
+        let pad175 = StandardsCatalog::find_reinforcing_pad(175).ok_or("表 A.1 含 DN175")?;
+        let pad225 = StandardsCatalog::find_reinforcing_pad(225).ok_or("表 A.1 含 DN225")?;
+        assert_eq!(pad175.pad_od_mm, 350.0);
+        assert_eq!(pad225.pad_od_mm, 440.0);
         Ok(())
     }
 

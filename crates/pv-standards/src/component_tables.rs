@@ -1365,7 +1365,8 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
     // H1、总质量与适用材料类别；新分册须先在 exact_fallback_tests 的适用范围表登记。
 ];
 
-fn all_manholes() -> impl Iterator<Item = &'static ManholeHandholeRecord> {
+pub(crate) fn all_manhole_handhole_records() -> impl Iterator<Item = &'static ManholeHandholeRecord>
+{
     MANHOLE_HANDHOLE_STANDARDS
         .iter()
         .chain(crate::manhole_ext::EXTRA_MANHOLE_RECORDS.iter())
@@ -1379,7 +1380,7 @@ pub fn find_manhole_handhole(
     pn_mpa: f64,
 ) -> Option<&'static ManholeHandholeRecord> {
     // 首选：DN/PN 不低于请求的最小规格（就近扩容属合法选型）
-    all_manholes()
+    all_manhole_handhole_records()
         .filter(|r| r.is_handhole == is_handhole && r.dn_mm >= dn_mm && r.pn_mpa + 1e-6 >= pn_mpa)
         .min_by(|a, b| {
             a.dn_mm
@@ -1388,7 +1389,8 @@ pub fn find_manhole_handhole(
         })
 }
 
-/// 按标准号（如 `"HG/T 21518"`）、密封面（`"RF"` / `"MFM"` / `"TG"` / `"FF"`）、DN 与 PN 精确检索人/手孔
+/// 按标准号或分册号、密封面、DN、PN 精确检索人/手孔。
+/// 标准号与密封面均为必填过滤条件，缺少任一条件时返回 `None`。
 #[must_use]
 pub fn find_manhole_handhole_exact(
     is_handhole: bool,
@@ -1397,39 +1399,22 @@ pub fn find_manhole_handhole_exact(
     dn_mm: u32,
     pn_mpa: f64,
 ) -> Option<&'static ManholeHandholeRecord> {
-    let std_q = standard_filter.map(str::trim).filter(|s| !s.is_empty());
+    let std_q = standard_filter.map(str::trim).filter(|s| !s.is_empty())?;
     let face_q = facing_filter
         .map(|s| s.trim().to_ascii_uppercase())
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())?;
 
-    let matches_std = |r: &&ManholeHandholeRecord| {
-        std_q.is_none_or(|q| r.standard.contains(q) || r.series_code.eq_ignore_ascii_case(q))
-    };
-    let matches_face = |r: &&ManholeHandholeRecord| {
-        face_q
-            .as_ref()
-            .is_none_or(|f| r.facing.eq_ignore_ascii_case(f))
-    };
-    let pick_min = |only_face: bool| -> Option<&'static ManholeHandholeRecord> {
-        all_manholes()
-            .filter(|r| {
-                r.is_handhole == is_handhole
-                    && matches_std(r)
-                    && (!only_face || matches_face(r))
-                    && r.dn_mm >= dn_mm
-                    && r.pn_mpa + 1e-6 >= pn_mpa
-            })
-            .min_by(|a, b| {
-                a.dn_mm
-                    .cmp(&b.dn_mm)
-                    .then_with(|| a.pn_mpa.total_cmp(&b.pn_mpa))
-            })
-    };
+    if !pn_mpa.is_finite() || pn_mpa < 0.0 {
+        return None;
+    }
 
-    // 1. 严格匹配 标准 + 密封面 + 满足 DN/PN；2. 放宽密封面匹配标准 + DN/PN；3. 通用扩容兜底
-    pick_min(true)
-        .or_else(|| pick_min(false))
-        .or_else(|| find_manhole_handhole(is_handhole, dn_mm, pn_mpa))
+    all_manhole_handhole_records().find(|r| {
+        r.is_handhole == is_handhole
+            && r.dn_mm == dn_mm
+            && (r.pn_mpa - pn_mpa).abs() <= 1e-6
+            && (r.standard.eq_ignore_ascii_case(std_q) || r.series_code.eq_ignore_ascii_case(std_q))
+            && r.facing.eq_ignore_ascii_case(&face_q)
+    })
 }
 
 /// 《钢制人孔和手孔的类型与技术条件》——手孔无法归入具体分册（压力非法，或超出 21528~21535
@@ -1730,232 +1715,185 @@ pub fn find_bracket_support(
 // 3. 补强圈标准原表（NB/T 11025-2022，替代 JB/T 4736-2002）
 // ============================================================================
 
-/// 补强圈标准规格记录
+/// NB/T 11025-2022 附录 A 表 A.1 补强圈数据来源。
+pub const REINFORCING_PAD_SOURCE_SHA256: &str =
+    "dbf81131de845bb8cc714d5047c26de174ff7f1d3a443041865aad4933ce3af8";
+pub const REINFORCING_PAD_SOURCE_PDF: &str = "NBT 11025-2022补强圈.pdf";
+pub const REINFORCING_PAD_SOURCE_PAGE: u8 = 5;
+pub const REINFORCING_PAD_SOURCE_TABLE: &str = "附录 A 表 A.1";
+pub const REINFORCING_PAD_THICKNESSES_MM: [u8; 14] =
+    [4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30];
+
+/// 补强圈标准规格记录，保留表 A.1 的外径与厚度质量矩阵。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ReinforcingPadRecord {
-    /// 执行标准号
     pub standard: &'static str,
-    /// 对应接管公称直径 DN（mm）
+    pub source_pdf: &'static str,
+    pub source_sha256: &'static str,
+    pub source_page: u8,
+    pub source_table: &'static str,
+    pub transcription_verified: bool,
     pub dn_mm: u32,
-    /// 接管外径 d0（Ia 系列，mm）
-    pub nozzle_od_mm: f64,
-    /// 补强圈内径 d1（mm）
-    pub pad_id_mm: f64,
-    /// 补强圈外径 D2（mm）
     pub pad_od_mm: f64,
-    /// 推荐补强圈厚度 δn（mm，常见范围基准值）
-    pub typical_thk_mm: f64,
-    /// 检漏信号孔螺纹规格
-    pub telltale_hole: &'static str,
-    /// 参考单重（kg，按推荐厚度碳钢计）
-    pub mass_kg: f64,
+    pub mass_by_thickness_kg: [f64; 14],
 }
 
-/// NB/T 11025-2022 补强圈标准原表（覆盖 DN50~DN1200，替代 JB/T 4736-2002）
+impl ReinforcingPadRecord {
+    const fn new(dn_mm: u32, pad_od_mm: f64, mass_by_thickness_kg: [f64; 14]) -> Self {
+        Self {
+            standard: "NB/T 11025-2022",
+            source_pdf: REINFORCING_PAD_SOURCE_PDF,
+            source_sha256: REINFORCING_PAD_SOURCE_SHA256,
+            source_page: REINFORCING_PAD_SOURCE_PAGE,
+            source_table: REINFORCING_PAD_SOURCE_TABLE,
+            transcription_verified: true,
+            dn_mm,
+            pad_od_mm,
+            mass_by_thickness_kg,
+        }
+    }
+
+    #[must_use]
+    pub fn mass_for_thickness(&self, thickness_mm: f64) -> Option<f64> {
+        REINFORCING_PAD_THICKNESSES_MM
+            .iter()
+            .position(|&value| (f64::from(value) - thickness_mm).abs() <= 1e-6)
+            .map(|index| self.mass_by_thickness_kg[index])
+    }
+}
+
+/// NB/T 11025-2022 附录 A 表 A.1 推荐规格，含 DN175 / DN225 两行。
 pub const REINFORCING_PAD_STANDARDS: &[ReinforcingPadRecord] = &[
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 50,
-        nozzle_od_mm: 60.3,
-        pad_id_mm: 62.0,
-        pad_od_mm: 120.0,
-        typical_thk_mm: 6.0,
-        telltale_hole: "M10×1",
-        mass_kg: 0.40,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 65,
-        nozzle_od_mm: 76.1,
-        pad_id_mm: 78.0,
-        pad_od_mm: 145.0,
-        typical_thk_mm: 6.0,
-        telltale_hole: "M10×1",
-        mass_kg: 0.56,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 80,
-        nozzle_od_mm: 88.9,
-        pad_id_mm: 91.0,
-        pad_od_mm: 165.0,
-        typical_thk_mm: 8.0,
-        telltale_hole: "M10×1",
-        mass_kg: 0.94,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 100,
-        nozzle_od_mm: 114.3,
-        pad_id_mm: 116.0,
-        pad_od_mm: 200.0,
-        typical_thk_mm: 8.0,
-        telltale_hole: "M10×1",
-        mass_kg: 1.31,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 125,
-        nozzle_od_mm: 139.7,
-        pad_id_mm: 142.0,
-        pad_od_mm: 240.0,
-        typical_thk_mm: 8.0,
-        telltale_hole: "M10×1",
-        mass_kg: 1.85,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 150,
-        nozzle_od_mm: 168.3,
-        pad_id_mm: 171.0,
-        pad_od_mm: 280.0,
-        typical_thk_mm: 10.0,
-        telltale_hole: "M10×1",
-        mass_kg: 3.03,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 200,
-        nozzle_od_mm: 219.1,
-        pad_id_mm: 222.0,
-        pad_od_mm: 360.0,
-        typical_thk_mm: 10.0,
-        telltale_hole: "M10×1",
-        mass_kg: 4.95,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 250,
-        nozzle_od_mm: 273.0,
-        pad_id_mm: 276.0,
-        pad_od_mm: 440.0,
-        typical_thk_mm: 12.0,
-        telltale_hole: "M10×1",
-        mass_kg: 8.68,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 300,
-        nozzle_od_mm: 323.9,
-        pad_id_mm: 327.0,
-        pad_od_mm: 520.0,
-        typical_thk_mm: 12.0,
-        telltale_hole: "M10×1",
-        mass_kg: 12.10,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 350,
-        nozzle_od_mm: 355.6,
-        pad_id_mm: 359.0,
-        pad_od_mm: 570.0,
-        typical_thk_mm: 14.0,
-        telltale_hole: "M10×1",
-        mass_kg: 16.90,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 400,
-        nozzle_od_mm: 406.4,
-        pad_id_mm: 410.0,
-        pad_od_mm: 650.0,
-        typical_thk_mm: 14.0,
-        telltale_hole: "M10×1",
-        mass_kg: 21.90,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 450,
-        nozzle_od_mm: 457.0,
-        pad_id_mm: 461.0,
-        pad_od_mm: 720.0,
-        typical_thk_mm: 16.0,
-        telltale_hole: "M10×1",
-        mass_kg: 30.20,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 500,
-        nozzle_od_mm: 508.0,
-        pad_id_mm: 512.0,
-        pad_od_mm: 800.0,
-        typical_thk_mm: 16.0,
-        telltale_hole: "M10×1",
-        mass_kg: 37.30,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 600,
-        nozzle_od_mm: 610.0,
-        pad_id_mm: 614.0,
-        pad_od_mm: 950.0,
-        typical_thk_mm: 18.0,
-        telltale_hole: "M10×1",
-        mass_kg: 58.30,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 700,
-        nozzle_od_mm: 711.0,
-        pad_id_mm: 716.0,
-        pad_od_mm: 1080.0,
-        typical_thk_mm: 20.0,
-        telltale_hole: "M10×1",
-        mass_kg: 80.60,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 800,
-        nozzle_od_mm: 813.0,
-        pad_id_mm: 818.0,
-        pad_od_mm: 1220.0,
-        typical_thk_mm: 22.0,
-        telltale_hole: "M10×1",
-        mass_kg: 111.00,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 900,
-        nozzle_od_mm: 914.0,
-        pad_id_mm: 919.0,
-        pad_od_mm: 1360.0,
-        typical_thk_mm: 24.0,
-        telltale_hole: "M10×1",
-        mass_kg: 148.50,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 1000,
-        nozzle_od_mm: 1016.0,
-        pad_id_mm: 1022.0,
-        pad_od_mm: 1500.0,
-        typical_thk_mm: 26.0,
-        telltale_hole: "M10×1",
-        mass_kg: 193.20,
-    },
-    ReinforcingPadRecord {
-        standard: "NB/T 11025-2022",
-        dn_mm: 1200,
-        nozzle_od_mm: 1220.0,
-        pad_id_mm: 1226.0,
-        pad_od_mm: 1780.0,
-        typical_thk_mm: 28.0,
-        telltale_hole: "M10×1",
-        mass_kg: 287.40,
-    },
+    ReinforcingPadRecord::new(
+        50,
+        130.0,
+        [
+            0.32, 0.48, 0.64, 0.80, 0.96, 1.12, 1.28, 1.43, 1.59, 1.75, 1.91, 2.07, 2.23, 2.57,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        65,
+        160.0,
+        [
+            0.47, 0.71, 0.95, 1.18, 1.42, 1.66, 1.89, 2.13, 2.37, 2.60, 2.84, 3.08, 3.31, 3.55,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        80,
+        180.0,
+        [
+            0.59, 0.88, 1.17, 1.46, 1.75, 2.04, 2.34, 2.63, 2.92, 3.22, 3.51, 3.81, 4.10, 4.38,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        100,
+        200.0,
+        [
+            0.68, 1.02, 1.35, 1.69, 2.03, 2.37, 2.71, 3.05, 3.38, 3.72, 4.06, 4.40, 4.74, 5.08,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        125,
+        250.0,
+        [
+            1.08, 1.62, 2.16, 2.70, 3.24, 3.77, 4.31, 4.85, 5.39, 5.93, 6.47, 7.01, 7.55, 8.09,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        150,
+        300.0,
+        [
+            1.56, 2.35, 3.13, 3.91, 4.69, 5.48, 6.26, 7.04, 7.82, 8.60, 9.38, 10.20, 10.90, 11.70,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        175,
+        350.0,
+        [
+            2.23, 3.34, 4.46, 5.57, 6.69, 7.80, 8.92, 10.00, 11.10, 12.30, 13.40, 14.50, 15.60,
+            16.60,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        200,
+        400.0,
+        [
+            2.72, 4.08, 5.44, 6.80, 8.16, 9.52, 10.90, 12.20, 13.60, 14.90, 16.30, 17.70, 19.00,
+            20.40,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        225,
+        440.0,
+        [
+            3.24, 4.87, 6.49, 8.11, 9.74, 11.40, 13.00, 14.60, 16.20, 17.80, 19.50, 21.10, 22.70,
+            24.30,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        250,
+        480.0,
+        [
+            3.79, 5.68, 7.58, 9.47, 11.40, 13.30, 15.20, 17.00, 18.90, 20.80, 22.70, 24.60, 26.50,
+            28.40,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        300,
+        550.0,
+        [
+            4.79, 7.18, 9.58, 12.00, 14.40, 16.80, 19.20, 21.60, 24.00, 26.30, 28.70, 31.10, 33.50,
+            36.00,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        350,
+        620.0,
+        [
+            5.90, 8.85, 11.80, 14.80, 17.70, 20.60, 23.60, 26.60, 29.50, 32.40, 35.40, 38.30,
+            41.30, 44.20,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        400,
+        680.0,
+        [
+            6.84, 10.30, 13.70, 17.10, 20.50, 24.00, 27.40, 31.00, 34.20, 37.60, 41.00, 44.50,
+            48.00, 51.40,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        450,
+        760.0,
+        [
+            8.47, 12.70, 16.90, 21.20, 25.40, 29.60, 33.90, 38.10, 42.30, 46.50, 50.80, 55.00,
+            59.20, 63.50,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        500,
+        840.0,
+        [
+            10.40, 15.60, 20.70, 25.90, 31.10, 36.30, 41.50, 46.70, 51.80, 57.00, 62.20, 67.40,
+            72.50, 77.70,
+        ],
+    ),
+    ReinforcingPadRecord::new(
+        600,
+        980.0,
+        [
+            13.80, 20.60, 27.50, 34.40, 41.30, 48.20, 55.10, 62.00, 68.90, 75.70, 82.60, 89.50,
+            96.40, 103.30,
+        ],
+    ),
 ];
 
-/// 按接管公称通径 DN 查询补强圈标准原表
+/// 按接管公称通径 DN 精确查询补强圈标准原表，未收录档返回 `None`。
 #[must_use]
 pub fn find_reinforcing_pad(dn_mm: u32) -> Option<&'static ReinforcingPadRecord> {
     REINFORCING_PAD_STANDARDS
         .iter()
-        .find(|r| r.dn_mm == dn_mm)
-        .or_else(|| {
-            REINFORCING_PAD_STANDARDS
-                .iter()
-                .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
-        })
+        .find(|record| record.dn_mm == dn_mm)
 }
 
 // ============================================================================
@@ -2712,7 +2650,11 @@ mod tests {
         assert!(br.max_load_kn >= 45.0);
 
         let pad = find_reinforcing_pad(150).ok_or("pad")?;
-        assert_eq!(pad.pad_od_mm, 280.0);
+        assert_eq!(pad.pad_od_mm, 300.0);
+        assert_eq!(pad.mass_for_thickness(10.0), Some(3.91));
+        assert!(find_reinforcing_pad(175).is_some());
+        assert!(find_reinforcing_pad(225).is_some());
+        assert!(find_reinforcing_pad(700).is_none());
 
         let g = find_gasket_standard(150, true).ok_or("gasket")?;
         assert_eq!(g.outer_ring_od_mm, 218.0);
@@ -2752,19 +2694,24 @@ mod exact_fallback_tests {
     #[test]
     fn exact_lookup_returns_none_for_out_of_table_combination() {
         // DN600 人孔 PN4.0：表内不存在该组合，四级链全部落空
-        let miss = find_manhole_handhole_exact(true, None, None, 600, 4.0);
+        let miss = find_manhole_handhole_exact(true, Some("21528"), Some("RF"), 600, 4.0);
         assert!(
             miss.is_none(),
             "超表组合不得静默返回最近邻记录（审计④号项）"
         );
 
         // 已收录组合必须精确命中（防降级语义误伤正常路径）
-        let hit = find_manhole_handhole_exact(false, None, None, 450, 1.6);
+        let hit = find_manhole_handhole_exact(false, Some("21517"), Some("RF"), 450, 1.6);
         assert!(hit.is_some(), "已收录 DN450 PN1.6 人孔必须命中");
         if let Some(hit) = hit {
             assert_eq!(hit.dn_mm, 450);
-            assert!(hit.pn_mpa + 1e-6 >= 1.6);
+            assert!((hit.pn_mpa - 1.6).abs() <= 1e-6);
         }
+
+        assert!(find_manhole_handhole_exact(false, None, Some("RF"), 450, 1.6).is_none());
+        assert!(find_manhole_handhole_exact(false, Some("21517"), None, 450, 1.6).is_none());
+        assert!(find_manhole_handhole_exact(false, Some("2151"), Some("RF"), 450, 1.6).is_none());
+        assert!(find_manhole_handhole_exact(false, Some("21517"), Some("RJ"), 450, 1.6).is_none());
     }
 
     /// 审计④号项回归：宽松查询（find_manhole_handhole）允许 DN 上就近扩容，

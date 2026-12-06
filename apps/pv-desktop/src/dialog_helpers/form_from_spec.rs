@@ -460,7 +460,7 @@ pub fn spec_form_notes_save(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pv_standards::{FieldValue, saddle_field_spec_group, vessel_flange_field_spec_group};
+    use pv_standards::{FieldValue, saddle_field_spec_group};
 
     /// 联动刷新：覆盖字段不刷、未覆盖字段刷新组默认值
     #[test]
@@ -580,25 +580,17 @@ mod tests {
     /// 枚举集字段（视镜玻璃材质）经骨架渲染与触控后按选项集写入
     #[test]
     fn choice_field_values_roundtrip_via_state() -> Result<(), String> {
-        let g =
-            vessel_flange_field_spec_group(pv_standards::VesselFlangeType::TypeAFlatWeld, 16, 1000)
-                .ok_or("NB/T 47021 应收录 DN1000/PN16")?;
+        let g = pv_standards::sight_glass_field_spec_group(false, 80, 6);
         let mut st = SpecFormState::new(&g);
-        // 触控外径后写回用户值：触控记录生效
-        st.values.set_num("do_mm", 1350.0);
-        st.touched.insert("do_mm".to_string());
-        let do_std = num_default(&g, "do_mm").ok_or("缺外径默认值")?;
-        assert!(
-            (st.num("do_mm").ok_or("缺外径当前值")? - 1350.0).abs() < 1e-6,
-            "用户值写入生效"
-        );
-        // 联动刷新不动覆盖字段
-        let refreshed = st.apply_linkage_refresh(&g);
-        assert!(!refreshed.iter().any(|c| c == "do_mm"), "覆盖字段不刷新");
-        assert!(
-            (st.num("do_mm").unwrap_or(0.0) - do_std).abs() > 1e-6,
-            "覆盖字段保持偏离值"
-        );
+        st.values.set_text("glass_material", "石英玻璃");
+        st.touched.insert("glass_material".to_string());
+        assert_eq!(st.text("glass_material"), Some("石英玻璃"));
+        assert_eq!(st.overrides(&g).len(), 1, "所选枚举值应保存在表单状态");
+        let choices = g
+            .spec("glass_material")
+            .ok_or("缺玻璃材质字段")?
+            .allowed_text_values();
+        assert!(choices.iter().any(|value| value == "石英玻璃"));
         Ok(())
     }
 
@@ -678,24 +670,22 @@ mod tests {
     /// 覆盖横幅文案：列出全部覆盖字段「标签 标准值→当前值」
     #[test]
     fn override_banner_text_lists_all_deviations() -> Result<(), String> {
-        let g =
-            vessel_flange_field_spec_group(pv_standards::VesselFlangeType::TypeAFlatWeld, 16, 1000)
-                .ok_or("NB/T 47021 应收录 DN1000/PN16")?;
-        let do_std = num_default(&g, "do_mm").ok_or("缺外径默认值")?;
-        let h_std = num_default(&g, "height_mm").ok_or("缺总高默认值")?;
+        let g = saddle_field_spec_group("BI", 120, 1000, 1000.0);
+        let width_std = num_default(&g, "base_width_b1").ok_or("缺底板宽默认值")?;
+        let height_std = num_default(&g, "center_height_h").ok_or("缺中心高默认值")?;
         let mut st = SpecFormState::new(&g);
-        st.values.set_num("do_mm", do_std + 20.0);
-        st.touched.insert("do_mm".to_string());
-        st.values.set_num("height_mm", h_std + 5.0);
-        st.touched.insert("height_mm".to_string());
+        st.values.set_num("base_width_b1", width_std + 20.0);
+        st.touched.insert("base_width_b1".to_string());
+        st.values.set_num("center_height_h", height_std + 5.0);
+        st.touched.insert("center_height_h".to_string());
         let text = st.override_banner_text(&g).ok_or("应生成横幅文案")?;
         assert!(text.contains("本件将按非标件出 BOM"), "横幅文案: {text}");
-        assert!(text.contains("外径 Do"), "应含外径标签: {text}");
-        assert!(text.contains("总高 H"), "应含总高标签: {text}");
+        assert!(text.contains("底板宽"), "应含底板宽标签: {text}");
+        assert!(text.contains("中心高"), "应含中心高标签: {text}");
         assert!(text.contains('→'), "应含标准值→当前值箭头: {text}");
-        assert!(text.contains(&FieldValue::Num(do_std).render()));
+        assert!(text.contains(&FieldValue::Num(width_std).render()));
         assert!(
-            text.contains(&FieldValue::Num(do_std + 20.0).render()),
+            text.contains(&FieldValue::Num(width_std + 20.0).render()),
             "当前值应在文案: {text}"
         );
         Ok(())

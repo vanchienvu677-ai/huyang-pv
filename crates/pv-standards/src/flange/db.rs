@@ -1,7 +1,7 @@
 use super::raw::RawFlangeRow;
 use super::types::{
     FlangeFacingDims, FlangeIndexKey, FlangeStandard, FlangeStudLengths, FlangeType,
-    UnifiedFlangeRecord,
+    PressureDesignation, UnifiedFlangeRecord,
 };
 use std::collections::HashMap;
 
@@ -37,53 +37,58 @@ fn dn_to_nps_inch(dn: f64) -> Option<f64> {
     }
 }
 
-/// 按 HG/T 20592-2009 表 10.1.1 口径分级计算 RF 突面高度 f1 (mm)
-fn hgt20592_rf_height(dn_mm: f64) -> f64 {
-    if dn_mm <= 50.0 {
-        2.0
-    } else if dn_mm <= 250.0 {
-        3.0
-    } else if dn_mm <= 500.0 {
-        4.0
-    } else {
-        5.0
+/// 从反序列化原始行构建统一全字段法兰记录（供 4 套 JSON 加载共享，消除重复）
+fn required_positive(value: Option<f64>, field: &str, context: &str) -> Result<f64, String> {
+    match value {
+        Some(value) if value.is_finite() && value > 0.0 => Ok(value),
+        _ => Err(format!("{context}: 缺少有效关键字段 {field}")),
     }
 }
 
-/// 从反序列化原始行构建统一全字段法兰记录（供 4 套 JSON 加载共享，消除重复）
 fn build_unified_flange(
     standard: FlangeStandard,
     ftype: FlangeType,
-    pressure_str: String,
     nps_inch: Option<f64>,
-    rf_height: f64,
-    mass_kg: Option<f64>,
     row: RawFlangeRow,
-) -> UnifiedFlangeRecord {
-    let total_h = row
-        .flange_height_h
-        .or(row.ring_height_h)
-        .unwrap_or(row.thickness_c);
-    UnifiedFlangeRecord {
+    context: &str,
+) -> Result<UnifiedFlangeRecord, String> {
+    let pressure_value = required_positive(row.pressure, "PN/Class", context)?;
+    let dn_mm = required_positive(row.dn_mm, "DN", context)?;
+    let flange_od = required_positive(row.flange_od_d, "D", context)?;
+    let bolt_circle = required_positive(row.bolt_circle_k, "K", context)?;
+    let bolt_hole_dia = required_positive(row.bolt_hole_l, "L", context)?;
+    let bolt_count = row
+        .bolt_count_n
+        .filter(|&value| value > 0)
+        .ok_or_else(|| format!("{context}: 缺少有效关键字段 n"))?;
+    let flange_thickness = required_positive(row.thickness_c, "C", context)?;
+    let total_height = row.flange_height_h.or(row.ring_height_h);
+    let pressure_str = match standard {
+        FlangeStandard::Hgt20592_2009 => format!("PN{pressure_value}"),
+        FlangeStandard::Hgt20615_2009
+        | FlangeStandard::Hgt20623A_2009
+        | FlangeStandard::Hgt20623B_2009 => format!("Class {}", pressure_value.round() as u32),
+    };
+    Ok(UnifiedFlangeRecord {
         standard,
         flange_type: ftype,
         pressure_str,
-        pressure_value: row.pressure,
-        dn_mm: row.dn_mm,
+        pressure_value,
+        dn_mm,
         nps_inch,
-        pipe_od: row.pipe_od_a.unwrap_or(0.0),
+        pipe_od: row.pipe_od_a,
         pipe_od_b: row.pipe_od_b,
-        flange_od: row.flange_od_d,
-        bolt_circle: row.bolt_circle_k,
-        bolt_count: row.bolt_count_n,
-        bolt_hole_dia: row.bolt_hole_l,
+        flange_od,
+        bolt_circle,
+        bolt_count,
+        bolt_hole_dia,
         bolt_spec: row.bolt_spec,
-        flange_thickness: row.thickness_c,
-        total_height: total_h,
+        flange_thickness,
+        total_height,
         neck_diameter: row.neck_n,
         rf_diameter: row.rf_dia_d,
-        rf_height: Some(rf_height),
-        mass_kg,
+        rf_height: row.rf_f1,
+        mass_kg: row.mass_kg,
         bore_a: row.bore_a.or(row.bore_a_alt),
         bore_b: row.bore_b.or(row.bore_b_alt),
         neck_wall_s: row.neck_wall_s.or(row.neck_wall_s1),
@@ -112,21 +117,41 @@ fn build_unified_flange(
             lzm_mm: row.stud_lzm,
             lzj_mm: row.stud_lzj,
         },
+    })
+}
+
+fn parse_groups(source: &str, json: &str) -> Result<HashMap<String, Vec<RawFlangeRow>>, String> {
+    serde_json::from_str(json).map_err(|error| format!("法兰数据源 {source} 解码失败: {error}"))
+}
+
+fn insert_unique(
+    map: &mut HashMap<FlangeIndexKey, UnifiedFlangeRecord>,
+    key: FlangeIndexKey,
+    record: UnifiedFlangeRecord,
+    context: &str,
+) -> Result<(), String> {
+    match map.entry(key) {
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            entry.insert(record);
+            Ok(())
+        }
+        std::collections::hash_map::Entry::Occupied(entry) => {
+            Err(format!("{context}: 标准件主键重复 {:?}", entry.key()))
+        }
     }
 }
 
-pub fn load_all_flanges() -> HashMap<FlangeIndexKey, UnifiedFlangeRecord> {
-    let (map, _) = load_all_flanges_with_count();
-    map
+pub fn load_all_flanges() -> Result<HashMap<FlangeIndexKey, UnifiedFlangeRecord>, String> {
+    load_all_flanges_with_count().map(|(map, _)| map)
 }
 
-pub fn load_all_flanges_with_count() -> (HashMap<FlangeIndexKey, UnifiedFlangeRecord>, usize) {
+pub fn load_all_flanges_with_count()
+-> Result<(HashMap<FlangeIndexKey, UnifiedFlangeRecord>, usize), String> {
     let mut map = HashMap::with_capacity(2500);
     let mut raw_count = 0usize;
 
     // 1. 加载 HG/T 20592-2009 (欧标 9 大类, 1,010 条)
-    let raw_20592: HashMap<String, Vec<RawFlangeRow>> =
-        serde_json::from_str(JSON_20592).unwrap_or_default();
+    let raw_20592 = parse_groups("HG/T 20592-2009", JSON_20592)?;
     for (group_name, rows) in raw_20592 {
         raw_count += rows.len();
         let ftype = match group_name.as_str() {
@@ -139,44 +164,27 @@ pub fn load_all_flanges_with_count() -> (HashMap<FlangeIndexKey, UnifiedFlangeRe
             "20592对焊环松套(LFSE)" => FlangeType::LooseRingWelded,
             "20592平焊环松套(PJ/SE)" => FlangeType::LooseRingFlat,
             "20592法兰盖(BL)" => FlangeType::Blind,
-            _ => continue,
+            _ => return Err(format!("HG/T 20592-2009: 未知法兰型式组 {group_name}")),
         };
 
-        for row in rows {
-            let mass = row.mass_kg.or({
-                if let (Some(pj), Some(se)) = (row.pj_mass_kg, row.se_mass_kg) {
-                    Some(pj + se)
-                } else if let (Some(pj), Some(rj)) = (row.pj_mass_kg, row.rj_mass_kg) {
-                    Some(pj + rj)
-                } else {
-                    None
-                }
-            });
-            let p_str = format!("PN{:.0}", row.pressure);
-            let rf_h = row.rf_f1.unwrap_or_else(|| hgt20592_rf_height(row.dn_mm));
+        for (row_index, row) in rows.into_iter().enumerate() {
             let nps = row.nps_inch;
+            let context = format!("HG/T 20592-2009/{group_name}/行 {}", row_index + 1);
+            let record =
+                build_unified_flange(FlangeStandard::Hgt20592_2009, ftype, nps, row, &context)?;
             let key = FlangeIndexKey {
-                standard: FlangeStandard::Hgt20592_2009,
-                flange_type: ftype,
-                pressure_fixed: (row.pressure * 100.0).round() as i64,
-                dn_fixed: row.dn_mm.round() as i64,
+                standard: record.standard,
+                flange_type: record.flange_type,
+                pressure: PressureDesignation::for_standard(record.standard, record.pressure_value)
+                    .ok_or_else(|| format!("{context}: 压力等级格式无效"))?,
+                dn_fixed: record.dn_mm.round() as i64,
             };
-            let record = build_unified_flange(
-                FlangeStandard::Hgt20592_2009,
-                ftype,
-                p_str,
-                nps,
-                rf_h,
-                mass,
-                row,
-            );
-            map.insert(key, record);
+            insert_unique(&mut map, key, record, &context)?;
         }
     }
 
     // 2. 加载 HG/T 20615-2009 (美标 8 大类, 636 条)
-    let raw_20615: HashMap<String, Vec<RawFlangeRow>> =
-        serde_json::from_str(JSON_20615).unwrap_or_default();
+    let raw_20615 = parse_groups("HG/T 20615-2009", JSON_20615)?;
     for (group_name, rows) in raw_20615 {
         raw_count += rows.len();
         let ftype = match group_name.as_str() {
@@ -188,77 +196,45 @@ pub fn load_all_flanges_with_count() -> (HashMap<FlangeIndexKey, UnifiedFlangeRe
             "20615螺纹(Th)" => FlangeType::Threaded,
             "20615对焊环松套(LFSE)" => FlangeType::LooseRingWelded,
             "BL" => FlangeType::Blind,
-            _ => continue,
+            _ => return Err(format!("HG/T 20615-2009: 未知法兰型式组 {group_name}")),
         };
 
-        for row in rows {
-            let nps = row.nps_inch.or_else(|| dn_to_nps_inch(row.dn_mm));
-            let rf_h = row
-                .rf_f1
-                .or(row.facing_f2)
-                .unwrap_or(if row.pressure <= 300.0 { 2.0 } else { 7.0 });
-            let p_str = format!("Class {}", row.pressure.round() as u32);
-            let p_val = row.pressure;
-            let dn_fixed = row.dn_mm.round() as i64;
-            let mass = row.mass_kg;
-            let record = build_unified_flange(
-                FlangeStandard::Hgt20615_2009,
-                ftype,
-                p_str,
-                nps,
-                rf_h,
-                mass,
-                row,
-            );
+        for (row_index, row) in rows.into_iter().enumerate() {
+            let nps = row.nps_inch.or_else(|| row.dn_mm.and_then(dn_to_nps_inch));
+            let context = format!("HG/T 20615-2009/{group_name}/行 {}", row_index + 1);
+            let record =
+                build_unified_flange(FlangeStandard::Hgt20615_2009, ftype, nps, row, &context)?;
 
             // 主键：以 Class 为基准
             let key = FlangeIndexKey {
-                standard: FlangeStandard::Hgt20615_2009,
+                standard: record.standard,
                 flange_type: ftype,
-                pressure_fixed: (p_val * 100.0).round() as i64,
-                dn_fixed,
+                pressure: PressureDesignation::for_standard(record.standard, record.pressure_value)
+                    .ok_or_else(|| format!("{context}: Class 等级格式无效"))?,
+                dn_fixed: record.dn_mm.round() as i64,
             };
-            map.insert(key, record.clone());
-
-            // 补充注入美标等效公制 PN 键映射 (PN20->150, PN50->300, PN110->600, PN150->900, PN260->1500, PN420->2500)
-            let pn_equiv: Option<f64> = match p_val.round() as u32 {
-                150 => Some(20.0),
-                300 => Some(50.0),
-                600 => Some(110.0),
-                900 => Some(150.0),
-                1500 => Some(260.0),
-                2500 => Some(420.0),
-                _ => None,
-            };
-            if let Some(pn) = pn_equiv {
-                let alias_key = FlangeIndexKey {
-                    standard: FlangeStandard::Hgt20615_2009,
-                    flange_type: ftype,
-                    pressure_fixed: (pn * 100.0f64).round() as i64,
-                    dn_fixed,
-                };
-                map.entry(alias_key).or_insert(record);
-            }
+            insert_unique(&mut map, key, record, &context)?;
         }
     }
 
     // 3. 加载 HG/T 20623A-2009 (大口径 A 系列, 124 条) 与 4. HG/T 20623B-2009 (大口径 B 系列, 96 条)
-    for (std_enum, json_str, wn_key, bl_key) in [
+    for (std_enum, json_str, source, wn_key, bl_key) in [
         (
             FlangeStandard::Hgt20623A_2009,
             JSON_20623A,
+            "HG/T 20623A-2009",
             "HG20623A-WN",
             "HG20623A-BL",
         ),
         (
             FlangeStandard::Hgt20623B_2009,
             JSON_20623B,
+            "HG/T 20623B-2009",
             "HG20623B-WN",
             "HG20623B-BL",
         ),
     ] {
-        let raw_groups: HashMap<String, Vec<RawFlangeRow>> =
-            serde_json::from_str(json_str).unwrap_or_default();
+        let raw_groups = parse_groups(source, json_str)?;
         for (group_name, rows) in raw_groups {
             raw_count += rows.len();
             let ftype = if group_name == wn_key {
@@ -266,29 +242,26 @@ pub fn load_all_flanges_with_count() -> (HashMap<FlangeIndexKey, UnifiedFlangeRe
             } else if group_name == bl_key {
                 FlangeType::Blind
             } else {
-                continue;
+                return Err(format!("{source}: 未知法兰型式组 {group_name}"));
             };
-            for row in rows {
-                let rf_h = row
-                    .rf_f1
-                    .or(row.facing_f2)
-                    .unwrap_or(if row.pressure <= 300.0 { 2.0 } else { 7.0 });
-                let p_str = format!("Class {}", row.pressure.round() as u32);
-                let p_val = row.pressure;
-                let dn_fixed = row.dn_mm.round() as i64;
+            for (row_index, row) in rows.into_iter().enumerate() {
                 let nps = row.nps_inch;
-                let mass = row.mass_kg;
-                let record = build_unified_flange(std_enum, ftype, p_str, nps, rf_h, mass, row);
+                let context = format!("{source}/{group_name}/行 {}", row_index + 1);
+                let record = build_unified_flange(std_enum, ftype, nps, row, &context)?;
                 let key = FlangeIndexKey {
-                    standard: std_enum,
+                    standard: record.standard,
                     flange_type: ftype,
-                    pressure_fixed: (p_val * 100.0).round() as i64,
-                    dn_fixed,
+                    pressure: PressureDesignation::for_standard(
+                        record.standard,
+                        record.pressure_value,
+                    )
+                    .ok_or_else(|| format!("{context}: Class 等级格式无效"))?,
+                    dn_fixed: record.dn_mm.round() as i64,
                 };
-                map.insert(key, record);
+                insert_unique(&mut map, key, record, &context)?;
             }
         }
     }
 
-    (map, raw_count)
+    Ok((map, raw_count))
 }
