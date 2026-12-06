@@ -15,6 +15,7 @@ pub mod ladder_platform;
 pub mod lifting_lug;
 pub mod lining_tubesheet;
 pub mod liquid;
+pub mod mfg_accessibility;
 pub mod nozzle_drc;
 pub mod saddle_zick;
 pub mod seam_layout;
@@ -64,8 +65,16 @@ pub use lining_tubesheet::{
 pub use liquid::{
     LiquidLevelResult, document_max_level_mm, liquid_level_for_document, sat_vapor_pressure_mpa,
 };
+pub use mfg_accessibility::{
+    AccessibilityCategory, AccessibilityFinding, AccessibilitySeverity, MfgAccessibilityEngine,
+    MfgAccessibilityReport,
+};
 pub use nozzle_drc::{CoilNozzleConflict, check_coil_nozzle_avoidance};
-pub use saddle_zick::{SaddleStressCheckItem, SaddleZickEngine, SaddleZickInput, SaddleZickResult};
+pub use saddle_zick::{
+    SaddleStressCheckItem, SaddleZickCheckItem, SaddleZickCompressionInput, SaddleZickEngine,
+    SaddleZickHeadKind, SaddleZickInput, SaddleZickResult, SaddleZickRingInput,
+    SaddleZickRingLocation, SaddleZickRingSide,
+};
 pub use silo::{
     FormulaReport, FormulaSection, FormulaStep, SiloCalcResult, SiloDesignInput, SiloDetailedInput,
     SiloDetailedResult, SiloEngine,

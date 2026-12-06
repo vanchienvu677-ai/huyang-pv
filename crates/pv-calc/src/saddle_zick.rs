@@ -1,449 +1,819 @@
-//! NB/T 47042-2014 《卧式容器》双鞍座 L.P. Zick 局部应力与稳定校核引擎
+//! NB/T 47042-2014《卧式容器》双鞍座 Zick 局部应力与鞍座本体强度校核（S02 重构版）
 //!
-//! 实现双鞍座支撑卧式圆柱筒体五项典型局部应力计算：
-//! 1. 跨中截面轴向弯曲及组合应力（σ1）
-//! 2. 鞍座截面轴向弯曲及组合应力（σ2 / σ3）
-//! 3. 鞍座截面切应力（τ，区分 `A <= 0.5 R` 封头加强与无加强截面）
-//! 4. 鞍座最低点处筒体周向压缩应力（σ4，支持合格加强垫板分担压缩载荷）
-//! 5. 鞍座角点处筒体周向弯曲组合应力（σ4 + σ5，按包角 θ 插值并带 TODO(溯源) 合规拦截）
+//! 全部 K1~K9 / C4~C5 系数、表 1 许用应力与式(2)~(33) 一律消费
+//! `pv_standards::saddle::zick_nbt47042` 官标真源，本文件不复制任何系数表。
+//! 核心口径：
+//! - Ra = (Di + δn) / 2，b2 = b + 1.56√(Ra·δn)；
+//! - 式(4) 保留原文负号，A → 0 时使用展开极限防止 0·∞ = NaN；
+//! - 剪应力区分鞍座平面有圈（K3=0.319）、近封头 A≤Ra/2（式(10)+封头式(11)~(15)）、远封头（式(9)）；
+//! - 垫板须同时满足 δre ≥ 0.6δn、b4 ≥ b2、θp ≥ θ+12° 才计入复合厚度，
+//!   且式(22)/(23) 垫板边缘 σ6′ 按圆筒自身有效厚度 δe 校核、K6 按垫板包角查表 5；
+//! - 加强圈位于鞍座平面内校核 σ7/σ8（7.7.4.2.1）；靠近鞍座平面时校核 σ5/σ6/σ7/σ8，
+//!   其中 σ6 按表 5 中 A/Ra ≤ 0.5 查取 K6（7.7.4.2.2 d）；
+//! - 鞍座地震压应力限值为 K0·[σ]_sa = 1.2[σ]_sa，温变压应力限值为 [σ]_sa（式(33)）；
+//! - 前置条件不满足或包角表外时分项标 `None`（未校核），存在 `None` 或未通过分项时整机绝不返回 `Some(true)`。
 
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use std::f64::consts::PI;
+use pv_standards::saddle::zick_nbt47042 as zb;
 
-/// NB/T 47042 双鞍座 Zick 应力校核输入参数
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct SaddleZickInput {
-    /// 筒体内径 Di（mm）
-    pub inner_diameter_mm: f64,
-    /// 筒体有效厚度 δe（mm，已扣除 C1 与 C2）
-    pub effective_thickness_mm: f64,
-    /// 筒体两封头切线间长度 L（mm）
-    pub shell_length_mm: f64,
-    /// 封头曲面深度 H（mm，2:1 椭圆封头约为 Di / 4）
-    pub head_depth_mm: f64,
-    /// 鞍座中心线至封头切线距离 A（mm）
-    pub saddle_offset_a_mm: f64,
-    /// 鞍座包角 θ（度，常用 120.0 ~ 150.0）
-    pub wrap_angle_deg: f64,
-    /// 鞍座底板有效宽度 b（mm）
-    pub saddle_width_b_mm: f64,
-    /// 充水/操作工况单台鞍座承受支反力 Q（N，双鞍座对称承载时为总重力的一半）
-    pub saddle_load_n: f64,
-    /// 设计计算压力 pc（MPa，校核内压叠加组合应力，含 0 真空工况校验项）
-    pub design_pressure_mpa: f64,
-    /// 筒体材料设计温度下许用应力 `[σ]^t`（MPa）
-    pub allowable_stress_mpa: f64,
-    /// 筒体材料设计温度下屈服强度 σs / Rp0.2（MPa）
-    pub yield_strength_mpa: f64,
-    /// 筒体材料设计温度下弹性模量 `E^t`（MPa）
-    pub elastic_modulus_mpa: f64,
-    /// 纵/环焊缝焊接接头系数 φ
-    pub weld_phi: f64,
-    /// 是否设有与筒体同材的鞍座加强垫板
-    pub has_wear_plate: bool,
-    /// 垫板有效厚度 δr（mm，仅 `has_wear_plate && wear_plate_width_mm >= b` 生效）
-    pub wear_plate_thickness_mm: f64,
-    /// 垫板轴向宽度 br（mm，须不小于鞍座宽度 b 方可有效分担应力）
-    pub wear_plate_width_mm: f64,
+const AXIAL_LABELS: [&str; 4] = [
+    "σ1 跨中上点(式5)",
+    "σ2 跨中下点(式6)",
+    "σ3 鞍座上点(式7)",
+    "σ4 鞍座下点(式8)",
+];
+
+#[path = "saddle_zick_types.rs"]
+mod types;
+pub use types::*;
+
+/// 中间计算几何上下文（避免函数入参膨胀）
+struct ZickCtx {
+    ra: f64,
+    b2: f64,
+    k_weld: f64,
+    head_stiffened: bool,
+    ring_at_saddle: bool,
+    ring_near_saddle: bool,
+    dhe: f64,
+    theta_p: f64,
+    wear_plate_effective: bool,
+    dre_eff: f64,
+    circ_limit: f64,
 }
 
-impl Default for SaddleZickInput {
-    fn default() -> Self {
-        Self {
-            inner_diameter_mm: 2400.0,
-            effective_thickness_mm: 14.0,
-            shell_length_mm: 8000.0,
-            head_depth_mm: 600.0,
-            saddle_offset_a_mm: 1000.0,
-            wrap_angle_deg: 120.0,
-            saddle_width_b_mm: 250.0,
-            saddle_load_n: 220_000.0,
-            design_pressure_mpa: 1.0,
-            allowable_stress_mpa: 170.0,
-            yield_strength_mpa: 295.0,
-            elastic_modulus_mpa: 190_000.0,
-            weld_phi: 0.85,
-            has_wear_plate: false,
-            wear_plate_thickness_mm: 0.0,
-            wear_plate_width_mm: 0.0,
-        }
+/// 轴向压缩许用应力 B（MPa）：`min([σ]^t, 0.125·E^t·δe/Ra)`（安全侧保守近似）
+fn axial_compressive_allow_mpa(input: &SaddleZickInput, ra_mm: f64) -> f64 {
+    let b_elastic = 0.125 * input.elastic_modulus_mpa * input.effective_thickness_mm / ra_mm;
+    input.allowable_stress_mpa.min(b_elastic)
+}
+
+fn push_check(
+    checks: &mut Vec<SaddleZickCheckItem>,
+    name: impl Into<String>,
+    formula_ref: impl Into<String>,
+    actual_mpa: f64,
+    limit_mpa: f64,
+    passed: Option<bool>,
+    note: impl Into<String>,
+) {
+    checks.push(SaddleZickCheckItem {
+        name: name.into(),
+        formula_ref: formula_ref.into(),
+        actual_mpa,
+        limit_mpa,
+        passed,
+        note: note.into(),
+    });
+}
+
+fn zeroed_result(note: String) -> SaddleZickResult {
+    SaddleZickResult {
+        standard: zb::NBT47042_2014.to_string(),
+        passed: Some(false),
+        note,
+        ..SaddleZickResult::default()
     }
 }
 
-/// 各项应力结果（实际值与许用限值对比）
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct SaddleStressCheckItem {
-    pub name: String,
-    pub actual_mpa: f64,
-    pub limit_mpa: f64,
-    /// 公式初算参考是否满足限值（待标准原表签核完成前不构成法定放行）
-    pub tentative_within_limit: bool,
-    /// 规范签核结论：当前因完整 K(A/R, θ) 曲线带 `TODO(溯源)` 一律返回 `None`
-    pub passed: Option<bool>,
-}
-
-/// NB/T 47042 双鞍座 Zick 校核完整结果
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct SaddleZickResult {
-    /// 采用标准
-    pub standard: String,
-    /// 鞍座位置判定：`A <= 0.5 R`（封头近端加强有效）
-    pub head_stiffened: bool,
-    /// 加强垫板是否满足几何前提（`has_wear_plate && δr > 0 && br >= b`）
-    pub wear_plate_effective: bool,
-    /// 跨中截面弯矩 M1（N·mm）
-    pub midspan_moment_nmm: f64,
-    /// 鞍座截面弯矩 M2（N·mm）
-    pub saddle_moment_nmm: f64,
-    /// 跨中轴向应力 σ1（拉/压较大绝对值，MPa）
-    pub sigma_1_mpa: f64,
-    /// 鞍座处轴向弯曲拉/压组合应力 σ2/σ3（MPa）
-    pub sigma_2_mpa: f64,
-    /// 筒体最大切应力 τ（MPa）
-    pub tau_max_mpa: f64,
-    /// 鞍座最低点周向压缩应力 σ4（MPa）
-    pub sigma_4_mpa: f64,
-    /// 鞍座边角处周向压缩+弯曲组合应力 σ4+σ5（MPa）
-    pub sigma_5_combined_mpa: f64,
-    /// 分项核验清单（5 项）
-    pub checks: Vec<SaddleStressCheckItem>,
-    /// 五项数值公式初算参考是否全部低于对应限值（仅供方案估算参考）
-    pub tentative_all_within_limit: bool,
-    /// 法定合规总结论：`None` 表示存在 `TODO(溯源)` 标准原表系数待人工签核（禁止静默放行）；输入无效时返回 `Some(false)`
-    pub passed: Option<bool>,
-    /// 工程处置与加强建议
-    pub note: String,
-}
-
-/// 严格在 `120° ~ 150°` 已核定包角锚点间进行连续线性插值，严禁向 `90°` 或 `180°` 危险外推
-/// TODO(溯源): NB/T 47042-2014 表 8 完整包角 `90°~180°` 与 `A/R` 参数曲线待对照官方原刊印本签核
-fn interp_angle_k(wrap_deg: f64, k_120: f64, k_150: f64) -> f64 {
-    let theta = wrap_deg.clamp(120.0, 150.0);
-    let t = (theta - 120.0) / 30.0;
-    (k_120 + (k_150 - k_120) * t).max(1e-4)
-}
-
-/// NB/T 47042 双鞍座 Zick 应力校核计算引擎
+/// NB/T 47042 双鞍座 Zick 强度校核计算引擎
 pub struct SaddleZickEngine;
 
 impl SaddleZickEngine {
-    /// 执行 NB/T 47042 L.P. Zick 五项典型截面局部应力与垫板加强校核
+    /// 执行 NB/T 47042-2014 7.7/7.8 Zick 分项应力校核（官标系数真源）
     #[must_use]
     pub fn evaluate(input: &SaddleZickInput) -> SaddleZickResult {
-        let di = input.inner_diameter_mm;
-        let t = input.effective_thickness_mm;
-        let len = input.shell_length_mm;
-        let h_head = input.head_depth_mm.max(0.0);
-        let a = input.saddle_offset_a_mm.max(0.0);
-        let q = input.saddle_load_n.max(0.0);
-        let b = input.saddle_width_b_mm.max(10.0);
-        let p = input.design_pressure_mpa.max(0.0);
-        let sigma_allow = input.allowable_stress_mpa;
-        let sigma_y = input.yield_strength_mpa;
-        let e_mod = input.elastic_modulus_mpa;
-        let phi = input.weld_phi.clamp(0.6, 1.0);
-
-        let inputs_valid = di.is_finite()
-            && t.is_finite()
-            && len.is_finite()
-            && h_head.is_finite()
-            && a.is_finite()
-            && b.is_finite()
-            && q.is_finite()
-            && p.is_finite()
-            && sigma_allow.is_finite()
-            && sigma_y.is_finite()
-            && e_mod.is_finite()
-            && di > 0.0
-            && t > 0.0
-            && len > 2.0 * a
-            && sigma_allow > 0.0
-            && sigma_y > 0.0
-            && e_mod > 0.0;
-
-        if !inputs_valid {
-            return SaddleZickResult {
-                standard: "NB/T 47042-2014 《卧式容器》".to_string(),
-                head_stiffened: false,
-                wear_plate_effective: false,
-                midspan_moment_nmm: 0.0,
-                saddle_moment_nmm: 0.0,
-                sigma_1_mpa: 0.0,
-                sigma_2_mpa: 0.0,
-                tau_max_mpa: 0.0,
-                sigma_4_mpa: 0.0,
-                sigma_5_combined_mpa: 0.0,
-                checks: Vec::new(),
-                tentative_all_within_limit: false,
-                passed: Some(false),
-                note: "输入几何或材料力学参数无效（非有限值或 L ≤ 2A），无法完成 Zick 校核"
-                    .to_string(),
-            };
+        if let Some(reason) = validate_input(input) {
+            return zeroed_result(format!("输入无效：{reason}，无法完成 Zick 校核"));
         }
 
-        let r = (di + t) * 0.5;
-        let l_eff = len + (4.0 / 3.0) * h_head;
-        let head_stiffened = a <= 0.5 * r;
-        let wear_plate_effective = input.has_wear_plate
-            && input.wear_plate_thickness_mm.is_finite()
-            && input.wear_plate_thickness_mm > 0.0
-            && input.wear_plate_width_mm.is_finite()
-            && input.wear_plate_width_mm >= b;
-
-        // 1. Zick 等效弯矩 M1（跨中）与 M2（鞍座处）
-        let m1 = (q * len * 0.25)
-            * ((1.0 + 2.0 * ((r * r - h_head * h_head) / (len * len)))
-                / (1.0 + (4.0 * h_head) / (3.0 * len))
-                - (4.0 * a / len));
-        let m2 = q
-            * a
-            * (1.0
-                - (1.0 - (a / len) + (r * r - h_head * h_head) / (2.0 * a.max(1.0) * len))
-                    / (1.0 + (4.0 * h_head) / (3.0 * len)));
-
-        // Zick 随包角 K 系数（120° / 150° 锚点连续插值，包角越宽则抗弯有效模量 K1 越大、局部系数 K2/K3/K5/K6 越小）
-        // TODO(溯源): NB/T 47042-2014 表 8 全包角 K1~K8 与 K7(A/R, θ) 待对照标准官方原刊印件签核
-        let k1 = interp_angle_k(input.wrap_angle_deg, 0.335, 0.480);
-        let k2 = interp_angle_k(input.wrap_angle_deg, 1.171, 0.799);
-        let k3 = interp_angle_k(input.wrap_angle_deg, 0.880, 0.485);
-        let k5 = interp_angle_k(input.wrap_angle_deg, 0.760, 0.673);
-        let k6 = interp_angle_k(input.wrap_angle_deg, 0.0528, 0.0316);
-
-        let w_section = PI * r * r * t;
-        let sigma_p = (p * r) / (2.0 * t);
-
-        // 项 1：跨中轴向弯曲与内压组合（取拉/压最不利绝对值）
-        let sigma_1_tens = sigma_p + m1.abs() / w_section;
-        let sigma_1_comp = (m1.abs() / w_section - sigma_p).max(0.0);
-        let sigma_1_mpa = sigma_1_tens.max(sigma_1_comp);
-        let sigma_1_tens_limit = sigma_allow * phi;
-        // 轴向受压临界许用：min([σ]^t, 0.125 * E * t / R)
-        let sigma_c_allow = sigma_allow.min(0.125 * e_mod * (t / r));
-        let tent_1 = sigma_1_tens <= sigma_1_tens_limit && sigma_1_comp <= sigma_c_allow;
-
-        // 项 2：鞍座截面轴向局部弯矩（有效弧抗弯模量 k1 * R^2 * t）
-        let t_ax = if wear_plate_effective {
-            t + input.wear_plate_thickness_mm
+        // 基础几何（Ra 用名义厚度口径，b2 不夹窄）
+        let ra = (input.inner_diameter_mm + input.nominal_thickness_mm) * 0.5;
+        let b2 = zb::effective_width_b2_mm(input.saddle_width_b_mm, ra, input.nominal_thickness_mm);
+        let head_stiffened = input.saddle_offset_a_mm <= ra * 0.5;
+        let ring_at_saddle = input
+            .ring
+            .as_ref()
+            .is_some_and(|r| r.location == SaddleZickRingLocation::AtSaddlePlane);
+        let ring_near_saddle = input
+            .ring
+            .as_ref()
+            .is_some_and(|r| r.location == SaddleZickRingLocation::NearSaddlePlane);
+        let dhe = if input.head_effective_thickness_mm > 0.0 {
+            input.head_effective_thickness_mm
         } else {
-            t
+            input.effective_thickness_mm
         };
-        let sigma_2_tens = (m2.abs() / (k1 * r * r * t)) + sigma_p;
-        let sigma_2_comp = ((m2.abs() / (k1 * r * r * t_ax)) - sigma_p).max(0.0);
-        let sigma_2_mpa = sigma_2_tens.max(sigma_2_comp);
-        let tent_2 = sigma_2_tens <= sigma_1_tens_limit && sigma_2_comp <= sigma_c_allow;
 
-        // 项 3：筒体切应力 τ（区分 A <= 0.5R 封头加强 k3 与无加强 k2，无截断连续因子）
-        let shear_span_factor = ((len - 2.0 * a) / l_eff).max(0.0);
-        let tau_max_mpa = if head_stiffened {
-            (k3 * q / (r * t)) * shear_span_factor
+        // 垫板官标三条件（7.7.4.1.1 注：δrn ≥ 0.6δn、b4 ≥ b2、θp ≥ θ+12°）
+        let theta = input.wrap_angle_deg;
+        let theta_p = if input.wear_plate_wrap_angle_deg > 0.0 {
+            input.wear_plate_wrap_angle_deg
         } else {
-            (k2 * q / (r * t)) * shear_span_factor
+            theta
         };
-        let tau_limit = 0.8 * sigma_allow;
-        let tent_3 = tau_max_mpa <= tau_limit;
-
-        // 项 4：鞍座最低点处周向压缩应力 σ4（有效轴向宽度 + 合格垫板折减）
-        let eff_b = if wear_plate_effective {
-            input.wear_plate_width_mm.min(b + 1.56 * (r * t).sqrt())
-        } else {
-            (b + 10.0 * t).min(b + 1.56 * (r * t).sqrt())
-        };
-        let t_comp = if wear_plate_effective {
-            t + input.wear_plate_thickness_mm
-        } else {
-            t
-        };
-        let sigma_4_mpa = (k5 * q) / (t_comp * eff_b);
-        let sigma_4_limit = 0.5 * sigma_y;
-        let tent_4 = sigma_4_mpa <= sigma_4_limit;
-
-        // 项 5：鞍座边角处周向弯曲+压缩组合应力 σ4 + σ5（连续形式，TODO(溯源): K7(A/R, θ) 与短筒体耦合待对照标准原件核定）
-        let t_bend_sq = if wear_plate_effective {
-            t * t + input.wear_plate_thickness_mm.powi(2)
-        } else {
-            t * t
-        };
-        let sigma_5_bend = (3.0 * k6 * q) / t_bend_sq;
-        let sigma_5_combined_mpa = sigma_4_mpa + sigma_5_bend;
-        let sigma_5_limit = 1.25 * sigma_allow;
-        let tent_5 = sigma_5_combined_mpa <= sigma_5_limit;
-
-        let checks = vec![
-            SaddleStressCheckItem {
-                name: "1. 跨中截面轴向组合应力 σ1".to_string(),
-                actual_mpa: sigma_1_mpa,
-                limit_mpa: sigma_1_tens_limit.min(sigma_c_allow),
-                tentative_within_limit: tent_1,
-                passed: None,
+        let (wear_plate_effective, wear_plate_gates) =
+            Self::eval_wear_plate_gates(input, b2, theta, theta_p);
+        let ctx = ZickCtx {
+            ra,
+            b2,
+            k_weld: zb::weld_factor_k(input.welded_to_saddle),
+            head_stiffened,
+            ring_at_saddle,
+            ring_near_saddle,
+            dhe,
+            theta_p,
+            wear_plate_effective,
+            dre_eff: if wear_plate_effective {
+                input.wear_plate_thickness_mm
+            } else {
+                0.0
             },
-            SaddleStressCheckItem {
-                name: "2. 鞍座截面轴向局部应力 σ2/σ3".to_string(),
-                actual_mpa: sigma_2_mpa,
-                limit_mpa: sigma_1_tens_limit.min(sigma_c_allow),
-                tentative_within_limit: tent_2,
-                passed: None,
-            },
-            SaddleStressCheckItem {
-                name: "3. 鞍座截面筒体切应力 τ".to_string(),
-                actual_mpa: tau_max_mpa,
-                limit_mpa: tau_limit,
-                tentative_within_limit: tent_3,
-                passed: None,
-            },
-            SaddleStressCheckItem {
-                name: "4. 鞍座最低点周向压缩应力 σ4".to_string(),
-                actual_mpa: sigma_4_mpa,
-                limit_mpa: sigma_4_limit,
-                tentative_within_limit: tent_4,
-                passed: None,
-            },
-            SaddleStressCheckItem {
-                name: "5. 鞍座边角周向弯压组合 σ4+σ5".to_string(),
-                actual_mpa: sigma_5_combined_mpa,
-                limit_mpa: sigma_5_limit,
-                tentative_within_limit: tent_5,
-                passed: None,
-            },
-        ];
-
-        let tentative_all_within_limit = checks.iter().all(|c| c.tentative_within_limit);
-        let note = if tentative_all_within_limit {
-            format!(
-                "NB/T 47042 双鞍座 Zick 五项初算参考值未超限（A={a:.0}mm, 0.5R={:.0}mm，{}，{}）；因完整 K(A/R,θ) 表待对照标准原件签核 TODO(溯源)，法定结论置 None 需人工复核",
-                0.5 * r,
-                if head_stiffened {
-                    "封头加强有效"
-                } else {
-                    "无封头加强"
-                },
-                if wear_plate_effective {
-                    "加强垫板有效"
-                } else {
-                    "未设有效垫板"
-                }
-            )
-        } else {
-            let failed_names: Vec<&str> = checks
-                .iter()
-                .filter(|c| !c.tentative_within_limit)
-                .map(|c| c.name.as_str())
-                .collect();
-            format!(
-                "初算参考超限项：{}；建议增加鞍座包角至 150°、增设有效宽厚加强垫板（br≥b）、调整 A≤0.5R 或加厚筒体（TODO(溯源)）",
-                failed_names.join("、")
-            )
+            circ_limit: zb::CIRCUMFERENTIAL_ALLOW_FACTOR * input.allowable_stress_mpa,
         };
+
+        let mut checks = Vec::new();
+        let (m1, m2, sigma_axial) = Self::eval_axial(input, &ctx, &mut checks);
+        let (tau, tauh) = Self::eval_shear(input, &ctx, &mut checks);
+        let (sigma5, sigma6, sigma6p) = Self::eval_circumferential(input, &ctx, &mut checks);
+        Self::eval_ring(input, &ctx, &mut checks);
+        Self::eval_web_and_compression(input, &ctx, &mut checks);
+
+        // 汇总结论：任一 false → Some(false)；任一 None → None；全部 Some(true) → Some(true)
+        let any_fail = checks.iter().any(|c| c.passed == Some(false));
+        let any_unchecked = checks.iter().any(|c| c.passed.is_none());
+        let passed = if any_fail {
+            Some(false)
+        } else if any_unchecked {
+            None
+        } else {
+            Some(true)
+        };
+        let s1_worst = sigma_axial
+            .iter()
+            .take(2)
+            .map(|s| s.abs())
+            .fold(0.0, f64::max);
+        let s2_worst = sigma_axial
+            .iter()
+            .skip(2)
+            .map(|s| s.abs())
+            .fold(0.0, f64::max);
+        let note = Self::summary_note(input, &ctx, &wear_plate_gates, passed, &checks);
 
         SaddleZickResult {
-            standard: "NB/T 47042-2014 《卧式容器》".to_string(),
+            standard: zb::NBT47042_2014.to_string(),
             head_stiffened,
+            ring_at_saddle_plane: ring_at_saddle,
             wear_plate_effective,
+            wear_plate_gates,
+            mean_radius_ra_mm: ra,
+            effective_width_b2_mm: b2,
             midspan_moment_nmm: m1,
             saddle_moment_nmm: m2,
-            sigma_1_mpa,
-            sigma_2_mpa,
-            tau_max_mpa,
-            sigma_4_mpa,
-            sigma_5_combined_mpa,
+            sigma_1_mpa: s1_worst,
+            sigma_2_mpa: s2_worst,
+            tau_max_mpa: tau,
+            head_shear_tauh_mpa: tauh,
+            sigma_5_mpa: -sigma5,
+            sigma_6_mpa: -sigma6,
+            sigma_6_prime_mpa: -sigma6p,
             checks,
-            tentative_all_within_limit,
-            passed: None,
+            passed,
             note,
         }
+    }
+
+    /// 评估垫板加强三门禁条件（δre ≥ 0.6δn、b4 ≥ b2、θp ≥ θ+12°）
+    fn eval_wear_plate_gates(
+        input: &SaddleZickInput,
+        b2: f64,
+        theta: f64,
+        theta_p: f64,
+    ) -> (bool, Vec<String>) {
+        if !input.has_wear_plate {
+            return (false, Vec::new());
+        }
+        let dn = input.nominal_thickness_mm;
+        let dre = input.wear_plate_thickness_mm;
+        let b4 = input.wear_plate_width_mm;
+        let g_thk = dre >= zb::ZICK_WEAR_PLATE_MIN_THK_RATIO * dn;
+        let g_width = b4 >= b2;
+        let g_angle = theta_p >= theta + zb::ZICK_WEAR_PLATE_ANGLE_MARGIN_DEG;
+        let gates = vec![
+            format!(
+                "δre={dre:.1}mm {} 0.6δn={:.1}mm",
+                if g_thk { "≥" } else { "<" },
+                0.6 * dn
+            ),
+            format!(
+                "b4={b4:.0}mm {} b2={b2:.0}mm",
+                if g_width { "≥" } else { "<" }
+            ),
+            format!(
+                "垫板包角 θp={theta_p:.0}° {} θ+12°={:.0}°",
+                if g_angle { "≥" } else { "<" },
+                theta + 12.0
+            ),
+        ];
+        (g_thk && g_width && g_angle, gates)
+    }
+
+    /// 7.7.2 轴向弯矩（式(3)~(4)）与轴向应力 σ1~σ4（式(5)~(8)、表 2/表 3）
+    #[allow(clippy::approx_constant)]
+    fn eval_axial(
+        input: &SaddleZickInput,
+        ctx: &ZickCtx,
+        checks: &mut Vec<SaddleZickCheckItem>,
+    ) -> (f64, f64, [f64; 4]) {
+        let axial_input = zb::ZickAxialInput {
+            support_reaction_f_n: input.saddle_load_n,
+            tangent_length_l_mm: input.shell_length_mm,
+            saddle_to_tangent_a_mm: input.saddle_offset_a_mm,
+            mean_radius_ra_mm: ctx.ra,
+            head_depth_hi_mm: input.head_depth_mm,
+            effective_thk_de_mm: input.effective_thickness_mm,
+            design_pressure_mpa: input.design_pressure_mpa,
+        };
+        // A > 0 时直接调用官标式(3)/(4)；A → 0 时使用式(4) 展开极限避免 0·∞ = NaN
+        let (m1, m2) = if input.saddle_offset_a_mm > 1e-9 {
+            zb::axial_moments(&axial_input)
+        } else {
+            let l = input.shell_length_mm;
+            let hi = input.head_depth_mm;
+            let denom = 1.0 + 4.0 * hi / (3.0 * l);
+            let m1_lim = input.saddle_load_n * l / 4.0
+                * ((1.0 + 2.0 * (ctx.ra * ctx.ra - hi * hi) / (l * l)) / denom);
+            let m2_lim = input.saddle_load_n * (ctx.ra * ctx.ra - hi * hi) / (2.0 * l * denom);
+            (m1_lim, m2_lim)
+        };
+        let axial_cond = if ctx.head_stiffened || ctx.ring_at_saddle {
+            zb::ZickAxialCondition::ReinforcedOrCloseSaddle
+        } else {
+            zb::ZickAxialCondition::UnreinforcedFarSaddle
+        };
+        let t_limit = input.weld_phi * input.allowable_stress_mpa;
+        let c_limit = axial_compressive_allow_mpa(input, ctx.ra);
+        let sigma_axial = match zb::find_k1_k2(axial_cond, input.wrap_angle_deg) {
+            Some((k1, k2)) => {
+                let sig = if input.saddle_offset_a_mm > 1e-9 {
+                    zb::axial_stresses(&axial_input, k1, k2)
+                } else {
+                    let mem =
+                        input.design_pressure_mpa * ctx.ra / (2.0 * input.effective_thickness_mm);
+                    let d0 = 3.14 * ctx.ra * ctx.ra * input.effective_thickness_mm;
+                    [
+                        mem - m1 / d0,
+                        mem + m1 / d0,
+                        mem - m2 / (k1 * d0),
+                        mem + m2 / (k2 * d0),
+                    ]
+                };
+                for (i, &lb) in AXIAL_LABELS.iter().enumerate() {
+                    let (v, lim, side) = if sig[i] >= 0.0 {
+                        (sig[i], t_limit, "拉")
+                    } else {
+                        (-sig[i], c_limit, "压")
+                    };
+                    let extra = if sig[i] < 0.0 {
+                        "；受压限值按弹性保守近似 min([σ]ᵗ, 0.125Eᵗδe/Ra)"
+                    } else {
+                        ""
+                    };
+                    push_check(
+                        checks,
+                        format!("{lb} 轴向应力"),
+                        "式(5)~(8)、表2/表3",
+                        v,
+                        lim,
+                        Some(v <= lim),
+                        format!("σ={:+.2} MPa（{side}侧{extra}）", sig[i]),
+                    );
+                }
+                sig
+            }
+            None => {
+                push_check(
+                    checks,
+                    "σ1~σ4 轴向应力",
+                    "式(5)~(8)、表2/表3",
+                    0.0,
+                    0.0,
+                    None,
+                    format!(
+                        "包角 {}° 在表2 无对应行（仅 120/135/150°），分项未校核",
+                        input.wrap_angle_deg
+                    ),
+                );
+                [0.0; 4]
+            }
+        };
+        (m1, m2, sigma_axial)
+    }
+
+    /// 7.7.3 切向剪应力 τ（式(9)/(10)、表 4）与近封头剪应力 τh（式(11)~(15)）
+    fn eval_shear(
+        input: &SaddleZickInput,
+        ctx: &ZickCtx,
+        checks: &mut Vec<SaddleZickCheckItem>,
+    ) -> (f64, f64) {
+        let shear_cond = if ctx.ring_at_saddle {
+            zb::ZickShearCondition::RingAtSaddle
+        } else if ctx.head_stiffened {
+            zb::ZickShearCondition::HeadStiffened
+        } else {
+            zb::ZickShearCondition::NoRingFarOrNearRing
+        };
+        let shear_limit = zb::SHEAR_ALLOW_FACTOR * input.allowable_stress_mpa;
+        let Some(row) = zb::find_k3_k4_row(shear_cond, input.wrap_angle_deg) else {
+            push_check(
+                checks,
+                "τ 筒体切向剪应力",
+                "式(9)/(10)、表4",
+                0.0,
+                0.0,
+                None,
+                format!("包角 {}° 在表4 无对应行，分项未校核", input.wrap_angle_deg),
+            );
+            return (0.0, 0.0);
+        };
+        let f_n = input.saddle_load_n;
+        let de = input.effective_thickness_mm;
+        let (tau, tau_note) = match shear_cond {
+            zb::ZickShearCondition::NoRingFarOrNearRing => (
+                zb::tangential_shear_far_saddle(
+                    f_n,
+                    row.k3,
+                    ctx.ra,
+                    de,
+                    input.shell_length_mm,
+                    input.saddle_offset_a_mm,
+                    input.head_depth_mm,
+                ),
+                "远封头无加强（式(9)）",
+            ),
+            zb::ZickShearCondition::RingAtSaddle => (
+                zb::tangential_shear_head_strengthened(f_n, row.k3, ctx.ra, de),
+                "鞍座平面有加强圈（式(10)形，K3=0.319）",
+            ),
+            zb::ZickShearCondition::HeadStiffened => (
+                zb::tangential_shear_head_strengthened(f_n, row.k3, ctx.ra, de),
+                "近封头被封头加强（式(10)）",
+            ),
+        };
+        push_check(
+            checks,
+            "τ 筒体切向剪应力",
+            "式(9)/(10)、表4",
+            tau,
+            shear_limit,
+            Some(tau <= shear_limit),
+            format!("{tau_note}，K3={:.3}", row.k3),
+        );
+        let mut tauh = 0.0;
+        if ctx.head_stiffened
+            && let Some(k4) = row.k4
+        {
+            tauh = zb::head_tangential_shear(f_n, k4, ctx.ra, ctx.dhe);
+            let sigma_h = Self::head_stress(input, ctx.dhe);
+            let head_limit = zb::HEAD_SHEAR_ALLOW_FACTOR * input.allowable_stress_mpa - sigma_h;
+            push_check(
+                checks,
+                "τh 封头切向剪应力",
+                "式(11)/(12)、表4",
+                tauh,
+                head_limit,
+                Some(tauh <= head_limit),
+                format!(
+                    "σh={sigma_h:+.2} MPa（{}，式(13)/(14)/(15)），K4={k4:.3}",
+                    input.head_kind.label()
+                ),
+            );
+        }
+        (tau, tauh)
+    }
+
+    /// 7.7.4.1 / 7.7.4.2.2 周向应力 σ5 / σ6 / σ6′（式(16)~(23)、表 5）
+    fn eval_circumferential(
+        input: &SaddleZickInput,
+        ctx: &ZickCtx,
+        checks: &mut Vec<SaddleZickCheckItem>,
+    ) -> (f64, f64, f64) {
+        // 7.7.4.2.1：加强圈位于鞍座平面内时，周向弯矩由组合截面承受，校核 σ7/σ8（见 eval_ring）
+        if ctx.ring_at_saddle {
+            return (0.0, 0.0, 0.0);
+        }
+        let theta = input.wrap_angle_deg;
+        // 7.7.4.2.2 d)：加强圈靠近鞍座平面时，K6 按表 5 中 A/Ra ≤ 0.5 查取
+        let k6_ratio = if ctx.ring_near_saddle {
+            0.5
+        } else {
+            input.saddle_offset_a_mm / ctx.ra
+        };
+        let (Some(k5), Some(k6)) = (zb::find_k5(theta), zb::find_k6(theta, k6_ratio)) else {
+            push_check(
+                checks,
+                "σ5/σ6 周向应力",
+                "式(16)~(23)、表5",
+                0.0,
+                0.0,
+                None,
+                format!("包角 {theta}° 在表5 无对应行，分项未校核"),
+            );
+            return (0.0, 0.0, 0.0);
+        };
+        let f_n = input.saddle_load_n;
+        let de = input.effective_thickness_mm;
+        let len = input.shell_length_mm;
+        let sigma5 = if ctx.wear_plate_effective {
+            zb::sigma5_with_wear_plate(f_n, k5, ctx.k_weld, de, ctx.dre_eff, ctx.b2)
+        } else {
+            zb::sigma5_circumferential(f_n, k5, ctx.k_weld, de, ctx.b2)
+        };
+        let weld_label = if input.welded_to_saddle {
+            "焊于鞍座"
+        } else {
+            "座放式"
+        };
+        let pad_label = if ctx.wear_plate_effective {
+            "垫板复合厚度 δe+δre"
+        } else {
+            "无有效垫板"
+        };
+        push_check(
+            checks,
+            "σ5 横截面最低点周向应力",
+            if ctx.wear_plate_effective {
+                "式(19)"
+            } else {
+                "式(16)"
+            },
+            -sigma5,
+            input.allowable_stress_mpa,
+            Some(-sigma5 <= input.allowable_stress_mpa),
+            format!("压缩应力；{weld_label}，K5={k5:.3}，{pad_label}"),
+        );
+
+        let l_over_ra = len / ctx.ra;
+        let use_long = l_over_ra >= 8.0;
+        let sigma6 = match (use_long, ctx.wear_plate_effective) {
+            (true, true) => zb::sigma6_long_with_wear_plate(f_n, k6, de, ctx.dre_eff, ctx.b2),
+            (false, true) => {
+                zb::sigma6_short_with_wear_plate(f_n, k6, de, ctx.dre_eff, ctx.b2, len, ctx.ra)
+            }
+            (true, false) => zb::sigma6_long_body(f_n, k6, de, ctx.b2),
+            (false, false) => zb::sigma6_short_body(f_n, k6, de, ctx.b2, len, ctx.ra),
+        };
+        let f6 = match (use_long, ctx.wear_plate_effective) {
+            (true, true) => "式(20)",
+            (false, true) => "式(21)",
+            (true, false) => "式(17)",
+            (false, false) => "式(18)",
+        };
+        let ratio_note = if ctx.ring_near_saddle {
+            "靠近鞍座加强圈按 A/Ra≤0.5 查表5".to_string()
+        } else {
+            format!("K6 按 A/Ra={:.3} 档位", k6_ratio)
+        };
+        push_check(
+            checks,
+            "σ6 鞍座边角周向组合应力",
+            format!("{f6}、表5（{ratio_note}）"),
+            -sigma6,
+            ctx.circ_limit,
+            Some(-sigma6 <= ctx.circ_limit),
+            format!(
+                "压缩组合（膜+弯曲）；L/Ra={l_over_ra:.3}（{}），K6={k6:.3}，{pad_label}",
+                if use_long {
+                    "≥8 取式(17)/(20)"
+                } else {
+                    "<8 取式(18)/(21)"
+                }
+            ),
+        );
+
+        // 式(22)/(23)：有效垫板边缘处的圆筒周向应力 σ6′（分母用圆筒有效厚度 δe，K6′ 按垫板包角查表 5）
+        let mut sigma6p = 0.0;
+        if ctx.wear_plate_effective {
+            let f6p = if use_long { "式(22)" } else { "式(23)" };
+            let (k6p_opt, angle_used) = match zb::find_k6(ctx.theta_p, k6_ratio) {
+                Some(v) => (Some(v), ctx.theta_p),
+                None => (
+                    zb::find_k6(theta + zb::ZICK_WEAR_PLATE_ANGLE_MARGIN_DEG, k6_ratio),
+                    theta + 12.0,
+                ),
+            };
+            if let Some(k6p) = k6p_opt {
+                sigma6p = if use_long {
+                    zb::sigma6_long_body(f_n, k6p, de, ctx.b2)
+                } else {
+                    zb::sigma6_short_body(f_n, k6p, de, ctx.b2, len, ctx.ra)
+                };
+                push_check(
+                    checks,
+                    "σ6′ 垫板边缘周向应力",
+                    format!("{f6p}（K6′ 按垫板包角 {angle_used:.0}° 查表5）"),
+                    -sigma6p,
+                    ctx.circ_limit,
+                    Some(-sigma6p <= ctx.circ_limit),
+                    format!("垫板边缘处圆筒本体按有效厚度 δe={de:.1}mm 校核，K6′={k6p:.3}"),
+                );
+            } else {
+                push_check(
+                    checks,
+                    "σ6′ 垫板边缘周向应力",
+                    format!("{f6p}、表5"),
+                    0.0,
+                    0.0,
+                    None,
+                    format!("垫板包角 {:.0}° 在表5 无对应行，分项未校核", ctx.theta_p),
+                );
+            }
+        }
+        (sigma5, sigma6, sigma6p)
+    }
+
+    /// 7.7.4.2 加强圈组合截面 σ7 / σ8（式(24)/(25)、表 6）
+    fn eval_ring(input: &SaddleZickInput, ctx: &ZickCtx, checks: &mut Vec<SaddleZickCheckItem>) {
+        let Some(ring) = &input.ring else { return };
+        if ring.combined_area_a0_mm2 <= 0.0
+            || ring.combined_inertia_i0_mm4 <= 0.0
+            || ring.ring_allowable_mpa <= 0.0
+        {
+            push_check(
+                checks,
+                "σ7/σ8 加强圈周向应力",
+                "式(24)/(25)、表6",
+                0.0,
+                0.0,
+                None,
+                "加强圈组合截面参数（A0/I0/[σ]ᵗ_r）不完整，分项未校核",
+            );
+            return;
+        }
+        let loc = match ring.location {
+            SaddleZickRingLocation::AtSaddlePlane => zb::ZickRingLocation::AtSaddlePlane,
+            SaddleZickRingLocation::NearSaddlePlane => zb::ZickRingLocation::NearSaddlePlane,
+        };
+        let side = match ring.side {
+            SaddleZickRingSide::Inner => zb::ZickRingSide::Inner,
+            SaddleZickRingSide::Outer => zb::ZickRingSide::Outer,
+        };
+        let sec = zb::ZickRingSectionInput {
+            combined_area_a0_mm2: ring.combined_area_a0_mm2,
+            combined_inertia_i0_mm4: ring.combined_inertia_i0_mm4,
+            dist_e_mm: ring.dist_e_mm,
+            dist_d_mm: ring.dist_d_mm,
+        };
+        let theta = input.wrap_angle_deg;
+        if let (Some((k7, k8)), Some((c4, c5))) =
+            (zb::find_k7_k8(loc, theta), zb::find_c4_c5(loc, side, theta))
+        {
+            let s7 = zb::sigma7_ring_shell(input.saddle_load_n, k7, k8, c4, ctx.ra, &sec);
+            let s8 = zb::sigma8_ring_edge(input.saddle_load_n, k7, k8, c5, ctx.ra, &sec);
+            push_check(
+                checks,
+                "σ7 加强圈处筒体周向应力",
+                "式(24)、表6",
+                s7.abs(),
+                ctx.circ_limit,
+                Some(s7.abs() <= ctx.circ_limit),
+                format!("σ7={s7:+.2} MPa；K7={k7:.3}、K8={k8:.3}、C4={c4:+.0}"),
+            );
+            let ring_limit = zb::CIRCUMFERENTIAL_ALLOW_FACTOR * ring.ring_allowable_mpa;
+            push_check(
+                checks,
+                "σ8 加强圈边缘周向应力",
+                "式(25)、表6",
+                s8.abs(),
+                ring_limit,
+                Some(s8.abs() <= ring_limit),
+                format!(
+                    "σ8={s8:+.2} MPa；C5={c5:+.0}，限值 1.25[σ]ᵗ_r（{:.0} MPa）",
+                    ring.ring_allowable_mpa
+                ),
+            );
+        } else {
+            push_check(
+                checks,
+                "σ7/σ8 加强圈周向应力",
+                "式(24)/(25)、表6",
+                0.0,
+                0.0,
+                None,
+                format!("包角 {theta}° 或加强圈位置在表6 无对应行，分项未校核"),
+            );
+        }
+    }
+
+    /// 7.8 腹板水平拉应力 σ9（式(26)~(29)）与鞍座压应力 σsa / σsa^t（式(30)~(33)）
+    fn eval_web_and_compression(
+        input: &SaddleZickInput,
+        ctx: &ZickCtx,
+        checks: &mut Vec<SaddleZickCheckItem>,
+    ) {
+        let theta = input.wrap_angle_deg;
+        let k9 = zb::find_k9(theta);
+        let h_s = (input.saddle_height_h_mm > 0.0)
+            .then(|| zb::web_effective_height_mm(input.saddle_height_h_mm, ctx.ra));
+        if let (Some(hs), Some(sa_allow), Some(k9v)) =
+            (h_s, input.saddle_material_allowable_mpa, k9)
+            && input.web_thickness_b0_mm > 0.0
+            && sa_allow > 0.0
+        {
+            let fs = zb::web_horizontal_force(input.saddle_load_n, k9v);
+            let sigma9 = if ctx.wear_plate_effective {
+                zb::web_stress_with_wear_plate(
+                    fs,
+                    hs,
+                    input.web_thickness_b0_mm,
+                    ctx.b2,
+                    ctx.dre_eff,
+                )
+            } else {
+                zb::web_stress_plain(fs, hs, input.web_thickness_b0_mm)
+            };
+            let web_limit = zb::WEB_STRESS_ALLOW_FACTOR * sa_allow;
+            push_check(
+                checks,
+                "σ9 鞍座腹板水平拉应力",
+                if ctx.wear_plate_effective {
+                    "式(26)/(28)、表8"
+                } else {
+                    "式(26)/(27)、表8"
+                },
+                sigma9,
+                web_limit,
+                Some(sigma9 <= web_limit),
+                format!("Hs=min(H,Ra/3)={hs:.0}mm，K9={k9v:.3}，限值 (2/3)[σ]_sa（表1）"),
+            );
+        } else if input.saddle_material_allowable_mpa.is_some()
+            || input.web_thickness_b0_mm > 0.0
+            || input.saddle_height_h_mm > 0.0
+        {
+            let note = if k9.is_none() {
+                format!("包角 {theta}° 在表8 无对应行，分项未校核")
+            } else {
+                "[σ]_sa、腹板高度 H 或腹板厚 b0 未完整给出，分项未校核".to_string()
+            };
+            push_check(
+                checks,
+                "σ9 鞍座腹板水平拉应力",
+                "式(26)~(28)、表8",
+                0.0,
+                0.0,
+                None,
+                note,
+            );
+        }
+
+        let Some(comp) = &input.saddle_compression else {
+            return;
+        };
+        if comp.compression_area_asa_mm2 <= 0.0
+            || comp.section_modulus_zr_mm3 <= 0.0
+            || comp.saddle_allowable_mpa <= 0.0
+        {
+            push_check(
+                checks,
+                "σsa 鞍座压应力",
+                "式(30)~(33)",
+                0.0,
+                0.0,
+                None,
+                "腹板与筋板组合截面（Asa/Zr/[σ]_sa）参数不完整，分项未校核",
+            );
+            return;
+        }
+        if comp.seismic_force_fev_n > 0.0 {
+            let zc = zb::ZickSaddleCompressionInput {
+                support_reaction_f_n: input.saddle_load_n,
+                seismic_force_fev_n: comp.seismic_force_fev_n,
+                friction_force_ffs_n: comp.friction_force_ffs_n,
+                saddle_height_h_mm: comp.saddle_height_h_mm,
+                shell_center_height_hv_mm: comp.shell_center_height_hv_mm,
+                compression_area_asa_mm2: comp.compression_area_asa_mm2,
+                section_modulus_zr_mm3: comp.section_modulus_zr_mm3,
+                tangent_length_l_mm: input.shell_length_mm,
+                saddle_to_tangent_a_mm: input.saddle_offset_a_mm,
+            };
+            let sliding = comp.seismic_force_fev_n > comp.friction_force_ffs_n;
+            let sigma_sa = if sliding {
+                zb::saddle_compression_seismic_sliding(&zc)
+            } else {
+                zb::saddle_compression_seismic_within_friction(&zc)
+            };
+            // 式(33)：地震工况许用压应力为 K0·[σ]_sa（K0 = 1.2）
+            let sa_limit = zb::ZICK_LOAD_COMBINATION_FACTOR_K0 * comp.saddle_allowable_mpa;
+            push_check(
+                checks,
+                "σsa 鞍座压应力（地震工况）",
+                if sliding {
+                    "式(31)/(33)"
+                } else {
+                    "式(30)/(33)"
+                },
+                -sigma_sa,
+                sa_limit,
+                Some(-sigma_sa <= sa_limit),
+                format!(
+                    "FEv={:.0}N {} Ffs={:.0}N（{}），限值 K0[σ]_sa=1.2×{:.0} MPa",
+                    comp.seismic_force_fev_n,
+                    if sliding { ">" } else { "≤" },
+                    comp.friction_force_ffs_n,
+                    if sliding { "滑动工况" } else { "未滑动" },
+                    comp.saddle_allowable_mpa
+                ),
+            );
+        }
+        if comp.thermal_friction_coeff > 0.0 {
+            let sigma_th = zb::saddle_compression_thermal(
+                input.saddle_load_n,
+                comp.thermal_friction_coeff,
+                comp.saddle_height_h_mm,
+                comp.compression_area_asa_mm2,
+                comp.section_modulus_zr_mm3,
+            );
+            push_check(
+                checks,
+                "σsaᵗ 鞍座压应力（温度变化）",
+                "式(32)/(33)",
+                -sigma_th,
+                comp.saddle_allowable_mpa,
+                Some(-sigma_th <= comp.saddle_allowable_mpa),
+                format!(
+                    "静摩擦系数 f={:.2}，限值 [σ]_sa",
+                    comp.thermal_friction_coeff
+                ),
+            );
+        }
+    }
+
+    fn head_stress(input: &SaddleZickInput, dhe: f64) -> f64 {
+        let di = input.inner_diameter_mm;
+        match input.head_kind {
+            SaddleZickHeadKind::Elliptical => {
+                zb::elliptical_head_stress(input.design_pressure_mpa, di, input.head_depth_mm, dhe)
+            }
+            SaddleZickHeadKind::Torispherical => {
+                zb::torispherical_head_stress(input.design_pressure_mpa, di, di, di * 0.1, dhe)
+            }
+            SaddleZickHeadKind::Hemispherical => {
+                zb::hemispherical_head_stress(input.design_pressure_mpa, di, dhe)
+            }
+        }
+    }
+
+    fn summary_note(
+        input: &SaddleZickInput,
+        ctx: &ZickCtx,
+        wear_plate_gates: &[String],
+        passed: Option<bool>,
+        checks: &[SaddleZickCheckItem],
+    ) -> String {
+        let mut parts = vec![if ctx.head_stiffened {
+            "A ≤ Ra/2 近封头（封头加强有效）".to_string()
+        } else {
+            "A > Ra/2 远封头".to_string()
+        }];
+        if ctx.ring_at_saddle {
+            parts.push("鞍座平面设加强圈（轴向 K=1、剪切 K3=0.319、周向按 σ7/σ8）".to_string());
+        } else if ctx.ring_near_saddle {
+            parts.push("加强圈靠近鞍座（σ6 按 A/Ra≤0.5 查表5 并补核 σ7/σ8）".to_string());
+        }
+        parts.push(if input.has_wear_plate {
+            if ctx.wear_plate_effective {
+                format!("垫板有效（{}）", wear_plate_gates.join("，"))
+            } else {
+                format!(
+                    "垫板不满足官标有效条件（{}），σ5/σ6/σ9 按无垫板校核",
+                    wear_plate_gates.join("，")
+                )
+            }
+        } else {
+            "未设垫板".to_string()
+        });
+        let failed: Vec<&str> = checks
+            .iter()
+            .filter(|c| c.passed == Some(false))
+            .map(|c| c.name.as_str())
+            .collect();
+        let unchecked: Vec<&str> = checks
+            .iter()
+            .filter(|c| c.passed.is_none())
+            .map(|c| c.name.as_str())
+            .collect();
+        match passed {
+            Some(true) => parts.push("全部适用分项校核通过".to_string()),
+            Some(false) => parts.push(format!("超限分项：{}", failed.join("、"))),
+            None => parts.push(format!(
+                "未校核分项（须人工复核）：{}",
+                unchecked.join("、")
+            )),
+        }
+        parts.join("；")
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_saddle_zick_golden_cases() {
-        // 算例 1：常规碳钢储罐（手算基准对比，并核验 TODO(溯源) 下法定 passed 恒为 None 禁盲签）
-        let base_in = SaddleZickInput::default();
-        let res1 = SaddleZickEngine::evaluate(&base_in);
-        assert!(
-            res1.passed.is_none(),
-            "存在 TODO(溯源) 系数前法定 passed 必须为 None"
-        );
-        assert!(
-            res1.tentative_all_within_limit,
-            "常规储罐初算应不超限: {}",
-            res1.note
-        );
-        assert!(!res1.head_stiffened);
-        assert!(!res1.wear_plate_effective);
-        assert_eq!(res1.checks.len(), 5);
-        // 与独立手算比对 M1 / M2 / σ1 / σ2 / τ / σ4 / σ4+σ5 数值精度
-        assert!((res1.midspan_moment_nmm - 1.9371e8).abs() < 2.0e5);
-        assert!((res1.saddle_moment_nmm - 3.1289e7).abs() < 2.0e5);
-        assert!((res1.sigma_1_mpa - 46.13).abs() < 0.2);
-        assert!((res1.sigma_2_mpa - 47.69).abs() < 0.2);
-        assert!((res1.tau_max_mpa - 10.40).abs() < 0.2);
-        assert!((res1.sigma_4_mpa - 30.62).abs() < 0.2);
-        assert!((res1.sigma_5_combined_mpa - 208.42).abs() < 0.5);
-
-        // 算例 2：靠近封头（A=500 <= 0.5*R=603.5），启用封头加强系数 k3 后切应力较同位置无加强明显降低
-        let mut stiff_in = base_in.clone();
-        stiff_in.saddle_offset_a_mm = 500.0;
-        let res2 = SaddleZickEngine::evaluate(&stiff_in);
-        assert!(res2.head_stiffened);
-        assert!((res2.tau_max_mpa - 9.15).abs() < 0.25);
-
-        // 算例 3：增大包角由 120° 增至 150°，局部应力 σ2 / τ / σ4 / σ5 全部严格下降；180° 钳位不外推
-        let mut ang150 = base_in.clone();
-        ang150.wrap_angle_deg = 150.0;
-        let res3 = SaddleZickEngine::evaluate(&ang150);
-        assert!(res3.sigma_2_mpa < res1.sigma_2_mpa);
-        assert!(res3.tau_max_mpa < res1.tau_max_mpa);
-        assert!(res3.sigma_4_mpa < res1.sigma_4_mpa);
-        assert!(res3.sigma_5_combined_mpa < res1.sigma_5_combined_mpa);
-
-        let mut ang180 = base_in.clone();
-        ang180.wrap_angle_deg = 180.0;
-        let res180 = SaddleZickEngine::evaluate(&ang180);
-        assert!((res180.sigma_5_combined_mpa - res3.sigma_5_combined_mpa).abs() < 1e-6);
-
-        // 算例 4：重载薄壁大跨度超限 → 零宽无效垫板仍超限 → 满足宽度 br>=b 垫板后恢复不超限
-        let heavy_no_pad = SaddleZickInput {
-            inner_diameter_mm: 3200.0,
-            effective_thickness_mm: 10.0,
-            shell_length_mm: 12_000.0,
-            saddle_offset_a_mm: 950.0,
-            saddle_load_n: 520_000.0,
-            wrap_angle_deg: 120.0,
-            saddle_width_b_mm: 240.0,
-            has_wear_plate: false,
-            ..SaddleZickInput::default()
-        };
-        let r4_fail = SaddleZickEngine::evaluate(&heavy_no_pad);
-        assert!(
-            !r4_fail.tentative_all_within_limit,
-            "重载薄壁未设垫板应超限"
-        );
-
-        let mut invalid_zero_width_pad = heavy_no_pad.clone();
-        invalid_zero_width_pad.has_wear_plate = true;
-        invalid_zero_width_pad.wear_plate_thickness_mm = 16.0;
-        invalid_zero_width_pad.wear_plate_width_mm = 0.0;
-        let r4_bad_pad = SaddleZickEngine::evaluate(&invalid_zero_width_pad);
-        assert!(!r4_bad_pad.wear_plate_effective);
-        assert!((r4_bad_pad.sigma_5_combined_mpa - r4_fail.sigma_5_combined_mpa).abs() < 1e-6);
-
-        let mut heavy_with_pad = heavy_no_pad;
-        heavy_with_pad.has_wear_plate = true;
-        heavy_with_pad.wear_plate_thickness_mm = 16.0;
-        heavy_with_pad.wear_plate_width_mm = 420.0;
-        let r4_pass = SaddleZickEngine::evaluate(&heavy_with_pad);
-        assert!(r4_pass.wear_plate_effective);
-        assert!(r4_pass.sigma_4_mpa < r4_fail.sigma_4_mpa);
-        assert!(r4_pass.sigma_5_combined_mpa < r4_fail.sigma_5_combined_mpa);
-
-        // 算例 5：无效几何输入返回明确失败 Some(false)
-        let mut bad_in = base_in;
-        bad_in.shell_length_mm = 1500.0;
-        let bad_res = SaddleZickEngine::evaluate(&bad_in);
-        assert_eq!(bad_res.passed, Some(false));
-    }
-}
+#[path = "saddle_zick_tests.rs"]
+mod saddle_zick_tests;
