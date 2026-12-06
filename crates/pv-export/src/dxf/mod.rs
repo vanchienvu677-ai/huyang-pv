@@ -1,6 +1,7 @@
 //! AutoCAD R12 (AC1009) 2D 工程图与制造排板图导出子模块
 
 pub mod details;
+pub mod details_nameplate_ground;
 pub mod dialog_sheets;
 pub mod fabrication;
 pub mod foundation;
@@ -1246,6 +1247,8 @@ mod tests {
                     axial_offset_mm: 1200.0,
                     angle_deg: 0.0,
                     axial_datum: pv_model::AxialDatum::HeadTangent,
+                    burst_pressure_mpa: None,
+                    relief_supply_mode: pv_model::ReliefSupplyMode::Unspecified,
                 },
                 visual: Default::default(),
                 mfg: Default::default(),

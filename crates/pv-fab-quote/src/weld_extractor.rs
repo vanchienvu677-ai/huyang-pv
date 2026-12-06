@@ -126,57 +126,11 @@ pub(crate) fn resolved_tubesheet_kind(
     }
 }
 
-/// 根据复层不锈钢牌号推导过渡层与复层盖面推荐焊材
-fn clad_consumable_tags(clad_grade: &str) -> (String, String) {
-    let up = clad_grade.to_ascii_uppercase();
-    if up.contains("316") || up.contains("022CR17") || up.contains("S316") {
-        (
-            "E309MoL-16 / ER309MoL".to_string(),
-            "E316L-16 / ER316L".to_string(),
-        )
-    } else if up.contains("304") || up.contains("06CR19") || up.contains("S304") {
-        (
-            "E309L-16 / ER309L".to_string(),
-            "E308L-16 / ER308L".to_string(),
-        )
-    } else {
-        (
-            "高合金过渡层焊材 (NB/T 47015)".to_string(),
-            format!("{clad_grade} 匹配耐蚀复层焊材"),
-        )
-    }
-}
+/// 复合板焊材推导辅助子模块（见 `weld_extractor_material.rs`）
+#[path = "weld_extractor_material.rs"]
+mod material;
 
-/// 解析主构件有效焊接材料与复合板扩展属性（消费 `doc.get_clad(mc.id)`）
-fn resolve_component_weld_material(
-    doc: &PvDocument,
-    mc: &pv_model::MainComponent,
-    base_cls: &MaterialClassification,
-) -> (String, MaterialGroup, Option<String>, Option<String>, bool) {
-    let clad = doc.get_clad(mc.id);
-    if clad.is_active() {
-        let (trans_tag, over_tag) = clad_consumable_tags(&clad.clad_material);
-        (
-            clad.combined_material(&base_cls.normalized_grade),
-            MaterialGroup::CladPlate {
-                base_grade: base_cls.normalized_grade.clone(),
-                clad_grade: clad.clad_material,
-                clad_thickness_mm: clad.clad_thickness_mm,
-            },
-            Some(trans_tag),
-            Some(over_tag),
-            true,
-        )
-    } else {
-        (
-            base_cls.normalized_grade.clone(),
-            base_cls.group.clone(),
-            None,
-            None,
-            false,
-        )
-    }
-}
+use material::resolve_component_weld_material;
 
 /// 焊缝提取配置参数（钢板定尺宽度/长度，用于推导筒节分段与 A/B 类焊缝条数）
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1034,15 +988,38 @@ impl WeldExtractor {
                             });
                             seq += 1;
                         }
-                        AttachmentKind::NameplateAndGround { has_ground_lug, .. } => {
-                            let weld_len = if *has_ground_lug { 420.0 } else { 320.0 };
+                        // 铭牌支架 / 静电接地板（含旧组合节点兜底）E 类角焊缝
+                        AttachmentKind::NameplateBracket { .. }
+                        | AttachmentKind::GroundLug { .. }
+                        | AttachmentKind::NameplateAndGround { .. } => {
+                            // 旧组合节点兜底按是否含接地极区分焊缝长度（新变体不借用旧字段）
+                            let legacy_has_ground = matches!(
+                                att.kind,
+                                AttachmentKind::NameplateAndGround {
+                                    has_ground_lug: true,
+                                    ..
+                                }
+                            );
+                            let (seam_name, thickness_mm, weld_len) = match att.kind {
+                                AttachmentKind::NameplateBracket { .. } => {
+                                    (format!("{} 铭牌支架E类角焊缝", att.name), 3.0, 320.0)
+                                }
+                                AttachmentKind::GroundLug { .. } => {
+                                    (format!("{} 静电接地板E类角焊缝", att.name), 5.0, 100.0)
+                                }
+                                _ => (
+                                    format!("{} 支架及接地极E类角焊缝", att.name),
+                                    5.0,
+                                    if legacy_has_ground { 420.0 } else { 320.0 },
+                                ),
+                            };
                             seams.push(WeldSeamRecord {
                                 id: format!("W-{seq:03}"),
-                                name: format!("{} 支架及接地极E类角焊缝", att.name),
+                                name: seam_name,
                                 weld_class: WeldClass::ClassE,
-                                material: att_cls.normalized_grade,
+                                material: att_cls.normalized_grade.clone(),
                                 material_group: att_cls.group,
-                                thickness_mm: 5.0,
+                                thickness_mm,
                                 length_mm: weld_len,
                                 groove_type: GrooveType::FilletSingle,
                                 primary_process: WeldProcess::Smaw,

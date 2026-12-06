@@ -1227,26 +1227,17 @@ pub(super) fn project_assembly_front_view(
                     }
                 }
                 AttachmentKind::PreWeldClip { .. } => {}
-                AttachmentKind::NameplateAndGround {
-                    axial_offset_mm,
-                    angle_deg,
-                    insulation_thickness_mm,
-                    ..
-                } => {
-                    let z_np = cursor + axial_offset_mm;
-                    let sign = front_view_side_sign(is_vertical, *angle_deg);
-                    let standoff = (insulation_thickness_mm + 45.0).clamp(45.0, 260.0);
-                    let r0 = sign * parent_r;
-                    let r1 = sign * (parent_r + standoff);
-                    sheet.add_polyline(
-                        "PV_OUTLINE",
-                        vec![
-                            to_xy(z_np - 70.0, r0),
-                            to_xy(z_np - 70.0, r1),
-                            to_xy(z_np + 70.0, r1),
-                            to_xy(z_np + 70.0, r0),
-                        ],
-                        false,
+                // 独立铭牌支架 / 独立静电接地板 / 旧组合节点：统一绘制核（新模块薄调用）
+                AttachmentKind::NameplateBracket { .. }
+                | AttachmentKind::GroundLug { .. }
+                | AttachmentKind::NameplateAndGround { .. } => {
+                    super::nameplate_ground_front::draw_nameplate_family_front(
+                        sheet,
+                        &to_xy,
+                        cursor,
+                        parent_r,
+                        is_vertical,
+                        &att.kind,
                     );
                 }
                 AttachmentKind::LevelGauge {

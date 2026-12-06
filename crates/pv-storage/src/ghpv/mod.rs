@@ -15,6 +15,10 @@ mod import;
 mod import_attachments;
 mod import_attachments_ext;
 mod import_components;
+/// 3190 旧组合铭牌迁移回归（独立子模块，主测试文件已贴行数棘轮上限）
+#[cfg(test)]
+#[path = "nameplate_migration_tests.rs"]
+mod nameplate_migration_tests;
 mod schema;
 #[cfg(test)]
 mod tests;
@@ -723,7 +727,7 @@ fn parse_ghpv_archive_full<R: Read + Seek>(
         .and_then(|geometry| geometry.encoding.as_deref())
         == Some("occt-bin-v4-slotted-compound-v1");
     let mut slot_targets = HashMap::new();
-    let doc = convert_ghpv_to_pvdoc_with_shape_slots(
+    let mut doc = convert_ghpv_to_pvdoc_with_shape_slots(
         ghpv_root.clone(),
         default_title,
         &mut slot_targets,
@@ -756,6 +760,12 @@ fn parse_ghpv_archive_full<R: Read + Seek>(
     {
         warning.detail = "B-Rep 几何编码、槽位映射或归档条目无效，未导入三维几何".to_string();
     }
+    // 修复历史漏口：全部 ghpv 对外加载入口（load_ghpv / load_ghpv_with_report /
+    // load_ghpv_with_geometry_and_report / load_ghpv_with_preview / parse_ghpv_bytes* /
+    // parse_ghpv_archive）都在此统一收口，旧 `NameplateAndGround` 组合节点（含
+    // partType 3190 导入构造的旧节点）无损拆分为独立铭牌支架 + 静电接地板
+    // （幂等：已迁移文档零变化；原节点 ID 保留，shape slot 映射不受影响）
+    pv_model::migrate_legacy_attachments(&mut doc);
     Ok((doc, preview_bytes, report, geometry))
 }
 

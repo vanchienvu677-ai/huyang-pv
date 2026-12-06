@@ -1,9 +1,12 @@
 //! 立卧式压力容器与塔器典型工程预置模板（V-1101 钢衬四氟、Y-101 喷淋塔、10m³ 压料罐）
 
 use crate::{
-    AssemblyPoint, Attachment, AttachmentKind, AxialDatum, LiftingLugKind, LiningKind, LiningSpec,
-    MainComponent, MainComponentKind, MfgStage, MfgStatus, Orientation, PartVisual, ProjectMeta,
-    PvDocument, ReviewNote, WorkMode,
+    AssemblyPoint, Attachment, AttachmentKind, AxialDatum, GROUND_LUG_BOLT_SPEC,
+    GROUND_LUG_EFFECTIVE_LEN_INSULATED_MM, GROUND_LUG_PLATE_THICKNESS_MM,
+    GROUND_LUG_PLATE_WIDTH_MM, LiftingLugKind, LiningKind, LiningSpec, MainComponent,
+    MainComponentKind, MfgStage, MfgStatus, NAMEPLATE_BRACKET_PLATE_HEIGHT_MM,
+    NAMEPLATE_BRACKET_PLATE_WIDTH_MM, Orientation, PartVisual, ProjectMeta, PvDocument, ReviewNote,
+    WorkMode,
 };
 
 pub fn preset_v1101_vertical_ptfe_tank() -> PvDocument {
@@ -439,14 +442,37 @@ pub fn preset_y101_spray_tower() -> PvDocument {
                 },
                 Attachment {
                     id: doc.alloc_id(),
-                    name: "铭牌与S30408接地极(件5)".to_string(),
+                    name: "铭牌支架(件5a)".to_string(),
                     material: "S30408".to_string(),
                     density_kg_m3: 7930.0,
-                    kind: AttachmentKind::NameplateAndGround {
+                    kind: AttachmentKind::NameplateBracket {
                         axial_offset_mm: 1450.0,
                         angle_deg: 15.0,
                         insulation_thickness_mm: 60.0,
-                        has_ground_lug: true,
+                        plate_width_mm: NAMEPLATE_BRACKET_PLATE_WIDTH_MM,
+                        plate_height_mm: NAMEPLATE_BRACKET_PLATE_HEIGHT_MM,
+                        // 0 = 按保温厚度 + 40 焊脚余量自动推导（三端统一真值）
+                        standoff_mm: 0.0,
+                        axial_datum: Default::default(),
+                    },
+                    visual: PartVisual::rgb(224, 206, 78),
+                    mfg: MfgStatus::default(),
+                },
+                Attachment {
+                    id: doc.alloc_id(),
+                    name: "静电接地板(件5b)".to_string(),
+                    material: "S30408".to_string(),
+                    density_kg_m3: 7930.0,
+                    kind: AttachmentKind::GroundLug {
+                        axial_offset_mm: 1230.0,
+                        angle_deg: 105.0,
+                        count: 2,
+                        effective_length_mm: GROUND_LUG_EFFECTIVE_LEN_INSULATED_MM,
+                        plate_width_mm: GROUND_LUG_PLATE_WIDTH_MM,
+                        plate_thickness_mm: GROUND_LUG_PLATE_THICKNESS_MM,
+                        bolt_spec: GROUND_LUG_BOLT_SPEC.to_string(),
+                        insulation_thickness_mm: 60.0,
+                        axial_datum: Default::default(),
                     },
                     visual: PartVisual::rgb(224, 206, 78),
                     mfg: MfgStatus::default(),

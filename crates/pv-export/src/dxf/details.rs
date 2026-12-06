@@ -40,6 +40,8 @@ pub enum WeldingDetailKind {
     NozzleShellWeld { has_repad: bool },
     /// 3. 静电接地极安装详图
     GroundingLug,
+    /// 3a. 独立铭牌支架安装详图（第 2C 批拆分新增，绘制于新模块）
+    NameplateBracket,
     /// 4. 裙座与下封头搭接焊缝节点（NB/T 47041-2014）
     SkirtHeadLapWeld,
     /// 5. 管板与壳体/换热管胀焊节点（GB/T 151-2014）
@@ -139,7 +141,9 @@ pub fn select_welding_details_for_doc(doc: &PvDocument) -> Vec<WeldingDetailKind
                     }
                     AttachmentKind::DrainAndVentSet { .. }
                     | AttachmentKind::LevelGauge { .. }
-                    | AttachmentKind::NameplateAndGround { .. } => {
+                    | AttachmentKind::NameplateAndGround { .. }
+                    | AttachmentKind::NameplateBracket { .. }
+                    | AttachmentKind::GroundLug { .. } => {
                         has_small_boss = true;
                     }
                     AttachmentKind::SupportLeg {
@@ -173,6 +177,7 @@ pub fn select_welding_details_for_doc(doc: &PvDocument) -> Vec<WeldingDetailKind
         WeldingDetailKind::AbButtWeld,
         WeldingDetailKind::NozzleShellWeld { has_repad },
         WeldingDetailKind::GroundingLug,
+        WeldingDetailKind::NameplateBracket,
     ];
     if has_skirt {
         details.push(WeldingDetailKind::SkirtHeadLapWeld);
@@ -422,6 +427,7 @@ pub fn filter_details_by_library(
                     WeldingDetailKind::AbButtWeld
                         | WeldingDetailKind::NozzleShellWeld { .. }
                         | WeldingDetailKind::GroundingLug
+                        | WeldingDetailKind::NameplateBracket
                 )
             })
             .collect();
@@ -465,6 +471,9 @@ pub fn draw_standard_welding_details(
         None => all_details,
     };
     let params = extract_welding_detail_params(doc);
+    // 独立铭牌/接地板节点详图真值（独立节点字段优先，统一常量兜底，与 3D/BOM 同源）
+    let lug_truth = super::details_nameplate_ground::ground_lug_truth_from_doc(doc);
+    let bracket_truth = super::details_nameplate_ground::nameplate_bracket_truth_from_doc(doc);
     let card_w = 52.0 * scale;
     let card_h = 34.0 * scale;
     let gap_x = 6.0 * scale;
@@ -487,6 +496,14 @@ pub fn draw_standard_welding_details(
             TextAlign::Left,
             format!("{tag}处放大"),
         );
+        // 铭牌族节点详图公共画框（独立子模块按画框绘制，避免八参函数）
+        let fr = super::details_nameplate_ground::NameplateDetailFrame {
+            x,
+            y,
+            w: card_w,
+            scale,
+            text_h,
+        };
         match *kind {
             WeldingDetailKind::AbButtWeld => {
                 draw_ab_butt_weld_detail(sheet, x, y, card_w, card_h, &params, scale, text_h);
@@ -497,7 +514,14 @@ pub fn draw_standard_welding_details(
                 );
             }
             WeldingDetailKind::GroundingLug => {
-                draw_grounding_lug_detail(sheet, x, y, card_w, card_h, scale, text_h);
+                super::details_nameplate_ground::draw_grounding_lug_detail(sheet, &fr, &lug_truth);
+            }
+            WeldingDetailKind::NameplateBracket => {
+                super::details_nameplate_ground::draw_nameplate_bracket_detail(
+                    sheet,
+                    &fr,
+                    &bracket_truth,
+                );
             }
             WeldingDetailKind::SkirtHeadLapWeld => {
                 draw_skirt_head_lap_detail(sheet, x, y, card_w, card_h, scale, text_h);
@@ -909,63 +933,6 @@ fn draw_nozzle_weld_detail(
         0.0,
         TextAlign::Center,
         title,
-    );
-    let _ = h;
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_grounding_lug_detail(
-    sheet: &mut DrawingSheet,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    scale: f64,
-    text_h: f64,
-) {
-    let cx = x + w * 0.5;
-    let lug_w = 24.0 * scale;
-    let lug_h = 11.0 * scale;
-    let lx = cx - lug_w * 0.5;
-    let ly = y + 12.0 * scale;
-
-    sheet.add_rect("PV_OUTLINE", lx, ly, lug_w, lug_h);
-    let hole_x = lx + lug_w * 0.72;
-    let hole_y = ly + lug_h * 0.5;
-    let hole_r = 2.0 * scale;
-    sheet.add_circle("PV_OUTLINE", hole_x, hole_y, hole_r);
-    sheet.add_line(
-        "PV_CENTER",
-        hole_x - 3.8 * scale,
-        hole_y,
-        hole_x + 3.8 * scale,
-        hole_y,
-    );
-    sheet.add_line(
-        "PV_CENTER",
-        hole_x,
-        hole_y - 3.8 * scale,
-        hole_x,
-        hole_y + 3.8 * scale,
-    );
-
-    sheet.add_text(
-        "PV_TEXT",
-        cx,
-        ly + lug_h + 2.5 * scale,
-        text_h * 0.66,
-        0.0,
-        TextAlign::Center,
-        "110×50 δ=10  孔Φ12 (S30408)",
-    );
-    sheet.add_text(
-        "PV_TEXT",
-        cx,
-        y + 3.8 * scale,
-        text_h * 0.76,
-        0.0,
-        TextAlign::Center,
-        "接地板尺寸示意图(不按比例)",
     );
     let _ = h;
 }

@@ -782,3 +782,31 @@ fn test_floating_head_cover_detail_sheet_generated() {
         cover.part_no
     );
 }
+
+/// 布管阻断门禁：孔桥为负的文档不返回布管简报，制造布管图随之阻断
+#[test]
+fn tube_brief_gate_blocks_negative_bridge_bundle() {
+    // 合法预置换热器：应能取到布管简报
+    let doc = presets::preset_3e_128_kettle_exchanger();
+    assert!(
+        find_first_tube_bundle(&doc).is_some(),
+        "合法预置应返回布管简报"
+    );
+
+    // 孔桥为负（管心距 18 < 管外径 25）：不得返回布管简报
+    let mut bad = presets::preset_3e_128_kettle_exchanger();
+    for att in bad
+        .assemblies
+        .iter_mut()
+        .flat_map(|a| a.main_chain.iter_mut())
+        .flat_map(|m| m.attachments.iter_mut())
+    {
+        if let AttachmentKind::TubeBundle { pitch_mm, .. } = &mut att.kind {
+            *pitch_mm = 18.0;
+        }
+    }
+    assert!(
+        find_first_tube_bundle(&bad).is_none(),
+        "孔桥为负必须阻断制造布管图"
+    );
+}

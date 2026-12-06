@@ -119,7 +119,15 @@ pub(crate) fn render_shared_attachment_submenu(
             chosen = Some(ActiveDialog::new_level_gauge(di));
             ui.close();
         }
-        if ui.button("铭牌座与接地极...").clicked() {
+        if ui.button("铭牌支架 (TSG 21)...").clicked() {
+            chosen = Some(ActiveDialog::new_nameplate_bracket());
+            ui.close();
+        }
+        if ui.button("静电接地板 (SH/T 3097)...").clicked() {
+            chosen = Some(ActiveDialog::new_ground_lug());
+            ui.close();
+        }
+        if ui.button("铭牌座与接地极(旧档兼容)...").clicked() {
             chosen = Some(ActiveDialog::new_nameplate_and_ground());
             ui.close();
         }

@@ -44,11 +44,19 @@ mod attachments_special;
 mod command_palette;
 mod constructors;
 mod constructors_from_model;
+mod flange_infer;
+
+use flange_infer::{
+    infer_vessel_flange_type, vessel_flange_type_from_stored_label, vessel_flange_type_label,
+};
+mod constructors_tools;
 pub mod lug_standard_tables;
 mod main_parts;
 mod main_parts_ext;
 mod main_parts_flange_cone;
 mod modeling_context;
+mod nameplate_ground_ctors;
+mod nameplate_ground_dialogs;
 mod tools;
 
 pub(crate) use modeling_context::resolve_target_main_id;
@@ -72,6 +80,10 @@ mod special_dialog_route_tests;
 #[cfg(test)]
 #[path = "main_parts_route_tests.rs"]
 mod main_parts_route_tests;
+
+#[cfg(test)]
+#[path = "constructors_tests_custom.rs"]
+mod constructors_tests_custom;
 
 pub use command_palette::show_command_palette;
 
@@ -301,7 +313,7 @@ pub enum ActiveDialog {
         packing_material: String,
         packing_bulk_density_kg_m3: f64,
     },
-    /// 铭牌座与静电接地极参数对话框（TSG 21-2016）
+    /// 铭牌座与静电接地极参数对话框（TSG 21-2016，旧档兼容变体）
     NameplateAndGround {
         edit_id: Option<NodeId>,
         name: String,
@@ -310,6 +322,32 @@ pub enum ActiveDialog {
         angle_deg: f64,
         insulation_thickness_mm: f64,
         has_ground_lug: bool,
+    },
+    /// 独立铭牌支架参数对话框（TSG 21-2016，第 2C 批彻底拆分）
+    NameplateBracket {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        axial_offset_mm: f64,
+        angle_deg: f64,
+        insulation_thickness_mm: f64,
+        plate_width_mm: f64,
+        plate_height_mm: f64,
+        standoff_mm: f64,
+    },
+    /// 独立静电接地板参数对话框（SH/T 3097-2017，第 2C 批彻底拆分）
+    GroundLug {
+        edit_id: Option<NodeId>,
+        name: String,
+        material: String,
+        axial_offset_mm: f64,
+        angle_deg: f64,
+        count: u32,
+        effective_length_mm: f64,
+        plate_width_mm: f64,
+        plate_thickness_mm: f64,
+        bolt_spec: String,
+        insulation_thickness_mm: f64,
     },
     /// 磁翻板 / 玻璃板液位计参数对话框（HG/T 21584-2016）
     LevelGauge {
@@ -1158,6 +1196,8 @@ impl ActiveDialog {
                 | Self::SightGlass { edit_id: None, .. }
                 | Self::TowerInternal { edit_id: None, .. }
                 | Self::NameplateAndGround { edit_id: None, .. }
+                | Self::NameplateBracket { edit_id: None, .. }
+                | Self::GroundLug { edit_id: None, .. }
                 | Self::LevelGauge { edit_id: None, .. }
                 | Self::Handhole { edit_id: None, .. }
                 | Self::InsulationSupportRing { edit_id: None, .. }
@@ -1180,62 +1220,6 @@ impl ActiveDialog {
                 | Self::PreWeldClip { edit_id: None, .. }
                 | Self::HelicalStrake { edit_id: None, .. }
         )
-    }
-}
-
-/// 二次编辑设备法兰时，根据现有 Do/H/PN/Di 自动推断最接近的 NB/T 47021~47023 型式
-pub(super) fn infer_vessel_flange_type(
-    pn_mpa: f64,
-    di_mm: f64,
-    do_mm: f64,
-    height_mm: f64,
-) -> VesselFlangeType {
-    let pn_bar = (pn_mpa * 10.0).round() as u32;
-    let dn_u32 = di_mm.round() as u32;
-    let mut best = (VesselFlangeType::LongWeldNeck, f64::INFINITY);
-    for ft in [
-        VesselFlangeType::LongWeldNeck,
-        VesselFlangeType::TypeBFlatWeld,
-        VesselFlangeType::TypeAFlatWeld,
-    ] {
-        if let Some(vf) = StandardsCatalog::find_vessel_flange(ft, pn_bar, dn_u32) {
-            let err = (vf.flange_od - do_mm).abs() + (vf.total_height_h - height_mm).abs();
-            if err < best.1 {
-                best = (ft, err);
-            }
-        }
-    }
-    best.0
-}
-
-pub(super) fn vessel_flange_type_label(ft: VesselFlangeType) -> &'static str {
-    match ft {
-        VesselFlangeType::TypeAFlatWeld => "NB/T 47021 甲型平焊 (A)",
-        VesselFlangeType::TypeBFlatWeld => "NB/T 47022 乙型平焊 (B)",
-        VesselFlangeType::LongWeldNeck => "NB/T 47023 长颈对焊 (WN)",
-    }
-}
-
-/// 由持久化的设备法兰型式标签 / 执行标准代号反查 NB/T 47021~47023 型式
-/// （E5 二次编辑反建还原用，命中优先级：标准代号 > 中文型式名）
-#[must_use]
-pub(super) fn vessel_flange_type_from_stored_label(
-    type_label: &str,
-    standard: &str,
-) -> Option<VesselFlangeType> {
-    let combined = format!("{type_label} {standard}");
-    if combined.contains("47021") {
-        Some(VesselFlangeType::TypeAFlatWeld)
-    } else if combined.contains("47022") {
-        Some(VesselFlangeType::TypeBFlatWeld)
-    } else if combined.contains("47023") || combined.contains("长颈") || combined.contains("WN") {
-        Some(VesselFlangeType::LongWeldNeck)
-    } else if combined.contains("甲型") || combined.contains("(A)") {
-        Some(VesselFlangeType::TypeAFlatWeld)
-    } else if combined.contains("乙型") || combined.contains("(B)") {
-        Some(VesselFlangeType::TypeBFlatWeld)
-    } else {
-        None
     }
 }
 

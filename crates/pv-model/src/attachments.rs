@@ -3,6 +3,10 @@
 use crate::specs::{NozzleFlangeSpec, SaddleDetailSpec, StiffeningRingSection};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+// 通用小枚举已搬迁至独立解耦模块（第 2C 批），此处转发保持旧引用路径不变
+pub use crate::attachments_decoupled::{
+    AxialDatum, JacketKind, SafetyReliefKind, nameplate_standoff_from_insulation,
+};
 
 /// 附属件类型（寄生于父主构件上，父动子随）
 #[allow(clippy::large_enum_variant)]
@@ -102,6 +106,9 @@ pub enum AttachmentKind {
         /// 手动转为拉杆的孔位索引（非空时 3D 实体直接按指定孔位生成拉杆与定距管）
         #[serde(default)]
         tie_rod_tube_indices: Vec<usize>,
+        /// 换热器总成组 ID（管板 / 管束 / 管箱同组同值，联动重算与整体拆装口径；None=未编组）
+        #[serde(default)]
+        hx_assembly_group_id: Option<String>,
     },
     /// 球罐赤道支柱组
     SphereColumns {
@@ -292,7 +299,8 @@ pub enum AttachmentKind {
         #[serde(default)]
         packing_bulk_density_kg_m3: f64,
     },
-    /// 铭牌座与静电接地极（TSG 21-2016 强制标配）
+    /// 铭牌座与静电接地极（TSG 21-2016 强制标配；旧档兼容变体，加载后由
+    /// `migrate_legacy_attachments` 无损拆分为独立铭牌支架与独立静电接地板）
     NameplateAndGround {
         /// 轴向安装位置（mm）
         axial_offset_mm: f64,
@@ -303,6 +311,55 @@ pub enum AttachmentKind {
         /// 是否成套配静电接地极（M10 铜/不锈钢接地端子）
         #[serde(default = "default_true")]
         has_ground_lug: bool,
+    },
+    /// 独立设备铭牌支架（与静电接地板彻底解耦，TSG 21-2016 / JB/T 4711）
+    NameplateBracket {
+        /// 轴向安装位置（mm）
+        axial_offset_mm: f64,
+        /// 周向方位角（度）
+        angle_deg: f64,
+        /// 保温层厚度（mm，外伸为 0 时按此自动推导）
+        insulation_thickness_mm: f64,
+        /// 支架立板宽度（mm，默认 200；可选标准幅面 200×140 / 210×140）
+        #[serde(default = "crate::attachments_decoupled::default_nameplate_plate_width_mm")]
+        plate_width_mm: f64,
+        /// 支架立板高度（mm，默认 140）
+        #[serde(default = "crate::attachments_decoupled::default_nameplate_plate_height_mm")]
+        plate_height_mm: f64,
+        /// 支架外伸总长（mm，0 表示自动 = 保温厚度 + 40 焊脚余量，上限 260）
+        #[serde(default)]
+        standoff_mm: f64,
+        /// 轴向定位基准（父构件起点 / 封头切线）
+        #[serde(default)]
+        axial_datum: AxialDatum,
+    },
+    /// 独立静电接地板（SH/T 3097-2017 4.4.4：板 ≥50×δ10，有效长 60/110；螺栓 ≥M10，双孔 φ11 为工程核定）
+    GroundLug {
+        /// 轴向安装位置（mm，与铭牌支架完全独立）
+        axial_offset_mm: f64,
+        /// 起始周向方位角（度，多块沿圆周均布）
+        angle_deg: f64,
+        /// 接地板数量（默认 2；设备直径 ≥2.5 m 或容积 ≥50 m³ 时不少于 2 处）
+        #[serde(default = "crate::attachments_decoupled::default_ground_lug_count")]
+        count: u32,
+        /// 有效伸出长度（mm，默认 110 保温型 / 小型无保温 60）
+        #[serde(default = "crate::attachments_decoupled::default_ground_lug_effective_length_mm")]
+        effective_length_mm: f64,
+        /// 板宽（mm，默认 50）
+        #[serde(default = "crate::attachments_decoupled::default_ground_lug_plate_width_mm")]
+        plate_width_mm: f64,
+        /// 板厚（mm，默认 10）
+        #[serde(default = "crate::attachments_decoupled::default_ground_lug_plate_thickness_mm")]
+        plate_thickness_mm: f64,
+        /// 接地螺栓规格（默认 M10×30，要求 ≥M10，双孔 φ11）
+        #[serde(default = "crate::attachments_decoupled::default_ground_lug_bolt_spec")]
+        bolt_spec: String,
+        /// 保温层厚度（mm，> 0 时板有效伸出按保温型加长）
+        #[serde(default)]
+        insulation_thickness_mm: f64,
+        /// 轴向定位基准（父构件起点 / 封头切线）
+        #[serde(default)]
+        axial_datum: AxialDatum,
     },
     /// 磁翻板 / 玻璃板液位计（HG/T 21584-2016）
     LevelGauge {
@@ -419,6 +476,12 @@ pub enum AttachmentKind {
         outlet_dn_mm: f64,
         /// 整定压力 / 爆破压力（MPa）
         set_pressure_mpa: f64,
+        /// 爆破片独立爆破压力（MPa，串联成套/单装爆破片时填写；None=沿用整定压力口径）
+        #[serde(default)]
+        burst_pressure_mpa: Option<f64>,
+        /// 泄放装置供货成套模式（默认未指定，消费端按 device_kind 推导，旧档零语义漂移）
+        #[serde(default)]
+        relief_supply_mode: crate::attachments_decoupled::ReliefSupplyMode,
         /// 外伸高度（mm，从容器中心轴算起）
         projection_mm: f64,
         /// 轴向偏移（mm）
@@ -440,6 +503,12 @@ pub enum AttachmentKind {
         jacket_length_mm: f64,
         /// 夹套间隙或半管公称直径（mm，如 50 / 80 / 100）
         gap_or_pipe_dn_mm: f64,
+        /// 整体夹套径向间隙（mm；None=未拆分，沿用 gap_or_pipe_dn_mm 口径）
+        #[serde(default)]
+        jacket_radial_gap_mm: Option<f64>,
+        /// 外半管公称直径（mm；None=未拆分，沿用 gap_or_pipe_dn_mm 口径）
+        #[serde(default)]
+        half_pipe_dn_mm: Option<f64>,
         /// 夹套或半管壁厚（mm）
         wall_thickness_mm: f64,
         /// 半管螺旋螺距（mm，整体夹套可忽略）
@@ -961,125 +1030,10 @@ impl InternalBaffleKind {
     ];
 }
 
-/// 附属件轴向定位基准（参考底模「定位基准」：距起始位置 / 封头切线）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-pub enum AxialDatum {
-    /// 轴向偏移相对父主构件起点（默认）
-    #[default]
-    ComponentStart,
-    /// 轴向偏移相对所在封头切线（立式下封头切线 EL0）
-    HeadTangent,
-}
-
-impl AxialDatum {
-    /// 中文名称
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::ComponentStart => "父构件起点",
-            Self::HeadTangent => "封头切线",
-        }
-    }
-
-    /// 全部选项
-    pub const ALL: [Self; 2] = [Self::ComponentStart, Self::HeadTangent];
-}
-
-/// 安全泄放装置型式（TSG 21-2016 / GB/T 12243 / GB/T 567）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-pub enum SafetyReliefKind {
-    /// 弹簧全启式安全阀
-    #[default]
-    SafetyValve,
-    /// 爆破片装置
-    RuptureDisc,
-    /// 爆破片 + 安全阀串联组合
-    ValveAndDisc,
-}
-
-impl SafetyReliefKind {
-    /// 中文名称
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::SafetyValve => "安全阀",
-            Self::RuptureDisc => "爆破片装置",
-            Self::ValveAndDisc => "安全阀+爆破片",
-        }
-    }
-
-    /// 全部选项
-    pub const ALL: [Self; 3] = [Self::SafetyValve, Self::RuptureDisc, Self::ValveAndDisc];
-}
-
-/// 容器外夹套 / 盘管型式（NB/T 47003.1 / HG/T 20583）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-pub enum JacketKind {
-    /// 整体圆筒夹套
-    #[default]
-    OverallJacket,
-    /// 外半管螺旋盘管
-    HalfPipeCoil,
-    /// 蜂窝/弥勒板夹套
-    DimpleJacket,
-}
-
-impl JacketKind {
-    /// 中文名称
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::OverallJacket => "整体夹套",
-            Self::HalfPipeCoil => "外半管盘管",
-            Self::DimpleJacket => "蜂窝夹套",
-        }
-    }
-
-    /// 全部选项
-    pub const ALL: [Self; 3] = [Self::OverallJacket, Self::HalfPipeCoil, Self::DimpleJacket];
-}
-
 /// 解析参考底模「角度表达式」：方位角以 `*` 分隔（也接受 `,` `，` `、` 与空白），如 `160*200*240*280`。
 ///
-/// 空串返回空列表（表示按数量均布）；每个角度须为 [0, 360) 内的有限数且互不重复，最多 360 个。
-pub fn parse_azimuth_expression(expr: &str) -> Result<Vec<f64>, String> {
-    let mut out: Vec<f64> = Vec::new();
-    for tok in expr
-        .split(|c: char| c == '*' || c == ',' || c == '，' || c == '、' || c.is_whitespace())
-        .filter(|s| !s.is_empty())
-    {
-        let a: f64 = tok
-            .parse()
-            .map_err(|_| format!("「{tok}」不是有效的角度数值"))?;
-        if !a.is_finite() || !(0.0..360.0).contains(&a) {
-            return Err(format!("方位角 {tok}° 须在 0~360°（不含 360°）范围内"));
-        }
-        if out.iter().any(|b| (b - a).abs() < 0.01) {
-            return Err(format!("方位角 {tok}° 重复"));
-        }
-        out.push(a);
-        if out.len() > 360 {
-            return Err("方位角数量不得超过 360 个".to_string());
-        }
-    }
-    Ok(out)
-}
-
-/// 把方位角列表格式化回参考底模「角度表达式」（`*` 分隔，整数不带小数）
-#[must_use]
-pub fn format_azimuth_expression(azimuths_deg: &[f64]) -> String {
-    azimuths_deg
-        .iter()
-        .map(|a| {
-            if (a - a.round()).abs() < 1e-9 {
-                format!("{a:.0}")
-            } else {
-                format!("{a}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("*")
-}
+/// （实体已拆至解耦模块，此处转发保持旧路径）
+pub use crate::attachments_decoupled::{format_azimuth_expression, parse_azimuth_expression};
 
 const fn default_tray_start_no() -> u32 {
     1
@@ -1214,6 +1168,8 @@ impl AttachmentKind {
             Self::SightGlass { glass_kind, .. } => glass_kind.label(),
             Self::TowerInternal { internal_kind, .. } => internal_kind.label(),
             Self::NameplateAndGround { .. } => "铭牌座/接地极",
+            Self::NameplateBracket { .. } => "铭牌支架",
+            Self::GroundLug { .. } => "静电接地板",
             Self::LevelGauge {
                 is_magnetic: true, ..
             } => "磁翻板液位计",
@@ -1525,6 +1481,35 @@ impl AttachmentKind {
             } => format!(
                 "TSG 21 铭牌座(保温{insulation_thickness_mm:.0}mm){} @{angle_deg:.0}°",
                 if *has_ground_lug { "+接地极" } else { "" }
+            ),
+            Self::NameplateBracket {
+                plate_width_mm,
+                plate_height_mm,
+                standoff_mm,
+                insulation_thickness_mm,
+                angle_deg,
+                ..
+            } => format!(
+                "铭牌支架 {plate_width_mm:.0}×{plate_height_mm:.0} 外伸{} @{angle_deg:.0}°",
+                if *standoff_mm > 0.0 {
+                    format!("{standoff_mm:.0}")
+                } else {
+                    format!(
+                        "自动{:.0}",
+                        nameplate_standoff_from_insulation(*insulation_thickness_mm)
+                    )
+                }
+            ),
+            Self::GroundLug {
+                count,
+                effective_length_mm,
+                plate_width_mm,
+                plate_thickness_mm,
+                bolt_spec,
+                angle_deg,
+                ..
+            } => format!(
+                "静电接地板 {count}处 {effective_length_mm:.0}×{plate_width_mm:.0}×δ{plate_thickness_mm:.0} {bolt_spec} @{angle_deg:.0}°"
             ),
             Self::LevelGauge {
                 dn_mm,

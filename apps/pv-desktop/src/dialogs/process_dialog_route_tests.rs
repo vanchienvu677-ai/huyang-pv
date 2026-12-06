@@ -140,6 +140,50 @@ fn nameplate_ground_dialog_route_claims_when_open() -> Result<(), String> {
     Ok(())
 }
 
+/// 独立铭牌支架弹窗：打开时必须认领路由
+#[test]
+fn nameplate_bracket_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::NameplateBracket {
+        edit_id: None,
+        name: "铭牌支架1".to_string(),
+        material: "S30408".to_string(),
+        axial_offset_mm: 1500.0,
+        angle_deg: 120.0,
+        insulation_thickness_mm: 80.0,
+        plate_width_mm: 200.0,
+        plate_height_mm: 140.0,
+        standoff_mm: 0.0,
+    };
+    assert!(
+        render_one_frame(&mut dlg),
+        "独立铭牌支架弹窗打开时处理器必须认领路由"
+    );
+    Ok(())
+}
+
+/// 独立静电接地板弹窗：打开时必须认领路由
+#[test]
+fn ground_lug_dialog_route_claims_when_open() -> Result<(), String> {
+    let mut dlg = ActiveDialog::GroundLug {
+        edit_id: None,
+        name: "静电接地板1".to_string(),
+        material: "S30408".to_string(),
+        axial_offset_mm: 900.0,
+        angle_deg: 60.0,
+        count: 2,
+        effective_length_mm: 110.0,
+        plate_width_mm: 50.0,
+        plate_thickness_mm: 10.0,
+        bolt_spec: "M10×30".to_string(),
+        insulation_thickness_mm: 60.0,
+    };
+    assert!(
+        render_one_frame(&mut dlg),
+        "独立静电接地板弹窗打开时处理器必须认领路由"
+    );
+    Ok(())
+}
+
 /// 液位计弹窗：打开时必须认领路由
 #[test]
 fn level_gauge_dialog_route_claims_when_open() -> Result<(), String> {

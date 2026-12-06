@@ -601,6 +601,7 @@ pub(super) fn convert_attachment_node_with_extras<F: FnMut() -> NodeId>(
                 center_exclude_dia_mm,
                 disabled_tube_indices,
                 tie_rod_tube_indices,
+                hx_assembly_group_id: None,
             }
         }
         // 3010: A/C型支腿 (SupportLeg)

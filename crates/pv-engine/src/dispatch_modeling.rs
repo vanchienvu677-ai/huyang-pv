@@ -159,6 +159,12 @@ impl PvEngine {
                 | AttachmentKind::NameplateAndGround {
                     axial_offset_mm, ..
                 }
+                | AttachmentKind::NameplateBracket {
+                    axial_offset_mm, ..
+                }
+                | AttachmentKind::GroundLug {
+                    axial_offset_mm, ..
+                }
                 | AttachmentKind::LevelGauge {
                     axial_offset_mm, ..
                 }

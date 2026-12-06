@@ -10,8 +10,8 @@ use std::io::Write;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
-/// 以内嵌 JSON 构造仅含 `document.json` 的 `.ghpv`（ZIP）夹具
-fn fixture_zip(root_json: serde_json::Value) -> Result<Vec<u8>, StorageError> {
+/// 以内嵌 JSON 构造仅含 `document.json` 的 `.ghpv`（ZIP）夹具（含 3190 迁移回归共用）
+pub(super) fn fixture_zip(root_json: serde_json::Value) -> Result<Vec<u8>, StorageError> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     zip.start_file("document.json", SimpleFileOptions::default())
         .map_err(|e| StorageError::Ghpv(format!("创建夹具条目失败: {e}")))?;
@@ -24,7 +24,7 @@ fn fixture_zip(root_json: serde_json::Value) -> Result<Vec<u8>, StorageError> {
 }
 
 /// 构造 GHPV 节点 JSON（additionalData 值形如 `{name, value}`，与原生格式一致）
-fn node(
+pub(super) fn node(
     part_type: u32,
     kind: u32,
     name: &str,
@@ -57,7 +57,7 @@ fn node(
     })
 }
 
-fn chain(
+pub(super) fn chain(
     name: &str,
     main: serde_json::Value,
     attachments: Vec<serde_json::Value>,
@@ -67,7 +67,7 @@ fn chain(
     serde_json::json!({ "name": name, "partType": 1000, "kind": 1, "children": children })
 }
 
-fn document(chains: Vec<serde_json::Value>) -> serde_json::Value {
+pub(super) fn document(chains: Vec<serde_json::Value>) -> serde_json::Value {
     serde_json::json!({
         "header": {
             "appVersion": "2.0.0",

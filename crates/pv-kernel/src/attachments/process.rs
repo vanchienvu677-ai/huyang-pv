@@ -496,6 +496,169 @@ pub(super) fn build_process_attachment(
                 nozzle_label: None,
             });
         }
+        AttachmentKind::NameplateBracket {
+            axial_offset_mm,
+            angle_deg,
+            insulation_thickness_mm,
+            plate_width_mm,
+            plate_height_mm,
+            standoff_mm,
+            ..
+        } => {
+            let r = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
+                as f32
+                + shell_wall_thickness_mm(&parent.kind) as f32;
+            // 外伸显式值 > 0 时直接采用，否则按保温厚度 + 40 焊脚余量自动推导（与模型层同源）
+            let standoff = if *standoff_mm > 0.0 {
+                *standoff_mm as f32
+            } else {
+                pv_model::nameplate_standoff_from_insulation(*insulation_thickness_mm) as f32
+            };
+            let local_mesh = super::nameplate_ground::build_nameplate_bracket_mesh(
+                r,
+                standoff,
+                *plate_width_mm,
+                *plate_height_mm,
+                *angle_deg,
+                *axial_offset_mm,
+            );
+            let mut world_mesh = CadMesh::default();
+            world_mesh.append_transformed(&local_mesh, parent_to_world);
+            let aabb = world_mesh.compute_aabb();
+            scene.total_aabb.union(&aabb);
+            let weight = 2.4_f64;
+            let solid_vol = weight
+                / (if rho > 100.0 {
+                    rho
+                } else {
+                    CARBON_STEEL_DENSITY_KG_M3
+                });
+            let cg = aabb.center();
+            let props = PhysicalProps {
+                weight_kg: weight,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: (*plate_width_mm * *plate_height_mm
+                    + 2.0 * standoff as f64 * (*plate_width_mm + *plate_height_mm))
+                    / 1.0e6,
+                inner_area_m2: 0.0,
+                cg_offset_mm: *axial_offset_mm,
+                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+                unfold_length_mm: *plate_width_mm + 2.0 * standoff as f64,
+            };
+            *dry_weight += weight;
+            *total_outer += props.outer_area_m2;
+            for i in 0..3 {
+                weighted_cg[i] += props.cg_world_mm[i] * weight;
+            }
+            scene.props_by_id.insert(att.id, props);
+            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                sub_part_key: None,
+                name: att.name.clone(),
+                type_label: att.kind.type_label().to_string(),
+                spec: att.kind.spec_description(),
+                is_shell: false,
+                visual: att.visual,
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: world_mesh.into(),
+                aabb,
+                props,
+                nozzle_label: None,
+            });
+        }
+        AttachmentKind::GroundLug {
+            axial_offset_mm,
+            angle_deg,
+            count,
+            effective_length_mm,
+            plate_width_mm,
+            plate_thickness_mm,
+            bolt_spec,
+            insulation_thickness_mm,
+            ..
+        } => {
+            let r = shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
+                as f32
+                + shell_wall_thickness_mm(&parent.kind) as f32;
+            // 接地螺栓规格强制下限 ≥M10（SH/T 3097-2017），低于下限按 M10 生成并保留用户原值
+            let bolt_tag = if bolt_spec.trim().is_empty() {
+                pv_model::GROUND_LUG_BOLT_SPEC.to_string()
+            } else {
+                bolt_spec.clone()
+            };
+            let local_mesh = super::nameplate_ground::build_ground_lug_mesh(
+                r,
+                *effective_length_mm,
+                *plate_width_mm,
+                *plate_thickness_mm,
+                *angle_deg,
+                *axial_offset_mm,
+                usize::try_from((*count).max(1)).unwrap_or(1),
+            );
+            let mut world_mesh = CadMesh::default();
+            world_mesh.append_transformed(&local_mesh, parent_to_world);
+            let aabb = world_mesh.compute_aabb();
+            scene.total_aabb.union(&aabb);
+            // 单板参考重 0.85 kg（保温型）/ 0.45 kg（无保温），与拆分前组合口径严格守恒
+            let unit_lug_wt = if *insulation_thickness_mm > 1.0 {
+                0.85
+            } else {
+                0.45
+            };
+            let weight = unit_lug_wt * f64::from((*count).max(1));
+            let solid_vol = weight
+                / (if rho > 100.0 {
+                    rho
+                } else {
+                    CARBON_STEEL_DENSITY_KG_M3
+                });
+            let cg = aabb.center();
+            let props = PhysicalProps {
+                weight_kg: weight,
+                solid_volume_m3: solid_vol,
+                internal_volume_m3: 0.0,
+                outer_area_m2: (2.0
+                    * *effective_length_mm
+                    * (*plate_width_mm + *plate_thickness_mm))
+                    / 1.0e6,
+                inner_area_m2: 0.0,
+                cg_offset_mm: *axial_offset_mm,
+                cg_world_mm: [f64::from(cg.x), f64::from(cg.y), f64::from(cg.z)],
+                unfold_length_mm: *effective_length_mm,
+            };
+            *dry_weight += weight;
+            *total_outer += props.outer_area_m2;
+            for i in 0..3 {
+                weighted_cg[i] += props.cg_world_mm[i] * weight;
+            }
+            scene.props_by_id.insert(att.id, props);
+            scene.summary.triangle_count += world_mesh.indices.len() / 3;
+            let spec = format!(
+                "{} [{bolt_tag} 双孔φ{:.0}]",
+                att.kind.spec_description(),
+                pv_model::GROUND_LUG_BOLT_HOLE_DIA_MM
+            );
+            scene.parts.push(RenderPart {
+                node_id: att.id,
+                sub_part_key: None,
+                name: att.name.clone(),
+                type_label: att.kind.type_label().to_string(),
+                spec,
+                is_shell: false,
+                visual: att.visual,
+                mfg_stage: att.mfg.stage,
+                explode_offset_mm: parent_explode,
+                bundle_pull_offset_mm: Vec3::ZERO,
+                mesh: world_mesh.into(),
+                aabb,
+                props,
+                nozzle_label: None,
+            });
+        }
         AttachmentKind::NameplateAndGround {
             axial_offset_mm,
             angle_deg,
@@ -551,8 +714,16 @@ pub(super) fn build_process_attachment(
             } else {
                 1usize
             };
-            let local_mesh = super::supports_std::build_nameplate_and_ground_mesh(
-                r, att, lug_count, lug_len, &att_extra,
+            let local_mesh = super::nameplate_ground::legacy_nameplate_and_ground_mesh(
+                r,
+                *axial_offset_mm,
+                *angle_deg,
+                *insulation_thickness_mm,
+                *has_ground_lug,
+                lug_count,
+                lug_len,
+                att_extra.ground_independent_z_mm,
+                att_extra.insulation_gap_mm,
             );
             let mut world_mesh = CadMesh::default();
             world_mesh.append_transformed(&local_mesh, parent_to_world);

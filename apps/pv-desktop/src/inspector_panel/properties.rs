@@ -1,6 +1,19 @@
 //! 右侧属性面板「属性」页签（三联子页签：构件属性 / 整机参数 / DRC 门禁 + 工程释义联动 + 子零件/装配点详情）
+//!
+//! 网格原语与释义行控件拆分至子模块 `grid`（行为零变更，兄弟模块导入路径保持不变）。
 
-use super::field_glossary::{describe_selected_sub_part, lookup_field_meaning};
+#[path = "properties_grid.rs"]
+mod grid;
+
+pub(super) use grid::{
+    PROP_CUSTOM_ROW_H, PropGridUi, cad_prop_grid, glossary_custom_row, glossary_prop_row,
+    key_col_drag_strip, key_col_width, track_field_hover,
+};
+/// 仅测试路径消费的网格行计数器与列宽钳位（非测试构建不引入，避免未用导入告警）
+#[cfg(test)]
+use grid::{PropGridRows, clamped_key_col};
+
+use super::field_glossary::describe_selected_sub_part;
 use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_engine::{EngineCommand, IssueSeverity, ValidationIssue};
@@ -10,86 +23,6 @@ use pv_model::{
 };
 use pv_ui_kit::theme;
 
-/// 经典 CAD 双列属性表左列（Property）宽度：按面板宽比例可拖拽分栏。
-///
-/// 持久化口径：使用 egui persisted API 但**未开启** egui `persistence` feature——
-/// 左列比例仅在当前会话内记忆，应用重启后回落默认比例；不修改任何 Cargo.toml features。
-pub(super) const KEY_COL_DEFAULT_RATIO: f32 = 0.24;
-/// 左列宽度比例上限（相对基准宽）
-pub(super) const KEY_COL_MAX_RATIO: f32 = 0.45;
-/// 左列宽度下限（px）
-const KEY_COL_MIN_W: f32 = 80.0;
-/// 非有限基准宽兜底宽度（px），与原固定列宽口径一致
-const KEY_COL_W_FALLBACK: f32 = 102.0;
-/// 拖拽命中带宽度（px）
-const KEY_COL_STRIP_W: f32 = 6.0;
-/// 左列宽度比例持久化键（egui persisted，仅会话内记忆：未开启 persistence feature，不落盘）
-fn key_col_ratio_id() -> egui::Id {
-    egui::Id::NULL.with("pv_prop_key_col_ratio")
-}
-
-/// 按持久化比例与基准宽计算属性表左列宽度（比例钳位，非有限值回落默认口径：
-/// 比例非有限按默认比例代入；基准宽非有限直接回落 102px 兜底宽）
-fn clamped_key_col(ratio: f32, base_w: f32) -> f32 {
-    let ratio = if ratio.is_finite() {
-        ratio
-    } else {
-        KEY_COL_DEFAULT_RATIO
-    };
-    if !base_w.is_finite() || base_w <= 0.0 {
-        return KEY_COL_W_FALLBACK;
-    }
-    let upper = (base_w * KEY_COL_MAX_RATIO).max(KEY_COL_MIN_W);
-    (ratio * base_w).clamp(KEY_COL_MIN_W, upper)
-}
-
-/// 读取当前会话内拖拽记忆的属性表左列宽度
-pub(super) fn key_col_width(base_w: f32, ctx: &egui::Context) -> f32 {
-    let ratio = ctx
-        .data_mut(|d| d.get_persisted::<f32>(key_col_ratio_id()))
-        .unwrap_or(KEY_COL_DEFAULT_RATIO);
-    clamped_key_col(ratio, base_w)
-}
-
-/// 属性表左缘 6px 纵向拖拽命中带：横向拖动实时调整左列宽度比例（会话内记忆）。
-///
-/// 以 `ui.interact` 覆盖式命中（不占用流式布局，参照主窗口面板分隔手柄写法），
-/// 默认融入网格线色、悬停加粗、拖拽高亮主题蓝。
-pub(super) fn key_col_drag_strip(ui: &mut Ui, ctx: &egui::Context) {
-    let rect = egui::Rect::from_min_size(
-        ui.max_rect().left_top(),
-        egui::vec2(KEY_COL_STRIP_W, ui.max_rect().height()),
-    );
-    let resp = ui.interact(
-        rect,
-        egui::Id::NULL.with("pv_prop_key_col_drag"),
-        egui::Sense::click_and_drag(),
-    );
-    if resp.dragged() {
-        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        let base = ui.max_rect().width().max(200.0);
-        let delta = resp.drag_delta().x / base;
-        ctx.data_mut(|d| {
-            let cur = d
-                .get_persisted::<f32>(key_col_ratio_id())
-                .unwrap_or(KEY_COL_DEFAULT_RATIO);
-            let next = (cur + delta).clamp(0.05, 0.9);
-            d.insert_persisted(key_col_ratio_id(), next);
-        });
-        ui.painter().rect_filled(rect, 0.0, theme::ACCENT_BLUE);
-    } else if resp.hovered() {
-        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        ui.painter().rect_filled(rect, 0.0, theme::TEXT_MUTED);
-    } else {
-        ui.painter().line_segment(
-            [rect.left_top(), rect.left_bottom()],
-            Stroke::new(1.0, theme::BORDER_SUBTLE),
-        );
-    }
-}
-const PROP_ROW_H: f32 = 21.0;
-pub(super) const PROP_CUSTOM_ROW_H: f32 = 23.0;
-
 /// DRC 问题行固定行高：与 `ScrollArea::show_rows` 虚拟化配合，只布局可视行
 const DRC_ROW_H: f32 = 82.0;
 /// DRC 列表默认只展开前 20 条，避免一次布局数百张问题卡片
@@ -97,286 +30,13 @@ const DRC_INITIAL_VISIBLE: usize = 20;
 /// DRC 虚拟化列表最大可视高度（px）
 const DRC_LIST_MAX_H: f32 = 360.0;
 
-/// 单个属性表的行级上下文：左列宽度比例每表只读一次，行号用局部计数器维护，
-/// 避免原来每行两次 `ctx.data_mut` 的全局状态查找（属性表是 UI 热路径）。
-struct PropGridRows {
-    row_idx: std::cell::Cell<usize>,
-    key_col_ratio: f32,
-}
-
-impl PropGridRows {
-    fn new(ctx: &egui::Context) -> Self {
-        let key_col_ratio = ctx
-            .data_mut(|d| d.get_persisted::<f32>(key_col_ratio_id()))
-            .unwrap_or(KEY_COL_DEFAULT_RATIO);
-        Self {
-            row_idx: std::cell::Cell::new(0),
-            key_col_ratio,
-        }
-    }
-
-    fn next_row_index(&self) -> usize {
-        let idx = self.row_idx.get();
-        self.row_idx.set(idx + 1);
-        idx
-    }
-
-    fn key_col_width(&self, base_w: f32) -> f32 {
-        clamped_key_col(self.key_col_ratio, base_w)
-    }
-}
-
-/// 属性表行级 UI 包装：`Deref` 到 egui `Ui`，同时携带本表的行号与列宽上下文，
-/// 使既有行渲染代码无需逐行访问 `Context`。
-pub(super) struct PropGridUi<'a> {
-    ui: &'a mut Ui,
-    rows: &'a PropGridRows,
-}
-
-impl std::ops::Deref for PropGridUi<'_> {
-    type Target = Ui;
-
-    fn deref(&self) -> &Ui {
-        self.ui
-    }
-}
-
-impl std::ops::DerefMut for PropGridUi<'_> {
-    fn deref_mut(&mut self) -> &mut Ui {
-        self.ui
-    }
-}
-
-impl PropGridUi<'_> {
-    fn next_row_index(&self) -> usize {
-        self.rows.next_row_index()
-    }
-
-    fn key_col_width(&self, base_w: f32) -> f32 {
-        self.rows.key_col_width(base_w)
-    }
-}
-
-/// 渲染紧凑边到边 1px 网格线 CAD 属性表容器
-pub(super) fn cad_prop_grid(
-    ui: &mut Ui,
-    id_salt: impl std::hash::Hash + std::fmt::Debug,
-    add_rows: impl FnOnce(&mut PropGridUi<'_>),
-) {
-    ui.push_id(id_salt, |ui| {
-        let rows = PropGridRows::new(ui.ctx());
-        let mut ui = PropGridUi { ui, rows: &rows };
-        let prev_y = ui.spacing().item_spacing.y;
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let w = ui.available_width().max(160.0);
-        let top_y = ui.cursor().top();
-        ui.painter().line_segment(
-            [
-                egui::pos2(ui.cursor().left(), top_y),
-                egui::pos2(ui.cursor().left() + w, top_y),
-            ],
-            Stroke::new(1.0, theme::BORDER_SUBTLE),
-        );
-        add_rows(&mut ui);
-        ui.spacing_mut().item_spacing.y = prev_y;
-    });
-}
-
-fn paint_pg_row_chrome(
-    ui: &mut PropGridUi<'_>,
-    row_rect: egui::Rect,
-    row_idx: usize,
-    key: &str,
-    active_key: Option<&str>,
-    hovered: bool,
-) -> (egui::Rect, egui::Rect) {
-    let is_active = active_key == Some(key);
-    let bg = if hovered || is_active {
-        Color32::from_rgb(239, 246, 255)
-    } else if (row_idx & 1) == 0 {
-        theme::SURFACE_WHITE
-    } else {
-        Color32::from_rgb(249, 250, 251)
-    };
-    ui.painter().rect_filled(row_rect, 0.0, bg);
-
-    let key_w = ui.key_col_width(row_rect.width());
-    let split_x = row_rect.left() + key_w;
-    ui.painter().line_segment(
-        [row_rect.left_bottom(), row_rect.right_bottom()],
-        Stroke::new(1.0, theme::BORDER_SUBTLE),
-    );
-    ui.painter().line_segment(
-        [
-            egui::pos2(split_x, row_rect.top()),
-            egui::pos2(split_x, row_rect.bottom()),
-        ],
-        Stroke::new(1.0, theme::BORDER_SUBTLE),
-    );
-
-    let key_rect = egui::Rect::from_min_max(
-        egui::pos2(row_rect.left() + 7.0, row_rect.top()),
-        egui::pos2(
-            (split_x - 5.0).max(row_rect.left() + 20.0),
-            row_rect.bottom(),
-        ),
-    );
-    let val_rect = egui::Rect::from_min_max(
-        egui::pos2(split_x + 7.0, row_rect.top()),
-        egui::pos2(
-            (row_rect.right() - 6.0).max(split_x + 24.0),
-            row_rect.bottom(),
-        ),
-    );
-    (key_rect, val_rect)
-}
-
-/// 渲染一行带国标/行标释义联动的双列 `属性 | 数值` 表格单元格
-pub(super) fn glossary_prop_row(
-    ui: &mut PropGridUi<'_>,
-    key: &str,
-    value: &str,
-    active_key: Option<&str>,
-    hovered_hint: &mut Option<(String, String)>,
-) {
-    let row_idx = ui.next_row_index();
-    let meaning = lookup_field_meaning(key);
-    let is_active = active_key == Some(key);
-    let display_val = if value.is_empty() { "—" } else { value };
-
-    let w = ui.available_width().max(160.0);
-    let (row_rect, row_resp) =
-        ui.allocate_exact_size(egui::vec2(w, PROP_ROW_H), egui::Sense::click());
-    let hovered = row_resp.hovered()
-        || ui
-            .ctx()
-            .pointer_hover_pos()
-            .is_some_and(|p| row_rect.contains(p));
-    let (key_rect, val_rect) = paint_pg_row_chrome(ui, row_rect, row_idx, key, active_key, hovered);
-
-    let mut key_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt(("pg_k", row_idx, key))
-            .max_rect(key_rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    let key_rt = RichText::new(key).size(11.0).color(if is_active {
-        theme::ACCENT_DARK
-    } else {
-        theme::TEXT_SECONDARY
-    });
-    key_ui.add(
-        egui::Label::new(if is_active {
-            key_rt.family(theme::semibold_family())
-        } else {
-            key_rt
-        })
-        .truncate(),
-    );
-
-    let mut val_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt(("pg_v", row_idx, key))
-            .max_rect(val_rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    val_ui.add(
-        egui::Label::new(
-            RichText::new(display_val)
-                .size(11.0)
-                .color(theme::TEXT_PRIMARY),
-        )
-        .truncate(),
-    );
-
-    // 票4 T4-C：仅在真实悬停时惰性排版 Tooltip，非悬停帧零 String 分配
-    let row_resp = row_resp.on_hover_ui(|ui| {
-        if !value.is_empty() {
-            ui.label(
-                RichText::new(format!("{key}: {display_val}"))
-                    .size(11.5)
-                    .family(theme::semibold_family()),
-            );
-            ui.add_space(4.0);
-        }
-        ui.label(RichText::new(meaning.as_ref()).size(11.0));
-    });
-    if hovered || row_resp.clicked() {
-        *hovered_hint = Some((key.to_string(), meaning.into_owned()));
-    }
-}
-
-/// 渲染带释义联动与右侧嵌入式交互控件的紧凑属性行
-pub(super) fn glossary_custom_row(
-    ui: &mut PropGridUi<'_>,
-    key: &str,
-    row_h: f32,
-    active_key: Option<&str>,
-    hovered_hint: &mut Option<(String, String)>,
-    add_value: impl FnOnce(&mut Ui, &mut Option<(String, String)>),
-) {
-    let row_idx = ui.next_row_index();
-    let meaning = lookup_field_meaning(key);
-    let is_active = active_key == Some(key);
-
-    let w = ui.available_width().max(160.0);
-    let (row_rect, row_resp) = ui.allocate_exact_size(egui::vec2(w, row_h), egui::Sense::click());
-    let hovered = row_resp.hovered()
-        || ui
-            .ctx()
-            .pointer_hover_pos()
-            .is_some_and(|p| row_rect.contains(p));
-    let (key_rect, val_rect) = paint_pg_row_chrome(ui, row_rect, row_idx, key, active_key, hovered);
-
-    let mut key_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt(("pg_ck", row_idx, key))
-            .max_rect(key_rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    let key_rt = RichText::new(key).size(11.0).color(if is_active {
-        theme::ACCENT_DARK
-    } else {
-        theme::TEXT_SECONDARY
-    });
-    key_ui.add(
-        egui::Label::new(if is_active {
-            key_rt.family(theme::semibold_family())
-        } else {
-            key_rt
-        })
-        .truncate(),
-    );
-
-    let mut val_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt(("pg_cv", row_idx, key))
-            .max_rect(val_rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    val_ui.spacing_mut().item_spacing.x = 3.0;
-    val_ui.spacing_mut().interact_size.y = (row_h - 4.0).max(18.0);
-    add_value(&mut val_ui, hovered_hint);
-
-    let row_resp = row_resp.on_hover_ui(|ui| {
-        ui.label(RichText::new(meaning.as_ref()).size(11.0));
-    });
-    if hovered || row_resp.clicked() {
-        *hovered_hint = Some((key.to_string(), meaning.into_owned()));
-    }
-}
-
-/// 当右侧输入/操作控件悬停或获焦时同步更新底部国标释义条
-pub(super) fn track_field_hover(
-    resp: &egui::Response,
-    key: &str,
-    hovered_hint: &mut Option<(String, String)>,
-) {
-    if resp.hovered() || resp.has_focus() {
-        let meaning = lookup_field_meaning(key);
-        *hovered_hint = Some((key.to_string(), meaning.into_owned()));
-    }
-}
+/// 经典 CAD 双列属性表左列（Property）宽度：按面板宽比例可拖拽分栏。
+///
+/// 持久化口径：使用 egui persisted API 但**未开启** egui `persistence` feature——
+/// 左列比例仅在当前会话内记忆，应用重启后回落默认比例；不修改任何 Cargo.toml features。
+pub(super) const KEY_COL_DEFAULT_RATIO: f32 = 0.24;
+/// 左列宽度比例上限（相对基准宽）
+pub(super) const KEY_COL_MAX_RATIO: f32 = 0.45;
 
 /// 计算单个装配点的工程汇总 `(主构件数, 附属件数, 轴向总长mm, 最大包络内径mm)`
 fn summarize_assembly_point(ap: &AssemblyPoint) -> (usize, usize, f64, f64) {
@@ -2106,6 +1766,81 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                         hovered_hint,
                                     );
                                 }
+                                AttachmentKind::NameplateBracket {
+                                    axial_offset_mm,
+                                    angle_deg,
+                                    insulation_thickness_mm,
+                                    plate_width_mm,
+                                    plate_height_mm,
+                                    standoff_mm,
+                                    ..
+                                } => {
+                                    glossary_prop_row(
+                                        ui,
+                                        "位置 / 保温厚",
+                                        &format!(
+                                            "{axial_offset_mm:.0}mm / {angle_deg:.0}°  δ保={insulation_thickness_mm:.0}"
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    let standoff_text = if *standoff_mm > 0.0 {
+                                        format!("{standoff_mm:.0} mm")
+                                    } else {
+                                        format!("自动 {:.0} mm", insulation_thickness_mm + 40.0)
+                                    };
+                                    glossary_prop_row(
+                                        ui,
+                                        "支架立板 / 外伸",
+                                        &format!(
+                                            "{plate_width_mm:.0}×{plate_height_mm:.0} / {standoff_text}"
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "挂装铭牌片",
+                                        &format!(
+                                            "{:.0}×{:.0}×δ{:.0}",
+                                            pv_model::NAMEPLATE_PLATE_WIDTH_MM,
+                                            pv_model::NAMEPLATE_PLATE_HEIGHT_MM,
+                                            pv_model::NAMEPLATE_PLATE_THICKNESS_MM
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                                AttachmentKind::GroundLug {
+                                    axial_offset_mm,
+                                    angle_deg,
+                                    count,
+                                    effective_length_mm,
+                                    plate_width_mm,
+                                    plate_thickness_mm,
+                                    bolt_spec,
+                                    ..
+                                } => {
+                                    glossary_prop_row(
+                                        ui,
+                                        "位置 / 处数",
+                                        &format!(
+                                            "{axial_offset_mm:.0}mm / {angle_deg:.0}°  {count} 处"
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "接地板 / 螺栓",
+                                        &format!(
+                                            "{effective_length_mm:.0}×{plate_width_mm:.0}×δ{plate_thickness_mm:.0}  双孔 φ{:.0}  {bolt_spec}",
+                                            pv_model::GROUND_LUG_BOLT_HOLE_DIA_MM
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
                                 AttachmentKind::LevelGauge {
                                     dn_mm,
                                     center_distance_mm,
@@ -2362,6 +2097,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     gap_or_pipe_dn_mm,
                                     wall_thickness_mm,
                                     coil_pitch_mm,
+                                    ..
                                 } => {
                                     glossary_prop_row(
                                         ui,

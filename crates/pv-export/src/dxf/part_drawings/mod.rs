@@ -3039,38 +3039,10 @@ fn export_selected_part_drawings_inner(
     })
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct TubeBundleBrief {
-    pub(crate) tube_od_mm: f64,
-    pub(crate) pitch_mm: f64,
-    pub(crate) outer_limit_dia_mm: f64,
-    pub(crate) pattern: TubeLayoutPattern,
-}
+/// 布管图管束简报与首管束查找子模块（见 `tube_brief.rs`，含布管阻断门禁挂点）
+mod tube_brief;
 
-fn find_first_tube_bundle(doc: &PvDocument) -> Option<TubeBundleBrief> {
-    for ap in &doc.assemblies {
-        for mc in &ap.main_chain {
-            for att in &mc.attachments {
-                if let AttachmentKind::TubeBundle {
-                    tube_od_mm,
-                    pitch_mm,
-                    outer_limit_dia_mm,
-                    layout_pattern: pattern,
-                    ..
-                } = att.kind
-                {
-                    return Some(TubeBundleBrief {
-                        tube_od_mm: tube_od_mm.max(19.0),
-                        pitch_mm: pitch_mm.max(25.0),
-                        outer_limit_dia_mm: outer_limit_dia_mm.max(200.0),
-                        pattern,
-                    });
-                }
-            }
-        }
-    }
-    None
-}
+pub(crate) use tube_brief::{TubeBundleBrief, find_first_tube_bundle};
 
 fn sanitize_tag(raw: &str) -> String {
     let cleaned: String = raw

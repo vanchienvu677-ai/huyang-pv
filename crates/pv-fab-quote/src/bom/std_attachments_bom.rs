@@ -724,6 +724,8 @@ mod tests {
                 gap_or_pipe_dn_mm: 34.0,
                 wall_thickness_mm: 3.5,
                 coil_pitch_mm: 173.2,
+                jacket_radial_gap_mm: None,
+                half_pipe_dn_mm: None,
             },
             visual: PartVisual::default(),
             mfg: Default::default(),

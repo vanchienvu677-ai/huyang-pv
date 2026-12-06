@@ -9,6 +9,12 @@ use pv_model::{
 };
 use std::collections::HashMap;
 
+/// 节点构造小型格式化辅助子模块（见 `export_nodes_helpers.rs`）
+#[path = "export_nodes_helpers.rs"]
+mod helpers;
+
+use helpers::{end_ang_clamp, format_ghpv_nozzle_pn, stored_orig_part_type};
+
 pub(super) fn ghpv_prop(label: &str, value: impl Into<String>) -> GhpvProperty {
     GhpvProperty {
         name: Some(label.to_string()),
@@ -65,14 +71,6 @@ fn apply_native_schema_identity(
     node.display_ax3_loc = Some(GhpvPoint3::xyz(0.0, 0.0, 0.0));
     node.display_ax3_dir = Some(GhpvPoint3::xyz(0.0, 0.0, 1.0));
     node.display_ax3_x_dir = Some(GhpvPoint3::xyz(1.0, 0.0, 0.0));
-}
-
-/// 解析导入保留的原 `partType`（不依赖静态名称猜测，支持 `1060/1100/1120/1210/1260/1270/1280/3000/3340/3510` 等精准往返）
-fn stored_orig_part_type(doc: &PvDocument, id: u64) -> Option<u32> {
-    doc.meta
-        .extra_params
-        .get(&format!("__ghpv_orig_pt.{id}"))
-        .and_then(|s| s.trim().parse::<u32>().ok())
 }
 
 /// 构造主构件实体节点（`kind = 2`，含 `contrast` 原生驱动键与 `additionalData` 展示键）
@@ -1019,6 +1017,7 @@ pub(super) fn build_ghpv_attachment_node(
             center_exclude_dia_mm,
             disabled_tube_indices,
             tie_rod_tube_indices,
+            ..
         } => {
             let eff_wt =
                 pv_model::effective_tube_wall_thickness_mm(*tube_od_mm, *tube_wall_thickness_mm);
@@ -1378,7 +1377,20 @@ pub(super) fn build_ghpv_attachment_node(
             }
             pt
         }
+        // 铭牌族三变体共用 3190 段回写；附完整变体 JSON 供导入精确还原，防二次拆分翻倍
         AttachmentKind::NameplateAndGround {
+            axial_offset_mm,
+            angle_deg,
+            insulation_thickness_mm,
+            ..
+        }
+        | AttachmentKind::NameplateBracket {
+            axial_offset_mm,
+            angle_deg,
+            insulation_thickness_mm,
+            ..
+        }
+        | AttachmentKind::GroundLug {
             axial_offset_mm,
             angle_deg,
             insulation_thickness_mm,
@@ -1387,6 +1399,9 @@ pub(super) fn build_ghpv_attachment_node(
             contrast.insert("axial_offset".to_string(), format!("{axial_offset_mm}"));
             contrast.insert("angle".to_string(), format!("{angle_deg}"));
             contrast.insert("ea_tt".to_string(), format!("{insulation_thickness_mm}"));
+            if let Ok(raw_json) = serde_json::to_value(&att.kind) {
+                user_def.insert("pv_att_kind_ext".to_string(), raw_json);
+            }
             3190
         }
         AttachmentKind::Ladder {
@@ -1697,6 +1712,7 @@ pub(super) fn build_ghpv_attachment_node(
             gap_or_pipe_dn_mm,
             wall_thickness_mm,
             coil_pitch_mm,
+            ..
         } => {
             let extra = doc.get_attachment_extra(att.id);
             let e2 = axial_start_mm + jacket_length_mm;
@@ -1994,22 +2010,4 @@ pub(super) fn build_ghpv_attachment_node(
     };
     apply_native_schema_identity(&mut node, part_type, Some(owner_main_id), loc, dir, x_dir);
     node
-}
-
-fn format_ghpv_nozzle_pn(pn_mpa: f64, class_rating: Option<u32>) -> String {
-    if let Some(cl) = class_rating {
-        return format!("{cl}");
-    }
-    if pn_mpa >= 0.59 {
-        let bar = pn_mpa * 10.0;
-        if (bar - bar.round()).abs() < 1e-4 {
-            return format!("{:.0}", bar.round());
-        }
-        return format!("{bar:.2}");
-    }
-    format!("{pn_mpa}")
-}
-
-fn end_ang_clamp(ang: f64) -> f64 {
-    if ang.is_finite() { ang } else { 360.0 }
 }

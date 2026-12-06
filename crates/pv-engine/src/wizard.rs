@@ -1226,21 +1226,18 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
 
     if is_hx {
         let is_u = spec.equipment_type == WizardEquipmentType::UTubeHeatExchanger;
+        let (bundle_name, bundle_kind) = if is_u {
+            ("U形管束", TubeBundleKind::UTube)
+        } else {
+            ("固定管板管束", TubeBundleKind::FixedTubesheet)
+        };
         shell_atts.push(Attachment {
             id: doc.alloc_id(),
-            name: if is_u {
-                "U形管束".to_string()
-            } else {
-                "固定管板管束".to_string()
-            },
+            name: bundle_name.to_string(),
             material: internal_mat.to_string(),
             density_kg_m3: internal_density,
             kind: AttachmentKind::TubeBundle {
-                bundle_kind: if is_u {
-                    TubeBundleKind::UTube
-                } else {
-                    TubeBundleKind::FixedTubesheet
-                },
+                bundle_kind,
                 layout_pattern: TubeLayoutPattern::Triangular30,
                 tube_od_mm: 25.0,
                 tube_wall_thickness_mm: 2.0,
@@ -1257,6 +1254,7 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
                 center_exclude_dia_mm: 0.0,
                 disabled_tube_indices: Vec::new(),
                 tie_rod_tube_indices: Vec::new(),
+                hx_assembly_group_id: None,
             },
             visual: PartVisual::rgb(208, 148, 86),
             mfg: MfgStatus::default(),

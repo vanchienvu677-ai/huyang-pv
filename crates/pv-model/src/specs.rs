@@ -110,6 +110,12 @@ pub struct SaddleDetailSpec {
     /// 鞍座安装方位角（度，默认 180.0 为常规底部承重鞍座；双层叠放卧式容器顶部鞍座为 0.0）
     #[serde(default = "default_saddle_angle_deg")]
     pub angle_deg: f64,
+    /// 鞍座对组 ID（同一卧式容器固定端与滑动端共用同值，联动布置；None=未成对管理）
+    #[serde(default)]
+    pub pair_group_id: Option<String>,
+    /// 鞍座对角色（固定端 / 滑动端 / 独立鞍座）
+    #[serde(default)]
+    pub pair_role: crate::tubesheet_face::SaddlePairRole,
 }
 
 impl Default for SaddleDetailSpec {
@@ -121,6 +127,8 @@ impl Default for SaddleDetailSpec {
             repad_material: default_saddle_repad_material(),
             is_transport_saddle: false,
             angle_deg: default_saddle_angle_deg(),
+            pair_group_id: None,
+            pair_role: crate::tubesheet_face::SaddlePairRole::Independent,
         }
     }
 }
@@ -1362,55 +1370,7 @@ impl MainPlacementOverride {
     }
 }
 
-/// 梯子三维几何增强细部规格（持久化于文档侧表 `__ladder.{node_id}`，兼容立/卧/变径直梯与储罐盘梯）
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Default)]
-pub struct LadderDetailSpec {
-    /// 是否为卧式容器独立直梯（GHPV `3270`，沿世界竖直方向/+X_local 爬升）
-    #[serde(default)]
-    pub is_horizontal_vessel: bool,
-    /// 卧式直梯沿容器轴向位置 Xp（mm，相对父主构件起点）
-    #[serde(default)]
-    pub horiz_z_mm: f64,
-    /// 卧式直梯横向侧偏位置 Yp（mm，相对容器中心轴）
-    #[serde(default)]
-    pub horiz_y_mm: f64,
-    /// 卧式直梯朝向标识（`1` = 正向背离筒体，`-1` = 反向）
-    #[serde(default)]
-    pub horiz_dir: i32,
-    /// 起爬端所在壳体外径半径（mm，`<= 0` 时沿用父构件半径；用于跨变径段/锥壳直梯）
-    #[serde(default)]
-    pub start_shell_radius_mm: f64,
-    /// 终爬端所在壳体外径半径（mm，`<= 0` 时同起爬端半径）
-    #[serde(default)]
-    pub end_shell_radius_mm: f64,
-    /// 储罐盘梯终点方位角（度，仅 `has_custom_end_angle=true` 时生效）
-    #[serde(default)]
-    pub end_angle_deg: f64,
-    /// 是否显式指定盘梯终点方位角（高惠 `3401` `stairEndAngle`）
-    #[serde(default)]
-    pub has_custom_end_angle: bool,
-    /// 盘梯旋向是否为逆时针上升（`false`=顺时针，`true`=逆时针）
-    #[serde(default)]
-    pub ccw_spiral: bool,
-    /// 盘梯坡度角或附加跨度提示（度 / mm）
-    #[serde(default)]
-    pub slope_or_span_hint: f64,
-}
-
-impl LadderDetailSpec {
-    /// 判断细部配置是否全为默认值
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        !self.is_horizontal_vessel
-            && self.horiz_z_mm.abs() <= 1e-4
-            && self.horiz_y_mm.abs() <= 1e-4
-            && self.horiz_dir == 0
-            && self.start_shell_radius_mm <= 0.0
-            && self.end_shell_radius_mm <= 0.0
-            && !self.has_custom_end_angle
-            && !self.ccw_spiral
-            && self.slope_or_span_hint.abs() <= 1e-4
-    }
-}
+/// 梯子三维几何增强细部规格（本体见 `crate::ladder_detail`，再导出保持原路径不变）
+pub use crate::ladder_detail::LadderDetailSpec;
 
 pub use crate::attachment_std_fields::AttachmentExtraSpec;

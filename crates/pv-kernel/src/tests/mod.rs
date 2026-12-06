@@ -69,36 +69,7 @@ fn sec17_offset_deg_matches_number_theory_solution() {
     }
 }
 
-/// SEC-17 实盘验算：`n = 6` 与 `n = 10` 的孔位集合与最小角裕度。
-#[test]
-fn sec17_known_hole_sets_for_n6_and_n10() {
-    let holes6: Vec<f64> = (0..6).map(|m| bolt_hole_angle_deg(6, m)).collect();
-    for expect in [15.0, 75.0, 135.0, 195.0, 255.0, 315.0] {
-        assert!(
-            holes6.iter().any(|h| (h - expect).abs() < 1e-9),
-            "n=6 孔位应含 {expect}°，实际 {holes6:?}"
-        );
-    }
-    assert!(
-        (holes6
-            .iter()
-            .map(|h| h.rem_euclid(90.0))
-            .fold(90.0, f64::min)
-            - 15.0)
-            .abs()
-            < 1e-9
-    );
-
-    let holes10: Vec<f64> = (0..10).map(|m| bolt_hole_angle_deg(10, m)).collect();
-    for expect in [
-        9.0, 45.0, 81.0, 117.0, 153.0, 189.0, 225.0, 261.0, 297.0, 333.0,
-    ] {
-        assert!(
-            holes10.iter().any(|h| (h - expect).abs() < 1e-9),
-            "n=10 孔位应含 {expect}°，实际 {holes10:?}"
-        );
-    }
-}
+mod sec17_hole_sets;
 
 /// SEC-17 退化输入：`n < 2` 不得产生 NaN/inf。
 #[test]
@@ -445,6 +416,8 @@ fn evaluate_batch5_process_attachments_builds_valid_meshes_and_weights() {
                     axial_offset_mm: 450.0,
                     angle_deg: 0.0,
                     axial_datum: pv_model::AxialDatum::default(),
+                    burst_pressure_mpa: None,
+                    relief_supply_mode: pv_model::ReliefSupplyMode::Unspecified,
                 },
                 visual: PartVisual::default(),
                 mfg: Default::default(),
@@ -461,6 +434,8 @@ fn evaluate_batch5_process_attachments_builds_valid_meshes_and_weights() {
                     gap_or_pipe_dn_mm: 80.0,
                     wall_thickness_mm: 6.0,
                     coil_pitch_mm: 160.0,
+                    jacket_radial_gap_mm: None,
+                    half_pipe_dn_mm: None,
                 },
                 visual: PartVisual::default(),
                 mfg: Default::default(),
@@ -2499,6 +2474,8 @@ fn e2_p2_p3_kernel_consumes_gasket_expand_p2_fields_and_platform_ladder_specs() 
                             axial_offset_mm: 1000.0,
                             angle_deg: 0.0,
                             axial_datum: pv_model::AxialDatum::ComponentStart,
+                            burst_pressure_mpa: None,
+                            relief_supply_mode: pv_model::ReliefSupplyMode::Unspecified,
                         },
                         visual: PartVisual::default(),
                         mfg: Default::default(),
@@ -2517,6 +2494,8 @@ fn e2_p2_p3_kernel_consumes_gasket_expand_p2_fields_and_platform_ladder_specs() 
                             axial_offset_mm: 1000.0,
                             angle_deg: 180.0,
                             axial_datum: pv_model::AxialDatum::HeadTangent,
+                            burst_pressure_mpa: None,
+                            relief_supply_mode: pv_model::ReliefSupplyMode::Unspecified,
                         },
                         visual: PartVisual::default(),
                         mfg: Default::default(),

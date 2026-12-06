@@ -3,6 +3,7 @@
 pub(crate) mod coil_taper;
 mod ladder;
 mod manhole_mech;
+mod nameplate_ground;
 mod nozzle;
 mod process;
 mod process_ext;
@@ -441,6 +442,7 @@ pub(crate) fn build_attachment(
             center_exclude_dia_mm,
             disabled_tube_indices,
             tie_rod_tube_indices,
+            ..
         } => {
             let spec = TubeBundleSpec {
                 bundle_kind: *bundle_kind,
