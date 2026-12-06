@@ -934,3 +934,4 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(&bvh_hi_1, &bvh_hi_2));
     }
 }
+pub mod conformal_surface;

@@ -4,6 +4,12 @@ use pv_geom::{CadMesh, MeshVertex, PhysicalProps};
 use solidcore_ops::Body;
 use solidcore_tess::{DISPLAY_ANGLE, MeshTolerance, plan};
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CadTessellationDiagnostics {
+    pub refused_face_count: usize,
+    pub warnings: Vec<String>,
+}
+
 /// 从 `solidcore_record::brep::Brep` 顶点列表估算兜底包围盒（当 `Body::from_record` 无法构造实体时使用）
 #[must_use]
 pub fn estimate_record_bounds(record: &solidcore_record::brep::Brep) -> ([f64; 3], [f64; 3]) {
@@ -31,6 +37,15 @@ pub fn record_to_cad_mesh(
     bounds: ([f64; 3], [f64; 3]),
     precision: u8,
 ) -> Result<CadMesh, String> {
+    record_to_cad_mesh_with_diagnostics(record, bounds, precision).map(|(mesh, _)| mesh)
+}
+
+/// Tessellate a B-Rep while returning rejected-face diagnostics to the caller.
+pub fn record_to_cad_mesh_with_diagnostics(
+    record: &solidcore_record::brep::Brep,
+    bounds: ([f64; 3], [f64; 3]),
+    precision: u8,
+) -> Result<(CadMesh, CadTessellationDiagnostics), String> {
     let (lo, hi) = bounds;
     let dx = (hi[0] - lo[0]).abs();
     let dy = (hi[1] - lo[1]).abs();
@@ -52,7 +67,14 @@ pub fn record_to_cad_mesh(
 
     let (tess_plan, _stats) =
         plan(record, &tol, diag).map_err(|e| format!("B-Rep 网格规划失败: {e}"))?;
-    let (mesh, _refused) = tess_plan.evaluate();
+    let (mesh, refused) = tess_plan.evaluate();
+    let diagnostics = CadTessellationDiagnostics {
+        refused_face_count: refused.len(),
+        warnings: refused
+            .iter()
+            .map(|face| format!("B-Rep 面 {} 网格化被拒绝：{}", face.face, face.reason))
+            .collect(),
+    };
 
     let mut out = CadMesh::default();
     let v_count = mesh.positions.len().min(mesh.normals.len());
@@ -104,18 +126,26 @@ pub fn record_to_cad_mesh(
         }
     }
 
-    Ok(out)
+    Ok((out, diagnostics))
 }
 
 /// 将 SolidCore `Body` 通过 `solidcore-tess` 离散为 `pv-geom::CadMesh`（含真实相贯线/特征硬边）
 pub fn body_to_cad_mesh(body: &Body, precision: u8) -> Result<CadMesh, String> {
+    body_to_cad_mesh_with_diagnostics(body, precision).map(|(mesh, _)| mesh)
+}
+
+/// Tessellate a SolidCore body and expose rejected-face diagnostics.
+pub fn body_to_cad_mesh_with_diagnostics(
+    body: &Body,
+    precision: u8,
+) -> Result<(CadMesh, CadTessellationDiagnostics), String> {
     let (record, _order) = body
         .to_record()
         .map_err(|e| format!("B-Rep 转规范记录失败: {e}"))?;
     let bounds = body
         .bounds()
         .map_err(|e| format!("读取 B-Rep 紧致包围盒失败: {e}"))?;
-    record_to_cad_mesh(&record, bounds, precision)
+    record_to_cad_mesh_with_diagnostics(&record, bounds, precision)
 }
 
 /// 通过 `solidcore_ops::measure::Body::mass_properties` 对真布尔扣孔后的实体进行精确金属重量与质心校准，

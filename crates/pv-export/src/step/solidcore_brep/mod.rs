@@ -15,8 +15,8 @@ use crate::step::{StepExportMode, StepExportOptions, StepUpAxis};
 use glam::{Mat4, Vec3};
 use pv_kernel::EvaluatedScene;
 use pv_kernel::brep::{
-    IDENTITY_F64, SolidcoreRecord, assembly_frame_quat_brep, build_main_component_body,
-    build_nozzle_bodies, build_other_attachment_body, cut_nozzles_on_main_body_for_document,
+    IDENTITY_F64, SolidcoreRecord, assembly_frame_quat_brep, build_attachment_bodies_ap242,
+    build_main_component_body, build_nozzle_bodies, cut_nozzles_on_main_body_for_document,
     ensure_solidcore_session, make_hollow_cylinder_body, mat4_to_rigid_col_major_f64,
 };
 use pv_model::{AttachmentKind, MainComponentKind, MfgStage, NodeId, PartVisual, PvDocument};
@@ -311,22 +311,31 @@ pub(crate) fn export_step_with_solidcore(
                         ));
                     }
                     _ => {
-                        if let Some(other_body) =
-                            build_other_attachment_body(mc, att, &mut warnings)
-                            && let Ok((record, _)) = other_body.to_record()
-                        {
-                            let att_idx = products_list.len();
-                            products_list.push(PendingProduct {
-                                name: format!("{} [{}]", att.name, att.kind.spec_description()),
-                                bodies: vec![PendingBody {
-                                    name: att.name.clone(),
+                        let attachment_bodies =
+                            build_attachment_bodies_ap242(mc, att, &mut warnings);
+                        let mut bodies = Vec::new();
+                        for (body_name, body) in attachment_bodies {
+                            match body.to_record() {
+                                Ok((record, _)) => bodies.push(PendingBody {
+                                    name: body_name,
                                     record,
                                     color: resolve_colour(
                                         att.visual,
                                         att.mfg.stage,
                                         options.use_workshop_colors,
                                     ),
-                                }],
+                                }),
+                                Err(error) => warnings.push(format!(
+                                    "AP242 附件 {} 子件 {} 转换 B-Rep 记录失败：{error}",
+                                    att.name, body_name
+                                )),
+                            }
+                        }
+                        if !bodies.is_empty() {
+                            let att_idx = products_list.len();
+                            products_list.push(PendingProduct {
+                                name: format!("{} [{}]", att.name, att.kind.spec_description()),
+                                bodies,
                                 children: Vec::new(),
                             });
                             products_list[mc_idx_prod].children.push((

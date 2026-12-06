@@ -1056,54 +1056,39 @@ pub(crate) fn build_insulation_ring_mesh(
     let ring_w = (ro - ri).max(16.0);
     let eff_ro = eff_ri + ring_w;
     let mut local_mesh = CadMesh::default();
-    if segments >= 2 || !avoid_zones.is_empty() {
-        let seg_n = segments.max(2).clamp(2, 16);
-        let arc_step = TAU / seg_n as f32;
-        let gap_ang = (15.0 / eff_ri.max(80.0)).min(arc_step * 0.14);
-        let sub_n = 12_usize;
-        let sub_ang = (arc_step - gap_ang) / sub_n as f32;
-        let chord = (sub_ang * (eff_ri + ring_w * 0.5)) * 1.03;
-        let sub_box = make_box(ring_w, chord.max(4.0), thk);
-        for i in 0..n {
-            let z = axial_start_mm as f32 + (i as f32) * (ring_spacing_mm as f32);
-            for s in 0..seg_n {
-                let base_ang = (s as f32) * arc_step + gap_ang * 0.5;
-                for k in 0..sub_n {
-                    let ang = base_ang + (k as f32 + 0.5) * sub_ang;
-                    let blocked = avoid_zones.iter().any(|&(z0, z1, az, hw)| {
-                        if z < z0 || z > z1 {
-                            return false;
-                        }
-                        let mut da = (ang - az).rem_euclid(TAU);
-                        if da > PI {
-                            da = TAU - da;
-                        }
-                        da.abs() <= hw
-                    });
-                    if !blocked {
-                        local_mesh.append_transformed(
-                            &sub_box,
-                            Mat4::from_rotation_z(ang)
-                                * Mat4::from_translation(Vec3::new(eff_ri + ring_w * 0.5, 0.0, z)),
-                        );
-                    }
-                }
-            }
+    for i in 0..n {
+        let z = axial_start_mm as f32 + (i as f32) * ring_spacing_mm as f32;
+        let mut angular_gaps: Vec<_> = avoid_zones
+            .iter()
+            .copied()
+            .filter(|&(z0, z1, _, _)| z >= z0 && z <= z1)
+            .map(|(_, _, center, half_width)| (center, half_width))
+            .collect();
+        if segments >= 2 {
+            let segment_count = segments.clamp(2, 16);
+            let arc_step = TAU / segment_count as f32;
+            let half_gap = (15.0 / eff_ri.max(80.0)).min(arc_step * 0.14) * 0.5;
+            angular_gaps.extend((0..segment_count).map(|s| (s as f32 * arc_step, half_gap)));
         }
-    } else {
-        for i in 0..n {
-            let z = axial_start_mm as f32 + (i as f32) * (ring_spacing_mm as f32);
-            let ring = make_hollow_frustum(
-                eff_ri,
-                eff_ro,
-                eff_ri,
-                eff_ro,
-                z - thk * 0.5,
-                z + thk * 0.5,
-                48,
-                true,
+        let intervals = pv_geom::conformal_surface::angular_complement(&angular_gaps);
+        for (start, end) in intervals {
+            let angular_steps = ((end - start) * (eff_ri + ring_w * 0.5) / 4.0)
+                .ceil()
+                .clamp(8.0, 2048.0) as usize;
+            let sector = pv_geom::conformal_surface::annular_sector_mesh(
+                pv_geom::conformal_surface::AnnularSector {
+                    inner_radius_start: eff_ri,
+                    outer_radius_start: eff_ro,
+                    inner_radius_end: eff_ri,
+                    outer_radius_end: eff_ro,
+                    z_start: z - thk * 0.5,
+                    z_end: z + thk * 0.5,
+                    angle_start: start,
+                    angle_end: end,
+                    angular_steps,
+                },
             );
-            local_mesh.append_transformed(&ring, Mat4::IDENTITY);
+            local_mesh.append_transformed(&sector, Mat4::IDENTITY);
         }
     }
     local_mesh
@@ -1208,10 +1193,13 @@ pub(crate) fn build_saddle_ribs_and_base(
     h: f32,
     z_ax: f32,
     rib_positions: &[f32],
+    bolt_spacing: f32,
+    bolt_hole_dia: f32,
+    sliding_end: bool,
 ) -> (CadMesh, CadMesh) {
     let mut ribs_local = CadMesh::default();
     let rib_h = web_h * 0.92;
-    let rib = make_trapezoid_ear_rib(rib_h, rib_w_ax, rib_thk, rib_w_ax * 0.78, rib_h * 0.15);
+    let rib = make_trapezoid_ear_rib(rib_w_ax, rib_h, rib_thk, rib_h * 0.78, rib_w_ax * 0.15);
     let rib_rot = Mat4::from_rotation_y(-FRAC_PI_2);
     for &side in rib_positions {
         ribs_local.append_transformed(
@@ -1223,15 +1211,15 @@ pub(crate) fn build_saddle_ribs_and_base(
             )) * rib_rot,
         );
     }
-    let bolt_ys = [-span_y * 0.36, span_y * 0.36];
+    let bolt_ys = [-bolt_spacing * 0.5, bolt_spacing * 0.5];
     let base_plate = make_perforated_ear_base_plate(
         base_w,
         span_y,
         base_thk,
         &bolt_ys,
         0.0,
-        (base_thk * 0.68).clamp(12.0, 22.0),
-        true,
+        (bolt_hole_dia * 0.5).clamp(6.0, 30.0),
+        sliding_end,
     );
     let mut base_local = CadMesh::default();
     let to_horiz = Mat4::from_rotation_y(FRAC_PI_2);
