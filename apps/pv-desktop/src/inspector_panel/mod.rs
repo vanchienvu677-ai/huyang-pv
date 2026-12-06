@@ -4,8 +4,8 @@ mod extra_params_tab;
 pub(crate) mod field_glossary;
 mod inline_edit;
 mod properties;
+mod summary_view;
 mod tabs;
-
 use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_engine::EngineCommand;
@@ -22,7 +22,7 @@ pub enum InspectorTab {
     LiningQuote,
     /// 智能车间制造报工与进度统计
     WorkshopMfg,
-    /// 3D 审图批注与命名检查点（Checkpoint）
+    /// 3D 审图批注与命名方案快照
     NotesCheckpoints,
     /// 右侧停靠 AI 工艺建模（自然语言增量改模 + 条件表导入）
     AiModeling,

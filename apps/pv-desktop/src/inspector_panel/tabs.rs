@@ -385,7 +385,7 @@ pub(super) fn render_workshop_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     }
 }
 
-/// 3D 审图批注 + SolidCraft 命名检查点快照
+/// 3D 审图批注 + 命名方案快照
 pub(super) fn render_notes_checkpoints_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let mut cmds = Vec::new();
     ui.label(
