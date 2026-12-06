@@ -8,7 +8,9 @@
 //!
 //! 同时提供 [`DocumentTab::background_snapshot`]：导出与后台求值共用轻量
 //! 不可变输入快照，重型网格容器（参考底模、导入 B-Rep）在 `DocumentTab`
-//! 内部即以 `Arc` 共享，快照构造零深拷贝，不再在 UI 主线程整份克隆网格。
+//! 内部即以 `Arc` 共享，快照构造仅做引用计数提升；导出与后台求值从不消费
+//! 的视口状态、节点级增量几何缓存与撤销/重做历史一律剥离为默认值，
+//! 不再在 UI 主线程整份克隆网格与编辑历史。
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -124,16 +126,6 @@ impl<T> EvalOutcome<T> {
 }
 
 impl DocumentTab {
-    /// 构造后台求值/导出专用轻量不可变快照
-    ///
-    /// 参考底模与导入 B-Rep 网格容器在 `DocumentTab` 内部以 `Arc` 共享，
-    /// 本快照构造对重型网格零深拷贝；场景与报价缓存亦为 `Arc` 引用计数。
-    /// UI 主线程派发后台任务时应使用本快照替代整份深拷贝。
-    #[must_use]
-    pub fn background_snapshot(&self) -> Self {
-        self.clone()
-    }
-
     /// 导出线程所需的只读共享场景引用（`Arc` 零拷贝）
     #[must_use]
     pub fn shared_scene(&self) -> Arc<pv_kernel::EvaluatedScene> {

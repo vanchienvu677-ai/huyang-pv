@@ -238,6 +238,44 @@ impl DocumentTab {
         tab
     }
 
+    /// 构造后台求值/导出专用轻量不可变快照（第 2C-B 批返修：显式剥离编辑态字段）
+    ///
+    /// 参考底模、导入 B-Rep 网格容器、3D 场景与报价缓存均以 `Arc` 引用计数
+    /// 共享，快照构造仅提升引用计数零深拷贝；文档本体为参数级数据按需克隆。
+    /// 导出与后台求值全程只消费 `doc` / `scene` / `pricing_profile` /
+    /// `selected_node` 等参数级字段，从不读取视口状态、节点级增量几何缓存
+    /// （`geom_cache`）、参考底模渲染缓存（`cached_ref_parts`）与撤销/重做
+    /// 历史，故这些字段一律置默认值——既杜绝 UI 主线程派发时的无谓深拷贝，
+    /// 也避免快照在后台线程白带整份编辑历史。
+    #[must_use]
+    pub fn background_snapshot(&self) -> Self {
+        Self {
+            tab_uid: self.tab_uid,
+            doc: self.doc.clone(),
+            source_path: self.source_path.clone(),
+            scene: Arc::clone(&self.scene),
+            viewport: ViewportState::default(),
+            selected_node: self.selected_node,
+            pricing_profile: self.pricing_profile.clone(),
+            quote_cache: self.quote_cache.clone(),
+            reference_meshes: Arc::clone(&self.reference_meshes),
+            imported_brep_parts: Arc::clone(&self.imported_brep_parts),
+            last_sw6_sheet: self.last_sw6_sheet.clone(),
+            geom_cache: GeometryCache::default(),
+            undo_stack: VecDeque::new(),
+            redo_stack: VecDeque::new(),
+            undo_labels: VecDeque::new(),
+            redo_labels: VecDeque::new(),
+            history_seq_next: 1,
+            undo_push_epoch: 0,
+            rebuild_suspend: 0,
+            undo_coalesce: None,
+            undo_cap_dropped: false,
+            last_ref_mesh_sig: 0,
+            cached_ref_parts: Vec::new(),
+        }
+    }
+
     /// Attach imported GHPV shape slots to their document nodes as read-only mesh geometry.
     pub fn attach_ghpv_geometry(
         &mut self,
@@ -1153,6 +1191,63 @@ impl DocumentTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_snapshot_shares_heavy_state_and_strips_editing_caches() {
+        let mut tab =
+            DocumentTab::from_document(pv_model::presets::preset_v1101_vertical_ptfe_tank());
+        // 模拟真实编辑过的标签页：预热增量几何缓存并压入撤销历史
+        tab.rebuild_scene();
+        tab.push_undo();
+        assert!(tab.can_undo(), "前置条件：原标签页应有可撤销历史");
+        assert!(
+            tab.geom_cache.cached_entry_count() > 0,
+            "前置条件：原标签页几何缓存应已预热"
+        );
+
+        let snap = tab.background_snapshot();
+
+        // 参数级字段逐一保真：后台求值/导出所需的输入一个不能少
+        assert_eq!(snap.tab_uid, tab.tab_uid);
+        assert_eq!(snap.doc, tab.doc);
+        assert_eq!(snap.source_path, tab.source_path);
+        assert_eq!(snap.selected_node, tab.selected_node);
+        assert_eq!(snap.pricing_profile, tab.pricing_profile);
+        assert_eq!(snap.quote_cache, tab.quote_cache);
+        assert_eq!(snap.last_sw6_sheet, tab.last_sw6_sheet);
+
+        // 重型容器 Arc 引用计数共享（零深拷贝）
+        assert!(Arc::ptr_eq(&snap.scene, &tab.scene));
+        assert!(Arc::ptr_eq(&snap.reference_meshes, &tab.reference_meshes));
+        assert!(Arc::ptr_eq(
+            &snap.imported_brep_parts,
+            &tab.imported_brep_parts
+        ));
+
+        // 编辑态字段剥离：快照不带几何缓存、参考底模渲染缓存与撤销/重做历史
+        assert_eq!(
+            snap.geom_cache.cached_entry_count(),
+            0,
+            "快照不得携带节点级增量几何缓存"
+        );
+        assert!(
+            snap.cached_ref_parts.is_empty(),
+            "快照不得携带参考底模渲染缓存"
+        );
+        assert!(
+            !snap.can_undo() && !snap.can_redo(),
+            "快照不得携带撤销/重做历史"
+        );
+        assert_eq!(snap.undo_push_epoch, 0);
+        assert!(!snap.undo_cap_dropped);
+
+        // 剥离只作用于快照：原标签页的缓存与历史必须原封不动
+        assert!(tab.can_undo(), "原标签页撤销历史不得被快照剥离影响");
+        assert!(
+            tab.geom_cache.cached_entry_count() > 0,
+            "原标签页几何缓存不得被快照剥离影响"
+        );
+    }
 
     #[test]
     fn export_tech_summary_uses_meta_working_pressure_and_tbd_ndt() {
