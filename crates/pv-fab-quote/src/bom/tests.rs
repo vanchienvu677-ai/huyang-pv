@@ -376,8 +376,15 @@ fn bom_nozzle_with_elbow_does_not_double_count_weight() {
             "启用 90°弯头的管口应互斥跳过垫片与螺柱 BOM 行"
         );
         assert!(
-            (bom_nozzle_sum - att_geom_wt).abs() < 1e-6,
-            "管口+法兰+弯头 BOM 重量存在双计：bom={bom_nozzle_sum}, geom={att_geom_wt}"
+            bom_nozzle_sum <= att_geom_wt + 1e-6,
+            "管口+法兰+弯头 BOM 重量不得双计（不得超过几何重上界）：bom={bom_nozzle_sum}, geom={att_geom_wt}"
+        );
+        // 第 2A 批：接管行下料文本携带统一净长 L=（切管长度不再虚标外伸 P）
+        assert!(
+            bom.items.iter().any(|it| it.node_id == nid
+                && it.name.contains("接管")
+                && it.cutting_size.contains("L=")),
+            "弯头管口的接管行下料文本应携带净长 L= 口径"
         );
     }
 }

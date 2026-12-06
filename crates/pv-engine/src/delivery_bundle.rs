@@ -12,9 +12,7 @@ use pv_export::{
     export_fabrication_dxf_r12, export_html_delivery_to_file, export_step_ap214,
     export_tech_spec_csv_to_file, export_tech_spec_docx_to_file, export_tech_spec_xlsx_to_file,
 };
-use pv_fab_quote::{
-    BomCategory, CappEngine, CappProcessCard, QuoteEngine, QuoteReport, WeightSource,
-};
+use pv_fab_quote::{CappEngine, CappProcessCard, QuoteEngine, QuoteReport};
 use pv_kernel::EvaluatedScene;
 use pv_model::{PvDocument, WorkMode};
 use pv_storage::save_pvdoc;
@@ -101,38 +99,7 @@ impl DocumentTab {
         let capp_card = CappEngine::generate(&self.doc, &self.scene, &self.pricing_profile)
             .map_err(|e| format!("生成 CAPP 制造工艺过程卡失败：{e}"))?;
 
-        let export_bom = ExportBomTable {
-            rows: quote_rep
-                .bom
-                .items
-                .iter()
-                .enumerate()
-                .map(|(idx, item)| {
-                    let is_nozzle_part = matches!(
-                        item.category,
-                        BomCategory::NozzlePipe | BomCategory::StandardFlange
-                    );
-                    ExportBomRow {
-                        item_no: (idx + 1) as u32,
-                        standard_or_drawing: match &item.weight_source {
-                            WeightSource::StandardTable { standard } => standard.clone(),
-                            WeightSource::GeometricFallback => String::new(),
-                            WeightSource::Estimated { basis } => basis.clone(),
-                        },
-                        name: item.name.clone(),
-                        spec: item.spec.clone(),
-                        quantity: item.quantity,
-                        material: item.material.clone(),
-                        unit_weight_kg: item.unit_weight_kg,
-                        total_weight_kg: item.total_weight_kg,
-                        remark: String::new(),
-                        is_nozzle_part,
-                        nozzle_tag: is_nozzle_part.then(|| item.name.clone()),
-                    }
-                })
-                .collect(),
-            total_weight_kg: quote_rep.bom.total_net_weight_kg,
-        };
+        let export_bom = build_unified_export_bom_table(&quote_rep);
 
         let mut entries: Vec<(&'static str, &'static str, String, usize)> = Vec::with_capacity(12);
         let mut total_bytes = 0_usize;
@@ -505,4 +472,35 @@ fn render_delivery_bundle_manifest_md(
         env!("CARGO_PKG_VERSION")
     );
     out
+}
+
+/// 从 14 列报价的 BOM 汇总构建统一 `ExportBomTable`（第 2A 批单一快照出口）
+///
+/// 件号与管口位号来自 `pv_fab_quote::bom::snapshot::BomExportSnapshot`（按结构分组 +
+/// 构建原序唯一分配），与分组明细 CSV、平铺 CSV/Excel、2D 预览/DXF 四路唯一同值；
+/// 管口位号取真实 `nozzle_group` 位号，不再拿零件名称冒充位号。
+#[must_use]
+pub(crate) fn build_unified_export_bom_table(quote_rep: &QuoteReport) -> ExportBomTable {
+    let snap = pv_fab_quote::bom::snapshot::BomExportSnapshot::from_summary(&quote_rep.bom);
+    ExportBomTable {
+        rows: snap
+            .lines
+            .iter()
+            .map(|l| ExportBomRow {
+                item_no: l.item_no,
+                standard_or_drawing: l.standard_or_drawing.clone(),
+                name: l.name.clone(),
+                spec: l.spec.clone(),
+                quantity: l.quantity,
+                material: l.material.clone(),
+                unit_weight_kg: l.unit_weight_kg,
+                total_weight_kg: l.total_weight_kg,
+                remark: l.remarks.clone(),
+                is_nozzle_part: l.is_nozzle_part,
+                nozzle_tag: l.nozzle_tag.clone(),
+                node_id: Some(l.node_id),
+            })
+            .collect(),
+        total_weight_kg: snap.total_weight_kg,
+    }
 }

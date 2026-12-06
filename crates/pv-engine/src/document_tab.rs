@@ -1066,12 +1066,19 @@ impl DocumentTab {
     }
 
     /// 生成用于桌面端所见即所得 2D 图纸实时预览的矢量 `DrawingSheet`
+    ///
+    /// 第 2A 批统一：优先消费 `quote_cache` 的单一 BOM 快照（件号/位号与明细 CSV、
+    /// Excel、交付包四路唯一同值，气泡按 NodeId 反查）；无缓存时回退轻量重建
+    /// （保留旧行为，仅件号语义由上游统一）。
     pub fn build_dxf_preview_sheet(
         &self,
         options: &DxfExportOptions,
     ) -> Result<DrawingSheet, String> {
         let (_, tech) = self.build_export_tech_summary();
-        let bom = ExportBomTable::from_document_and_scene(&self.doc, &self.scene);
+        let bom = match &self.quote_cache {
+            Some(report) => crate::delivery_bundle::build_unified_export_bom_table(report),
+            None => ExportBomTable::from_document_and_scene(&self.doc, &self.scene),
+        };
         pv_export::dxf::layout::build_engineering_sheet(
             &self.doc,
             &self.scene,

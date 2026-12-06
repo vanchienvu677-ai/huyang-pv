@@ -1,12 +1,21 @@
 //! 高惠风格 BOM 导出（零部件明细表 CSV / 材料采购汇总表 CSV）
+//!
+//! 第 2A 批统一：分组明细 CSV 的件号来自单一 [`BomExportSnapshot`]（按结构分组 +
+//! 构建原序），与平铺 CSV/Excel、交付包、2D 预览/DXF 四路唯一同值，不再分组重排后
+//! 从 1 重新编号；材料采购汇总表采购属性按 [`ProcurementSource`] 三概念拆分展示。
 
-use super::{BomItem, BomSummary, WeightSource};
+use super::BomSummary;
+use super::snapshot::BomExportSnapshot;
 
 impl BomSummary {
     /// 导出高惠标准格式「零部件明细表 CSV」（按三大结构分组 + 分组小计 + 整机合计）
+    ///
+    /// 件号取自单一快照（分组次序即快照构建次序），表尾附重量守恒校验行
+    /// （纳入合计 + 临时工装剔除项 == 全量明细）。
     #[must_use]
     pub fn to_gaohui_detail_csv(&self, equipment_tag: &str, equipment_name: &str) -> String {
         use std::fmt::Write as _;
+        let snap = BomExportSnapshot::from_summary(self);
         let mut csv = String::with_capacity(4096);
         csv.push('\u{feff}');
         if let Some(ent) = &self.enterprise_header {
@@ -23,66 +32,53 @@ impl BomSummary {
         }
         let _ = writeln!(
             csv,
-            "设备位号,{},设备名称,{},净重合计(kg),{:.2}",
+            "设备位号,{},设备名称,{},净重合计(kg),{:.2},临时工装剔除(kg),{:.2}",
             bom_csv_escape(equipment_tag),
             bom_csv_escape(equipment_name),
-            self.total_net_weight_kg
+            self.total_net_weight_kg,
+            snap.temp_tooling_weight_kg
         );
         csv.push_str("件号,结构分组,管口位号,图号/标准号(含年号全称),零件名称,规格描述,工艺下料尺寸,材料,单台数量,备件数,单重(kg),总重(kg),内表面积(m2)-衬里,外表面积(m2)-油漆,内容积(m3),螺栓套数,工艺路线,备注\n");
-        let sections = [
-            "一、主体承压构件",
-            "二、工艺管口及人孔组件",
-            "三、支座、吊耳及结构附件",
-        ];
-        let mut item_no = 1_usize;
-        for sec in sections {
-            let sec_items: Vec<&BomItem> = self
-                .items
-                .iter()
-                .filter(|it| it.category.gaohui_section() == sec)
-                .collect();
-            if sec_items.is_empty() {
+        for sec in super::snapshot::GAOHUI_SECTIONS {
+            let sec_lines: Vec<_> = snap.lines.iter().filter(|l| l.section == *sec).collect();
+            if sec_lines.is_empty() {
                 continue;
             }
             let mut sec_wt = 0.0;
             let mut sec_in = 0.0;
             let mut sec_out = 0.0;
             let mut sec_vol = 0.0;
-            for it in &sec_items {
-                let std_ref = match &it.weight_source {
-                    WeightSource::StandardTable { standard } => standard.as_str(),
-                    WeightSource::GeometricFallback => "自制件(3D解析重)",
-                    WeightSource::Estimated { basis } => basis.as_str(),
-                };
-                let grp = it.nozzle_group.as_deref().unwrap_or("-");
-                let bolts = it
+            for l in sec_lines {
+                let grp = l.nozzle_tag.as_deref().unwrap_or("-");
+                let bolts = l
                     .bolt_count
                     .map_or_else(|| "-".to_string(), |b| b.to_string());
                 let _ = writeln!(
                     csv,
-                    "{item_no},{sec},{},{},{},{},{},{},{},{},{:.2},{:.2},{:.3},{:.3},{:.4},{},{},{}",
+                    "{},{},{},{},{},{},{},{},{},{},{:.2},{:.2},{:.3},{:.3},{:.4},{},{},{}",
+                    l.item_no,
+                    sec,
                     bom_csv_escape(grp),
-                    bom_csv_escape(std_ref),
-                    bom_csv_escape(&it.name),
-                    bom_csv_escape(&it.spec),
-                    bom_csv_escape(&it.cutting_size),
-                    bom_csv_escape(&it.material),
-                    it.quantity,
-                    it.spare_quantity,
-                    it.unit_weight_kg,
-                    it.total_weight_kg,
-                    it.inner_area_m2,
-                    it.outer_area_m2,
-                    it.internal_volume_m3,
+                    bom_csv_escape(&l.standard_or_drawing),
+                    bom_csv_escape(&l.name),
+                    bom_csv_escape(&l.spec),
+                    bom_csv_escape(&l.cutting_size),
+                    bom_csv_escape(&l.material),
+                    l.quantity,
+                    l.spare_quantity,
+                    l.unit_weight_kg,
+                    l.total_weight_kg,
+                    l.inner_area_m2,
+                    l.outer_area_m2,
+                    l.internal_volume_m3,
                     bolts,
-                    bom_csv_escape(&it.process_route),
-                    bom_csv_escape(&it.remarks),
+                    bom_csv_escape(&l.process_route),
+                    bom_csv_escape(&l.remarks),
                 );
-                sec_wt += it.total_weight_kg;
-                sec_in += it.inner_area_m2;
-                sec_out += it.outer_area_m2;
-                sec_vol += it.internal_volume_m3;
-                item_no += 1;
+                sec_wt += l.total_weight_kg;
+                sec_in += l.inner_area_m2;
+                sec_out += l.outer_area_m2;
+                sec_vol += l.internal_volume_m3;
             }
             let _ = writeln!(
                 csv,
@@ -102,10 +98,27 @@ impl BomSummary {
             self.stainless_steel_weight_kg,
             self.standard_parts_weight_kg,
         );
+        // 重量守恒校验行（临时工装剔除口径显式披露，破坏即 Err 文本进备注）
+        if let Err(violation) = self.assert_weight_conservation() {
+            let _ = writeln!(
+                csv,
+                "守恒校验,异常,,,,,,,,,,,,,,,,{}`,",
+                bom_csv_escape(&violation)
+            );
+        } else if snap.temp_tooling_weight_kg > 0.0 {
+            let _ = writeln!(
+                csv,
+                "守恒校验,通过,,,,,,,,,,,,,,,纳入{:.2}kg+临时工装{:.2}kg=全量明细,,",
+                self.total_net_weight_kg, snap.temp_tooling_weight_kg
+            );
+        }
         csv
     }
 
     /// 导出高惠标准格式「按材料汇总采购表 CSV」
+    ///
+    /// 第 2A 批改用重构版 [`super::procurement`] 汇总：完整合并键聚合、显式计量单位、
+    /// 三概念拆分采购属性（自定义非标外购件不再误标「外购标准件」）、钢管累计净长与支数。
     #[must_use]
     pub fn to_gaohui_material_summary_csv(&self, equipment_tag: &str) -> String {
         use std::fmt::Write as _;
@@ -113,29 +126,35 @@ impl BomSummary {
         csv.push('\u{feff}');
         let _ = writeln!(
             csv,
-            "设备位号,{},材料采购汇总表,总净重(kg),{:.2}",
+            "设备位号,{},材料采购汇总表,纳入净重(kg),{:.2},临时工装剔除(kg),{:.2}",
             bom_csv_escape(equipment_tag),
-            self.total_net_weight_kg
+            self.total_net_weight_kg,
+            self.temp_tooling_weight_kg()
         );
-        csv.push_str("序号,物料分类,材料牌号,代表规格/下料尺寸,汇总件数,汇总净重(kg),占净重比(%),外表面积(m2),内表面积(m2),采购属性\n");
-        for (idx, r) in self.material_procurement_summary().iter().enumerate() {
+        csv.push_str("序号,物料分类,材料牌号,采购规格(下单口径),执行标准/图号,计量单位,数量,钢管净长(m),钢管支数,净重(kg),占净重比(%),外表面积(m2),内表面积(m2),采购属性,询价门禁\n");
+        for (idx, r) in self.procurement_summary_v2().iter().enumerate() {
             let _ = writeln!(
                 csv,
-                "{},{},{},{},{},{:.2},{:.1}%,{:.3},{:.3},{}",
+                "{},{},{},{},{},{},{},{:.3},{},{:.2},{:.1}%,{:.3},{:.3},{},{}",
                 idx + 1,
-                bom_csv_escape(&r.category_label),
-                bom_csv_escape(&r.material),
-                bom_csv_escape(&r.sample_spec),
-                r.total_quantity,
-                r.total_weight_kg,
+                bom_csv_escape(&r.key.material_class),
+                bom_csv_escape(&r.key.material),
+                bom_csv_escape(&r.key.spec),
+                bom_csv_escape(&r.key.standard),
+                r.unit.symbol(),
+                r.quantity,
+                r.total_net_length_m,
+                r.pipe_piece_count,
+                r.net_weight_kg,
                 r.weight_ratio_pct,
                 r.outer_area_m2,
                 r.inner_area_m2,
-                if r.is_standard_purchased {
-                    "外购标准件"
+                r.source.label(),
+                if r.requires_inquiry {
+                    "须逐项询价"
                 } else {
-                    "主材/自制件"
-                }
+                    "-"
+                },
             );
         }
         csv
@@ -143,19 +162,11 @@ impl BomSummary {
 }
 
 fn bom_csv_escape(s: &str) -> String {
-    let starts_formula = match s.as_bytes().first() {
-        Some(b'=' | b'+' | b'@' | b'\t' | b'\r') => true,
-        Some(b'-') => s.len() > 1 && s.trim().parse::<f64>().is_err(),
-        _ => false,
-    };
-    let safe: std::borrow::Cow<'_, str> = if starts_formula {
-        std::borrow::Cow::Owned(format!("'{s}"))
+    // 高惠 CSV 直开：含逗号/引号/换行的字段加双引号转义
+    let needs = s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r');
+    if needs {
+        format!("\"{}\"", s.replace('"', "\"\""))
     } else {
-        std::borrow::Cow::Borrowed(s)
-    };
-    if safe.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", safe.replace('"', "\"\""))
-    } else {
-        safe.into_owned()
+        s.to_string()
     }
 }

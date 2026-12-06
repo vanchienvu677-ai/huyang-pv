@@ -1,6 +1,7 @@
 //! 标准化 BOM 附属件明细聚合器（管口/法兰/鞍座/管束/支座/梯台/安全附件等）
 
 use super::builder::apply_conformance_mark;
+use super::net_length::{self, NozzleNetLengthInput};
 use super::std_attachments_bom::{
     push_coil_supports_bom, push_lifting_lug_bom, push_manhole_baffle_bom, push_support_leg_bom,
     push_support_lug_bom,
@@ -10,8 +11,8 @@ use crate::material::{MaterialGroup, parse_material};
 use pv_kernel::EvaluatedScene;
 use pv_lining::compute_extended_bolt_length;
 use pv_model::{
-    Attachment, AttachmentKind, AxialDatum, NodeId, PvDocument, SafetyReliefKind, SightGlassKind,
-    TowerInternalKind,
+    Attachment, AttachmentKind, AxialDatum, MainComponentKind, NodeId, PvDocument,
+    SafetyReliefKind, SightGlassKind, TowerInternalKind,
 };
 use pv_standards::{
     FlangeStandard, FlangeType, ManholeHandholeActual, SaddleActual, SightGlassActual,
@@ -26,6 +27,10 @@ pub(super) struct AttachmentBomCtx<'a> {
     pub doc: &'a PvDocument,
     pub scene: &'a EvaluatedScene,
     pub parent_dn: u32,
+    /// 父主构件型别（接管净长 `Lnet` 的母壳内表面几何上下文）
+    pub parent_kind: &'a MainComponentKind,
+    /// 父主构件内半径兜底值（mm，非变径壳体即 `Ri`）
+    pub parent_inner_radius_mm: f64,
     pub saddle_use_solid_weight_override: bool,
     pub extend_bolts: bool,
     pub items: &'a mut Vec<BomItem>,
@@ -152,6 +157,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     spec: att.kind.spec_description(),
                     cutting_size: cut_desc,
                     quantity: 1,
+                    pipe_section_mm: None,
+                    net_length_mm: None,
                     spare_quantity: 0,
                     unit_weight_kg: wt,
                     total_weight_kg: wt,
@@ -180,6 +187,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         "DN{dn_mm:.0} 壁厚{wall_thickness_mm:.1} L={projection_mm:.0} (无焊法兰套管)"
                     ),
                     quantity: 1,
+                    pipe_section_mm: None,
+                    net_length_mm: None,
                     spare_quantity: 0,
                     unit_weight_kg: att_props.weight_kg,
                     total_weight_kg: att_props.weight_kg,
@@ -257,13 +266,14 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     if let Some(frec) = flg_rec_opt {
                         let n_b = frec.bolt_count;
                         *ctx.total_bolts = ctx.total_bolts.saturating_add(n_b);
+                        // 内衬翻边加长螺栓：以标准真实螺柱长（按密封面型式查表，禁止 2.8C 经验近似）
+                        // 为基准，再按 pv-lining 翻边延展核算加长量。
                         let ext = extend_bolts.then(|| {
-                            compute_extended_bolt_length(
-                                frec.flange_thickness * 2.8,
-                                doc.lining.thickness_mm,
-                                2,
-                            )
-                            .recommended_bolt_length_mm
+                            let base_stud_mm = frec
+                                .stud_length_for_facing(&flange_spec.facing)
+                                .unwrap_or(frec.flange_thickness * 2.8);
+                            compute_extended_bolt_length(base_stud_mm, doc.lining.thickness_mm, 2)
+                                .recommended_bolt_length_mm
                         });
                         let label = format!(
                             "{} {} {} {} DN{:.0}",
@@ -308,6 +318,29 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     pipe_series_b,
                 );
 
+                // 统一接管净长与管材净重（第 2A 批唯一口径：Lnet = P - s_i - h_f + L2）。
+                // 法兰标准记录给出真实总高 H（WN/LWN）与盘厚 C；查无记录时禁止猜值，
+                // h_f 取 0（管端按抵密封面口径，不多扣也不虚增扣减）。
+                let (flange_h_std, flange_c_std) = flg_rec_opt
+                    .map(|frec| (frec.total_height, frec.flange_thickness))
+                    .unwrap_or((None, 0.0));
+                let net = net_length::nozzle_net_length_and_weight(&NozzleNetLengthInput {
+                    parent_kind: ctx.parent_kind,
+                    axial_offset_mm: 0.0,
+                    fallback_parent_inner_radius_mm: ctx.parent_inner_radius_mm,
+                    dn_mm: *dn_mm,
+                    wall_thickness_mm: *wall_thickness_mm,
+                    projection_mm: *projection_mm,
+                    internal_projection_mm: flange_spec.internal_projection_mm,
+                    eccentricity_mm: flange_spec.eccentricity_mm,
+                    tilt_angle_deg: flange_spec.tilt_angle_deg,
+                    flange_type: Some(&flange_spec.flange_type),
+                    flange_total_height_h_mm: flange_h_std,
+                    flange_thickness_c_mm: flange_c_std,
+                    pipe_series_b,
+                    density_kg_m3: att_cls.weld_metal_density_kg_m3,
+                });
+
                 // 法兰独立锻件材料分类（参考底模 PV 风格：接管与法兰支持独立分材）
                 let flg_mat_raw = flange_spec.effective_flange_material(&att.material);
                 let flg_cls = if flg_mat_raw == att.material {
@@ -351,15 +384,47 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
 
                 // 若官标查到法兰重且小于扣除弯头后的接管+法兰基重，则分别拆分接管与外购法兰
                 if matches!(src, WeightSource::StandardTable { .. }) && base_nozzle_wt > flange_wt {
-                    let pipe_wt = (base_nozzle_wt - flange_wt).max(0.0);
+                    // 管材净重取统一净长口径（净长×净截面×密度），几何基重仅作上界兜底；
+                    // 净长口径与几何口径不一致时以备注披露偏差，杜绝 L=P 虚标。
+                    let pipe_wt = if net.pipe_net_weight_kg > 0.0
+                        && net.pipe_net_weight_kg <= base_nozzle_wt
+                    {
+                        net.pipe_net_weight_kg
+                    } else {
+                        (base_nozzle_wt - flange_wt).max(0.0)
+                    };
+                    let mut pipe_remarks = format!(
+                        "净长L={:.0}mm（P={:.0}-内壁{:.0}-法兰{:.0}+内伸{:.0}），毛坯余量{:.0}mm 不进净重",
+                        net.net_length_mm,
+                        net.breakdown.face_plane_mm,
+                        net.breakdown.shell_inner_intersect_mm,
+                        net.breakdown.flange_axial_mm,
+                        net.breakdown.internal_projection_mm,
+                        net.blank_cutting_margin_mm
+                    );
+                    if (net.net_length_mm - *projection_mm).abs() > 1.0 {
+                        pipe_remarks.push_str(&format!(
+                            "（切管长度按净长口径，不再虚标外伸 P={projection_mm:.0}）"
+                        ));
+                    }
                     ctx.items.push(BomItem {
                         node_id: att.id,
                         name: format!("{} 接管", att.name),
                         category: BomCategory::NozzlePipe,
                         material: att_cls.normalized_grade.clone(),
                         material_group: att_cls.group.clone(),
-                        spec: att.kind.spec_description(),
-                        cutting_size: format!("Φ{dn_mm:.0}×{wall_thickness_mm:.1} L={projection_mm:.0}{pipe_cut_extra}"),
+                        spec: format!(
+                            "{} Φ{:.0}×{:.1}",
+                            att.kind.spec_description(),
+                            net.pipe_od_mm,
+                            *wall_thickness_mm
+                        ),
+                        cutting_size: format!(
+                            "Φ{:.0}×{:.1} L={:.0}{}",
+                            net.pipe_od_mm, *wall_thickness_mm, net.net_length_mm, pipe_cut_extra
+                        ),
+                        net_length_mm: Some(net.net_length_mm),
+                        pipe_section_mm: Some((net.pipe_od_mm, *wall_thickness_mm)),
                         quantity: 1,
                         spare_quantity: 0,
                         unit_weight_kg: pipe_wt,
@@ -373,7 +438,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         is_standard_purchased: false,
                         bolt_count: None,
                         extended_bolt_length_mm: None,
-                        remarks: String::new(),
+                        remarks: pipe_remarks,
                         standard_status: StandardConformance::default(),
                     });
                     let mut flg_wt_src = src;
@@ -393,6 +458,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         spec: flg_spec_line.clone(),
                         cutting_size: format!("{flg_spec_line} 外购标准件"),
                         quantity: 1,
+                        pipe_section_mm: None,
+                        net_length_mm: None,
                         spare_quantity: 0,
                         unit_weight_kg: flange_wt,
                         total_weight_kg: flange_wt,
@@ -417,6 +484,18 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         &mut flg_remarks,
                         true,
                     );
+                    let mut combined_remarks = flg_remarks;
+                    if !combined_remarks.is_empty() {
+                        combined_remarks.push('；');
+                    }
+                    combined_remarks.push_str(&format!(
+                        "净长L={:.0}mm（P={:.0}-内壁{:.0}-法兰{:.0}+内伸{:.0}）",
+                        net.net_length_mm,
+                        net.breakdown.face_plane_mm,
+                        net.breakdown.shell_inner_intersect_mm,
+                        net.breakdown.flange_axial_mm,
+                        net.breakdown.internal_projection_mm
+                    ));
                     ctx.items.push(BomItem {
                         node_id: att.id,
                         name: att.name.clone(),
@@ -425,9 +504,12 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         material_group: flg_cls.group.clone(),
                         spec: att.kind.spec_description(),
                         cutting_size: format!(
-                            "{flg_spec_line} L={projection_mm:.0}{pipe_cut_extra}"
+                            "{flg_spec_line} 切管净长L={:.0}{pipe_cut_extra}",
+                            net.net_length_mm
                         ),
                         quantity: 1,
+                        pipe_section_mm: None,
+                        net_length_mm: None,
                         spare_quantity: 0,
                         unit_weight_kg: flange_wt,
                         total_weight_kg: flange_wt,
@@ -440,7 +522,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         is_standard_purchased: true,
                         bolt_count: n_bolts,
                         extended_bolt_length_mm: ext_len,
-                        remarks: flg_remarks,
+                        remarks: combined_remarks,
                         standard_status: flg_conformance.clone(),
                     });
                 }
@@ -502,6 +584,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         spec: format!("DN{dn_mm:.0} {p_disp} {}", flange_spec.facing),
                         cutting_size: format!("DN{dn_mm:.0}-{p_disp} 外购标准件"),
                         quantity: 1,
+                        pipe_section_mm: None,
+                        net_length_mm: None,
                         spare_quantity: 0,
                         unit_weight_kg: gasket_wt,
                         total_weight_kg: gasket_wt,
@@ -538,6 +622,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                                 |l| format!("内衬加长 L={l:.0}mm ×{nb}"),
                             ),
                             quantity: nb,
+                            pipe_section_mm: None,
+                            net_length_mm: None,
                             spare_quantity: 0,
                             unit_weight_kg: stud_unit_wt,
                             total_weight_kg: stud_unit_wt * f64::from(nb),
@@ -599,6 +685,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                             flange_spec.short_standard_label()
                         ),
                         quantity: 1,
+                        pipe_section_mm: None,
+                        net_length_mm: None,
                         spare_quantity: 0,
                         unit_weight_kg: bl_wt,
                         total_weight_kg: bl_wt,
@@ -654,6 +742,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                         spec: format!("{elbow_code} DN{dn_mm:.0}×{wall_thickness_mm:.1} GB/T 12459-2017{orient_note}"),
                         cutting_size: format!("GB/T 12459-2017 {elbow_desc} DN{dn_mm:.0}{orient_note}"),
                         quantity: 1,
+                        pipe_section_mm: None,
+                        net_length_mm: None,
                         spare_quantity: 0,
                         unit_weight_kg: elbow_wt,
                         total_weight_kg: elbow_wt,
@@ -741,6 +831,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             } else {
                 String::new()
             };
+            // 第 2A 批：临时工装标记唯一真源是模型侧显式字段（SaddleDetailSpec.is_transport_saddle），
+            // 备注串仅作序列化兼容展示；标记后行名追加「(临时)」便于树/采购表显式辨识。
+            let is_temp_marker = spec.is_transport_saddle;
             apply_conformance_mark(
                 &saddle_conf,
                 &mut src,
@@ -749,7 +842,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             );
             ctx.items.push(BomItem {
                 node_id: att.id,
-                name: att.name.clone(),
+                name: if is_temp_marker {
+                    format!("{}(临时)", att.name)
+                } else {
+                    att.name.clone()
+                },
                 category: BomCategory::Saddle,
                 material: att_cls.normalized_grade,
                 material_group: att_cls.group,
@@ -758,6 +855,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     "{type_label}型({end_lbl}) 宽{width_mm:.0} H={center_height_mm:.0} {wrap_angle_deg:.0}°{pad_note}"
                 ),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: wt,
                 total_weight_kg: wt,
@@ -765,7 +864,11 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 outer_area_m2: att_props.outer_area_m2,
                 inner_area_m2: 0.0,
                 internal_volume_m3: 0.0,
-                process_route: "下料→组焊→消应力".to_string(),
+                process_route: if is_temp_marker {
+                    "临时工装→交付前拆除".to_string()
+                } else {
+                    "下料→组焊→消应力".to_string()
+                },
                 nozzle_group: None,
                 is_standard_purchased: false,
                 bolt_count: None,
@@ -794,6 +897,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 cutting_size: format!(
                     "Φ{tube_od_mm:.0}×{wt:.1} L={length_mm:.0} ({baffle_count}折流板)"
                 ),
+                net_length_mm: Some(*length_mm),
+                pipe_section_mm: Some((*tube_od_mm, wt)),
                 quantity: 1,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
@@ -878,6 +983,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} 外购成套"),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: wt,
                 total_weight_kg: wt,
@@ -933,6 +1040,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: format!("Φ{diameter_mm:.0} ×{layer_count}层"),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
@@ -964,6 +1073,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: format!("格栅宽{width_mm:.0} 包角{sweep_angle_deg:.0}°"),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
@@ -1011,6 +1122,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: format!("梯宽{width_mm:.0} 梯高{span:.0}"),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
@@ -1063,6 +1176,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: att.kind.spec_description(),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
@@ -1089,6 +1204,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: att.kind.spec_description(),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
@@ -1123,6 +1240,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     if *has_ground_lug { "+M10接地极" } else { "" }
                 ),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
@@ -1210,6 +1329,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     "DN{dn_mm:.0} L={center_distance_mm:.0} PN{pn_mpa:.1} 外购成套"
                 ),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: wt,
                 total_weight_kg: wt,
@@ -1295,6 +1416,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: format!("DN{dn_mm:.0} PN{pn_mpa:.1} 外购成套"),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: wt,
                 total_weight_kg: wt,
@@ -1328,6 +1451,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     "扁钢 {ring_width_mm:.0}×{ring_thickness_mm:.0} ×{ring_count}圈"
                 ),
                 quantity: *ring_count,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg / f64::from((*ring_count).max(1)),
                 total_weight_kg: att_props.weight_kg,
@@ -1365,6 +1490,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     att_props.unfold_length_mm
                 ),
                 quantity: n,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg / f64::from(n),
                 total_weight_kg: att_props.weight_kg,
@@ -1398,6 +1525,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: format!("{} {size_mm:.0}×{thickness_mm:.0}", baffle_kind.label()),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
@@ -1434,6 +1563,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     "支承式支座 H={support_height_mm:.0} 宽{base_width_mm:.0} ×{count}"
                 ),
                 quantity: *count,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg / f64::from((*count).max(1)),
                 total_weight_kg: att_props.weight_kg,
@@ -1562,6 +1693,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     device_kind.label()
                 ),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: wt,
                 total_weight_kg: wt,
@@ -1597,6 +1730,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     jacket_kind.label()
                 ),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
@@ -1633,6 +1768,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: format!("{motor_power_kw:.1}kW 轴Φ{shaft_diameter_mm:.0}×L{shaft_length_mm:.0} 桨Φ{impeller_diameter_mm:.0}"),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
@@ -1706,6 +1843,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     }
                 ),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: wt,
                 total_weight_kg: wt,
@@ -1741,6 +1880,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 spec: att.kind.spec_description(),
                 cutting_size: format!("阳极块 L={anode_length_mm:.0} ({unit_weight_kg:.1}kg/块)"),
                 quantity: *count,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: *unit_weight_kg,
                 total_weight_kg: att_props.weight_kg,
@@ -1802,6 +1943,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     }
                 ),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,
@@ -1872,6 +2015,8 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     shape.spec_summary()
                 ),
                 quantity: 1,
+                pipe_section_mm: None,
+                net_length_mm: None,
                 spare_quantity: 0,
                 unit_weight_kg: att_props.weight_kg,
                 total_weight_kg: att_props.weight_kg,

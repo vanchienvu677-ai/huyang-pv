@@ -8,10 +8,24 @@
 mod builder;
 mod builder_attachments;
 mod helpers;
+#[cfg(test)]
+mod net_length_tests;
+#[cfg(test)]
+mod procurement_tests;
 mod render;
+#[cfg(test)]
+mod snapshot_tests;
 mod std_attachments_bom;
 #[cfg(test)]
 mod tests;
+
+pub mod net_length;
+pub mod procurement;
+pub mod snapshot;
+
+pub use net_length::NozzleNetLengthResult;
+pub use procurement::{ProcurementMergeKey, ProcurementRow, ProcurementSource, ProcurementUnit};
+pub use snapshot::{BomExportLine, BomExportSnapshot, BomLineId};
 
 use crate::material::MaterialGroup;
 use pv_model::NodeId;
@@ -112,6 +126,14 @@ pub struct BomItem {
     /// 工艺下料尺寸（对齐高惠手册第 14/23 页，如 `3204×3000×10`、`Φ1520×14`）
     #[serde(default)]
     pub cutting_size: String,
+    /// 单件净长（mm，第 2A 批预审纠偏新增）：钢管/管束切管净尺寸强类型字段，
+    /// 采购净长与支数只读此处，禁止从下料文本猜 `L=`；无净长口径的行为 `None`
+    #[serde(default)]
+    pub net_length_mm: Option<f64>,
+    /// 钢管/管束截面口径（OD mm, 壁厚 mm，第 2A 批预审纠偏新增）：采购合并键
+    /// 规格串由此生成（如 `Φ108×6.0`），不携带单件长度；无截面口径为 `None`
+    #[serde(default)]
+    pub pipe_section_mm: Option<(f64, f64)>,
     pub quantity: u32,
     /// 备件数量（默认 0，便于采购清单区分单台用量与备件）
     #[serde(default)]
@@ -173,6 +195,9 @@ pub struct BomSummary {
     /// 企业基础数据与图纸/BOM 表头模板（$公司名称/$项目名称/$装置或单元名称/$合同号/$图纸编号/$版本）
     #[serde(default)]
     pub enterprise_header: Option<pv_model::EnterpriseProfile>,
+    /// 与 `items` 一一对应的稳定 BOM 行 ID（第 2A 批新增；旧序列化缺省时按行序补齐）
+    #[serde(default)]
+    pub bom_line_ids: Vec<u64>,
 }
 
 /// 高惠风格：按材料牌号与物料类别聚合的采购汇总行
@@ -201,11 +226,17 @@ pub struct NozzleGroupSummary {
 
 impl BomSummary {
     /// 生成高惠风格「按材料汇总采购表」（按材料牌号 + 物料类别 + 采购属性聚合）
+    ///
+    /// 第 2A 批修复：临时工装/运输附件行不再混入分组统计；占比分母与整机净重
+    /// 口径一致（剔除临时工装）。
     #[must_use]
     pub fn material_procurement_summary(&self) -> Vec<MaterialProcurementRow> {
         let mut map: std::collections::BTreeMap<(String, String, bool), MaterialProcurementRow> =
             std::collections::BTreeMap::new();
         for item in &self.items {
+            if item.is_temporary_tooling() {
+                continue;
+            }
             let key = (
                 item.material.clone(),
                 item.category.label().to_string(),
@@ -227,7 +258,7 @@ impl BomSummary {
             entry.outer_area_m2 += item.outer_area_m2;
             entry.inner_area_m2 += item.inner_area_m2;
         }
-        let denom = self.total_net_weight_kg.max(1e-6);
+        let denom = self.net_weight_excluding_temp_tooling_kg().max(1e-6);
         let mut rows: Vec<MaterialProcurementRow> = map.into_values().collect();
         for r in &mut rows {
             r.weight_ratio_pct = (r.total_weight_kg / denom) * 100.0;

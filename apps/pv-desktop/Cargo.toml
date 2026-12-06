@@ -21,6 +21,7 @@ pv-model = { workspace = true }
 pv-kernel = { workspace = true }
 pv-viewport = { workspace = true }
 pv-engine = { workspace = true }
+pv-fab-quote = { workspace = true }
 pv-export = { workspace = true }
 pv-storage = { workspace = true }
 pv-ai = { workspace = true }

@@ -1915,6 +1915,8 @@ pub(super) fn try_show_tech_quote_bom(
                                     "序号,管口分组,零件名称,材质,规格描述,工艺下料尺寸,单台数量,备件数量,单重(kg),总重(kg),工艺路线,内表面积(m2)-衬里,外表面积(m2)-油漆,内容积(m3),重量来源,标准符合性,偏差说明
 ",
                                 );
+                                // 第 2A 批统一：平铺 CSV 件号也取单一快照（不再 idx+1 各编一套）
+                                let flat_item_nos = snapshot_item_no_map(bom);
                                 for (idx, item) in bom.items.iter().enumerate() {
                                     let src = match &item.weight_source {
                                         WeightSource::StandardTable { standard } => standard.as_str(),
@@ -1923,6 +1925,10 @@ pub(super) fn try_show_tech_quote_bom(
                                     };
                                     let grp = item.nozzle_group.as_deref().unwrap_or("主体");
                                     let conf_col = item.standard_status.format_standard_column();
+                                    let flat_item_no = flat_item_nos
+                                        .get(&bom.bom_line_ids.get(idx).copied().unwrap_or((idx + 1) as u64))
+                                        .copied()
+                                        .unwrap_or((idx + 1) as u32);
                                     let dev_col = item
                                         .standard_status
                                         .format_deviation_summary()
@@ -1930,7 +1936,7 @@ pub(super) fn try_show_tech_quote_bom(
                                     let _ = writeln!(
                                         csv,
                                         "{},{},{},{},{},{},{},{},{:.2},{:.2},{},{:.3},{:.3},{:.4},{},{},{}",
-                                        idx + 1,
+                                        flat_item_no,
                                         csv_escape(grp),
                                         csv_escape(&item.name),
                                         csv_escape(&item.material),
@@ -2623,6 +2629,18 @@ fn find_matching_node_id(
     None
 }
 
+/// 第 2A 批统一：单一快照件号映射（行 ID → 件号），平铺 CSV 与 Excel 共用，
+/// 与分组明细 CSV、交付包、2D 预览四路唯一同值，不再 idx+1 各编一套
+pub(crate) fn snapshot_item_no_map(
+    bom: &pv_fab_quote::bom::BomSummary,
+) -> std::collections::BTreeMap<u64, u32> {
+    pv_fab_quote::bom::snapshot::BomExportSnapshot::from_summary(bom)
+        .lines
+        .iter()
+        .map(|l| (l.line_id.0, l.item_no))
+        .collect()
+}
+
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -2649,6 +2667,9 @@ pub(crate) fn build_bom_detail_xlsx_bytes(
     equipment_name: &str,
 ) -> Result<Vec<u8>, String> {
     let bom = &report.bom;
+    // 第 2A 批统一：件号取自单一 BOM 快照（行 ID → 件号），与分组明细 CSV、
+    // 平铺 CSV、交付包、2D 预览四路唯一同值，不再按 items 原序 idx+1 各编一套。
+    let item_no_by_line = snapshot_item_no_map(bom);
     use std::io::Write as _;
     let mut buf = std::io::Cursor::new(Vec::new());
     {
@@ -2667,75 +2688,28 @@ pub(crate) fn build_bom_detail_xlsx_bytes(
         write_entry(
             &mut zw,
             "[Content_Types].xml",
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-</Types>"#,
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#,
         )?;
         write_entry(
             &mut zw,
             "_rels/.rels",
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>"#,
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
         )?;
         write_entry(
             &mut zw,
             "xl/workbook.xml",
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets>
-    <sheet name="BOM材料清单" sheetId="1" r:id="rId1"/>
-  </sheets>
-</workbook>"#,
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="BOM材料清单" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
         )?;
         write_entry(
             &mut zw,
             "xl/_rels/workbook.xml.rels",
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>"#,
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
         )?;
         // style 0=普通, 1=表头(灰底粗黑), 2=非标改制红字+浅红底, 3=按图非标琥珀字+浅黄底, 4=标准绿字
         write_entry(
             &mut zw,
             "xl/styles.xml",
-            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="5">
-    <font><sz val="10"/><name val="SimSun"/></font>
-    <font><b/><sz val="10"/><name val="SimSun"/></font>
-    <font><b/><sz val="10"/><color rgb="FFC62020"/><name val="SimSun"/></font>
-    <font><b/><sz val="10"/><color rgb="FFB45309"/><name val="SimSun"/></font>
-    <font><sz val="10"/><color rgb="FF15803D"/><name val="SimSun"/></font>
-  </fonts>
-  <fills count="5">
-    <fill><patternFill patternType="none"/></fill>
-    <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFFF1F2"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFBEB"/></patternFill></fill>
-  </fills>
-  <borders count="2">
-    <border><left/><right/><top/><bottom/></border>
-    <border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border>
-  </borders>
-  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="5">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="3" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="4" fillId="0" borderId="1" applyFont="1" applyBorder="1"/>
-  </cellXfs>
-</styleSheet>"#,
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="5"><font><sz val="10"/><name val="SimSun"/></font><font><b/><sz val="10"/><name val="SimSun"/></font><font><b/><sz val="10"/><color rgb="FFC62020"/><name val="SimSun"/></font><font><b/><sz val="10"/><color rgb="FFB45309"/><name val="SimSun"/></font><font><sz val="10"/><color rgb="FF15803D"/><name val="SimSun"/></font></fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF1F2"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFBEB"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/></border><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="0" fontId="3" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="0" fontId="4" fillId="0" borderId="1" applyFont="1" applyBorder="1"/></cellXfs></styleSheet>"#,
         )?;
 
         let mut sheet = String::from(
@@ -2791,6 +2765,14 @@ pub(crate) fn build_bom_detail_xlsx_bytes(
 
         for (idx, it) in bom.items.iter().enumerate() {
             let row_num = idx + 3;
+            let line_id = bom
+                .bom_line_ids
+                .get(idx)
+                .copied()
+                .unwrap_or((idx + 1) as u64);
+            let item_no_disp = item_no_by_line
+                .get(&line_id)
+                .map_or_else(|| format!("{:02}", idx + 1), |no| format!("{no:02}"));
             let row_style = if it.standard_status.is_modified() {
                 2
             } else if matches!(
@@ -2825,7 +2807,7 @@ pub(crate) fn build_bom_detail_xlsx_bytes(
                 WeightSource::Estimated { basis } => basis.clone(),
             };
             let vals = [
-                (format!("{:02}", idx + 1), row_style),
+                (item_no_disp, row_style),
                 (it.category.gaohui_section().to_string(), row_style),
                 (
                     it.nozzle_group.clone().unwrap_or_else(|| "-".into()),
