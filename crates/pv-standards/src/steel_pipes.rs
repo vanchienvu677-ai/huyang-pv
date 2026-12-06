@@ -6,6 +6,16 @@
 //! - `GB/T 8163-2018` 《输送流体用无缝钢管》
 //! - `GB/T 17395-2024` 《无缝钢管尺寸、外形、重量及允许偏差》（系列 1/2/3 对照表）
 //! - `ASME B36.10M / B36.19M` 管子外径系列
+//!
+//! **两套口径必须区分（不可互串）**：
+//! - 主表 `STEEL_PIPE_STANDARDS` 与 `PIPE_SCHEDULE_SPECS` 的 A/B（Ia/Ib）系列为
+//!   **压力容器接管与管法兰配管口径**（GB/T 9124.1-2019 表1 / HG/T 20553 / HG/T 20592）：
+//!   DN65 A=76.1/B=73.0、DN80 A=88.9/B=89.0、DN200 A=219.1/B=219.0、
+//!   DN250 A=273.1/B=273.0、DN300 A=323.9/B=325.0、DN500 A=508.0/B=530.0、
+//!   DN600 A=610.0/B=630.0；
+//! - 独立对照表 `PIPE_OD_SERIES_GBT_17395` 如实保留 GB/T 17395-2024 表1 三系列
+//!   原表数值（含 77、85、216、82.5 等机械钢管冷门外径），仅作总表对照与溯源，
+//!   **不得以其系列归属改写配管 A/B 主表口径**。
 
 use serde::{Deserialize, Serialize};
 
@@ -294,26 +304,32 @@ pub const STEEL_PIPE_STANDARDS: &[SteelPipeRecord] = &[
         stainless_weight_kg_m: 4.67,
         standard: "GB/T 8163-2018",
     },
-    // GB/T 17395-2024 表1：DN65 系列 2 为 77（77.0），系列 3 为 73（73.0），76(76.1) 属系列 1
+    // 化工配管 B 系列（GB/T 9124.1-2019 表1 / HG/T 20553 口径）：DN65 B=73.0。
+    // 注意与 GB/T 17395-2024 表1 区分：73 在 17395 归系列 3（77 归系列 2、76(76.1) 归
+    // 系列 1），系列归属仅是钢管总表分类；配管对法兰用的 B 系列外径取 73.0。
+    // 壁厚 4.0 与单重按 GB/T 17395-2024 表1 73 档原文（4.0 → 6.81 kg/m）。
     SteelPipeRecord {
         dn_mm: 65,
         series: PipeSeries::SeriesB,
-        od_mm: 77.0,
-        nominal_wall_mm: 5.0,
+        od_mm: 73.0,
+        nominal_wall_mm: 4.0,
         schedule_label: "公制",
-        carbon_weight_kg_m: 8.88,
-        stainless_weight_kg_m: 8.97,
+        carbon_weight_kg_m: 6.81,
+        stainless_weight_kg_m: 6.88,
         standard: "GB/T 8163-2018",
     },
-    // GB/T 17395-2024 表1：DN80 系列 2 为 85，系列 3 为 83(82.5)；89(88.9) 属系列 1，无独立 89.0 条目
+    // 化工配管 B 系列（GB/T 9124.1-2019 表1 / HG/T 20553 口径）：DN80 B=89.0。
+    // 17395 表1 无独立 89.0 条目（88.9 归系列 1、85 归系列 2），但配管 B 系列口径
+    // 为 89.0，不得以系列归属取代配管口径。壁厚与单重按 17395 表1 89(88.9) 档原文
+    // （4.5 → 9.38 kg/m）。
     SteelPipeRecord {
         dn_mm: 80,
         series: PipeSeries::SeriesB,
-        od_mm: 85.0,
+        od_mm: 89.0,
         nominal_wall_mm: 4.5,
         schedule_label: "公制",
-        carbon_weight_kg_m: 8.93,
-        stainless_weight_kg_m: 9.02,
+        carbon_weight_kg_m: 9.38,
+        stainless_weight_kg_m: 9.48,
         standard: "GB/T 8163-2018",
     },
     SteelPipeRecord {
@@ -346,19 +362,44 @@ pub const STEEL_PIPE_STANDARDS: &[SteelPipeRecord] = &[
         stainless_weight_kg_m: 22.87,
         standard: "GB/T 8163-2018",
     },
-    // GB/T 17395-2024 表1：DN200 系列 2 无条目，系列 3 为 216；219(219.1) 属系列 1，无 219.0 档
+    // 化工配管 B 系列（GB/T 9124.1-2019 表1 / HG/T 20553 口径）：DN200 B=219.0。
+    // 17395 表1 无 219.0 条目（219(219.1) 归系列 1、216 归系列 3），但配管 B 系列口径
+    // 为 219.0。壁厚与单重按 17395 表1 219(219.1) 档原文（7.0 → 36.6 kg/m）。
     SteelPipeRecord {
         dn_mm: 200,
         series: PipeSeries::SeriesB,
-        od_mm: 216.0,
+        od_mm: 219.0,
         nominal_wall_mm: 7.0,
         schedule_label: "公制",
-        carbon_weight_kg_m: 36.07,
-        stainless_weight_kg_m: 36.44,
+        carbon_weight_kg_m: 36.60,
+        stainless_weight_kg_m: 36.97,
         standard: "GB/T 8163-2018",
     },
-    // GB/T 17395-2024 表1：DN250/DN300 仅系列 1（273(273.1)、325(323.9)），无系列 2/3 外径档，
-    // 原 273.0/325.0 "系列B" 系系列 1 同值误标，已按纠偏口径删除（2026-12 视觉核录）。
+    // 化工配管 B 系列（GB/T 9124.1-2019 表1 / HG/T 20553 口径）：DN250 B=273.0、
+    // DN300 B=325.0。17395 表1 将 273(273.1)、325(323.9) 归系列 1 且无系列 2/3 档，
+    // 但配管 B 系列口径 273.0/325.0 与其同值异出处（理论重量按 273.1/323.9 计算，
+    // 17395 表1 原文：273 档 8.0 → 52.28 kg/m、325 档 8.0 → 62.54 kg/m），
+    // 不得因系列归属缺档而删除配管 B 档。
+    SteelPipeRecord {
+        dn_mm: 250,
+        series: PipeSeries::SeriesB,
+        od_mm: 273.0,
+        nominal_wall_mm: 8.0,
+        schedule_label: "公制",
+        carbon_weight_kg_m: 52.28,
+        stainless_weight_kg_m: 52.81,
+        standard: "GB/T 8163-2018",
+    },
+    SteelPipeRecord {
+        dn_mm: 300,
+        series: PipeSeries::SeriesB,
+        od_mm: 325.0,
+        nominal_wall_mm: 8.0,
+        schedule_label: "公制",
+        carbon_weight_kg_m: 62.54,
+        stainless_weight_kg_m: 63.18,
+        standard: "GB/T 8163-2018",
+    },
     // DN350~DN450 系列 2 外径按 GB/T 17395-2024 表1 补录。
     SteelPipeRecord {
         dn_mm: 350,
@@ -510,22 +551,25 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
         sch80_mm: 5.54,
         sch160_mm: 8.74,
     },
-    // GB/T 17395-2024 表1：DN65 系列 1=76(76.1)、系列 2=77、系列 3=73；原表 73.0/76.0 系倒置误录，
-    // 现按 17395 系列归属纠偏（ASME B36.10M NPS2-1/2 的 73.0 在 17395 中归系列 3）。
+    // 化工配管 A/B 系列（GB/T 9124.1-2019 表1 / HG/T 20553 口径）：DN65 A=76.1、
+    // B=73.0（修正早期 od_ia/od_ib 倒置）。GB/T 17395-2024 表1 系列归属另见
+    // `PIPE_OD_SERIES_GBT_17395`（76.1 属系列 1、77 属系列 2、73 属系列 3），
+    // 配管口径不随钢管总表系列归属变动。
     PipeScheduleSpec {
         dn_mm: 65,
         od_ia_mm: 76.1,
-        od_ib_mm: Some(77.0),
+        od_ib_mm: Some(73.0),
         sch20_mm: 3.05,
         sch40_mm: 5.16,
         sch80_mm: 7.01,
         sch160_mm: 9.53,
     },
-    // DN80 系列 2=85（17395 表1 无独立 89.0 档，89(88.9) 属系列 1）
+    // DN80：配管 A/B 系列 A=88.9、B=89.0（GB/T 9124.1 表1 口径；17395 表1 无独立
+    // 89.0 条目，但配管 B 系列取 89.0，不得以 17395 系列 2 的 85.0 替代）
     PipeScheduleSpec {
         dn_mm: 80,
         od_ia_mm: 88.9,
-        od_ib_mm: Some(85.0),
+        od_ib_mm: Some(89.0),
         sch20_mm: 3.05,
         sch40_mm: 5.49,
         sch80_mm: 7.62,
@@ -563,19 +607,21 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 200,
         od_ia_mm: 219.1,
-        // GB/T 17395-2024 表1：DN200 系列 2 无条目、系列 3=216，无 219.0 档（219(219.1) 属系列 1）
-        od_ib_mm: Some(216.0),
+        // 配管 B 系列（GB/T 9124.1 表1 口径）DN200 B=219.0；17395 表1 系列归属
+        // （219.1 属系列 1、216 属系列 3）另见 `PIPE_OD_SERIES_GBT_17395`
+        od_ib_mm: Some(219.0),
         sch20_mm: 6.35,
         sch40_mm: 8.18,
         sch80_mm: 12.70,
         sch160_mm: 23.01,
     },
-    // DN250/DN300：GB/T 17395-2024 表1 仅收系列 1（273(273.1)、325(323.9)），系列 2/3 无档，
-    // 原 273.0/325.0 系系列 1 同值误标，如实置 `None` 防止静默补位。
+    // DN250/DN300：化工配管 B 系列（GB/T 9124.1-2019 表1 / HG/T 20553 口径）
+    // B=273.0/325.0——与 GB/T 17395 表1 系列 1（273(273.1)、325(323.9)）同值异出处，
+    // 不得因钢管总表系列归属缺档而置 `None`。
     PipeScheduleSpec {
         dn_mm: 250,
         od_ia_mm: 273.1,
-        od_ib_mm: None,
+        od_ib_mm: Some(273.0),
         sch20_mm: 6.35,
         sch40_mm: 9.27,
         sch80_mm: 15.09,
@@ -584,7 +630,7 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 300,
         od_ia_mm: 323.9,
-        od_ib_mm: None,
+        od_ib_mm: Some(325.0),
         sch20_mm: 6.35,
         sch40_mm: 10.31,
         sch80_mm: 17.48,
@@ -623,7 +669,9 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 500,
         od_ia_mm: 508.0,
-        od_ib_mm: None,
+        // 配管 B 系列（GB/T 9124.1-2019 表1 口径）DN500 B=530.0；17395 表1 中 530
+        // 虽列系列 1，配管口径不随钢管总表系列归属变动
+        od_ib_mm: Some(530.0),
         sch20_mm: 9.53,
         sch40_mm: 15.09,
         sch80_mm: 26.19,
@@ -632,7 +680,9 @@ pub const PIPE_SCHEDULE_SPECS: &[PipeScheduleSpec] = &[
     PipeScheduleSpec {
         dn_mm: 600,
         od_ia_mm: 610.0,
-        od_ib_mm: None,
+        // 配管 B 系列（GB/T 9124.1-2019 表1 口径）DN600 B=630.0；同上，与 17395
+        // 系列归属互不替代
+        od_ib_mm: Some(630.0),
         sch20_mm: 9.53,
         sch40_mm: 17.48,
         sch80_mm: 30.96,
@@ -861,29 +911,33 @@ mod tests {
         assert_eq!(pipe_od_by_gbt17395_series(600, 2), None);
     }
 
-    /// 钢管 A/B 表纠偏：DN65 补系列B=77.0、DN80 系列B=85.0、DN250/DN300 无系列B、
-    /// DN200 系列B=216.0（17395 系列 3）
+    /// 钢管配管 A/B 系列口径（GB/T 9124.1-2019 表1 / HG/T 20553）：DN65 B=73.0、
+    /// DN80 B=89.0、DN200 B=219.0、DN250 B=273.0、DN300 B=325.0——配管 B 系列
+    /// 不得按 GB/T 17395 系列 2/3 归属改成 77/85/216，也不得因总表缺档而删除
+    /// 273/325 B 档；DN350~450 B 系列与 17395 系列 2 同值（377/426/480）。
     #[test]
     fn steel_pipe_standards_series_b_corrected() {
         assert_eq!(
             find_steel_pipe(65, PipeSeries::SeriesB).map(|r| r.od_mm),
-            Some(77.0)
+            Some(73.0)
         );
         assert_eq!(
             find_steel_pipe(80, PipeSeries::SeriesB).map(|r| r.od_mm),
-            Some(85.0)
+            Some(89.0)
         );
         assert_eq!(
             find_steel_pipe(200, PipeSeries::SeriesB).map(|r| r.od_mm),
-            Some(216.0)
+            Some(219.0)
         );
-        assert!(
-            find_steel_pipe(250, PipeSeries::SeriesB).is_none(),
-            "DN250 无系列 2/3 档，不得保留系列 1 同值的伪系列B 记录"
+        assert_eq!(
+            find_steel_pipe(250, PipeSeries::SeriesB).map(|r| r.od_mm),
+            Some(273.0),
+            "DN250 配管 B 系列=273.0，不得删除"
         );
-        assert!(
-            find_steel_pipe(300, PipeSeries::SeriesB).is_none(),
-            "DN300 无系列 2/3 档，不得保留系列 1 同值的伪系列B 记录"
+        assert_eq!(
+            find_steel_pipe(300, PipeSeries::SeriesB).map(|r| r.od_mm),
+            Some(325.0),
+            "DN300 配管 B 系列=325.0，不得删除"
         );
         assert_eq!(
             find_steel_pipe(350, PipeSeries::SeriesB).map(|r| r.od_mm),
@@ -899,20 +953,26 @@ mod tests {
         );
     }
 
-    /// SCH 表纠偏：DN65 A/B 倒置修复、DN450 系列1=457.0、无档位 DN 的系列B 如实返回 `None`
+    /// SCH 表配管 A/B 口径：DN65 B=73.0（倒置已修）、DN250/300 B=273.0/325.0、
+    /// DN500/600 B=530.0/630.0（配管 B 系列，GB/T 9124.1 表1 口径）
     #[test]
     fn pipe_schedule_od_corrections() -> Result<(), &'static str> {
         let dn65 = find_pipe_schedule_exact(65).ok_or("dn65 schedule 缺档")?;
         assert_eq!(dn65.od_for_series(PipeSeries::SeriesA), Some(76.1));
-        assert_eq!(dn65.od_for_series(PipeSeries::SeriesB), Some(77.0));
+        assert_eq!(dn65.od_for_series(PipeSeries::SeriesB), Some(73.0));
         let dn450 = find_pipe_schedule_exact(450).ok_or("dn450 schedule 缺档")?;
         assert_eq!(dn450.od_for_series(PipeSeries::SeriesA), Some(457.0));
-        for dn in [250u32, 300, 500, 600] {
+        for (dn, expect_b) in [
+            (250u32, Some(273.0)),
+            (300u32, Some(325.0)),
+            (500u32, Some(530.0)),
+            (600u32, Some(630.0)),
+        ] {
             let row = find_pipe_schedule_exact(dn).ok_or("schedule 缺档")?;
             assert_eq!(
                 row.od_for_series(PipeSeries::SeriesB),
-                None,
-                "DN{dn} 无系列 2/3 档，od_for_series(SeriesB) 必须返回 None"
+                expect_b,
+                "DN{dn} 配管 B 系列外径应为 {expect_b:?}"
             );
         }
         Ok(())
