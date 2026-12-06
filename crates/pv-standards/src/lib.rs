@@ -24,6 +24,7 @@ pub mod manhole_ext;
 pub mod manhole_mech_std;
 pub mod material_density;
 pub mod pipe_fittings;
+pub mod pipe_fittings_bw;
 pub mod platform;
 pub mod pwht;
 pub mod rigid_ring;
@@ -170,6 +171,7 @@ pub use pipe_fittings::{
     PIPE_CAP_SPECS, PipeCapSpec, REDUCER_SPECS, ReducerSpec, TEE_SPECS, TeeSpec, find_elbow_45,
     find_forged_fitting, find_pipe_cap, find_reducer, find_tee,
 };
+pub use pipe_fittings_bw::{BW_ELBOW_45_SPECS, BW_PIPE_CAP_SPECS, BW_TEE_SPECS};
 pub use platform::types::{PlatformFileRoot, PlatformStandardItem, SeiPlatformStandard};
 pub use pwht::{PwhtRule, gb150_pwht_required, gb150_pwht_rule};
 pub use rigid_ring::{
