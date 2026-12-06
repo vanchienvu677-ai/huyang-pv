@@ -127,10 +127,6 @@ pub(crate) fn render_shared_attachment_submenu(
             chosen = Some(ActiveDialog::new_ground_lug());
             ui.close();
         }
-        if ui.button("铭牌座与接地极(旧档兼容)...").clicked() {
-            chosen = Some(ActiveDialog::new_nameplate_and_ground());
-            ui.close();
-        }
     });
 
     ui.menu_button("安全与防腐", |ui| {
@@ -235,16 +231,6 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
                 ui.separator();
                 if ui.button("清空最近打开记录").clicked() {
                     crate::project_dialogs::clear_recent_files(&mut app.io.recent_files);
-                    ui.close();
-                }
-            }
-        });
-        ui.menu_button("打开内置示例", |ui| {
-            for (key, lbl) in super::DEMO_EQUIPMENT_PRESETS {
-                if ui.button(lbl).clicked() {
-                    app.dispatch_core_command(EngineCommand::OpenPreset {
-                        key: key.to_string(),
-                    });
                     ui.close();
                 }
             }
@@ -733,48 +719,31 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         });
     });
 
-    // 5. 校核与工具（新增一级菜单）
-    ui.menu_button("校核与工具", |ui| {
-        if ui.button("技术特性表与工况参数...").clicked() {
-            app.open_tech_spec_dialog();
-            ui.close();
-        }
-        if ui.button("GB/T 150 强度计算书...").clicked() {
-            app.open_strength_calc_dialog();
-            ui.close();
-        }
-        if ui.button("3D 干涉与规范净距检查...").clicked() {
-            app.trigger_registered_command(ui.ctx(), "inspect.clash");
-            ui.close();
-        }
-        if ui.button("工程规范速查...").clicked() {
-            app.open_code_handbook_dialog();
-            ui.close();
-        }
-        if ui.button("自定义公式计算...").clicked() {
-            app.trigger_registered_command(ui.ctx(), "calc.custom_formula");
+    // 5. 工具与扩展（业务主入口已收口至 9 大任务 Ribbon，此处聚焦命令搜索、扩展插件与工程接口）
+    ui.menu_button("工具与扩展", |ui| {
+        if ui.button("快捷命令搜索面板 (S)...").clicked() {
+            app.dialogs.show_palette = true;
+            app.dialogs.palette_query.clear();
             ui.close();
         }
         ui.separator();
-        if ui.button("材料 BOM 明细表...").clicked() {
-            app.open_bom_dialog();
+        if ui.button("切换到「工况与设计条件」页签").clicked() {
+            app.ui.active_ribbon = super::RibbonTab::DesignConditions;
+            app.ui.ribbon_collapsed = false;
             ui.close();
         }
-        if ui.button("14 列设备报价单...").clicked() {
-            app.open_quote14_dialog();
+        if ui.button("切换到「校核与计算」页签").clicked() {
+            app.ui.active_ribbon = super::RibbonTab::Verification;
+            app.ui.ribbon_collapsed = false;
             ui.close();
         }
-        if ui.button("CAPP 制造工艺过程卡...").clicked() {
-            app.open_capp_dialog();
-            ui.close();
-        }
-        if ui.button("特种防腐内衬配置").clicked() {
-            app.ui.show_inspector_panel = true;
-            app.ui.inspector_tab = InspectorTab::LiningQuote;
+        if ui.button("切换到「图纸与交付」页签").clicked() {
+            app.ui.active_ribbon = super::RibbonTab::Export;
+            app.ui.ribbon_collapsed = false;
             ui.close();
         }
         ui.separator();
-        ui.menu_button("插件", |ui| {
+        ui.menu_button("扩展插件", |ui| {
             if app.io.plugins.plugins.is_empty() {
                 ui.label(
                     RichText::new("扩展目录暂无可用插件")
@@ -880,6 +849,17 @@ pub(super) fn show_top_menu_bar(app: &mut PvStudioApp, ui: &mut Ui) {
         if ui.button("导出脱敏诊断包 (.zip)...").clicked() {
             app.trigger_export_diagnostic_bundle();
             ui.close();
+        }
+        if crate::app_state::is_dev_mode() {
+            ui.separator();
+            if ui
+                .button("开发自检：万管渲染独立副本")
+                .on_hover_text("仅 --dev 模式可见：在独立临时副本上测试万管渲染，不改动当前工程")
+                .clicked()
+            {
+                app.dispatch_core_command(EngineCommand::ToggleStressTubeBundle);
+                ui.close();
+            }
         }
         ui.separator();
         if ui.button("关于 PVStudio / 软件说明...").clicked() {

@@ -60,10 +60,10 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     let strip_ctx = ui.ctx().clone();
     key_col_drag_strip(ui, &strip_ctx);
     let mut open_edit = false;
+    let mut open_edit_sub_hint: Option<String> = None;
     let mut open_tech_spec = false;
     let mut clear_sub_part = false;
-    let mut quick_att_update: Option<(NodeId, String, String, AttachmentKind)> = None;
-    let mut tube_wt_draft_next: Option<(u64, NodeId, f64)> = None;
+    let mut fit_parent_after_clear = false;
     let mut hovered_hint: Option<(String, String)> = None;
     let active_tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
     let active_hint_key = app.ui.active_field_hint.as_ref().map(|(k, _)| k.clone());
@@ -140,826 +140,162 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                 });
 
             if let Some(detail) = &has_active_sub {
-                Frame::new()
-                    .inner_margin(Margin::symmetric(8, 5))
-                    .show(ui, |ui| {
-                        Frame::new()
-                            .fill(Color32::from_rgb(239, 246, 255))
-                            .stroke(Stroke::new(0.9, Color32::from_rgb(166, 202, 244)))
-                            .corner_radius(CornerRadius::same(2))
-                            .inner_margin(Margin::symmetric(8, 5))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!("子零件 · {}", detail.sub_name))
-                                            .size(11.2)
-                                            .family(theme::semibold_family())
-                                            .color(theme::ACCENT_DARK),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("返回父件")
-                                                            .size(10.0)
-                                                            .color(theme::ACCENT_BLUE),
-                                                    )
-                                                    .frame(false),
-                                                )
-                                                .clicked()
-                                            {
-                                                clear_sub_part = true;
-                                            }
-                                        },
-                                    );
-                                });
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{}  |  {}",
-                                        detail.category, detail.standard
-                                    ))
-                                    .size(10.2)
-                                    .color(theme::ACCENT_BLUE),
-                                );
-                                ui.add_space(2.0);
-                                ui.label(
-                                    RichText::new(detail.description)
-                                        .size(10.1)
-                                        .color(theme::TEXT_SECONDARY),
-                                );
-                            });
-                    });
-
-                cad_prop_grid(ui, ("pv_sub_part_grid", sel_id, &detail.sub_name), |ui| {
-                    for (k, v) in &detail.rows {
-                        glossary_prop_row(ui, k, v, ak, &mut hovered_hint);
-                    }
-                });
-                ui.add_space(4.0);
+                let sub_action = super::summary_view::render_virtual_sub_part_card(
+                    ui,
+                    &tab.doc,
+                    sel_id,
+                    detail,
+                    ak,
+                    &mut hovered_hint,
+                );
+                if sub_action.focus_parent {
+                    clear_sub_part = true;
+                    fit_parent_after_clear = true;
+                }
+                if let Some(sub_hint) = sub_action.edit_parent_with_sub {
+                    open_edit_sub_hint = Some(sub_hint);
+                }
             }
 
-            let render_parent_grid =
-                |ui: &mut Ui,
-                 hovered_hint: &mut Option<(String, String)>,
-                 open_edit: &mut bool,
-                 quick_att_update: &mut Option<(NodeId, String, String, AttachmentKind)>,
-                 tube_wt_draft_next: &mut Option<(u64, NodeId, f64)>| {
-                    cad_prop_grid(ui, "ghpv_prop_grid", |ui| {
-                        if let Some(mc) = tab.doc.find_main(sel_id) {
-                            let clad = tab.doc.get_clad(mc.id);
-                            let extra = tab.doc.get_main_extra_meta(mc.id);
-                            glossary_prop_row(ui, "元件名", &mc.name, ak, hovered_hint);
+            let render_parent_grid = |ui: &mut Ui,
+                                      hovered_hint: &mut Option<(String, String)>,
+                                      open_edit: &mut bool| {
+                cad_prop_grid(ui, "ghpv_prop_grid", |ui| {
+                    if let Some(mc) = tab.doc.find_main(sel_id) {
+                        let clad = tab.doc.get_clad(mc.id);
+                        let extra = tab.doc.get_main_extra_meta(mc.id);
+                        glossary_prop_row(ui, "元件名", &mc.name, ak, hovered_hint);
+                        glossary_prop_row(
+                            ui,
+                            "模型颜色",
+                            &format!(
+                                "[{}, {}, {}] ({})",
+                                mc.visual.r, mc.visual.g, mc.visual.b, mc.visual.alpha
+                            ),
+                            ak,
+                            hovered_hint,
+                        );
+                        glossary_custom_row(
+                            ui,
+                            "详细参数",
+                            PROP_CUSTOM_ROW_H,
+                            ak,
+                            hovered_hint,
+                            |ui, _| {
+                                if ui.small_button("设置").clicked() {
+                                    *open_edit = true;
+                                }
+                            },
+                        );
+                        glossary_prop_row(ui, "元件类型", mc.kind.type_label(), ak, hovered_hint);
+                        glossary_prop_row(
+                            ui,
+                            "材料",
+                            &clad.combined_material(&mc.material),
+                            ak,
+                            hovered_hint,
+                        );
+                        glossary_prop_row(
+                            ui,
+                            "材料密度",
+                            &format!("{} g/cm³", clad.combined_density_label(mc.density_kg_m3)),
+                            ak,
+                            hovered_hint,
+                        );
+                        glossary_prop_row(
+                            ui,
+                            "单重(kg)",
+                            &format!("{:.2}", props.weight_kg),
+                            ak,
+                            hovered_hint,
+                        );
+                        if clad.is_active() {
+                            let clad_wt = clad.clad_weight_kg(props.inner_area_m2);
+                            glossary_prop_row(ui, "处理方式", &clad.process_kind, ak, hovered_hint);
                             glossary_prop_row(
                                 ui,
-                                "模型颜色",
-                                &format!(
-                                    "[{}, {}, {}] ({})",
-                                    mc.visual.r, mc.visual.g, mc.visual.b, mc.visual.alpha
-                                ),
+                                "复(覆)层厚度",
+                                &format!("{:.1} mm", clad.clad_thickness_mm),
                                 ak,
                                 hovered_hint,
                             );
-                            glossary_custom_row(
+                            glossary_prop_row(
                                 ui,
-                                "详细参数",
-                                PROP_CUSTOM_ROW_H,
+                                "复(覆)层质量",
+                                &format!("{clad_wt:.2} kg"),
                                 ak,
                                 hovered_hint,
-                                |ui, _| {
-                                    if ui.small_button("设置").clicked() {
-                                        *open_edit = true;
-                                    }
+                            );
+                        }
+                        if let MainComponentKind::EllipticalHead {
+                            blank_thickness_mm,
+                            min_formed_thickness_mm,
+                            straight_flange_mm,
+                            inner_diameter_mm,
+                            thickness_mm,
+                            standard,
+                            flipped,
+                        } = &mc.kind
+                        {
+                            glossary_prop_row(
+                                ui,
+                                "封头内径 Di",
+                                &format!("{inner_diameter_mm:.0} mm"),
+                                ak,
+                                hovered_hint,
+                            );
+                            glossary_prop_row(
+                                ui,
+                                "名义壁厚 δn",
+                                &format!("{thickness_mm:.1} mm"),
+                                ak,
+                                hovered_hint,
+                            );
+                            glossary_prop_row(
+                                ui,
+                                "投料厚度",
+                                &format!("{blank_thickness_mm:.1} mm"),
+                                ak,
+                                hovered_hint,
+                            );
+                            glossary_prop_row(
+                                ui,
+                                "最小成形厚度",
+                                &format!("{min_formed_thickness_mm:.2} mm"),
+                                ak,
+                                hovered_hint,
+                            );
+                            glossary_prop_row(
+                                ui,
+                                "直边高度",
+                                &format!("{straight_flange_mm:.0} mm"),
+                                ak,
+                                hovered_hint,
+                            );
+                            glossary_prop_row(
+                                ui,
+                                "封头朝向",
+                                if *flipped {
+                                    "左/下端 (反向)"
+                                } else {
+                                    "右/上端 (正向)"
                                 },
-                            );
-                            glossary_prop_row(
-                                ui,
-                                "元件类型",
-                                mc.kind.type_label(),
                                 ak,
                                 hovered_hint,
                             );
-                            glossary_prop_row(
-                                ui,
-                                "材料",
-                                &clad.combined_material(&mc.material),
-                                ak,
-                                hovered_hint,
-                            );
-                            glossary_prop_row(
-                                ui,
-                                "材料密度",
-                                &format!("{} g/cm³", clad.combined_density_label(mc.density_kg_m3)),
-                                ak,
-                                hovered_hint,
-                            );
-                            glossary_prop_row(
-                                ui,
-                                "单重(kg)",
-                                &format!("{:.2}", props.weight_kg),
-                                ak,
-                                hovered_hint,
-                            );
-                            if clad.is_active() {
-                                let clad_wt = clad.clad_weight_kg(props.inner_area_m2);
-                                glossary_prop_row(
-                                    ui,
-                                    "处理方式",
-                                    &clad.process_kind,
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "复(覆)层厚度",
-                                    &format!("{:.1} mm", clad.clad_thickness_mm),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "复(覆)层质量",
-                                    &format!("{clad_wt:.2} kg"),
-                                    ak,
-                                    hovered_hint,
-                                );
-                            }
-                            if let MainComponentKind::EllipticalHead {
-                                blank_thickness_mm,
-                                min_formed_thickness_mm,
-                                straight_flange_mm,
-                                inner_diameter_mm,
-                                thickness_mm,
-                                standard,
-                                flipped,
-                            } = &mc.kind
-                            {
-                                glossary_prop_row(
-                                    ui,
-                                    "封头内径 Di",
-                                    &format!("{inner_diameter_mm:.0} mm"),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "名义壁厚 δn",
-                                    &format!("{thickness_mm:.1} mm"),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "投料厚度",
-                                    &format!("{blank_thickness_mm:.1} mm"),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "最小成形厚度",
-                                    &format!("{min_formed_thickness_mm:.2} mm"),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "直边高度",
-                                    &format!("{straight_flange_mm:.0} mm"),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "封头朝向",
-                                    if *flipped {
-                                        "左/下端 (反向)"
-                                    } else {
-                                        "右/上端 (正向)"
-                                    },
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(ui, "封头标准", standard, ak, hovered_hint);
-                                render_main_extra_meta_rows(ui, &extra, ak, hovered_hint);
-                                glossary_prop_row(
-                                    ui,
-                                    "体积(m³)",
-                                    &format!("{:.4}", props.solid_volume_m3),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "内容积(m³)",
-                                    &format!("{:.4}", props.internal_volume_m3),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "外表面积(m²)",
-                                    &format!("{:.4}", props.outer_area_m2),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "内表面积(m²)",
-                                    &format!("{:.4}", props.inner_area_m2),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "质心(距焊缝线)",
-                                    &format!("{:.2} mm", props.cg_offset_mm),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "展开尺寸(mm)",
-                                    &format!("{:.1}", props.unfold_length_mm),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "规格描述",
-                                    &clad.head_spec_description(
-                                        *inner_diameter_mm,
-                                        *thickness_mm,
-                                        *min_formed_thickness_mm,
-                                        *straight_flange_mm,
-                                    ),
-                                    ak,
-                                    hovered_hint,
-                                );
-                            } else {
-                                match &mc.kind {
-                                    MainComponentKind::EllipticalHead { .. } => {}
-                                    MainComponentKind::Cylinder {
-                                        inner_diameter_mm,
-                                        thickness_mm,
-                                        length_mm,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "筒体内径 Di / 外径 Do",
-                                            &format!(
-                                                "{inner_diameter_mm:.0} / {:.1} mm",
-                                                inner_diameter_mm + 2.0 * thickness_mm
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "名义壁厚 δn / 筒长 L",
-                                            &format!("{thickness_mm:.1} / {length_mm:.0} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    MainComponentKind::Cone {
-                                        d1_mm,
-                                        d2_mm,
-                                        thickness_mm,
-                                        length_mm,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "起止内径 D1 / D2",
-                                            &format!("{d1_mm:.0} / {d2_mm:.0} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "名义壁厚 δn / 轴向长 L",
-                                            &format!("{thickness_mm:.1} / {length_mm:.0} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    MainComponentKind::EquipmentFlange {
-                                        inner_diameter_mm,
-                                        outer_diameter_mm,
-                                        height_mm,
-                                        bolt_count,
-                                        facing,
-                                        pn_mpa,
-                                        flipped,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "法兰内径 Di / 外径 Do",
-                                            &format!(
-                                                "{inner_diameter_mm:.0} / {outer_diameter_mm:.0} mm"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "法兰总高 H",
-                                            &format!("{height_mm:.0} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "密封面 / 公称压力",
-                                            &format!("{facing}  PN{pn_mpa:.1}"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "螺栓孔数 / 朝向",
-                                            &format!(
-                                                "{bolt_count} 个 ({})",
-                                                if *flipped { "反向" } else { "正向" }
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    MainComponentKind::Gasket {
-                                        inner_diameter_mm,
-                                        outer_diameter_mm,
-                                        thickness_mm,
-                                        radial_expand_mm,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "垫片内径 / 外径（径扩后）",
-                                            &format!(
-                                                "{:.0} / {:.0} mm",
-                                                inner_diameter_mm + radial_expand_mm,
-                                                outer_diameter_mm + radial_expand_mm
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        if radial_expand_mm.abs() >= 0.05 {
-                                            glossary_prop_row(
-                                                ui,
-                                                "径向扩大 ΔD",
-                                                &format!("{radial_expand_mm:+.1} mm"),
-                                                ak,
-                                                hovered_hint,
-                                            );
-                                        }
-                                        glossary_prop_row(
-                                            ui,
-                                            "垫片厚度 δ",
-                                            &format!("{thickness_mm:.1} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    MainComponentKind::Tubesheet {
-                                        outer_diameter_mm,
-                                        thickness_mm,
-                                        tube_od_mm,
-                                        tube_pitch_mm,
-                                        hole_count,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "管板外径 / 厚度",
-                                            &format!(
-                                                "{outer_diameter_mm:.0} / {thickness_mm:.1} mm"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "换热管 / 管心距",
-                                            &format!("Φ{tube_od_mm:.1} / P={tube_pitch_mm:.1} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "管孔数量",
-                                            &format!("{hole_count} 孔 (GB/T 151)"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    MainComponentKind::SphereShell {
-                                        inner_diameter_mm,
-                                        thickness_mm,
-                                        petal_bands,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "球壳内径 Di",
-                                            &format!("{inner_diameter_mm:.0} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "名义壁厚 δn",
-                                            &format!("{thickness_mm:.1} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "瓜瓣分带",
-                                            &format!("{petal_bands} 带 (GB/T 12337)"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    MainComponentKind::FlatCover {
-                                        outer_diameter_mm,
-                                        thickness_mm,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "外径 Do / 厚度 δ",
-                                            &format!(
-                                                "{outer_diameter_mm:.0} / {thickness_mm:.1} mm"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    MainComponentKind::Skirt {
-                                        top_diameter_mm,
-                                        bottom_diameter_mm,
-                                        thickness_mm,
-                                        height_mm,
-                                        overlap_bottom_head,
-                                        base_ring_od_mm,
-                                        base_ring_thickness_mm,
-                                        anchor_bolt_count,
-                                        anchor_bolt_size,
-                                        anchor_bolt_circle_mm,
-                                        chair_spec,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "裙座顶/底直径",
-                                            &format!(
-                                                "Φ{top_diameter_mm:.0} / Φ{bottom_diameter_mm:.0} mm"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "裙座壁厚 / 高度",
-                                            &format!("{thickness_mm:.1} / {height_mm:.0} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "基础环外径 / 厚度",
-                                            &format!(
-                                                "Do={base_ring_od_mm:.0} / δ={base_ring_thickness_mm:.0} mm"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "地脚螺栓配置",
-                                            &format!(
-                                                "{anchor_bolt_count}-{anchor_bolt_size}  BCD={anchor_bolt_circle_mm:.0}"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "螺栓座型式 / 高度",
-                                            &format!(
-                                                "{}  A={:.0} mm",
-                                                chair_spec.chair_type, chair_spec.rib_height_mm
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "螺栓座板厚",
-                                            &format!(
-                                                "筋{:.0} / 盖{:.0} / 垫{:.0} mm",
-                                                chair_spec.rib_thickness_mm,
-                                                chair_spec.cap_thickness_mm,
-                                                chair_spec.pad_thickness_mm
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "下封头搭接 / 隔热槽",
-                                            &format!(
-                                                "{} / {}",
-                                                if *overlap_bottom_head {
-                                                    "套入"
-                                                } else {
-                                                    "对接"
-                                                },
-                                                if chair_spec.has_thermal_slot {
-                                                    "有隔热槽"
-                                                } else {
-                                                    "无"
-                                                }
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    MainComponentKind::TankBottom {
-                                        diameter_mm,
-                                        plate_thickness_mm,
-                                        annular_ring_thickness_mm,
-                                        slope_ratio,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "罐底外径 D",
-                                            &format!("{diameter_mm:.0} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "中幅/边缘板厚",
-                                            &format!(
-                                                "{plate_thickness_mm:.1} / {annular_ring_thickness_mm:.1} mm"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "底板坡度 i",
-                                            &format!("{slope_ratio:.3} (GB 50341)"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    MainComponentKind::TankRoof {
-                                        diameter_mm,
-                                        thickness_mm,
-                                        roof_kind,
-                                        rise_height_mm,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "罐顶型式",
-                                            roof_kind.label(),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "内径 / 顶板厚",
-                                            &format!("Φ{diameter_mm:.0} × {thickness_mm:.1} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "拱(锥)高 H",
-                                            &format!("{rise_height_mm:.0} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    MainComponentKind::SphericalDishedHead {
-                                        head_kind,
-                                        inner_diameter_mm,
-                                        thickness_mm,
-                                        crown_radius_mm,
-                                        knuckle_radius_mm,
-                                        straight_flange_mm,
-                                        flipped,
-                                        standard,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "封头型式",
-                                            head_kind.label(),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "内径 Di / 壁厚 δn",
-                                            &format!(
-                                                "{inner_diameter_mm:.0} / {thickness_mm:.1} mm"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "球面Ri / 转角r / 直边h",
-                                            &format!(
-                                                "{crown_radius_mm:.0} / {knuckle_radius_mm:.0} / {straight_flange_mm:.0}"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "封头标准 / 朝向",
-                                            &format!(
-                                                "{standard} ({})",
-                                                if *flipped { "反向" } else { "正向" }
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    MainComponentKind::ExpansionJoint {
-                                        inner_diameter_mm,
-                                        thickness_mm,
-                                        length_mm,
-                                        wave_count,
-                                        wave_height_mm,
-                                        wave_pitch_mm,
-                                        ply_count,
-                                        standard,
-                                    } => {
-                                        glossary_prop_row(
-                                            ui,
-                                            "内径 Di / 壁厚 / 长 L",
-                                            &format!(
-                                                "{inner_diameter_mm:.0} / {thickness_mm:.1} / {length_mm:.0} mm"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "波数 / 波高 / 波距",
-                                            &format!(
-                                                "{wave_count}波  {wave_height_mm:.0}×{wave_pitch_mm:.0} mm"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "膨胀节层数 / 标准",
-                                            &format!("{ply_count}层  {standard}"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                }
-                                render_main_extra_meta_rows(ui, &extra, ak, hovered_hint);
-                                glossary_prop_row(
-                                    ui,
-                                    "体积(m³)",
-                                    &format!("{:.4}", props.solid_volume_m3),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "内容积(m³)",
-                                    &format!("{:.4}", props.internal_volume_m3),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                let area_lbl = if matches!(mc.kind, MainComponentKind::Skirt { .. })
-                                {
-                                    "涂装总面积(m²)"
-                                } else {
-                                    "外表面积(m²)"
-                                };
-                                glossary_prop_row(
-                                    ui,
-                                    area_lbl,
-                                    &format!("{:.3}", props.outer_area_m2),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "内表面积(m²)",
-                                    &format!("{:.3}", props.inner_area_m2),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                if let Some(snap) = tab.doc.get_computed_snapshot(mc.id)
-                                    && snap.weight_kg > 0.1
-                                {
-                                    let diff_pct = ((props.weight_kg - snap.weight_kg)
-                                        / snap.weight_kg
-                                        * 100.0)
-                                        .abs();
-                                    if diff_pct > 3.0 {
-                                        glossary_prop_row(
-                                            ui,
-                                            "快照核对偏差",
-                                            &format!(
-                                                "快照 {:.1}kg (偏差 {:.1}%)",
-                                                snap.weight_kg, diff_pct
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                }
-                                glossary_prop_row(
-                                    ui,
-                                    "质心(距起始点)",
-                                    &format!("{:.1} mm", props.cg_offset_mm),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                glossary_prop_row(
-                                    ui,
-                                    "展开尺寸(mm)",
-                                    &format!("{:.1}", props.unfold_length_mm),
-                                    ak,
-                                    hovered_hint,
-                                );
-                                let spec_desc = if clad.is_active() {
-                                    format!(
-                                        "{} [{}+{} δc={:.0}]",
-                                        tab.doc.main_component_spec_description(mc),
-                                        clad.clad_material,
-                                        mc.material,
-                                        clad.clad_thickness_mm
-                                    )
-                                } else {
-                                    tab.doc.main_component_spec_description(mc)
-                                };
-                                glossary_prop_row(ui, "规格描述", &spec_desc, ak, hovered_hint);
-                            }
-                        } else if let Some(att) = tab.doc.find_attachment(sel_id) {
-                            let can_edit_att =
-                                crate::dialogs::ActiveDialog::from_attachment(att).is_some();
-                            glossary_prop_row(ui, "元件名", &att.name, ak, hovered_hint);
-                            glossary_prop_row(
-                                ui,
-                                "模型颜色",
-                                &format!(
-                                    "[{}, {}, {}] ({})",
-                                    att.visual.r, att.visual.g, att.visual.b, att.visual.alpha
-                                ),
-                                ak,
-                                hovered_hint,
-                            );
-                            if can_edit_att {
-                                glossary_custom_row(
-                                    ui,
-                                    "详细参数",
-                                    PROP_CUSTOM_ROW_H,
-                                    ak,
-                                    hovered_hint,
-                                    |ui, _| {
-                                        if ui.small_button("设置").clicked() {
-                                            *open_edit = true;
-                                        }
-                                    },
-                                );
-                            }
-                            glossary_prop_row(
-                                ui,
-                                "元件类型",
-                                att.kind.type_label(),
-                                ak,
-                                hovered_hint,
-                            );
-                            glossary_prop_row(ui, "材料", &att.material, ak, hovered_hint);
-                            glossary_prop_row(
-                                ui,
-                                "材料密度",
-                                &format!("{:.2} g/cm³", att.density_kg_m3 / 1000.0),
-                                ak,
-                                hovered_hint,
-                            );
-                            glossary_prop_row(
-                                ui,
-                                "单重(kg)",
-                                &format!("{:.2}", props.weight_kg),
-                                ak,
-                                hovered_hint,
-                            );
+                            glossary_prop_row(ui, "封头标准", standard, ak, hovered_hint);
+                            render_main_extra_meta_rows(ui, &extra, ak, hovered_hint);
                             glossary_prop_row(
                                 ui,
                                 "体积(m³)",
                                 &format!("{:.4}", props.solid_volume_m3),
+                                ak,
+                                hovered_hint,
+                            );
+                            glossary_prop_row(
+                                ui,
+                                "内容积(m³)",
+                                &format!("{:.4}", props.internal_volume_m3),
                                 ak,
                                 hovered_hint,
                             );
@@ -972,1454 +308,1950 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             );
                             glossary_prop_row(
                                 ui,
-                                "质心(世界XYZ)",
-                                &format!(
-                                    "({:.0}, {:.0}, {:.0}) mm",
-                                    props.cg_world_mm[0],
-                                    props.cg_world_mm[1],
-                                    props.cg_world_mm[2]
+                                "内表面积(m²)",
+                                &format!("{:.4}", props.inner_area_m2),
+                                ak,
+                                hovered_hint,
+                            );
+                            glossary_prop_row(
+                                ui,
+                                "质心(距焊缝线)",
+                                &format!("{:.2} mm", props.cg_offset_mm),
+                                ak,
+                                hovered_hint,
+                            );
+                            glossary_prop_row(
+                                ui,
+                                "展开尺寸(mm)",
+                                &format!("{:.1}", props.unfold_length_mm),
+                                ak,
+                                hovered_hint,
+                            );
+                            glossary_prop_row(
+                                ui,
+                                "规格描述",
+                                &clad.head_spec_description(
+                                    *inner_diameter_mm,
+                                    *thickness_mm,
+                                    *min_formed_thickness_mm,
+                                    *straight_flange_mm,
                                 ),
                                 ak,
                                 hovered_hint,
                             );
-                            match &att.kind {
-                                AttachmentKind::Nozzle {
-                                    dn_mm,
-                                    projection_mm,
-                                    wall_thickness_mm,
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    has_repad,
-                                    pn_mpa,
-                                    is_manhole,
-                                    flange_spec,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "类别 / 公称通径",
-                                        &format!(
-                                            "{}  DN{dn_mm:.0}",
-                                            if *is_manhole { "人孔" } else { "接管" }
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "壁厚 δn / 外伸 L1",
-                                        &format!("{wall_thickness_mm:.1} / {projection_mm:.0} mm"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "轴向偏移 / 方位角",
-                                        &format!("{axial_offset_mm:.0} mm / {angle_deg:.1}°"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "法兰标准与型式",
-                                        &format!(
-                                            "{}  {} {}",
-                                            flange_spec.short_standard_label(),
-                                            flange_spec.pressure_display(*pn_mpa),
-                                            flange_spec.facing
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "法兰材质 / 补强圈",
-                                        &format!(
-                                            "{} / {}",
-                                            flange_spec.effective_flange_material(&att.material),
-                                            if *has_repad {
-                                                flange_spec.effective_repad_material(&att.material)
-                                            } else {
-                                                "无补强圈"
-                                            }
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::Saddle {
-                                    axial_offset_mm,
-                                    center_height_mm,
-                                    wrap_angle_deg,
-                                    width_mm,
-                                    spec,
-                                } => {
-                                    let dn = tab
-                                        .doc
-                                        .assemblies
-                                        .iter()
-                                        .flat_map(|a| a.main_chain.iter())
-                                        .find(|m| m.attachments.iter().any(|x| x.id == att.id))
-                                        .map(|m| m.kind.end_diameter_mm().round() as u32)
-                                        .filter(|&d| d > 0)
-                                        .unwrap_or(1200);
-                                    let stype = if spec.saddle_type.trim().is_empty() {
-                                        "BI"
-                                    } else {
-                                        spec.saddle_type.trim()
-                                    };
-                                    let wrap_u = if *wrap_angle_deg >= 135.0 { 150 } else { 120 };
-                                    let rec = pv_standards::StandardsCatalog::find_saddle(
-                                        stype, wrap_u, dn,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "鞍座系列 / 端别",
-                                        &format!(
-                                            "{stype}型  {}  ({})",
-                                            if spec.is_sliding {
-                                                "滑动端 S"
-                                            } else {
-                                                "固定端 F"
-                                            },
-                                            if spec.web_on_left {
-                                                "腹板居左"
-                                            } else {
-                                                "腹板居右"
-                                            }
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "包角 / 中心高 H / 宽",
-                                        &format!(
-                                            "{wrap_angle_deg:.0}° / {center_height_mm:.0} / {width_mm:.0} mm"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "轴向定位 / 方位角",
-                                        &format!(
-                                            "{axial_offset_mm:.0} mm / {:.0}°",
-                                            spec.angle_deg
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "垫板材料",
-                                        if spec.repad_material.trim().is_empty() {
-                                            &att.material
-                                        } else {
-                                            spec.repad_material.trim()
-                                        },
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    if let Some(r) = rec {
-                                        glossary_prop_row(
-                                            ui,
-                                            "垫板宽 b4 × 厚 δ4",
-                                            &format!(
-                                                "{:.0} × {:.1} mm (包角{:.0}°)",
-                                                r.repad_width,
-                                                r.repad_thickness,
-                                                wrap_angle_deg + 12.0
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "腹/筋/底板厚 δ",
-                                            &format!(
-                                                "δ2={:.0} / δ3={:.0} / δ1={:.0} mm",
-                                                r.web_thickness_s1,
-                                                r.rib_thickness_s3,
-                                                r.base_thickness_s2
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "底板 b1×l1 / 螺栓",
-                                            &format!(
-                                                "{:.0}×{:.0} mm  {}",
-                                                r.base_plate_len_b1,
-                                                r.base_plate_width_b2,
-                                                r.bolt_spec
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                        glossary_prop_row(
-                                            ui,
-                                            "允许载荷 Q",
-                                            &format!(
-                                                "{:.0} kN ({})",
-                                                r.allowable_load_kn, r.standard
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                }
-                                AttachmentKind::SupportLug {
-                                    axial_offset_mm,
-                                    count,
-                                    start_angle_deg,
-                                    slotted_hole,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "耳座数 / 螺栓孔",
-                                        &format!(
-                                            "×{count}  {}",
-                                            if *slotted_hole {
-                                                "长圆孔"
-                                            } else {
-                                                "标准圆孔"
-                                            }
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "轴向定位 / 起始角",
-                                        &format!("{axial_offset_mm:.0} mm / {start_angle_deg:.0}°"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::TubeBundle {
-                                    bundle_kind,
-                                    layout_pattern,
-                                    tube_od_mm,
-                                    tube_wall_thickness_mm,
-                                    pitch_mm,
+                        } else {
+                            match &mc.kind {
+                                MainComponentKind::EllipticalHead { .. } => {}
+                                MainComponentKind::Cylinder {
+                                    inner_diameter_mm,
+                                    thickness_mm,
                                     length_mm,
-                                    outer_limit_dia_mm,
-                                    baffle_count,
-                                    baffle_cut_ratio,
-                                    tie_rod_count,
-                                    tie_rod_dia_mm,
-                                    ..
                                 } => {
-                                    let max_wt = (tube_od_mm * 0.4).clamp(0.8, 8.0);
-                                    let current_wt = pv_model::effective_tube_wall_thickness_mm(
-                                        *tube_od_mm,
-                                        *tube_wall_thickness_mm,
-                                    );
-                                    let mut wt = match app.ui.inspector_tube_wt_draft {
-                                        Some((tuid, nid, v))
-                                            if tuid == active_tab_uid && nid == att.id =>
-                                        {
-                                            v
-                                        }
-                                        _ => current_wt,
-                                    };
-                                    let tube_id = (tube_od_mm - 2.0 * wt).max(0.0);
                                     glossary_prop_row(
                                         ui,
-                                        "管束型式 / 排列",
+                                        "筒体内径 Di / 外径 Do",
                                         &format!(
-                                            "{} / {}",
-                                            bundle_kind.label(),
-                                            layout_pattern.label()
+                                            "{inner_diameter_mm:.0} / {:.1} mm",
+                                            inner_diameter_mm + 2.0 * thickness_mm
                                         ),
                                         ak,
                                         hovered_hint,
                                     );
                                     glossary_prop_row(
                                         ui,
-                                        "管外径 / 内径",
-                                        &format!("Φ{tube_od_mm:.1} / Φ{tube_id:.1} mm"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_custom_row(
-                                        ui,
-                                        "管壁厚 δ(mm)",
-                                        PROP_CUSTOM_ROW_H,
-                                        ak,
-                                        hovered_hint,
-                                        |ui, hovered_hint| {
-                                            let wt_resp = ui
-                                            .add(
-                                                egui::DragValue::new(&mut wt)
-                                                    .range(0.5..=max_wt)
-                                                    .speed(0.1)
-                                                    .max_decimals(1),
-                                            )
-                                            .on_hover_text(
-                                                "拖拽或输入换热管壁厚，松手/确认后一次性提交（防刷爆撤销栈）",
-                                            );
-                                            track_field_hover(
-                                                &wt_resp,
-                                                "管壁厚 δ(mm)",
-                                                hovered_hint,
-                                            );
-                                            if wt_resp.dragged() || wt_resp.has_focus() {
-                                                *tube_wt_draft_next =
-                                                    Some((active_tab_uid, att.id, wt));
-                                            }
-                                            let commit_wt = wt_resp.drag_stopped()
-                                                || wt_resp.lost_focus()
-                                                || (wt_resp.changed()
-                                                    && !wt_resp.dragged()
-                                                    && !wt_resp.has_focus());
-                                            if commit_wt && (wt - current_wt).abs() > 1e-4 {
-                                                let mut updated_kind = att.kind.clone();
-                                                if let AttachmentKind::TubeBundle {
-                                                    tube_wall_thickness_mm: wt_slot,
-                                                    ..
-                                                } = &mut updated_kind
-                                                {
-                                                    *wt_slot = wt;
-                                                }
-                                                *quick_att_update = Some((
-                                                    att.id,
-                                                    att.name.clone(),
-                                                    att.material.clone(),
-                                                    updated_kind,
-                                                ));
-                                                *tube_wt_draft_next = None;
-                                            }
-                                        },
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "管心距 / 管长",
-                                        &format!("P={pitch_mm:.1}  L={length_mm:.0} mm"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "限定圆 / 折流板",
-                                        &format!(
-                                            "DL={outer_limit_dia_mm:.0}  ×{baffle_count}块 ({:.0}%)",
-                                            baffle_cut_ratio * 100.0
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "拉杆配置",
-                                        &format!("×{tie_rod_count}根  Φ{tie_rod_dia_mm:.0} mm"),
+                                        "名义壁厚 δn / 筒长 L",
+                                        &format!("{thickness_mm:.1} / {length_mm:.0} mm"),
                                         ak,
                                         hovered_hint,
                                     );
                                 }
-                                AttachmentKind::SphereColumns {
-                                    count,
-                                    column_od_mm,
-                                    drop_height_mm,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "支柱数 / 外径",
-                                        &format!("×{count}  Φ{column_od_mm:.0} mm"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "球心至底高",
-                                        &format!("{drop_height_mm:.0} mm"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::StiffeningRing {
-                                    axial_offset_mm,
-                                    height_mm,
+                                MainComponentKind::Cone {
+                                    d1_mm,
+                                    d2_mm,
                                     thickness_mm,
-                                    section,
+                                    length_mm,
                                 } => {
                                     glossary_prop_row(
                                         ui,
-                                        "截面规格 / 位置",
+                                        "起止内径 D1 / D2",
+                                        &format!("{d1_mm:.0} / {d2_mm:.0} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "名义壁厚 δn / 轴向长 L",
+                                        &format!("{thickness_mm:.1} / {length_mm:.0} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                                MainComponentKind::EquipmentFlange {
+                                    inner_diameter_mm,
+                                    outer_diameter_mm,
+                                    height_mm,
+                                    bolt_count,
+                                    facing,
+                                    pn_mpa,
+                                    flipped,
+                                } => {
+                                    glossary_prop_row(
+                                        ui,
+                                        "法兰内径 Di / 外径 Do",
                                         &format!(
-                                            "{} ({height_mm:.0}×{thickness_mm:.0}) @ {axial_offset_mm:.0} mm",
-                                            if section.section_model.is_empty() {
-                                                section.profile_kind.as_str()
-                                            } else {
-                                                section.section_model.as_str()
-                                            }
+                                            "{inner_diameter_mm:.0} / {outer_diameter_mm:.0} mm"
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "法兰总高 H",
+                                        &format!("{height_mm:.0} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "密封面 / 公称压力",
+                                        &format!("{facing}  PN{pn_mpa:.1}"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "螺栓孔数 / 朝向",
+                                        &format!(
+                                            "{bolt_count} 个 ({})",
+                                            if *flipped { "反向" } else { "正向" }
                                         ),
                                         ak,
                                         hovered_hint,
                                     );
                                 }
-                                AttachmentKind::Platform {
-                                    elevation_mm,
-                                    start_angle_deg,
-                                    sweep_angle_deg,
-                                    width_mm,
-                                    guardrail_height_mm,
-                                    is_horizontal_vessel,
+                                MainComponentKind::Gasket {
+                                    inner_diameter_mm,
+                                    outer_diameter_mm,
+                                    thickness_mm,
+                                    radial_expand_mm,
                                 } => {
                                     glossary_prop_row(
                                         ui,
-                                        "标高 / 布置",
+                                        "垫片内径 / 外径（径扩后）",
                                         &format!(
-                                            "EL{elevation_mm:.0} mm ({})",
-                                            if *is_horizontal_vessel {
-                                                "卧式顶部"
-                                            } else {
-                                                "立式环形"
-                                            }
+                                            "{:.0} / {:.0} mm",
+                                            inner_diameter_mm + radial_expand_mm,
+                                            outer_diameter_mm + radial_expand_mm
                                         ),
                                         ak,
                                         hovered_hint,
                                     );
+                                    if radial_expand_mm.abs() >= 0.05 {
+                                        glossary_prop_row(
+                                            ui,
+                                            "径向扩大 ΔD",
+                                            &format!("{radial_expand_mm:+.1} mm"),
+                                            ak,
+                                            hovered_hint,
+                                        );
+                                    }
                                     glossary_prop_row(
                                         ui,
-                                        "方位 / 跨角",
-                                        &format!(
-                                            "{start_angle_deg:.0}° ~ 跨 {sweep_angle_deg:.0}°"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "走道宽 / 护栏高",
-                                        &format!("{width_mm:.0} / {guardrail_height_mm:.0} mm"),
+                                        "垫片厚度 δ",
+                                        &format!("{thickness_mm:.1} mm"),
                                         ak,
                                         hovered_hint,
                                     );
                                 }
-                                AttachmentKind::Ladder {
-                                    start_elevation_mm,
-                                    end_elevation_mm,
-                                    angle_deg,
-                                    width_mm,
-                                    is_spiral,
-                                    has_safety_cage,
-                                    has_fall_arrester,
-                                    intermediate_platform_elevations_mm,
-                                    standard_code,
-                                    ..
+                                MainComponentKind::Tubesheet {
+                                    outer_diameter_mm,
+                                    thickness_mm,
+                                    tube_od_mm,
+                                    tube_pitch_mm,
+                                    hole_count,
                                 } => {
                                     glossary_prop_row(
                                         ui,
-                                        "梯型 / 护笼",
+                                        "管板外径 / 厚度",
+                                        &format!("{outer_diameter_mm:.0} / {thickness_mm:.1} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "换热管 / 管心距",
+                                        &format!("Φ{tube_od_mm:.1} / P={tube_pitch_mm:.1} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "管孔数量",
+                                        &format!("{hole_count} 孔 (GB/T 151)"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                                MainComponentKind::SphereShell {
+                                    inner_diameter_mm,
+                                    thickness_mm,
+                                    petal_bands,
+                                } => {
+                                    glossary_prop_row(
+                                        ui,
+                                        "球壳内径 Di",
+                                        &format!("{inner_diameter_mm:.0} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "名义壁厚 δn",
+                                        &format!("{thickness_mm:.1} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "瓜瓣分带",
+                                        &format!("{petal_bands} 带 (GB/T 12337)"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                                MainComponentKind::FlatCover {
+                                    outer_diameter_mm,
+                                    thickness_mm,
+                                } => {
+                                    glossary_prop_row(
+                                        ui,
+                                        "外径 Do / 厚度 δ",
+                                        &format!("{outer_diameter_mm:.0} / {thickness_mm:.1} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                                MainComponentKind::Skirt {
+                                    top_diameter_mm,
+                                    bottom_diameter_mm,
+                                    thickness_mm,
+                                    height_mm,
+                                    overlap_bottom_head,
+                                    base_ring_od_mm,
+                                    base_ring_thickness_mm,
+                                    anchor_bolt_count,
+                                    anchor_bolt_size,
+                                    anchor_bolt_circle_mm,
+                                    chair_spec,
+                                } => {
+                                    glossary_prop_row(
+                                        ui,
+                                        "裙座顶/底直径",
+                                        &format!(
+                                            "Φ{top_diameter_mm:.0} / Φ{bottom_diameter_mm:.0} mm"
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "裙座壁厚 / 高度",
+                                        &format!("{thickness_mm:.1} / {height_mm:.0} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "基础环外径 / 厚度",
+                                        &format!(
+                                            "Do={base_ring_od_mm:.0} / δ={base_ring_thickness_mm:.0} mm"
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "地脚螺栓配置",
+                                        &format!(
+                                            "{anchor_bolt_count}-{anchor_bolt_size}  BCD={anchor_bolt_circle_mm:.0}"
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "螺栓座型式 / 高度",
+                                        &format!(
+                                            "{}  A={:.0} mm",
+                                            chair_spec.chair_type, chair_spec.rib_height_mm
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "螺栓座板厚",
+                                        &format!(
+                                            "筋{:.0} / 盖{:.0} / 垫{:.0} mm",
+                                            chair_spec.rib_thickness_mm,
+                                            chair_spec.cap_thickness_mm,
+                                            chair_spec.pad_thickness_mm
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "下封头搭接 / 隔热槽",
                                         &format!(
                                             "{} / {}",
-                                            if *is_spiral {
-                                                "螺旋盘梯"
+                                            if *overlap_bottom_head {
+                                                "套入"
                                             } else {
-                                                "钢直梯"
+                                                "对接"
                                             },
-                                            if *has_safety_cage {
-                                                "带护笼"
+                                            if chair_spec.has_thermal_slot {
+                                                "有隔热槽"
                                             } else {
-                                                "无护笼"
+                                                "无"
                                             }
                                         ),
                                         ak,
                                         hovered_hint,
                                     );
-                                    glossary_prop_row(
-                                        ui,
-                                        "起止标高",
-                                        &format!(
-                                            "EL{start_elevation_mm:.0} ~ {end_elevation_mm:.0} mm"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "防坠器 / 梯间平台",
-                                        &format!(
-                                            "{} / {} 处",
-                                            if *has_fall_arrester {
-                                                "已配置"
-                                            } else {
-                                                "未配置"
-                                            },
-                                            intermediate_platform_elevations_mm.len()
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "执行标准",
-                                        if standard_code.is_empty() {
-                                            "默认标准"
-                                        } else {
-                                            standard_code
-                                        },
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "梯宽 / 方位角",
-                                        &format!("{width_mm:.0} mm / {angle_deg:.0}°"),
-                                        ak,
-                                        hovered_hint,
-                                    );
                                 }
-                                AttachmentKind::PreWeldClip {
-                                    count,
-                                    latitude_deg,
-                                    clip_width_mm,
-                                    clip_height_mm,
-                                    azimuths_deg,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "数量 / 纬度角",
-                                        &format!("×{count}  {latitude_deg:.1}°"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "单件尺寸",
-                                        &format!("{clip_width_mm:.0}×{clip_height_mm:.0} mm"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    if !azimuths_deg.is_empty() {
-                                        glossary_prop_row(
-                                            ui,
-                                            "方位角表达式",
-                                            &pv_model::format_azimuth_expression(azimuths_deg),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                }
-                                AttachmentKind::SupportLeg {
-                                    leg_type,
-                                    count,
-                                    leg_height_mm,
-                                    section_size_mm,
-                                    axial_offset_mm,
-                                    start_angle_deg,
-                                    has_repad,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "型式 / 数量 / 高度",
-                                        &format!(
-                                            "{} ×{count}  H={leg_height_mm:.0} mm",
-                                            leg_type.label()
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "型材规格 / 定位",
-                                        &format!(
-                                            "Φ/{section_size_mm:.0} @ {axial_offset_mm:.0}mm / {start_angle_deg:.0}°"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "壳体垫板",
-                                        if *has_repad {
-                                            "带弧形补强垫板"
-                                        } else {
-                                            "无"
-                                        },
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::LiftingLug {
-                                    lug_kind,
-                                    count,
-                                    rated_load_ton,
-                                    axial_offset_mm,
-                                    start_angle_deg,
-                                    projection_mm,
-                                    sling_angle_deg,
-                                    device_dn_mm,
-                                    head_thk_mm,
-                                    pin_shaft_dia_mm,
-                                    ..
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "吊耳型式 / 数量",
-                                        &format!("{} ×{count}", lug_kind.label()),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "额定载荷 / 外伸",
-                                        &format!("{rated_load_ton:.1} t / {projection_mm:.0} mm"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "轴向定位 / 起始角",
-                                        &format!("{axial_offset_mm:.0} mm / {start_angle_deg:.0}°"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    if *sling_angle_deg > 0.0 {
-                                        glossary_prop_row(
-                                            ui,
-                                            "吊索夹角 / 设备DN",
-                                            &format!("{sling_angle_deg:.0}° / DN{device_dn_mm:.0}"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    if *pin_shaft_dia_mm > 0.0 {
-                                        glossary_prop_row(
-                                            ui,
-                                            "销轴Φ / 封头δ",
-                                            &format!(
-                                                "Φ{pin_shaft_dia_mm:.0} / {head_thk_mm:.0} mm"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                }
-                                AttachmentKind::SightGlass {
-                                    glass_kind,
-                                    dn_mm,
-                                    slot_length_mm,
-                                    projection_mm,
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    pn_mpa,
-                                    glass_material,
-                                    flange_material,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "型式 / DN / PN",
-                                        &format!(
-                                            "{}  DN{dn_mm:.0}  PN{pn_mpa:.1}",
-                                            glass_kind.label()
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "视窗长 / 外伸",
-                                        &format!("{slot_length_mm:.0} / {projection_mm:.0} mm"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    if !glass_material.trim().is_empty()
-                                        || !flange_material.trim().is_empty()
-                                    {
-                                        glossary_prop_row(
-                                            ui,
-                                            "玻璃 / 法兰材质",
-                                            &format!(
-                                                "{} / {}",
-                                                if glass_material.trim().is_empty() {
-                                                    "—"
-                                                } else {
-                                                    glass_material.trim()
-                                                },
-                                                if flange_material.trim().is_empty() {
-                                                    "沿用元件"
-                                                } else {
-                                                    flange_material.trim()
-                                                }
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    glossary_prop_row(
-                                        ui,
-                                        "轴向定位 / 方位角",
-                                        &format!("{axial_offset_mm:.0} mm / {angle_deg:.0}°"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::TowerInternal {
-                                    internal_kind,
-                                    axial_start_mm,
-                                    layer_count,
-                                    tray_spacing_mm,
-                                    layer_thickness_mm,
+                                MainComponentKind::TankBottom {
                                     diameter_mm,
-                                    tray_start_no,
-                                    tray_no_step,
-                                    support_ring_width_mm,
-                                    support_ring_thickness_mm,
-                                    downcomer_thickness_mm,
-                                    packing_material,
-                                    packing_bulk_density_kg_m3,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "内件型式 / 直径",
-                                        &format!("{}  Φ{diameter_mm:.0} mm", internal_kind.label()),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "层数 / 间距 / 厚",
-                                        &format!(
-                                            "{layer_count}层  @{tray_spacing_mm:.0}  δ={layer_thickness_mm:.0} mm"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "起始标高 / 编号步长",
-                                        &format!(
-                                            "{axial_start_mm:.0} mm / #{tray_start_no} (步长{tray_no_step})"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    if *support_ring_width_mm > 0.0
-                                        || *support_ring_thickness_mm > 0.0
-                                    {
-                                        glossary_prop_row(
-                                            ui,
-                                            "支撑圈宽 / 厚",
-                                            &format!(
-                                                "{support_ring_width_mm:.0} / {support_ring_thickness_mm:.0} mm"
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    if *downcomer_thickness_mm > 0.0 {
-                                        glossary_prop_row(
-                                            ui,
-                                            "降液板厚",
-                                            &format!("{downcomer_thickness_mm:.1} mm"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    if !packing_material.trim().is_empty()
-                                        || *packing_bulk_density_kg_m3 > 0.0
-                                    {
-                                        glossary_prop_row(
-                                            ui,
-                                            "填料材质 / 堆密度",
-                                            &format!(
-                                                "{} / {:.0} kg/m³",
-                                                if packing_material.trim().is_empty() {
-                                                    "—"
-                                                } else {
-                                                    packing_material.trim()
-                                                },
-                                                packing_bulk_density_kg_m3
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                }
-                                AttachmentKind::NameplateAndGround {
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    insulation_thickness_mm,
-                                    has_ground_lug,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "位置 / 保温厚",
-                                        &format!(
-                                            "{axial_offset_mm:.0}mm / {angle_deg:.0}°  δ保={insulation_thickness_mm:.0}"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "静电接地极",
-                                        if *has_ground_lug {
-                                            "成套配 M10 接地极"
-                                        } else {
-                                            "仅铭牌座"
-                                        },
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::NameplateBracket {
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    insulation_thickness_mm,
-                                    plate_width_mm,
-                                    plate_height_mm,
-                                    standoff_mm,
-                                    ..
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "位置 / 保温厚",
-                                        &format!(
-                                            "{axial_offset_mm:.0}mm / {angle_deg:.0}°  δ保={insulation_thickness_mm:.0}"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    let standoff_text = if *standoff_mm > 0.0 {
-                                        format!("{standoff_mm:.0} mm")
-                                    } else {
-                                        format!("自动 {:.0} mm", insulation_thickness_mm + 40.0)
-                                    };
-                                    glossary_prop_row(
-                                        ui,
-                                        "支架立板 / 外伸",
-                                        &format!(
-                                            "{plate_width_mm:.0}×{plate_height_mm:.0} / {standoff_text}"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "挂装铭牌片",
-                                        &format!(
-                                            "{:.0}×{:.0}×δ{:.0}",
-                                            pv_model::NAMEPLATE_PLATE_WIDTH_MM,
-                                            pv_model::NAMEPLATE_PLATE_HEIGHT_MM,
-                                            pv_model::NAMEPLATE_PLATE_THICKNESS_MM
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::GroundLug {
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    count,
-                                    effective_length_mm,
-                                    plate_width_mm,
                                     plate_thickness_mm,
-                                    bolt_spec,
-                                    ..
+                                    annular_ring_thickness_mm,
+                                    slope_ratio,
                                 } => {
                                     glossary_prop_row(
                                         ui,
-                                        "位置 / 处数",
+                                        "罐底外径 D",
+                                        &format!("{diameter_mm:.0} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "中幅/边缘板厚",
                                         &format!(
-                                            "{axial_offset_mm:.0}mm / {angle_deg:.0}°  {count} 处"
+                                            "{plate_thickness_mm:.1} / {annular_ring_thickness_mm:.1} mm"
                                         ),
                                         ak,
                                         hovered_hint,
                                     );
                                     glossary_prop_row(
                                         ui,
-                                        "接地板 / 螺栓",
-                                        &format!(
-                                            "{effective_length_mm:.0}×{plate_width_mm:.0}×δ{plate_thickness_mm:.0}  双孔 φ{:.0}  {bolt_spec}",
-                                            pv_model::GROUND_LUG_BOLT_HOLE_DIA_MM
-                                        ),
+                                        "底板坡度 i",
+                                        &format!("{slope_ratio:.3} (GB 50341)"),
                                         ak,
                                         hovered_hint,
                                     );
                                 }
-                                AttachmentKind::LevelGauge {
-                                    dn_mm,
-                                    center_distance_mm,
-                                    projection_mm,
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    pn_mpa,
-                                    is_magnetic,
-                                    has_drain_valve,
-                                    has_heat_tracing,
-                                    has_remote_transmitter,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "液位计型式",
-                                        if *is_magnetic {
-                                            "磁翻板液位计"
-                                        } else {
-                                            "玻璃板液位计"
-                                        },
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "接管 DN / 中心距",
-                                        &format!(
-                                            "DN{dn_mm:.0}  PN{pn_mpa:.1}  C={center_distance_mm:.0} mm"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "外伸 / 定位 / 方位",
-                                        &format!(
-                                            "{projection_mm:.0} / {axial_offset_mm:.0}mm / {angle_deg:.0}°"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    if *has_drain_valve
-                                        || *has_heat_tracing
-                                        || *has_remote_transmitter
-                                    {
-                                        let mut opts = Vec::new();
-                                        if *has_drain_valve {
-                                            opts.push("排污阀");
-                                        }
-                                        if *has_heat_tracing {
-                                            opts.push("伴热");
-                                        }
-                                        if *has_remote_transmitter {
-                                            opts.push("远传");
-                                        }
-                                        glossary_prop_row(
-                                            ui,
-                                            "配套选项",
-                                            &opts.join(" / "),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                }
-                                AttachmentKind::Handhole {
-                                    dn_mm,
-                                    projection_mm,
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    pn_mpa,
-                                    is_quick_open,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "手孔型式 / DN / PN",
-                                        &format!(
-                                            "{}  DN{dn_mm:.0}  PN{pn_mpa:.1}",
-                                            if *is_quick_open {
-                                                "回转盖快开"
-                                            } else {
-                                                "标准法兰"
-                                            }
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "外伸 / 定位 / 方位",
-                                        &format!(
-                                            "{projection_mm:.0} / {axial_offset_mm:.0}mm / {angle_deg:.0}°"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::InsulationSupportRing {
-                                    axial_start_mm,
-                                    ring_count,
-                                    ring_spacing_mm,
-                                    ring_width_mm,
-                                    ring_thickness_mm,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "圈数 / 间距",
-                                        &format!(
-                                            "×{ring_count} 圈  @{ring_spacing_mm:.0} mm (起{axial_start_mm:.0})"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "截面宽 × 厚",
-                                        &format!("{ring_width_mm:.0} × {ring_thickness_mm:.1} mm"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::HelicalStrake {
-                                    axial_start_mm,
-                                    height_mm,
-                                    pitch_mm,
-                                    starts,
-                                    width_mm,
+                                MainComponentKind::TankRoof {
+                                    diameter_mm,
                                     thickness_mm,
-                                    start_angle_deg,
+                                    roof_kind,
+                                    rise_height_mm,
                                 } => {
                                     glossary_prop_row(
                                         ui,
-                                        "头数 / 覆罩高",
-                                        &format!(
-                                            "{starts}头  H={height_mm:.0} mm (起{axial_start_mm:.0})"
-                                        ),
+                                        "罐顶型式",
+                                        roof_kind.label(),
                                         ak,
                                         hovered_hint,
                                     );
                                     glossary_prop_row(
                                         ui,
-                                        "螺距 / 截面 / 起始角",
-                                        &format!(
-                                            "P={pitch_mm:.0}  {width_mm:.0}×{thickness_mm:.0}mm  {start_angle_deg:.0}°"
-                                        ),
+                                        "内径 / 顶板厚",
+                                        &format!("Φ{diameter_mm:.0} × {thickness_mm:.1} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "拱(锥)高 H",
+                                        &format!("{rise_height_mm:.0} mm"),
                                         ak,
                                         hovered_hint,
                                     );
                                 }
-                                AttachmentKind::InternalBaffleOrPipe {
-                                    baffle_kind,
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    size_mm,
+                                MainComponentKind::SphericalDishedHead {
+                                    head_kind,
+                                    inner_diameter_mm,
                                     thickness_mm,
+                                    crown_radius_mm,
+                                    knuckle_radius_mm,
+                                    straight_flange_mm,
+                                    flipped,
+                                    standard,
                                 } => {
                                     glossary_prop_row(
                                         ui,
-                                        "内件型式",
-                                        baffle_kind.label(),
+                                        "封头型式",
+                                        head_kind.label(),
                                         ak,
                                         hovered_hint,
                                     );
                                     glossary_prop_row(
                                         ui,
-                                        "特征尺寸 / 板厚",
-                                        &format!("{size_mm:.0} / {thickness_mm:.1} mm"),
+                                        "内径 Di / 壁厚 δn",
+                                        &format!("{inner_diameter_mm:.0} / {thickness_mm:.1} mm"),
                                         ak,
                                         hovered_hint,
                                     );
                                     glossary_prop_row(
                                         ui,
-                                        "轴向定位 / 方位角",
-                                        &format!("{axial_offset_mm:.0} mm / {angle_deg:.0}°"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::BracketSupport {
-                                    count,
-                                    support_height_mm,
-                                    base_width_mm,
-                                    axial_offset_mm,
-                                    start_angle_deg,
-                                    has_repad,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "数量 / 支座高 / 底板宽",
+                                        "球面Ri / 转角r / 直边h",
                                         &format!(
-                                            "×{count}  H={support_height_mm:.0}  B={base_width_mm:.0} mm"
+                                            "{crown_radius_mm:.0} / {knuckle_radius_mm:.0} / {straight_flange_mm:.0}"
                                         ),
                                         ak,
                                         hovered_hint,
                                     );
                                     glossary_prop_row(
                                         ui,
-                                        "定位 / 起始角 / 垫板",
+                                        "封头标准 / 朝向",
                                         &format!(
-                                            "{axial_offset_mm:.0}mm / {start_angle_deg:.0}° ({})",
-                                            if *has_repad { "带垫板" } else { "无" }
+                                            "{standard} ({})",
+                                            if *flipped { "反向" } else { "正向" }
                                         ),
                                         ak,
                                         hovered_hint,
                                     );
                                 }
-                                AttachmentKind::SafetyReliefDevice {
-                                    device_kind,
-                                    dn_mm,
-                                    outlet_dn_mm,
-                                    set_pressure_mpa,
-                                    projection_mm,
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    axial_datum,
-                                    ..
+                                MainComponentKind::ExpansionJoint {
+                                    inner_diameter_mm,
+                                    thickness_mm,
+                                    length_mm,
+                                    wave_count,
+                                    wave_height_mm,
+                                    wave_pitch_mm,
+                                    ply_count,
+                                    standard,
                                 } => {
                                     glossary_prop_row(
                                         ui,
-                                        "装置型式 / 进出口 DN",
+                                        "内径 Di / 壁厚 / 长 L",
                                         &format!(
-                                            "{}  DN{dn_mm:.0}{}",
-                                            device_kind.label(),
-                                            if *outlet_dn_mm > 0.0 {
-                                                format!("/DN{outlet_dn_mm:.0}")
-                                            } else {
-                                                String::new()
-                                            }
+                                            "{inner_diameter_mm:.0} / {thickness_mm:.1} / {length_mm:.0} mm"
                                         ),
                                         ak,
                                         hovered_hint,
                                     );
                                     glossary_prop_row(
                                         ui,
-                                        "整定压力 Pset",
-                                        &format!("{set_pressure_mpa:.2} MPa"),
+                                        "波数 / 波高 / 波距",
+                                        &format!(
+                                            "{wave_count}波  {wave_height_mm:.0}×{wave_pitch_mm:.0} mm"
+                                        ),
                                         ak,
                                         hovered_hint,
                                     );
                                     glossary_prop_row(
                                         ui,
-                                        "外伸 / 定位基准 / 方位",
-                                        &format!(
-                                            "{projection_mm:.0} / {axial_offset_mm:.0}mm / {} / {angle_deg:.0}°",
-                                            axial_datum.label()
-                                        ),
+                                        "膨胀节层数 / 标准",
+                                        &format!("{ply_count}层  {standard}"),
                                         ak,
                                         hovered_hint,
                                     );
                                 }
-                                AttachmentKind::ExternalJacketOrCoil {
-                                    jacket_kind,
-                                    axial_start_mm,
-                                    jacket_length_mm,
-                                    gap_or_pipe_dn_mm,
-                                    wall_thickness_mm,
-                                    coil_pitch_mm,
-                                    ..
-                                } => {
+                            }
+                            render_main_extra_meta_rows(ui, &extra, ak, hovered_hint);
+                            glossary_prop_row(
+                                ui,
+                                "体积(m³)",
+                                &format!("{:.4}", props.solid_volume_m3),
+                                ak,
+                                hovered_hint,
+                            );
+                            glossary_prop_row(
+                                ui,
+                                "内容积(m³)",
+                                &format!("{:.4}", props.internal_volume_m3),
+                                ak,
+                                hovered_hint,
+                            );
+                            let area_lbl = if matches!(mc.kind, MainComponentKind::Skirt { .. }) {
+                                "涂装总面积(m²)"
+                            } else {
+                                "外表面积(m²)"
+                            };
+                            glossary_prop_row(
+                                ui,
+                                area_lbl,
+                                &format!("{:.3}", props.outer_area_m2),
+                                ak,
+                                hovered_hint,
+                            );
+                            glossary_prop_row(
+                                ui,
+                                "内表面积(m²)",
+                                &format!("{:.3}", props.inner_area_m2),
+                                ak,
+                                hovered_hint,
+                            );
+                            if let Some(snap) = tab.doc.get_computed_snapshot(mc.id)
+                                && snap.weight_kg > 0.1
+                            {
+                                let diff_pct =
+                                    ((props.weight_kg - snap.weight_kg) / snap.weight_kg * 100.0)
+                                        .abs();
+                                if diff_pct > 3.0 {
                                     glossary_prop_row(
                                         ui,
-                                        "夹套/盘管型式",
-                                        jacket_kind.label(),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "覆盖长 / 起始标高",
+                                        "快照核对偏差",
                                         &format!(
-                                            "L={jacket_length_mm:.0} mm (起{axial_start_mm:.0})"
+                                            "快照 {:.1}kg (偏差 {:.1}%)",
+                                            snap.weight_kg, diff_pct
                                         ),
                                         ak,
                                         hovered_hint,
                                     );
-                                    glossary_prop_row(
-                                        ui,
-                                        "管径(间隙) / 壁厚 / 螺距",
-                                        &format!(
-                                            "{gap_or_pipe_dn_mm:.0} / {wall_thickness_mm:.1} / P={coil_pitch_mm:.0} mm"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::AgitatorAssembly {
-                                    shaft_diameter_mm,
-                                    shaft_length_mm,
-                                    impeller_diameter_mm,
-                                    impeller_stages,
-                                    motor_power_kw,
-                                    axial_mount_mm,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "搅拌轴 Φ × 深",
-                                        &format!(
-                                            "Φ{shaft_diameter_mm:.0} × L={shaft_length_mm:.0} mm"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "桨叶径 / 层数 / 电机",
-                                        &format!(
-                                            "Φ{impeller_diameter_mm:.0} ×{impeller_stages}层  {motor_power_kw:.1} kW"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "安装法兰位置",
-                                        &format!("{axial_mount_mm:.0} mm"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::BreatherAndArrestor {
-                                    dn_mm,
-                                    outlet_dn_mm,
-                                    projection_mm,
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    has_flame_arrestor,
-                                    axial_datum,
-                                    ..
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "呼吸阀进出口 DN / 阻火器",
-                                        &format!(
-                                            "DN{dn_mm:.0}{} ({})",
-                                            if *outlet_dn_mm > 0.0 {
-                                                format!("/DN{outlet_dn_mm:.0}")
-                                            } else {
-                                                String::new()
-                                            },
-                                            if *has_flame_arrestor {
-                                                "配波纹板阻火器"
-                                            } else {
-                                                "单呼吸阀"
-                                            }
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "外伸 / 定位基准 / 方位",
-                                        &format!(
-                                            "{projection_mm:.0} / {axial_offset_mm:.0}mm / {} / {angle_deg:.0}°",
-                                            axial_datum.label()
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::CathodicAnode {
-                                    count,
-                                    anode_length_mm,
-                                    unit_weight_kg,
-                                    axial_start_mm,
-                                    axial_spacing_mm,
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "阳极块数 / 单重",
-                                        &format!(
-                                            "×{count} 块  L={anode_length_mm:.0}mm ({unit_weight_kg:.1} kg/块)"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "起始位置 / 间距",
-                                        &format!("{axial_start_mm:.0} / @{axial_spacing_mm:.0} mm"),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::DrainAndVentSet {
-                                    dn_mm,
-                                    outlet_dn_mm,
-                                    projection_mm,
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    pn_mpa,
-                                    has_siphon_or_elbow,
-                                    elbow_drop_height_mm,
-                                    has_skirt_sleeve,
-                                    axial_datum,
-                                    ..
-                                } => {
-                                    glossary_prop_row(
-                                        ui,
-                                        "通径 / 压力 / 引出形式",
-                                        &format!(
-                                            "DN{dn_mm:.0}{}  PN{pn_mpa:.1} ({})",
-                                            if *outlet_dn_mm > 0.0 {
-                                                format!("/DN{outlet_dn_mm:.0}")
-                                            } else {
-                                                String::new()
-                                            },
-                                            if *has_siphon_or_elbow {
-                                                "带90°弯头/虹吸管"
-                                            } else {
-                                                "直管"
-                                            }
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    if *has_siphon_or_elbow && *elbow_drop_height_mm > 0.0 {
-                                        glossary_prop_row(
-                                            ui,
-                                            "弯管下垂 / 穿裙套管",
-                                            &format!(
-                                                "H_drop={elbow_drop_height_mm:.0} mm {}",
-                                                if *has_skirt_sleeve {
-                                                    "（配套管）"
-                                                } else {
-                                                    ""
-                                                }
-                                            ),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    glossary_prop_row(
-                                        ui,
-                                        "外伸 / 定位基准 / 方位",
-                                        &format!(
-                                            "{projection_mm:.0} / {axial_offset_mm:.0}mm / {} / {angle_deg:.0}°",
-                                            axial_datum.label()
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                }
-                                AttachmentKind::CustomPart {
-                                    part_no,
-                                    shape,
-                                    axial_offset_mm,
-                                    angle_deg,
-                                    radial_offset_mm,
-                                    override_weight_kg,
-                                    is_purchased,
-                                    remark,
-                                    ..
-                                } => {
-                                    use pv_model::CustomPartShape;
-                                    let shape_desc = match shape {
-                                        CustomPartShape::Box {
-                                            length_mm,
-                                            width_mm,
-                                            height_mm,
-                                        } => format!(
-                                            "长方体 {length_mm:.0}×{width_mm:.0}×{height_mm:.0} mm"
-                                        ),
-                                        CustomPartShape::Cylinder {
-                                            od_mm,
-                                            id_mm,
-                                            length_mm,
-                                        } => format!(
-                                            "圆柱/管 Φ{od_mm:.0}/Φ{id_mm:.0} L={length_mm:.0} mm"
-                                        ),
-                                        CustomPartShape::RevolvedProfile { profile_rz_mm } => {
-                                            format!("回转截面 ({} 点)", profile_rz_mm.len())
-                                        }
-                                        CustomPartShape::ExternalMesh { mesh_path, scale } => {
-                                            format!("网格 {mesh_path} (×{scale:.2})")
-                                        }
-                                        CustomPartShape::ImportedBrep {
-                                            source_file,
-                                            scale,
-                                            features,
-                                            ..
-                                        } => {
-                                            format!(
-                                                "可编辑 STEP 实体 {source_file} (×{scale:.2}，{} 个特征)",
-                                                features.len()
-                                            )
-                                        }
-                                    };
-                                    glossary_prop_row(
-                                        ui,
-                                        "图号 / 采购属性",
-                                        &format!(
-                                            "{} ({})",
-                                            if part_no.is_empty() {
-                                                "-"
-                                            } else {
-                                                part_no.as_str()
-                                            },
-                                            if *is_purchased {
-                                                "外购件"
-                                            } else {
-                                                "自制件"
-                                            }
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "几何形态",
-                                        &shape_desc,
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    glossary_prop_row(
-                                        ui,
-                                        "轴/角/径定位",
-                                        &format!(
-                                            "{axial_offset_mm:.0}mm / {angle_deg:.0}° / R={radial_offset_mm:.0}mm"
-                                        ),
-                                        ak,
-                                        hovered_hint,
-                                    );
-                                    if let Some(w) = override_weight_kg {
-                                        glossary_prop_row(
-                                            ui,
-                                            "指定覆盖净重",
-                                            &format!("{w:.2} kg"),
-                                            ak,
-                                            hovered_hint,
-                                        );
-                                    }
-                                    if !remark.trim().is_empty() {
-                                        glossary_prop_row(ui, "工程备注", remark, ak, hovered_hint);
-                                    }
                                 }
                             }
                             glossary_prop_row(
                                 ui,
-                                "规格描述",
-                                &att.kind.spec_description(),
+                                "质心(距起始点)",
+                                &format!("{:.1} mm", props.cg_offset_mm),
                                 ak,
                                 hovered_hint,
                             );
+                            glossary_prop_row(
+                                ui,
+                                "展开尺寸(mm)",
+                                &format!("{:.1}", props.unfold_length_mm),
+                                ak,
+                                hovered_hint,
+                            );
+                            let spec_desc = if clad.is_active() {
+                                format!(
+                                    "{} [{}+{} δc={:.0}]",
+                                    tab.doc.main_component_spec_description(mc),
+                                    clad.clad_material,
+                                    mc.material,
+                                    clad.clad_thickness_mm
+                                )
+                            } else {
+                                tab.doc.main_component_spec_description(mc)
+                            };
+                            glossary_prop_row(ui, "规格描述", &spec_desc, ak, hovered_hint);
                         }
-                    });
-                };
+                    } else if let Some(att) = tab.doc.find_attachment(sel_id) {
+                        let can_edit_att =
+                            crate::dialogs::ActiveDialog::from_attachment(att).is_some();
+                        glossary_prop_row(ui, "元件名", &att.name, ak, hovered_hint);
+                        glossary_prop_row(
+                            ui,
+                            "模型颜色",
+                            &format!(
+                                "[{}, {}, {}] ({})",
+                                att.visual.r, att.visual.g, att.visual.b, att.visual.alpha
+                            ),
+                            ak,
+                            hovered_hint,
+                        );
+                        if can_edit_att {
+                            glossary_custom_row(
+                                ui,
+                                "详细参数",
+                                PROP_CUSTOM_ROW_H,
+                                ak,
+                                hovered_hint,
+                                |ui, _| {
+                                    if ui.small_button("设置").clicked() {
+                                        *open_edit = true;
+                                    }
+                                },
+                            );
+                        }
+                        glossary_prop_row(ui, "元件类型", att.kind.type_label(), ak, hovered_hint);
+                        glossary_prop_row(ui, "材料", &att.material, ak, hovered_hint);
+                        glossary_prop_row(
+                            ui,
+                            "材料密度",
+                            &format!("{:.2} g/cm³", att.density_kg_m3 / 1000.0),
+                            ak,
+                            hovered_hint,
+                        );
+                        glossary_prop_row(
+                            ui,
+                            "单重(kg)",
+                            &format!("{:.2}", props.weight_kg),
+                            ak,
+                            hovered_hint,
+                        );
+                        glossary_prop_row(
+                            ui,
+                            "体积(m³)",
+                            &format!("{:.4}", props.solid_volume_m3),
+                            ak,
+                            hovered_hint,
+                        );
+                        glossary_prop_row(
+                            ui,
+                            "外表面积(m²)",
+                            &format!("{:.4}", props.outer_area_m2),
+                            ak,
+                            hovered_hint,
+                        );
+                        glossary_prop_row(
+                            ui,
+                            "质心(世界XYZ)",
+                            &format!(
+                                "({:.0}, {:.0}, {:.0}) mm",
+                                props.cg_world_mm[0], props.cg_world_mm[1], props.cg_world_mm[2]
+                            ),
+                            ak,
+                            hovered_hint,
+                        );
+                        match &att.kind {
+                            AttachmentKind::Nozzle {
+                                dn_mm,
+                                projection_mm,
+                                wall_thickness_mm,
+                                axial_offset_mm,
+                                angle_deg,
+                                has_repad,
+                                pn_mpa,
+                                is_manhole,
+                                flange_spec,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "类别 / 公称通径",
+                                    &format!(
+                                        "{}  DN{dn_mm:.0}",
+                                        if *is_manhole { "人孔" } else { "接管" }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "壁厚 δn / 外伸 L1",
+                                    &format!("{wall_thickness_mm:.1} / {projection_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "轴向偏移 / 方位角",
+                                    &format!("{axial_offset_mm:.0} mm / {angle_deg:.1}°"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "法兰标准与型式",
+                                    &format!(
+                                        "{}  {} {}",
+                                        flange_spec.short_standard_label(),
+                                        flange_spec.pressure_display(*pn_mpa),
+                                        flange_spec.facing
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "法兰材质 / 补强圈",
+                                    &format!(
+                                        "{} / {}",
+                                        flange_spec.effective_flange_material(&att.material),
+                                        if *has_repad {
+                                            flange_spec.effective_repad_material(&att.material)
+                                        } else {
+                                            "无补强圈"
+                                        }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::Saddle {
+                                axial_offset_mm,
+                                center_height_mm,
+                                wrap_angle_deg,
+                                width_mm,
+                                spec,
+                            } => {
+                                let dn = tab
+                                    .doc
+                                    .assemblies
+                                    .iter()
+                                    .flat_map(|a| a.main_chain.iter())
+                                    .find(|m| m.attachments.iter().any(|x| x.id == att.id))
+                                    .map(|m| m.kind.end_diameter_mm().round() as u32)
+                                    .filter(|&d| d > 0)
+                                    .unwrap_or(1200);
+                                let stype = if spec.saddle_type.trim().is_empty() {
+                                    "BI"
+                                } else {
+                                    spec.saddle_type.trim()
+                                };
+                                let wrap_u = if *wrap_angle_deg >= 135.0 { 150 } else { 120 };
+                                let rec =
+                                    pv_standards::StandardsCatalog::find_saddle(stype, wrap_u, dn);
+                                glossary_prop_row(
+                                    ui,
+                                    "鞍座系列 / 端别",
+                                    &format!(
+                                        "{stype}型  {}  ({})",
+                                        if spec.is_sliding {
+                                            "滑动端 S"
+                                        } else {
+                                            "固定端 F"
+                                        },
+                                        if spec.web_on_left {
+                                            "腹板居左"
+                                        } else {
+                                            "腹板居右"
+                                        }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "包角 / 中心高 H / 宽",
+                                    &format!(
+                                        "{wrap_angle_deg:.0}° / {center_height_mm:.0} / {width_mm:.0} mm"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "轴向定位 / 方位角",
+                                    &format!("{axial_offset_mm:.0} mm / {:.0}°", spec.angle_deg),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "垫板材料",
+                                    if spec.repad_material.trim().is_empty() {
+                                        &att.material
+                                    } else {
+                                        spec.repad_material.trim()
+                                    },
+                                    ak,
+                                    hovered_hint,
+                                );
+                                if let Some(r) = rec {
+                                    glossary_prop_row(
+                                        ui,
+                                        "垫板宽 b4 × 厚 δ4",
+                                        &format!(
+                                            "{:.0} × {:.1} mm (包角{:.0}°)",
+                                            r.repad_width,
+                                            r.repad_thickness,
+                                            wrap_angle_deg + 12.0
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "腹/筋/底板厚 δ",
+                                        &format!(
+                                            "δ2={:.0} / δ3={:.0} / δ1={:.0} mm",
+                                            r.web_thickness_s1,
+                                            r.rib_thickness_s3,
+                                            r.base_thickness_s2
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "底板 b1×l1 / 螺栓",
+                                        &format!(
+                                            "{:.0}×{:.0} mm  {}",
+                                            r.base_plate_len_b1, r.base_plate_width_b2, r.bolt_spec
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "允许载荷 Q",
+                                        &format!("{:.0} kN ({})", r.allowable_load_kn, r.standard),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                            }
+                            AttachmentKind::SupportLug {
+                                axial_offset_mm,
+                                count,
+                                start_angle_deg,
+                                slotted_hole,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "耳座数 / 螺栓孔",
+                                    &format!(
+                                        "×{count}  {}",
+                                        if *slotted_hole {
+                                            "长圆孔"
+                                        } else {
+                                            "标准圆孔"
+                                        }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "轴向定位 / 起始角",
+                                    &format!("{axial_offset_mm:.0} mm / {start_angle_deg:.0}°"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::TubeBundle {
+                                bundle_kind,
+                                layout_pattern,
+                                tube_od_mm,
+                                tube_wall_thickness_mm,
+                                pitch_mm,
+                                length_mm,
+                                outer_limit_dia_mm,
+                                baffle_count,
+                                baffle_cut_ratio,
+                                tie_rod_count,
+                                tie_rod_dia_mm,
+                                ..
+                            } => {
+                                let current_wt = pv_model::effective_tube_wall_thickness_mm(
+                                    *tube_od_mm,
+                                    *tube_wall_thickness_mm,
+                                );
+                                let tube_id = (tube_od_mm - 2.0 * current_wt).max(0.0);
+                                glossary_prop_row(
+                                    ui,
+                                    "管束型式 / 排列",
+                                    &format!(
+                                        "{} / {}",
+                                        bundle_kind.label(),
+                                        layout_pattern.label()
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "管外径 / 内径",
+                                    &format!("Φ{tube_od_mm:.1} / Φ{tube_id:.1} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "管壁厚 δ (mm)",
+                                    &format!("{current_wt:.1} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "管心距 / 管长",
+                                    &format!("P={pitch_mm:.1}  L={length_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "限定圆 / 折流板",
+                                    &format!(
+                                        "DL={outer_limit_dia_mm:.0}  ×{baffle_count}块 ({:.0}%)",
+                                        baffle_cut_ratio * 100.0
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "拉杆配置",
+                                    &format!("×{tie_rod_count}根  Φ{tie_rod_dia_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::SphereColumns {
+                                count,
+                                column_od_mm,
+                                drop_height_mm,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "支柱数 / 外径",
+                                    &format!("×{count}  Φ{column_od_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "球心至底高",
+                                    &format!("{drop_height_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::StiffeningRing {
+                                axial_offset_mm,
+                                height_mm,
+                                thickness_mm,
+                                section,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "截面规格 / 位置",
+                                    &format!(
+                                        "{} ({height_mm:.0}×{thickness_mm:.0}) @ {axial_offset_mm:.0} mm",
+                                        if section.section_model.is_empty() {
+                                            section.profile_kind.as_str()
+                                        } else {
+                                            section.section_model.as_str()
+                                        }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::Platform {
+                                elevation_mm,
+                                start_angle_deg,
+                                sweep_angle_deg,
+                                width_mm,
+                                guardrail_height_mm,
+                                is_horizontal_vessel,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "标高 / 布置",
+                                    &format!(
+                                        "EL{elevation_mm:.0} mm ({})",
+                                        if *is_horizontal_vessel {
+                                            "卧式顶部"
+                                        } else {
+                                            "立式环形"
+                                        }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "方位 / 跨角",
+                                    &format!("{start_angle_deg:.0}° ~ 跨 {sweep_angle_deg:.0}°"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "走道宽 / 护栏高",
+                                    &format!("{width_mm:.0} / {guardrail_height_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::Ladder {
+                                start_elevation_mm,
+                                end_elevation_mm,
+                                angle_deg,
+                                width_mm,
+                                is_spiral,
+                                has_safety_cage,
+                                has_fall_arrester,
+                                intermediate_platform_elevations_mm,
+                                standard_code,
+                                ..
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "梯型 / 护笼",
+                                    &format!(
+                                        "{} / {}",
+                                        if *is_spiral {
+                                            "螺旋盘梯"
+                                        } else {
+                                            "钢直梯"
+                                        },
+                                        if *has_safety_cage {
+                                            "带护笼"
+                                        } else {
+                                            "无护笼"
+                                        }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "起止标高",
+                                    &format!(
+                                        "EL{start_elevation_mm:.0} ~ {end_elevation_mm:.0} mm"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "防坠器 / 梯间平台",
+                                    &format!(
+                                        "{} / {} 处",
+                                        if *has_fall_arrester {
+                                            "已配置"
+                                        } else {
+                                            "未配置"
+                                        },
+                                        intermediate_platform_elevations_mm.len()
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "执行标准",
+                                    if standard_code.is_empty() {
+                                        "默认标准"
+                                    } else {
+                                        standard_code
+                                    },
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "梯宽 / 方位角",
+                                    &format!("{width_mm:.0} mm / {angle_deg:.0}°"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::PreWeldClip {
+                                count,
+                                latitude_deg,
+                                clip_width_mm,
+                                clip_height_mm,
+                                azimuths_deg,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "数量 / 纬度角",
+                                    &format!("×{count}  {latitude_deg:.1}°"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "单件尺寸",
+                                    &format!("{clip_width_mm:.0}×{clip_height_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                if !azimuths_deg.is_empty() {
+                                    glossary_prop_row(
+                                        ui,
+                                        "方位角表达式",
+                                        &pv_model::format_azimuth_expression(azimuths_deg),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                            }
+                            AttachmentKind::SupportLeg {
+                                leg_type,
+                                count,
+                                leg_height_mm,
+                                section_size_mm,
+                                axial_offset_mm,
+                                start_angle_deg,
+                                has_repad,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "型式 / 数量 / 高度",
+                                    &format!(
+                                        "{} ×{count}  H={leg_height_mm:.0} mm",
+                                        leg_type.label()
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "型材规格 / 定位",
+                                    &format!(
+                                        "Φ/{section_size_mm:.0} @ {axial_offset_mm:.0}mm / {start_angle_deg:.0}°"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "壳体垫板",
+                                    if *has_repad {
+                                        "带弧形补强垫板"
+                                    } else {
+                                        "无"
+                                    },
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::LiftingLug {
+                                lug_kind,
+                                count,
+                                rated_load_ton,
+                                axial_offset_mm,
+                                start_angle_deg,
+                                projection_mm,
+                                sling_angle_deg,
+                                device_dn_mm,
+                                head_thk_mm,
+                                pin_shaft_dia_mm,
+                                ..
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "吊耳型式 / 数量",
+                                    &format!("{} ×{count}", lug_kind.label()),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "额定载荷 / 外伸",
+                                    &format!("{rated_load_ton:.1} t / {projection_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "轴向定位 / 起始角",
+                                    &format!("{axial_offset_mm:.0} mm / {start_angle_deg:.0}°"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                if *sling_angle_deg > 0.0 {
+                                    glossary_prop_row(
+                                        ui,
+                                        "吊索夹角 / 设备DN",
+                                        &format!("{sling_angle_deg:.0}° / DN{device_dn_mm:.0}"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                                if *pin_shaft_dia_mm > 0.0 {
+                                    glossary_prop_row(
+                                        ui,
+                                        "销轴Φ / 封头δ",
+                                        &format!("Φ{pin_shaft_dia_mm:.0} / {head_thk_mm:.0} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                            }
+                            AttachmentKind::SightGlass {
+                                glass_kind,
+                                dn_mm,
+                                slot_length_mm,
+                                projection_mm,
+                                axial_offset_mm,
+                                angle_deg,
+                                pn_mpa,
+                                glass_material,
+                                flange_material,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "型式 / DN / PN",
+                                    &format!("{}  DN{dn_mm:.0}  PN{pn_mpa:.1}", glass_kind.label()),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "视窗长 / 外伸",
+                                    &format!("{slot_length_mm:.0} / {projection_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                if !glass_material.trim().is_empty()
+                                    || !flange_material.trim().is_empty()
+                                {
+                                    glossary_prop_row(
+                                        ui,
+                                        "玻璃 / 法兰材质",
+                                        &format!(
+                                            "{} / {}",
+                                            if glass_material.trim().is_empty() {
+                                                "—"
+                                            } else {
+                                                glass_material.trim()
+                                            },
+                                            if flange_material.trim().is_empty() {
+                                                "沿用元件"
+                                            } else {
+                                                flange_material.trim()
+                                            }
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                                glossary_prop_row(
+                                    ui,
+                                    "轴向定位 / 方位角",
+                                    &format!("{axial_offset_mm:.0} mm / {angle_deg:.0}°"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::TowerInternal {
+                                internal_kind,
+                                axial_start_mm,
+                                layer_count,
+                                tray_spacing_mm,
+                                layer_thickness_mm,
+                                diameter_mm,
+                                tray_start_no,
+                                tray_no_step,
+                                support_ring_width_mm,
+                                support_ring_thickness_mm,
+                                downcomer_thickness_mm,
+                                packing_material,
+                                packing_bulk_density_kg_m3,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "内件型式 / 直径",
+                                    &format!("{}  Φ{diameter_mm:.0} mm", internal_kind.label()),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "层数 / 间距 / 厚",
+                                    &format!(
+                                        "{layer_count}层  @{tray_spacing_mm:.0}  δ={layer_thickness_mm:.0} mm"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "起始标高 / 编号步长",
+                                    &format!(
+                                        "{axial_start_mm:.0} mm / #{tray_start_no} (步长{tray_no_step})"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                if *support_ring_width_mm > 0.0 || *support_ring_thickness_mm > 0.0
+                                {
+                                    glossary_prop_row(
+                                        ui,
+                                        "支撑圈宽 / 厚",
+                                        &format!(
+                                            "{support_ring_width_mm:.0} / {support_ring_thickness_mm:.0} mm"
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                                if *downcomer_thickness_mm > 0.0 {
+                                    glossary_prop_row(
+                                        ui,
+                                        "降液板厚",
+                                        &format!("{downcomer_thickness_mm:.1} mm"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                                if !packing_material.trim().is_empty()
+                                    || *packing_bulk_density_kg_m3 > 0.0
+                                {
+                                    glossary_prop_row(
+                                        ui,
+                                        "填料材质 / 堆密度",
+                                        &format!(
+                                            "{} / {:.0} kg/m³",
+                                            if packing_material.trim().is_empty() {
+                                                "—"
+                                            } else {
+                                                packing_material.trim()
+                                            },
+                                            packing_bulk_density_kg_m3
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                            }
+                            AttachmentKind::NameplateAndGround {
+                                axial_offset_mm,
+                                angle_deg,
+                                insulation_thickness_mm,
+                                has_ground_lug,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "位置 / 保温厚",
+                                    &format!(
+                                        "{axial_offset_mm:.0}mm / {angle_deg:.0}°  δ保={insulation_thickness_mm:.0}"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "静电接地极",
+                                    if *has_ground_lug {
+                                        "成套配 M10 接地极"
+                                    } else {
+                                        "仅铭牌座"
+                                    },
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::NameplateBracket {
+                                axial_offset_mm,
+                                angle_deg,
+                                insulation_thickness_mm,
+                                plate_width_mm,
+                                plate_height_mm,
+                                standoff_mm,
+                                ..
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "位置 / 保温厚",
+                                    &format!(
+                                        "{axial_offset_mm:.0}mm / {angle_deg:.0}°  δ保={insulation_thickness_mm:.0}"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                let standoff_text = if *standoff_mm > 0.0 {
+                                    format!("{standoff_mm:.0} mm")
+                                } else {
+                                    format!("自动 {:.0} mm", insulation_thickness_mm + 40.0)
+                                };
+                                glossary_prop_row(
+                                    ui,
+                                    "支架立板 / 外伸",
+                                    &format!(
+                                        "{plate_width_mm:.0}×{plate_height_mm:.0} / {standoff_text}"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "挂装铭牌片",
+                                    &format!(
+                                        "{:.0}×{:.0}×δ{:.0}",
+                                        pv_model::NAMEPLATE_PLATE_WIDTH_MM,
+                                        pv_model::NAMEPLATE_PLATE_HEIGHT_MM,
+                                        pv_model::NAMEPLATE_PLATE_THICKNESS_MM
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::GroundLug {
+                                axial_offset_mm,
+                                angle_deg,
+                                count,
+                                effective_length_mm,
+                                plate_width_mm,
+                                plate_thickness_mm,
+                                bolt_spec,
+                                ..
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "位置 / 处数",
+                                    &format!(
+                                        "{axial_offset_mm:.0}mm / {angle_deg:.0}°  {count} 处"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "接地板 / 螺栓",
+                                    &format!(
+                                        "{effective_length_mm:.0}×{plate_width_mm:.0}×δ{plate_thickness_mm:.0}  双孔 φ{:.0}  {bolt_spec}",
+                                        pv_model::GROUND_LUG_BOLT_HOLE_DIA_MM
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::LevelGauge {
+                                dn_mm,
+                                center_distance_mm,
+                                projection_mm,
+                                axial_offset_mm,
+                                angle_deg,
+                                pn_mpa,
+                                is_magnetic,
+                                has_drain_valve,
+                                has_heat_tracing,
+                                has_remote_transmitter,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "液位计型式",
+                                    if *is_magnetic {
+                                        "磁翻板液位计"
+                                    } else {
+                                        "玻璃板液位计"
+                                    },
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "接管 DN / 中心距",
+                                    &format!(
+                                        "DN{dn_mm:.0}  PN{pn_mpa:.1}  C={center_distance_mm:.0} mm"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "外伸 / 定位 / 方位",
+                                    &format!(
+                                        "{projection_mm:.0} / {axial_offset_mm:.0}mm / {angle_deg:.0}°"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                if *has_drain_valve || *has_heat_tracing || *has_remote_transmitter
+                                {
+                                    let mut opts = Vec::new();
+                                    if *has_drain_valve {
+                                        opts.push("排污阀");
+                                    }
+                                    if *has_heat_tracing {
+                                        opts.push("伴热");
+                                    }
+                                    if *has_remote_transmitter {
+                                        opts.push("远传");
+                                    }
+                                    glossary_prop_row(
+                                        ui,
+                                        "配套选项",
+                                        &opts.join(" / "),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                            }
+                            AttachmentKind::Handhole {
+                                dn_mm,
+                                projection_mm,
+                                axial_offset_mm,
+                                angle_deg,
+                                pn_mpa,
+                                is_quick_open,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "手孔型式 / DN / PN",
+                                    &format!(
+                                        "{}  DN{dn_mm:.0}  PN{pn_mpa:.1}",
+                                        if *is_quick_open {
+                                            "回转盖快开"
+                                        } else {
+                                            "标准法兰"
+                                        }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "外伸 / 定位 / 方位",
+                                    &format!(
+                                        "{projection_mm:.0} / {axial_offset_mm:.0}mm / {angle_deg:.0}°"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::InsulationSupportRing {
+                                axial_start_mm,
+                                ring_count,
+                                ring_spacing_mm,
+                                ring_width_mm,
+                                ring_thickness_mm,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "圈数 / 间距",
+                                    &format!(
+                                        "×{ring_count} 圈  @{ring_spacing_mm:.0} mm (起{axial_start_mm:.0})"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "截面宽 × 厚",
+                                    &format!("{ring_width_mm:.0} × {ring_thickness_mm:.1} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::HelicalStrake {
+                                axial_start_mm,
+                                height_mm,
+                                pitch_mm,
+                                starts,
+                                width_mm,
+                                thickness_mm,
+                                start_angle_deg,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "头数 / 覆罩高",
+                                    &format!(
+                                        "{starts}头  H={height_mm:.0} mm (起{axial_start_mm:.0})"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "螺距 / 截面 / 起始角",
+                                    &format!(
+                                        "P={pitch_mm:.0}  {width_mm:.0}×{thickness_mm:.0}mm  {start_angle_deg:.0}°"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::InternalBaffleOrPipe {
+                                baffle_kind,
+                                axial_offset_mm,
+                                angle_deg,
+                                size_mm,
+                                thickness_mm,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "内件型式",
+                                    baffle_kind.label(),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "特征尺寸 / 板厚",
+                                    &format!("{size_mm:.0} / {thickness_mm:.1} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "轴向定位 / 方位角",
+                                    &format!("{axial_offset_mm:.0} mm / {angle_deg:.0}°"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::BracketSupport {
+                                count,
+                                support_height_mm,
+                                base_width_mm,
+                                axial_offset_mm,
+                                start_angle_deg,
+                                has_repad,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "数量 / 支座高 / 底板宽",
+                                    &format!(
+                                        "×{count}  H={support_height_mm:.0}  B={base_width_mm:.0} mm"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "定位 / 起始角 / 垫板",
+                                    &format!(
+                                        "{axial_offset_mm:.0}mm / {start_angle_deg:.0}° ({})",
+                                        if *has_repad { "带垫板" } else { "无" }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::SafetyReliefDevice {
+                                device_kind,
+                                dn_mm,
+                                outlet_dn_mm,
+                                set_pressure_mpa,
+                                projection_mm,
+                                axial_offset_mm,
+                                angle_deg,
+                                axial_datum,
+                                ..
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "装置型式 / 进出口 DN",
+                                    &format!(
+                                        "{}  DN{dn_mm:.0}{}",
+                                        device_kind.label(),
+                                        if *outlet_dn_mm > 0.0 {
+                                            format!("/DN{outlet_dn_mm:.0}")
+                                        } else {
+                                            String::new()
+                                        }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "整定压力 Pset",
+                                    &format!("{set_pressure_mpa:.2} MPa"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "外伸 / 定位基准 / 方位",
+                                    &format!(
+                                        "{projection_mm:.0} / {axial_offset_mm:.0}mm / {} / {angle_deg:.0}°",
+                                        axial_datum.label()
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::ExternalJacketOrCoil {
+                                jacket_kind,
+                                axial_start_mm,
+                                jacket_length_mm,
+                                gap_or_pipe_dn_mm,
+                                wall_thickness_mm,
+                                coil_pitch_mm,
+                                ..
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "夹套/盘管型式",
+                                    jacket_kind.label(),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "覆盖长 / 起始标高",
+                                    &format!("L={jacket_length_mm:.0} mm (起{axial_start_mm:.0})"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "管径(间隙) / 壁厚 / 螺距",
+                                    &format!(
+                                        "{gap_or_pipe_dn_mm:.0} / {wall_thickness_mm:.1} / P={coil_pitch_mm:.0} mm"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::AgitatorAssembly {
+                                shaft_diameter_mm,
+                                shaft_length_mm,
+                                impeller_diameter_mm,
+                                impeller_stages,
+                                motor_power_kw,
+                                axial_mount_mm,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "搅拌轴 Φ × 深",
+                                    &format!("Φ{shaft_diameter_mm:.0} × L={shaft_length_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "桨叶径 / 层数 / 电机",
+                                    &format!(
+                                        "Φ{impeller_diameter_mm:.0} ×{impeller_stages}层  {motor_power_kw:.1} kW"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "安装法兰位置",
+                                    &format!("{axial_mount_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::BreatherAndArrestor {
+                                dn_mm,
+                                outlet_dn_mm,
+                                projection_mm,
+                                axial_offset_mm,
+                                angle_deg,
+                                has_flame_arrestor,
+                                axial_datum,
+                                ..
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "呼吸阀进出口 DN / 阻火器",
+                                    &format!(
+                                        "DN{dn_mm:.0}{} ({})",
+                                        if *outlet_dn_mm > 0.0 {
+                                            format!("/DN{outlet_dn_mm:.0}")
+                                        } else {
+                                            String::new()
+                                        },
+                                        if *has_flame_arrestor {
+                                            "配波纹板阻火器"
+                                        } else {
+                                            "单呼吸阀"
+                                        }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "外伸 / 定位基准 / 方位",
+                                    &format!(
+                                        "{projection_mm:.0} / {axial_offset_mm:.0}mm / {} / {angle_deg:.0}°",
+                                        axial_datum.label()
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::CathodicAnode {
+                                count,
+                                anode_length_mm,
+                                unit_weight_kg,
+                                axial_start_mm,
+                                axial_spacing_mm,
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "阳极块数 / 单重",
+                                    &format!(
+                                        "×{count} 块  L={anode_length_mm:.0}mm ({unit_weight_kg:.1} kg/块)"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(
+                                    ui,
+                                    "起始位置 / 间距",
+                                    &format!("{axial_start_mm:.0} / @{axial_spacing_mm:.0} mm"),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::DrainAndVentSet {
+                                dn_mm,
+                                outlet_dn_mm,
+                                projection_mm,
+                                axial_offset_mm,
+                                angle_deg,
+                                pn_mpa,
+                                has_siphon_or_elbow,
+                                elbow_drop_height_mm,
+                                has_skirt_sleeve,
+                                axial_datum,
+                                ..
+                            } => {
+                                glossary_prop_row(
+                                    ui,
+                                    "通径 / 压力 / 引出形式",
+                                    &format!(
+                                        "DN{dn_mm:.0}{}  PN{pn_mpa:.1} ({})",
+                                        if *outlet_dn_mm > 0.0 {
+                                            format!("/DN{outlet_dn_mm:.0}")
+                                        } else {
+                                            String::new()
+                                        },
+                                        if *has_siphon_or_elbow {
+                                            "带90°弯头/虹吸管"
+                                        } else {
+                                            "直管"
+                                        }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                if *has_siphon_or_elbow && *elbow_drop_height_mm > 0.0 {
+                                    glossary_prop_row(
+                                        ui,
+                                        "弯管下垂 / 穿裙套管",
+                                        &format!(
+                                            "H_drop={elbow_drop_height_mm:.0} mm {}",
+                                            if *has_skirt_sleeve {
+                                                "（配套管）"
+                                            } else {
+                                                ""
+                                            }
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                                glossary_prop_row(
+                                    ui,
+                                    "外伸 / 定位基准 / 方位",
+                                    &format!(
+                                        "{projection_mm:.0} / {axial_offset_mm:.0}mm / {} / {angle_deg:.0}°",
+                                        axial_datum.label()
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                            }
+                            AttachmentKind::CustomPart {
+                                part_no,
+                                shape,
+                                axial_offset_mm,
+                                angle_deg,
+                                radial_offset_mm,
+                                override_weight_kg,
+                                is_purchased,
+                                remark,
+                                ..
+                            } => {
+                                use pv_model::CustomPartShape;
+                                let shape_desc = match shape {
+                                    CustomPartShape::Box {
+                                        length_mm,
+                                        width_mm,
+                                        height_mm,
+                                    } => format!(
+                                        "长方体 {length_mm:.0}×{width_mm:.0}×{height_mm:.0} mm"
+                                    ),
+                                    CustomPartShape::Cylinder {
+                                        od_mm,
+                                        id_mm,
+                                        length_mm,
+                                    } => format!(
+                                        "圆柱/管 Φ{od_mm:.0}/Φ{id_mm:.0} L={length_mm:.0} mm"
+                                    ),
+                                    CustomPartShape::RevolvedProfile { profile_rz_mm } => {
+                                        format!("回转截面 ({} 点)", profile_rz_mm.len())
+                                    }
+                                    CustomPartShape::ExternalMesh { mesh_path, scale } => {
+                                        format!("网格 {mesh_path} (×{scale:.2})")
+                                    }
+                                    CustomPartShape::ImportedBrep {
+                                        source_file,
+                                        scale,
+                                        features,
+                                        ..
+                                    } => {
+                                        format!(
+                                            "可编辑 STEP 实体 {source_file} (×{scale:.2}，{} 个特征)",
+                                            features.len()
+                                        )
+                                    }
+                                };
+                                glossary_prop_row(
+                                    ui,
+                                    "图号 / 采购属性",
+                                    &format!(
+                                        "{} ({})",
+                                        if part_no.is_empty() {
+                                            "-"
+                                        } else {
+                                            part_no.as_str()
+                                        },
+                                        if *is_purchased {
+                                            "外购件"
+                                        } else {
+                                            "自制件"
+                                        }
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                glossary_prop_row(ui, "几何形态", &shape_desc, ak, hovered_hint);
+                                glossary_prop_row(
+                                    ui,
+                                    "轴/角/径定位",
+                                    &format!(
+                                        "{axial_offset_mm:.0}mm / {angle_deg:.0}° / R={radial_offset_mm:.0}mm"
+                                    ),
+                                    ak,
+                                    hovered_hint,
+                                );
+                                if let Some(w) = override_weight_kg {
+                                    glossary_prop_row(
+                                        ui,
+                                        "指定覆盖净重",
+                                        &format!("{w:.2} kg"),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
+                                if !remark.trim().is_empty() {
+                                    glossary_prop_row(ui, "工程备注", remark, ak, hovered_hint);
+                                }
+                            }
+                        }
+                        glossary_prop_row(
+                            ui,
+                            "规格描述",
+                            &att.kind.spec_description(),
+                            ak,
+                            hovered_hint,
+                        );
+                    }
+                });
+            };
 
             if has_active_sub.is_some() {
                 Frame::new()
                     .inner_margin(Margin::symmetric(8, 2))
                     .show(ui, |ui| {
                         egui::CollapsingHeader::new(
-                            RichText::new("父构件完整工程属性")
+                            RichText::new("父构件完整工程属性（只读摘要）")
                                 .size(10.5)
                                 .color(theme::TEXT_MUTED),
                         )
                         .id_salt(("pv_parent_props_hdr", sel_id))
                         .default_open(false)
                         .show(ui, |ui| {
-                            render_parent_grid(
-                                ui,
-                                &mut hovered_hint,
-                                &mut open_edit,
-                                &mut quick_att_update,
-                                &mut tube_wt_draft_next,
-                            );
+                            render_parent_grid(ui, &mut hovered_hint, &mut open_edit);
                         });
                     });
             } else {
-                render_parent_grid(
-                    ui,
-                    &mut hovered_hint,
-                    &mut open_edit,
-                    &mut quick_att_update,
-                    &mut tube_wt_draft_next,
-                );
+                render_parent_grid(ui, &mut hovered_hint, &mut open_edit);
             }
 
-            // 先抽取 GHPV 原始扩展注释并释放对 tab 的不可变借用，避免与原地编辑的可变借用冲突
-            let imported_remark_ghpv = tab
+            // 先抽取导入工程扩展备注并释放对 tab 的不可变借用，避免与状态操作的可变借用冲突
+            let imported_remark = tab
                 .doc
                 .find_main(sel_id)
                 .map(|mc| mc.mfg.remark.as_str())
@@ -2439,35 +2271,14 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                     &mut hovered_hint,
                 );
             }
-            if let Some(rest) = imported_remark_ghpv
-                .as_deref()
-                .and_then(|s| s.strip_prefix("[GHPV:"))
-            {
-                let (part_type_str, body) = match rest.split_once(']') {
-                    Some((pt, b)) => (pt.trim(), b.trim()),
-                    None => (rest.trim(), ""),
-                };
-                ui.add_space(6.0);
-                egui::CollapsingHeader::new(
-                    RichText::new(format!("导入工程原始全量属性 (partType={part_type_str})"))
-                        .size(11.0)
-                        .family(theme::semibold_family())
-                        .color(theme::ACCENT_DARK),
-                )
-                .id_salt(("ghpv_raw_meta_hdr", sel_id))
-                .default_open(true)
-                .show(ui, |ui| {
-                    cad_prop_grid(ui, ("ghpv_raw_meta_grid", sel_id), |ui| {
-                        glossary_prop_row(ui, "原始类型码", part_type_str, ak, &mut hovered_hint);
-                        for entry in body.split(" | ").map(str::trim).filter(|s| !s.is_empty()) {
-                            if let Some((k, v)) = entry.split_once(':') {
-                                glossary_prop_row(ui, k.trim(), v.trim(), ak, &mut hovered_hint);
-                            } else {
-                                glossary_prop_row(ui, "原始记录", entry, ak, &mut hovered_hint);
-                            }
-                        }
-                    });
-                });
+            if let Some(raw_remark) = imported_remark.as_deref() {
+                super::summary_view::render_sanitized_imported_meta(
+                    ui,
+                    sel_id,
+                    raw_remark,
+                    ak,
+                    &mut hovered_hint,
+                );
             }
         } else if let Some(ap_idx) = app.ui.selected_assembly_idx
             && let Some(ap) = tab.doc.assemblies.get(ap_idx)
@@ -2633,6 +2444,9 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
     if clear_sub_part {
         app.ui.selected_sub_part = None;
         app.ui.active_field_hint = None;
+        if fit_parent_after_clear {
+            app.engine.fit_selected_node();
+        }
     }
     if let Some(cmd) = ap_update_cmd {
         if app.can_mutate_geometry("修改装配点属性") {
@@ -2641,18 +2455,6 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         app.ui.inspector_assembly_draft = None;
     } else if ap_draft_touched {
         app.ui.inspector_assembly_draft = ap_draft_next;
-    }
-
-    app.ui.inspector_tube_wt_draft = tube_wt_draft_next;
-    if let Some((node_id, name, material, kind)) = quick_att_update
-        && app.can_mutate_geometry("修改换热管壁厚")
-    {
-        app.dispatch_core_command(EngineCommand::UpdateAttachment {
-            node_id,
-            name,
-            material,
-            kind,
-        });
     }
 
     // 2. 「整机参数」子页签
@@ -3047,7 +2849,7 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                             });
                         if issues.len() > DRC_INITIAL_VISIBLE {
                             let label = if show_all {
-                                format!("仅显示前 {DRC_INITIAL_VISIBLE} 条")
+                                format!("展示前 {DRC_INITIAL_VISIBLE} 条")
                             } else {
                                 format!("显示全部 {} 条", issues.len())
                             };
@@ -3078,7 +2880,9 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
         app.dispatch_core_command(cmd);
     }
 
-    if open_edit {
+    if let Some(sub_hint) = open_edit_sub_hint {
+        app.open_edit_dialog_for_selected_with_sub_hint(Some(&sub_hint));
+    } else if open_edit {
         app.open_edit_dialog_for_selected();
     } else if open_tech_spec {
         app.open_tech_spec_dialog();

@@ -3,12 +3,14 @@
 use crate::PvStudioApp;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use pv_engine::EngineCommand;
-use pv_model::{MfgStage, NodeId};
+use pv_model::NodeId;
 use pv_ui_kit::icons::{CadIcon, paint_icon};
 use pv_ui_kit::theme;
 
 mod history_drawer;
+mod naming_template;
 mod sub_parts;
+mod tree_actions;
 mod view_cache;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,6 +22,7 @@ struct TreeRowConfig<'a> {
     level: u8,
     row_height: f32,
     font_size: f32,
+    icon: Option<CadIcon>,
     label: &'a str,
     tooltip: &'a str,
     selected: bool,
@@ -143,7 +146,16 @@ fn paint_tree_row(ui: &mut Ui, cfg: &TreeRowConfig<'_>) -> TreeRowResult {
             }
         }
 
-        // 2. 标签文字（隐藏态半透+删除线，选中态使用中粗字重）
+        // 2. 构件类型图标 + 标签文字（隐藏态半透+删除线，选中态使用中粗字重）
+        let mut text_left = label_rect.left() + 2.0;
+        if let Some(icon) = cfg.icon {
+            let icon_rect = egui::Rect::from_center_size(
+                egui::pos2(label_rect.left() + 8.0, label_rect.center().y),
+                egui::vec2(13.0, 13.0),
+            );
+            paint_icon(painter, icon_rect, icon, cfg.selected);
+            text_left = label_rect.left() + 17.0;
+        }
         let text_col = if !cfg.visible {
             theme::TEXT_MUTED
         } else if cfg.selected {
@@ -159,7 +171,7 @@ fn paint_tree_row(ui: &mut Ui, cfg: &TreeRowConfig<'_>) -> TreeRowResult {
             egui::FontId::new(cfg.font_size, egui::FontFamily::Proportional)
         };
         let check_pad = if cfg.completed_mark { 12.0 } else { 0.0 };
-        let text_max_w = (label_rect.width() - 4.0 - check_pad).max(12.0);
+        let text_max_w = (label_rect.right() - text_left - 2.0 - check_pad).max(12.0);
         let mut job = egui::text::LayoutJob::single_section(
             cfg.label.to_string(),
             egui::TextFormat {
@@ -180,10 +192,7 @@ fn paint_tree_row(ui: &mut Ui, cfg: &TreeRowConfig<'_>) -> TreeRowResult {
             overflow_character: Some('…'),
         };
         let galley = painter.layout_job(job);
-        let text_pos = egui::pos2(
-            label_rect.left() + 2.0,
-            label_rect.center().y - galley.size().y * 0.5,
-        );
+        let text_pos = egui::pos2(text_left, label_rect.center().y - galley.size().y * 0.5);
         painter.galley(text_pos, galley.clone(), text_col);
 
         if cfg.completed_mark {
@@ -572,6 +581,7 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
         ],
         Stroke::new(1.0, theme::BORDER_SUBTLE),
     );
+    tree_actions::render_tree_rename_bar(app, ui);
 
     // 3. 扁平化虚拟化树区：按 `(tab_uid, scene_revision)` 缓存结构索引与可见行，
     //    `ScrollArea::show_rows` 只布局与绘制视口内的行（票4 T4-C 60fps 热路径优化）
@@ -731,6 +741,14 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
             }
         }
     }
+    if let Some((nid, cur_name)) = actions.rename_node {
+        tree_actions::begin_tree_rename(ui.ctx(), nid, &cur_name);
+    }
+    if let Some((parent_id, att_id, move_up)) = actions.reorder_att {
+        tree_actions::execute_reorder_sibling_attachment(app, parent_id, att_id, move_up);
+    } else if let Some(parent_id) = actions.sort_parent_atts {
+        tree_actions::execute_sort_sibling_attachments(app, parent_id);
+    }
     if let Some((parent_id, dlg)) = actions.open_attach_dialog {
         if let Some(tab) = app.engine.current_mut() {
             tab.selected_node = Some(parent_id);
@@ -765,27 +783,30 @@ pub fn show_tree_panel(app: &mut PvStudioApp, ui: &mut Ui) {
 }
 
 /// 单帧行渲染上下文（选中态与帧级开关，渲染阶段动态判定）
-struct TreeFrameCtx {
-    selected: Option<NodeId>,
-    active_sub_part: Option<(NodeId, String, String)>,
-    active_ap_idx: Option<usize>,
-    copied_available: bool,
+pub(super) struct TreeFrameCtx {
+    pub(super) selected: Option<NodeId>,
+    pub(super) active_sub_part: Option<(NodeId, String, String)>,
+    pub(super) active_ap_idx: Option<usize>,
+    pub(super) copied_available: bool,
 }
 
 /// 单帧行交互动作收集器（`show_rows` 闭包内填充，帧末统一结算，替代原零散 pending 变量）
 #[derive(Default)]
-struct TreeRowActions {
-    pending_cmds: Vec<EngineCommand>,
-    pending_select: Option<NodeId>,
-    pending_select_sub: Option<(NodeId, String, String)>,
-    pending_select_ap: Option<usize>,
-    pending_fit_node: bool,
-    open_edit_node: Option<(NodeId, Option<String>)>,
-    open_insert_before: Option<(usize, usize, f64)>,
-    open_attach_dialog: Option<(NodeId, crate::dialogs::ActiveDialog)>,
-    open_ap_editor: Option<usize>,
-    copy_visual_node: Option<NodeId>,
-    paste_visual_node: Option<NodeId>,
+pub(super) struct TreeRowActions {
+    pub(super) pending_cmds: Vec<EngineCommand>,
+    pub(super) pending_select: Option<NodeId>,
+    pub(super) pending_select_sub: Option<(NodeId, String, String)>,
+    pub(super) pending_select_ap: Option<usize>,
+    pub(super) pending_fit_node: bool,
+    pub(super) open_edit_node: Option<(NodeId, Option<String>)>,
+    pub(super) open_insert_before: Option<(usize, usize, f64)>,
+    pub(super) open_attach_dialog: Option<(NodeId, crate::dialogs::ActiveDialog)>,
+    pub(super) open_ap_editor: Option<usize>,
+    pub(super) copy_visual_node: Option<NodeId>,
+    pub(super) paste_visual_node: Option<NodeId>,
+    pub(super) rename_node: Option<(NodeId, String)>,
+    pub(super) reorder_att: Option<(NodeId, NodeId, bool)>,
+    pub(super) sort_parent_atts: Option<NodeId>,
 }
 
 /// 推进折叠状态代次（折叠交互 / 全局展开收起），驱动下一帧可见行列表重算
@@ -866,6 +887,7 @@ fn render_ap_row(
             level: row.level,
             row_height: row.row_height,
             font_size: row.font_size,
+            icon: row.icon,
             label: &row.label,
             tooltip: &row.tip,
             selected: is_ap_sel,
@@ -964,6 +986,7 @@ fn render_main_row(
             level: row.level,
             row_height: row.row_height,
             font_size: row.font_size,
+            icon: row.icon,
             label: &row.label,
             tooltip: &row.tip,
             selected: is_sel,
@@ -996,6 +1019,11 @@ fn render_main_row(
         if ui.button("编辑详细参数...").clicked() {
             actions.pending_select = Some(row.node_id);
             actions.open_edit_node = Some((row.node_id, None));
+            ui.close();
+        }
+        if ui.button("重命名 (位号/名称)...").clicked() {
+            actions.pending_select = Some(row.node_id);
+            actions.rename_node = Some((row.node_id, mc.name.clone()));
             ui.close();
         }
         if ui.button("缩放到选中构件").clicked() {
@@ -1057,39 +1085,14 @@ fn render_main_row(
             actions.pending_cmds.push(flip_cmd);
             ui.close();
         }
-        ui.separator();
-        if ui.button("隔离显示此构件").clicked() {
-            actions.pending_cmds.push(EngineCommand::IsolatePart {
-                node_id: row.node_id,
-            });
-            ui.close();
-        }
-        if ui.button("恢复全部显示").clicked() {
-            actions.pending_cmds.push(EngineCommand::ShowAllParts);
-            ui.close();
-        }
-        if ui.button("复制外观颜色 (格式刷)").clicked() {
-            actions.copy_visual_node = Some(row.node_id);
-            ui.close();
-        }
-        if ctx.copied_available && ui.button("粘贴外观颜色").clicked() {
-            actions.paste_visual_node = Some(row.node_id);
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("标记制造完工（变绿）").clicked() {
-            actions.pending_cmds.push(EngineCommand::SetMfgStage {
-                node_id: row.node_id,
-                stage: MfgStage::Completed,
-            });
-            ui.close();
-        }
-        if ui.button("删除该构件").clicked() {
-            actions.pending_cmds.push(EngineCommand::DeleteNode {
-                node_id: row.node_id,
-            });
-            ui.close();
-        }
+        tree_actions::render_common_node_context_tail(
+            ui,
+            row.node_id,
+            None,
+            ctx,
+            actions,
+            "删除该构件",
+        );
     });
 }
 
@@ -1132,6 +1135,7 @@ fn render_attachment_row(
             level: row.level,
             row_height: row.row_height,
             font_size: row.font_size,
+            icon: row.icon,
             label: &row.label,
             tooltip: &row.tip,
             selected: att_sel,
@@ -1166,9 +1170,27 @@ fn render_attachment_row(
             actions.open_edit_node = Some((row.node_id, None));
             ui.close();
         }
+        if ui.button("重命名 (位号/名称)...").clicked() {
+            actions.pending_select = Some(row.node_id);
+            actions.rename_node = Some((row.node_id, att.name.clone()));
+            ui.close();
+        }
         if ui.button("缩放到选中构件").clicked() {
             actions.pending_select = Some(row.node_id);
             actions.pending_fit_node = true;
+            ui.close();
+        }
+        if row.att_idx > 0 && ui.button("上移一位 (↑)").clicked() {
+            actions.reorder_att = Some((row.parent_main_id, row.node_id, true));
+            ui.close();
+        }
+        if row.att_idx + 1 < row.att_sibling_count && ui.button("下移一位 (↓)").clicked() {
+            actions.reorder_att = Some((row.parent_main_id, row.node_id, false));
+            ui.close();
+        }
+        if row.att_sibling_count > 1 && ui.button("同父附件按类别与位号排序").clicked()
+        {
+            actions.sort_parent_atts = Some(row.parent_main_id);
             ui.close();
         }
         if ui.button("复制附属件").clicked() {
@@ -1217,48 +1239,14 @@ fn render_attachment_row(
                 });
             }
         }
-        ui.separator();
-        if ui.button("隐藏此构件 (H)").clicked() {
-            let mut vis = att.visual;
-            vis.visible = false;
-            actions.pending_cmds.push(EngineCommand::SetPartVisual {
-                node_id: row.node_id,
-                visual: vis,
-            });
-            ui.close();
-        }
-        if ui.button("隔离显示此构件").clicked() {
-            actions.pending_cmds.push(EngineCommand::IsolatePart {
-                node_id: row.node_id,
-            });
-            ui.close();
-        }
-        if ui.button("恢复全部显示").clicked() {
-            actions.pending_cmds.push(EngineCommand::ShowAllParts);
-            ui.close();
-        }
-        if ui.button("复制外观颜色 (格式刷)").clicked() {
-            actions.copy_visual_node = Some(row.node_id);
-            ui.close();
-        }
-        if ctx.copied_available && ui.button("粘贴外观颜色").clicked() {
-            actions.paste_visual_node = Some(row.node_id);
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("标记制造完工（变绿）").clicked() {
-            actions.pending_cmds.push(EngineCommand::SetMfgStage {
-                node_id: row.node_id,
-                stage: MfgStage::Completed,
-            });
-            ui.close();
-        }
-        if ui.button("删除附属件").clicked() {
-            actions.pending_cmds.push(EngineCommand::DeleteNode {
-                node_id: row.node_id,
-            });
-            ui.close();
-        }
+        tree_actions::render_common_node_context_tail(
+            ui,
+            row.node_id,
+            Some(att.visual),
+            ctx,
+            actions,
+            "删除附属件",
+        );
     });
 }
 
@@ -1281,6 +1269,7 @@ fn render_sub_part_row(
             level: row.level,
             row_height: row.row_height,
             font_size: row.font_size,
+            icon: row.icon,
             label: &row.label,
             tooltip: &row.tip,
             selected: is_sub_sel,

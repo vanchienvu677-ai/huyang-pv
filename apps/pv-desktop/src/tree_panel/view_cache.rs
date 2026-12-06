@@ -1,14 +1,13 @@
-//! 元件树视图缓存与可见行扁平化（票4 T4-C 60fps 渲染热路径优化）
-//!
-//! 按 `(tab_uid, scene_revision)` 缓存 `scene_sub_keys` / `fastener_node_ids` /
-//! `TreeSearchIndex` / 扁平化可见行列表：revision 未推进时逐帧完全复用（零重建），
-//! 查询词或折叠代次变化仅重过滤可见行；配合 `ScrollArea::show_rows` 只布局与
-//! 绘制视口内的行，替代原先每帧全树深遍历 + 逐行排版。
+//! 元件树视图缓存与可见行扁平化（按 `(tab_uid, scene_revision)` 缓存并配合 `ScrollArea::show_rows` 虚拟化）
 
 use pv_model::{NodeId, PartVisual, PvDocument, WorkMode};
+use pv_ui_kit::icons::CadIcon;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use super::naming_template::{
+    attachment_icon, format_attachment_tree_label, format_main_tree_label, main_component_icon,
+};
 use super::sub_parts::{attachment_sub_parts, main_component_sub_parts};
 
 /// 虚拟化统一行高（原装配行 21 / 主附行 20 / 子件行 19，统一为 20px 以配合 `show_rows`）
@@ -47,35 +46,62 @@ pub(super) struct FlatTreeRow {
     pub level: u8,
     pub row_height: f32,
     pub font_size: f32,
-    /// 所属装配点下标（`context_menu` / 插入定位用）
     pub ap_idx: usize,
-    /// 所属主构件在装配点主链中的下标（前移/后移与插入定位用）
     pub mc_idx: usize,
-    /// 装配点行 = 装配点 id；其余行 = 节点或父节点 id
+    pub parent_main_id: NodeId,
+    pub att_idx: usize,
+    pub att_sibling_count: usize,
     pub node_id: NodeId,
-    /// 子件名（仅子件行）
+    pub icon: Option<CadIcon>,
     pub sub_name: &'static str,
-    /// 子件规格（仅子件行）
     pub sub_spec: String,
-    /// 行首显示文本
     pub label: String,
-    /// 悬停 tooltip（缓存生成，渲染阶段零格式化）
     pub tip: String,
-    /// 构件外观（主/附行眼睛切换时整包回传，避免渲染阶段再查文档）
     pub visual: PartVisual,
-    /// 折叠展开态（生成行列表时固化）
     pub expanded: bool,
     pub has_children: bool,
-    /// 车间模式已完成标记
     pub completed_mark: bool,
-    /// 文档级可见性（含子件可见性解析）
     pub visible: bool,
-    /// 三维场景中实际存在该子件 key（子件行眼睛是否可交互）
     pub has_3d_subpart: bool,
-    /// 眼睛开关语义：`None` 不可独立切换显隐
     pub eye_visible: Option<bool>,
-    /// 隔离子菜单的「场景中实际存在」子件 key 清单（子件行共享同一份）
     pub sub_keys_all: Arc<Vec<String>>,
+}
+
+impl FlatTreeRow {
+    fn base(
+        kind: FlatRowKind,
+        id_seed: egui::Id,
+        level: u8,
+        node_id: NodeId,
+        label: String,
+    ) -> Self {
+        Self {
+            kind,
+            id_seed,
+            level,
+            row_height: TREE_ROW_H,
+            font_size: 11.5,
+            ap_idx: 0,
+            mc_idx: 0,
+            parent_main_id: 0,
+            att_idx: 0,
+            att_sibling_count: 0,
+            node_id,
+            icon: None,
+            sub_name: "",
+            sub_spec: String::new(),
+            label,
+            tip: String::new(),
+            visual: PartVisual::default(),
+            expanded: false,
+            has_children: false,
+            completed_mark: false,
+            visible: true,
+            has_3d_subpart: false,
+            eye_visible: None,
+            sub_keys_all: Arc::default(),
+        }
+    }
 }
 
 /// 单个节点（主构件/附属件）的预计算小写检索文本
@@ -131,11 +157,16 @@ impl TreeSearchIndex {
     pub(super) fn build(doc: &PvDocument, fastener_node_ids: &HashSet<NodeId>) -> Self {
         let mut nodes = HashMap::new();
         let mut main_rows = HashMap::new();
+        let mut main_seq: HashMap<&'static str, usize> = HashMap::new();
+        let mut att_seq: HashMap<&'static str, usize> = HashMap::new();
         for ap in &doc.assemblies {
             for mc in &ap.main_chain {
+                let mc_k = main_seq.entry(mc.kind.type_label()).or_insert(0);
+                *mc_k += 1;
+                let mc_display = format_main_tree_label(mc, *mc_k);
                 let mc_subs = main_component_sub_parts(mc, fastener_node_ids.contains(&mc.id));
                 let mc_text = NodeSearchText::new(
-                    &mc.name,
+                    &format!("{} {mc_display}", mc.name),
                     &mc.material,
                     &doc.main_component_spec_description(mc),
                     &mc_subs,
@@ -143,10 +174,14 @@ impl TreeSearchIndex {
                 let mut row = String::new();
                 row.push_str(&mc_text.own_lower);
                 row.push_str(&mc_text.subs_lower);
+                let parent_di = mc.kind.end_diameter_mm();
                 for att in &mc.attachments {
+                    let ak = att_seq.entry(att.kind.type_label()).or_insert(0);
+                    *ak += 1;
+                    let att_display = format_attachment_tree_label(att, *ak, parent_di);
                     let att_subs = attachment_sub_parts(att);
                     let att_text = NodeSearchText::new(
-                        &att.name,
+                        &format!("{} {att_display}", att.name),
                         &att.material,
                         &att.kind.spec_description(),
                         &att_subs,
@@ -406,28 +441,24 @@ fn push_sub_part_rows(
         } else {
             format!("{sub_name} · {sub_spec}")
         };
-        rows.push(FlatTreeRow {
-            kind: FlatRowKind::SubPart { parent_is_main },
-            id_seed: egui::Id::NULL.with((prefix, parent.node_id, sub_idx)),
-            level: if parent_is_main { 2 } else { 3 },
-            row_height: TREE_ROW_H,
-            font_size: 10.5,
-            ap_idx: parent.ap_idx,
-            mc_idx: parent.mc_idx,
-            node_id: parent.node_id,
-            sub_name,
-            sub_spec: sub_spec.clone(),
-            label: (*sub_name).to_string(),
-            tip,
-            visual: PartVisual::default(),
-            expanded: false,
-            has_children: false,
-            completed_mark: false,
-            visible: sub_vis,
-            has_3d_subpart,
-            eye_visible: has_3d_subpart.then_some(sub_vis),
-            sub_keys_all: Arc::clone(&all_keys),
-        });
+        let mut row = FlatTreeRow::base(
+            FlatRowKind::SubPart { parent_is_main },
+            egui::Id::NULL.with((prefix, parent.node_id, sub_idx)),
+            if parent_is_main { 2 } else { 3 },
+            parent.node_id,
+            (*sub_name).to_string(),
+        );
+        row.font_size = 10.5;
+        row.ap_idx = parent.ap_idx;
+        row.mc_idx = parent.mc_idx;
+        row.sub_name = sub_name;
+        row.sub_spec = sub_spec.clone();
+        row.tip = tip;
+        row.visible = sub_vis;
+        row.has_3d_subpart = has_3d_subpart;
+        row.eye_visible = has_3d_subpart.then_some(sub_vis);
+        row.sub_keys_all = Arc::clone(&all_keys);
+        rows.push(row);
     }
 }
 
@@ -446,67 +477,51 @@ fn flatten_visible_rows(
     // 否则 `str::contains("")` 恒为 true 会强行展开全部附属件并锁死折叠。
     let active_index = (!query_empty).then_some(tree_index).flatten();
     let mut rows = Vec::new();
+    let mut main_seq: HashMap<&'static str, usize> = HashMap::new();
+    let mut att_seq: HashMap<&'static str, usize> = HashMap::new();
     for (ap_idx, ap) in doc.assemblies.iter().enumerate() {
         let ap_att_cnt: usize = ap.main_chain.iter().map(|m| m.attachments.len()).sum();
         let ap_open = expand_override.unwrap_or_else(|| fold_probe(FOLD_TAG_AP, ap.id));
-        rows.push(FlatTreeRow {
-            kind: FlatRowKind::AssemblyPoint,
-            id_seed: egui::Id::NULL.with(("ap_fold", ap.id)),
-            level: 0,
-            row_height: TREE_ROW_H,
-            font_size: 11.5,
-            ap_idx,
-            mc_idx: 0,
-            node_id: ap.id,
-            sub_name: "",
-            sub_spec: String::new(),
-            label: ap.display_title(),
-            tip: format!(
-                "{} — 主构件 {} 项 / 附属件 {} 项\n单击编辑装配点坐标/姿态 | 双击弹窗 | 右键更多操作",
-                ap.display_title(),
-                ap.main_chain.len(),
-                ap_att_cnt
-            ),
-            visual: PartVisual::default(),
-            expanded: ap_open,
-            has_children: true,
-            completed_mark: false,
-            visible: true,
-            has_3d_subpart: false,
-            eye_visible: None,
-            sub_keys_all: Arc::default(),
-        });
+        let mut ap_row = FlatTreeRow::base(
+            FlatRowKind::AssemblyPoint,
+            egui::Id::NULL.with(("ap_fold", ap.id)),
+            0,
+            ap.id,
+            ap.display_title(),
+        );
+        ap_row.ap_idx = ap_idx;
+        ap_row.icon = Some(CadIcon::TreeAssembly);
+        ap_row.tip = format!(
+            "{} — 主构件 {} 项 / 附属件 {} 项\n单击编辑装配点坐标/姿态 | 双击弹窗 | 右键更多操作",
+            ap.display_title(),
+            ap.main_chain.len(),
+            ap_att_cnt
+        );
+        ap_row.expanded = ap_open;
+        ap_row.has_children = true;
+        rows.push(ap_row);
         if !ap_open {
             continue;
         }
 
         if ap.main_chain.is_empty() {
-            rows.push(FlatTreeRow {
-                kind: FlatRowKind::EmptyHint,
-                id_seed: egui::Id::NULL.with(("ap_hint", ap.id)),
-                level: 1,
-                row_height: TREE_ROW_H,
-                font_size: 11.0,
-                ap_idx,
-                mc_idx: 0,
-                node_id: ap.id,
-                sub_name: "",
-                sub_spec: String::new(),
-                label: "  (点击上方主构件添加)".to_string(),
-                tip: String::new(),
-                visual: PartVisual::default(),
-                expanded: false,
-                has_children: false,
-                completed_mark: false,
-                visible: true,
-                has_3d_subpart: false,
-                eye_visible: None,
-                sub_keys_all: Arc::default(),
-            });
+            let mut hint_row = FlatTreeRow::base(
+                FlatRowKind::EmptyHint,
+                egui::Id::NULL.with(("ap_hint", ap.id)),
+                1,
+                ap.id,
+                "  (点击上方主构件添加)".to_string(),
+            );
+            hint_row.font_size = 11.0;
+            hint_row.ap_idx = ap_idx;
+            rows.push(hint_row);
             continue;
         }
 
         for (mc_idx, mc) in ap.main_chain.iter().enumerate() {
+            let mc_k = main_seq.entry(mc.kind.type_label()).or_insert(0);
+            *mc_k += 1;
+            let mc_label = format_main_tree_label(mc, *mc_k);
             let mc_has_fasteners = fastener_node_ids.contains(&mc.id);
             let mc_sub_parts = main_component_sub_parts(mc, mc_has_fasteners);
             if active_index.is_some_and(|index| !index.main_matches(mc.id, query_key)) {
@@ -516,39 +531,40 @@ fn flatten_visible_rows(
             if !query_empty {
                 mc_open = true;
             }
-            rows.push(FlatTreeRow {
-                kind: FlatRowKind::Main,
-                id_seed: egui::Id::NULL.with(("mc_fold", mc.id)),
-                level: 1,
-                row_height: TREE_ROW_H,
-                font_size: 11.5,
-                ap_idx,
-                mc_idx,
-                node_id: mc.id,
-                sub_name: "",
-                sub_spec: String::new(),
-                label: mc.name.clone(),
-                tip: format!(
-                    "{} | {} — 双击打开详细参数",
-                    doc.main_component_spec_description(mc),
-                    mc.material
-                ),
-                visual: mc.visual,
-                expanded: mc_open,
-                has_children: !mc.attachments.is_empty() || !mc_sub_parts.is_empty(),
-                completed_mark: doc.work_mode == WorkMode::Workshop
-                    && mc.mfg.stage == pv_model::MfgStage::Completed,
-                visible: mc.visual.visible,
-                has_3d_subpart: false,
-                eye_visible: Some(mc.visual.visible),
-                sub_keys_all: Arc::default(),
-            });
+            let mut mc_row = FlatTreeRow::base(
+                FlatRowKind::Main,
+                egui::Id::NULL.with(("mc_fold", mc.id)),
+                1,
+                mc.id,
+                mc_label,
+            );
+            mc_row.ap_idx = ap_idx;
+            mc_row.mc_idx = mc_idx;
+            mc_row.parent_main_id = mc.id;
+            mc_row.icon = Some(main_component_icon(&mc.kind));
+            mc_row.tip = format!(
+                "{} | {} — 双击打开详细参数",
+                doc.main_component_spec_description(mc),
+                mc.material
+            );
+            mc_row.visual = mc.visual;
+            mc_row.expanded = mc_open;
+            mc_row.has_children = !mc.attachments.is_empty() || !mc_sub_parts.is_empty();
+            mc_row.completed_mark = doc.work_mode == WorkMode::Workshop
+                && mc.mfg.stage == pv_model::MfgStage::Completed;
+            mc_row.visible = mc.visual.visible;
+            mc_row.eye_visible = Some(mc.visual.visible);
+            rows.push(mc_row);
             if !mc_open {
                 continue;
             }
 
-            // 直接平铺主构件下挂附属件（去掉中间虚拟「附属件(N)」夹）
-            for att in &mc.attachments {
+            let parent_di = mc.kind.end_diameter_mm();
+            let att_total = mc.attachments.len();
+            for (att_idx, att) in mc.attachments.iter().enumerate() {
+                let ak = att_seq.entry(att.kind.type_label()).or_insert(0);
+                *ak += 1;
+                let att_label = format_attachment_tree_label(att, *ak, parent_di);
                 let att_subs = attachment_sub_parts(att);
                 if active_index.is_some_and(|index| !index.attachment_matches(att.id, query_key)) {
                     continue;
@@ -561,33 +577,32 @@ fn flatten_visible_rows(
                 if sub_hit {
                     att_open = true;
                 }
-                rows.push(FlatTreeRow {
-                    kind: FlatRowKind::Attachment,
-                    id_seed: egui::Id::NULL.with(("att_sub", att.id)),
-                    level: 2,
-                    row_height: TREE_ROW_H,
-                    font_size: 11.5,
-                    ap_idx,
-                    mc_idx,
-                    node_id: att.id,
-                    sub_name: "",
-                    sub_spec: String::new(),
-                    label: att.name.clone(),
-                    tip: format!(
-                        "{} | {} — 双击打开详细参数",
-                        att.kind.spec_description(),
-                        att.material
-                    ),
-                    visual: att.visual,
-                    expanded: att_open,
-                    has_children: !att_subs.is_empty(),
-                    completed_mark: doc.work_mode == WorkMode::Workshop
-                        && att.mfg.stage == pv_model::MfgStage::Completed,
-                    visible: att.visual.visible,
-                    has_3d_subpart: false,
-                    eye_visible: Some(att.visual.visible),
-                    sub_keys_all: Arc::default(),
-                });
+                let mut att_row = FlatTreeRow::base(
+                    FlatRowKind::Attachment,
+                    egui::Id::NULL.with(("att_sub", att.id)),
+                    2,
+                    att.id,
+                    att_label,
+                );
+                att_row.ap_idx = ap_idx;
+                att_row.mc_idx = mc_idx;
+                att_row.parent_main_id = mc.id;
+                att_row.att_idx = att_idx;
+                att_row.att_sibling_count = att_total;
+                att_row.icon = Some(attachment_icon(&att.kind));
+                att_row.tip = format!(
+                    "{} | {} — 双击打开详细参数",
+                    att.kind.spec_description(),
+                    att.material
+                );
+                att_row.visual = att.visual;
+                att_row.expanded = att_open;
+                att_row.has_children = !att_subs.is_empty();
+                att_row.completed_mark = doc.work_mode == WorkMode::Workshop
+                    && att.mfg.stage == pv_model::MfgStage::Completed;
+                att_row.visible = att.visual.visible;
+                att_row.eye_visible = Some(att.visual.visible);
+                rows.push(att_row);
                 if !att_open || att_subs.is_empty() {
                     continue;
                 }
@@ -642,20 +657,18 @@ fn flatten_visible_rows(
 mod tests {
     use super::*;
 
-    /// 票4 T4-C 必过测试：同一 `(tab_uid, scene_revision)` 内的元件树缓存必须完全复用
-    /// （零重建），revision 推进才重建，查询词变化仅重算可见行而不重建检索索引。
     #[test]
     fn test_tree_view_cache_reuses_within_same_revision() {
         let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
-        // 首次构建：计一次重建
+        let (ek, ef) = (HashMap::new(), HashSet::new());
         let c1 = TreeViewCache::refresh(
             None,
             7,
             100,
             "",
             Some(&doc),
-            &HashMap::new(),
-            &HashSet::new(),
+            &ek,
+            &ef,
             &|_, _| true,
             None,
             0,
@@ -663,39 +676,34 @@ mod tests {
         assert_eq!(c1.rebuilds, 1, "首次进入树应构建一次索引与可见行");
         let rows_full = c1.rows.len();
         assert!(rows_full > 0, "预设文档应产出非空可见行列表");
-        assert!(
-            c1.tree_index.is_none(),
-            "空搜索词不应构建小写检索索引（惰性索引契约）"
-        );
+        assert!(c1.tree_index.is_none(), "空搜索词不应构建小写检索索引");
 
-        // 同 revision 同查询同折叠代次：逐帧复用，不重建
         let c2 = TreeViewCache::refresh(
             Some(c1),
             7,
             100,
             "",
             Some(&doc),
-            &HashMap::new(),
-            &HashSet::new(),
+            &ek,
+            &ef,
             &|_, _| true,
             None,
             0,
         );
         assert_eq!(
             c2.rebuilds, 1,
-            "同一 (tab_uid, scene_revision) 内必须复用缓存（零重建）"
+            "同一 (tab_uid, scene_revision) 内必须复用缓存"
         );
         assert_eq!(c2.rows.len(), rows_full, "复用帧的可见行列表必须一致");
 
-        // revision 推进：重建
         let c3 = TreeViewCache::refresh(
             Some(c2),
             7,
             101,
             "",
             Some(&doc),
-            &HashMap::new(),
-            &HashSet::new(),
+            &ek,
+            &ef,
             &|_, _| true,
             None,
             0,
@@ -703,15 +711,14 @@ mod tests {
         assert_eq!(c3.rebuilds, 2, "scene_revision 推进必须重建缓存");
         let rows_before_filter = c3.rows.len();
 
-        // 查询词变化：仅重算可见行过滤，不重建索引（rebuilds 不变）
         let c4 = TreeViewCache::refresh(
             Some(c3),
             7,
             101,
             "筒体",
             Some(&doc),
-            &HashMap::new(),
-            &HashSet::new(),
+            &ek,
+            &ef,
             &|_, _| true,
             None,
             0,
@@ -727,18 +734,18 @@ mod tests {
         );
     }
 
-    /// 折叠代次推进（用户点箭头）应触发可见行列表重算而不重建索引。
     #[test]
     fn tree_fold_epoch_resizes_rows_without_rebuilding_index() {
         let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
+        let (ek, ef) = (HashMap::new(), HashSet::new());
         let full = TreeViewCache::refresh(
             None,
             7,
             100,
             "",
             Some(&doc),
-            &HashMap::new(),
-            &HashSet::new(),
+            &ek,
+            &ef,
             &|_, _| true,
             None,
             0,
@@ -749,8 +756,8 @@ mod tests {
             100,
             "",
             Some(&doc),
-            &HashMap::new(),
-            &HashSet::new(),
+            &ek,
+            &ef,
             &|tag, id| tag == FOLD_TAG_AP && id == doc.assemblies[0].id,
             None,
             1,
@@ -765,7 +772,7 @@ mod tests {
     #[test]
     fn tree_search_index_matches_attachment_sub_parts() -> Result<(), &'static str> {
         let doc = pv_model::presets::preset_3e_128_kettle_exchanger();
-        let shell_with_att = doc
+        let shell = doc
             .assemblies
             .iter()
             .flat_map(|ap| ap.main_chain.iter())
@@ -775,35 +782,18 @@ mod tests {
                     .any(|a| matches!(a.kind, pv_model::AttachmentKind::Saddle { .. }))
             })
             .ok_or("preset 3E-128 should have a main component with saddles")?;
-        let target_id = shell_with_att.id;
-        let saddle_id = shell_with_att
+        let saddle_id = shell
             .attachments
             .iter()
             .find(|a| matches!(a.kind, pv_model::AttachmentKind::Saddle { .. }))
             .map(|a| a.id)
             .ok_or("saddle attachment should exist")?;
         let index = TreeSearchIndex::build(&doc, &HashSet::new());
-
-        assert!(
-            index.main_matches(target_id, "垫板"),
-            "搜索鞍座子零件「垫板」应命中父主构件"
-        );
-        assert!(
-            index.main_matches(target_id, "腹板"),
-            "搜索鞍座子零件「腹板」应命中父主构件"
-        );
-        assert!(
-            index.attachment_sub_matches(saddle_id, "垫板"),
-            "附属件自身应记录子零件命中（用于搜索时自动展开）"
-        );
-        assert!(
-            !index.main_matches(target_id, "__不存在的关键字__"),
-            "不相关关键字不应误命中"
-        );
-        assert!(
-            !index.attachment_matches(saddle_id, "__不存在的关键字__"),
-            "不相关关键字不应误命中附属件"
-        );
+        assert!(index.main_matches(shell.id, "垫板"));
+        assert!(index.main_matches(shell.id, "腹板"));
+        assert!(index.attachment_sub_matches(saddle_id, "垫板"));
+        assert!(!index.main_matches(shell.id, "__不存在的关键字__"));
+        assert!(!index.attachment_matches(saddle_id, "__不存在的关键字__"));
         Ok(())
     }
 

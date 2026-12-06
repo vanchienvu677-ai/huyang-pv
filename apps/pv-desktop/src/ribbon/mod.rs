@@ -1,7 +1,8 @@
-//! 桌面顶栏：菜单栏(居中标题) + 独立QAT快速访问栏 + 模式切换胶囊 + 7 大 Ribbon 页签 + 纯图标视口快捷工具条
+//! 桌面顶栏：菜单栏(居中标题) + 独立QAT快速访问栏 + 模式切换胶囊 + 9 大任务 Ribbon 页签 + 纯图标视口快捷工具条
 
 pub(crate) mod menu_bar;
 mod tabs;
+mod task_tabs;
 mod viewport_bar;
 
 pub use viewport_bar::show_viewport_toolbar;
@@ -12,9 +13,11 @@ use pv_engine::EngineCommand;
 use pv_ui_kit::icons::CadIcon;
 use pv_ui_kit::{theme, toolbar_icon_btn, toolbar_icon_btn_enabled};
 use tabs::{
-    render_tab_attachments, render_tab_export, render_tab_heat_exchanger, render_tab_ladder,
-    render_tab_main_parts, render_tab_proprietary, render_tab_start,
+    doc_equipment_tag, open_sphere_quick_calc, render_tab_attachments, render_tab_export,
+    render_tab_heat_exchanger, render_tab_ladder, render_tab_main_parts, render_tab_proprietary,
+    render_tab_start, ribbon_large_menu_btn, start_sw6_json_picker_async, trigger_clash_check,
 };
+use task_tabs::{render_tab_design_conditions, render_tab_verification};
 
 /// 全局共享内置示例设备预设清单（供菜单与开始功能区复用）
 pub const DEMO_EQUIPMENT_PRESETS: [(&str, &str); 8] = [
@@ -28,35 +31,41 @@ pub const DEMO_EQUIPMENT_PRESETS: [(&str, &str); 8] = [
     ("tank", "500m³ 立式常压储罐"),
 ];
 
-/// 7 大工程建模 Ribbon 主页签（仅属于 L5 桌面 UI 宿主，不泄漏至 L4 `pv-engine`）
+/// 9 大工程任务 Ribbon 主页签（仅属于 L5 桌面 UI 宿主，不泄漏至 L4 `pv-engine`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RibbonTab {
-    /// 开始
+    /// ① 开始
     Start,
-    /// 主构件
+    /// ② 工况与设计条件
+    DesignConditions,
+    /// ③ 主构件
     #[default]
     MainParts,
-    /// 附属件
+    /// ④ 附属件与内衬
     Attachments,
-    /// 换热器
+    /// ⑤ 换热器
     HeatExchanger,
-    /// 梯子平台
-    LadderPlatform,
-    /// 专有设备（储罐 / 球罐 / 料仓合并页签）
+    /// ⑥ 专有设备
     ProprietaryEquipment,
-    /// 输出
+    /// ⑦ 梯子与平台
+    LadderPlatform,
+    /// ⑧ 校核与计算
+    Verification,
+    /// ⑨ 图纸与交付
     Export,
 }
 
 impl RibbonTab {
-    /// 全部 7 大页签（票4 T4-A：储罐/球罐/料仓 3 个超稀疏页签合并为「专有设备」）
-    pub const ALL: [Self; 7] = [
+    /// 全部 9 大任务页签（按完整工业设备设计到交付工作流排列）
+    pub const ALL: [Self; 9] = [
         Self::Start,
+        Self::DesignConditions,
         Self::MainParts,
         Self::Attachments,
         Self::HeatExchanger,
-        Self::LadderPlatform,
         Self::ProprietaryEquipment,
+        Self::LadderPlatform,
+        Self::Verification,
         Self::Export,
     ];
 
@@ -65,12 +74,14 @@ impl RibbonTab {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Start => "开始",
+            Self::DesignConditions => "工况与设计条件",
             Self::MainParts => "主构件",
-            Self::Attachments => "附属件",
+            Self::Attachments => "附属件与内衬",
             Self::HeatExchanger => "换热器",
-            Self::LadderPlatform => "梯子平台",
             Self::ProprietaryEquipment => "专有设备",
-            Self::Export => "输出",
+            Self::LadderPlatform => "梯子与平台",
+            Self::Verification => "校核与计算",
+            Self::Export => "图纸与交付",
         }
     }
 }
@@ -313,7 +324,7 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
         return;
     }
 
-    // 第 2 行：通栏 9 大 GHPV V2.1 Ribbon 页签条 + 右侧「示例设备」快捷下拉
+    // 第 2 行：通栏 9 大工程任务 Ribbon 页签条 + 右侧折叠开关
     let mut active_tab_rect: Option<egui::Rect> = None;
     let row3 = Frame::new()
         .fill(theme::SURFACE_SUBHEADER)
@@ -339,26 +350,28 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                             .size(theme::FONT_BODY)
                             .color(theme::TEXT_PRIMARY)
                     };
-                    let resp = ui.add(
-                        egui::Button::new(tab_text)
-                            .min_size(egui::vec2(52.0, 23.0))
-                            .fill(if active {
-                                theme::SURFACE_WHITE
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .stroke(if active {
-                                Stroke::new(1.0, theme::BORDER_LIGHT)
-                            } else {
-                                Stroke::NONE
-                            })
-                            .corner_radius(CornerRadius {
-                                nw: 2,
-                                ne: 2,
-                                sw: 0,
-                                se: 0,
-                            }),
-                    );
+                    let resp = ui
+                        .add(
+                            egui::Button::new(tab_text)
+                                .min_size(egui::vec2(52.0, 23.0))
+                                .fill(if active {
+                                    theme::SURFACE_WHITE
+                                } else {
+                                    Color32::TRANSPARENT
+                                })
+                                .stroke(if active {
+                                    Stroke::new(1.0, theme::BORDER_LIGHT)
+                                } else {
+                                    Stroke::NONE
+                                })
+                                .corner_radius(CornerRadius {
+                                    nw: 2,
+                                    ne: 2,
+                                    sw: 0,
+                                    se: 0,
+                                }),
+                        )
+                        .on_hover_text(task_tabs::ribbon_tab_hover_tip(tab));
                     if active && !app.ui.ribbon_collapsed {
                         active_tab_rect = Some(resp.rect);
                     }
@@ -432,11 +445,13 @@ pub fn show_top_chrome(app: &mut PvStudioApp, ui: &mut Ui) {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         match app.ui.active_ribbon {
                             RibbonTab::Start => render_tab_start(app, ui),
+                            RibbonTab::DesignConditions => render_tab_design_conditions(app, ui),
                             RibbonTab::MainParts => render_tab_main_parts(app, ui),
                             RibbonTab::Attachments => render_tab_attachments(app, ui),
                             RibbonTab::HeatExchanger => render_tab_heat_exchanger(app, ui),
-                            RibbonTab::LadderPlatform => render_tab_ladder(app, ui),
                             RibbonTab::ProprietaryEquipment => render_tab_proprietary(app, ui),
+                            RibbonTab::LadderPlatform => render_tab_ladder(app, ui),
+                            RibbonTab::Verification => render_tab_verification(app, ui),
                             RibbonTab::Export => render_tab_export(app, ui),
                         }
                     });
