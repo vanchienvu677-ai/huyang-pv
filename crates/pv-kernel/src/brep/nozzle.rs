@@ -343,11 +343,35 @@ fn compute_nozzle_placement(mc: &MainComponent, att: &Attachment) -> Option<Nozz
     })
 }
 
-/// 对主构件 B-Rep 实体执行全部挂载接管/人孔的真实三维布尔开孔裁剪（`BooleanOp::Subtract`）
-pub fn cut_nozzles_on_main_body(
+/// 从文档侧表解析盘管配套接管，并执行 B-Rep 主壳开孔。
+pub fn cut_nozzles_on_main_body_for_document(
+    doc: &pv_model::PvDocument,
     mc: &MainComponent,
     body: Body,
     warnings: &mut Vec<String>,
+) -> (Body, usize) {
+    let skip_ids: Vec<_> = mc
+        .attachments
+        .iter()
+        .filter(|att| {
+            matches!(att.kind, AttachmentKind::Nozzle { .. })
+                && crate::attachments::coil_taper::is_coil_companion_nozzle(
+                    mc,
+                    att,
+                    Some(&doc.get_attachment_extra(att.id)),
+                )
+        })
+        .map(|att| att.id)
+        .collect();
+    cut_nozzles_on_main_body_with_skip(mc, body, warnings, &skip_ids)
+}
+
+/// 对主构件执行 B-Rep 接管开孔；调用方必须传入从文档扩展字段解析的跳过节点 ID。
+pub fn cut_nozzles_on_main_body_with_skip(
+    mc: &MainComponent,
+    body: Body,
+    warnings: &mut Vec<String>,
+    skip_ids: &[pv_model::NodeId],
 ) -> (Body, usize) {
     ensure_solidcore_session();
     let mut cut_count = 0usize;
@@ -356,6 +380,9 @@ pub fn cut_nozzles_on_main_body(
         let AttachmentKind::Nozzle { dn_mm, .. } = &att.kind else {
             continue;
         };
+        if skip_ids.contains(&att.id) {
+            continue;
+        }
         let Some(place) = compute_nozzle_placement(mc, att) else {
             continue;
         };

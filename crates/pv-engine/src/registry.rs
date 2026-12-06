@@ -803,6 +803,14 @@ pub(crate) fn registered_commands() -> &'static [RegisteredCommand] {
             palette_visible: false,
         },
         RegisteredCommand {
+            id: "attach.extra_spec",
+            title: "附属件国标细部参数",
+            category: "附属件",
+            shortcut: "",
+            description: "设定标准型号代号、保温退让、垫板分材及挡料/信号孔标记",
+            palette_visible: false,
+        },
+        RegisteredCommand {
             id: "view.set_visual",
             title: "设置构件外观",
             category: "视图",

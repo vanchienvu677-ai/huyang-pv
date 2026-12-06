@@ -195,6 +195,15 @@ pub(crate) fn command_history_meta(cmd: &EngineCommand) -> (&'static str, String
             "更新托架角度与绝热细部".to_string(),
             (*node_id != 0).then_some(*node_id),
         ),
+        EngineCommand::SetAttachmentExtraSpec { node_id, extra } => (
+            "修改附属件细部",
+            if extra.std_model_code.trim().is_empty() {
+                "更新附属件国标与构造细节".to_string()
+            } else {
+                format!("设置标准代号与细部 ({})", extra.std_model_code.trim())
+            },
+            (*node_id != 0).then_some(*node_id),
+        ),
         EngineCommand::BatchTransaction { label, commands } => {
             let clean = label.trim();
             let text = if clean.is_empty() {

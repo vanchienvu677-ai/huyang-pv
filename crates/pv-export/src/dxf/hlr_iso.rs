@@ -86,7 +86,8 @@ fn build_hlr_projection_sheet_impl(
     use glam::{Mat4, Vec3 as GlamVec3};
     use pv_kernel::brep::{
         assembly_frame_quat_brep, build_main_component_body, build_nozzle_bodies,
-        build_other_attachment_body, cut_nozzles_on_main_body, ensure_solidcore_session,
+        build_other_attachment_body, cut_nozzles_on_main_body_for_document,
+        ensure_solidcore_session,
     };
     use solidcore_ops::hlr::{
         Options as HlrOptions, Placement, Prepared, View, Visibility, Workers, hidden_lines_on,
@@ -187,7 +188,8 @@ fn build_hlr_projection_sheet_impl(
             }
 
             if let Ok(raw_body) = build_main_component_body(mc) {
-                let (cut_body, _) = cut_nozzles_on_main_body(mc, raw_body, &mut dummy_warnings);
+                let (cut_body, _) =
+                    cut_nozzles_on_main_body_for_document(doc, mc, raw_body, &mut dummy_warnings);
                 push_body(cut_body, local_to_world, &mut defs, &mut placements);
             }
 

@@ -19,8 +19,8 @@ pub use eval::{
     mc_has_complex_nozzle,
 };
 pub use nozzle::{
-    build_nozzle_bodies, build_other_attachment_body, cut_nozzles_on_main_body,
-    main_shell_geom_info,
+    build_nozzle_bodies, build_other_attachment_body, cut_nozzles_on_main_body_for_document,
+    cut_nozzles_on_main_body_with_skip, main_shell_geom_info,
 };
 pub use primitives::{
     build_main_component_body, make_hollow_cone_body, make_hollow_cylinder_body,

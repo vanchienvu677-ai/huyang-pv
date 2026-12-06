@@ -289,6 +289,14 @@ pub(crate) fn fingerprint_main_node(
     // 仅收集影响主壳体开孔/拓扑的轻量签名，避免改动鞍座、平台、梯子、管束明细或接管颜色/标签时重建母壳
     for att in &mc.attachments {
         feed_main_attachment_signature(&mut h, att);
+        if matches!(att.kind, AttachmentKind::Nozzle { .. }) {
+            h.feed_serializable(&doc.get_attachment_extra(att.id).sub_mode);
+        }
+        if matches!(att.kind, AttachmentKind::ExternalJacketOrCoil { .. }) {
+            // 盘管覆盖区间会决定配套接管是否穿透主壳，不能按普通非开孔附件省略。
+            h.feed_serializable(&att.kind);
+            h.feed_serializable(&doc.get_attachment_extra(att.id));
+        }
     }
     let clad = doc.get_clad(mc.id);
     h.feed_serializable(&clad);
@@ -385,6 +393,22 @@ pub(crate) fn fingerprint_attachment_node(
             h.feed_serializable(&mc.kind);
             let pl = doc.get_main_placement(mc.id);
             h.feed_serializable(&pl);
+        }
+    }
+    if matches!(
+        att.kind,
+        AttachmentKind::ExternalJacketOrCoil { .. } | AttachmentKind::Nozzle { .. }
+    ) {
+        // 盘管连管与配套接管互相依赖兄弟节点的位置、口径和扩展模式。
+        for peer in &parent.attachments {
+            if matches!(
+                peer.kind,
+                AttachmentKind::ExternalJacketOrCoil { .. } | AttachmentKind::Nozzle { .. }
+            ) {
+                h.feed_serializable(&peer.id);
+                h.feed_serializable(&peer.kind);
+                h.feed_serializable(&doc.get_attachment_extra(peer.id));
+            }
         }
     }
     let plat_spec = doc.get_platform_spec(att.id);
@@ -1176,5 +1200,155 @@ mod tests {
             .map(|p| p.mesh.vertices.len());
         assert_eq!(plate_s2, plate_fresh);
         assert_ne!(plate_verts_small, plate_s2);
+    }
+
+    #[test]
+    fn coil_and_companion_nozzle_dependencies_invalidate_cached_nodes() -> Result<(), String> {
+        use pv_model::{Attachment, AttachmentExtraSpec, JacketKind, NozzleFlangeSpec, PartVisual};
+
+        let mut doc = preset_3e_128_kettle_exchanger();
+        let coil_id = doc.alloc_id();
+        let nozzle_id = doc.alloc_id();
+        let parent_id = doc
+            .assemblies
+            .iter()
+            .flat_map(|ap| ap.main_chain.iter())
+            .find(|mc| matches!(mc.kind, MainComponentKind::Cylinder { .. }))
+            .map(|mc| mc.id)
+            .ok_or("缺少测试筒体")?;
+        let parent = doc.find_main_mut(parent_id).ok_or("测试筒体应可编辑")?;
+        parent.attachments.push(Attachment {
+            id: coil_id,
+            name: "外盘管".to_string(),
+            material: "20#".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::ExternalJacketOrCoil {
+                jacket_kind: JacketKind::HalfPipeCoil,
+                axial_start_mm: 200.0,
+                jacket_length_mm: 1000.0,
+                gap_or_pipe_dn_mm: 34.0,
+                wall_thickness_mm: 3.5,
+                coil_pitch_mm: 160.0,
+            },
+            visual: PartVisual::default(),
+            mfg: Default::default(),
+        });
+        parent.attachments.push(Attachment {
+            id: nozzle_id,
+            name: "盘管热媒入口".to_string(),
+            material: "20#".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::Nozzle {
+                dn_mm: 25.0,
+                projection_mm: 1400.0,
+                wall_thickness_mm: 3.5,
+                axial_offset_mm: 200.0,
+                angle_deg: 0.0,
+                has_repad: false,
+                pn_mpa: 1.6,
+                flange_spec: NozzleFlangeSpec::default(),
+                is_manhole: false,
+            },
+            visual: PartVisual::default(),
+            mfg: Default::default(),
+        });
+        doc.set_attachment_extra(
+            nozzle_id,
+            &AttachmentExtraSpec {
+                sub_mode: "coil_nozzle".to_string(),
+                ..Default::default()
+            },
+        );
+
+        let attachment_fp = |doc: &PvDocument| -> Result<NodeFingerprint, String> {
+            let ap = doc.assemblies.first().ok_or("缺少装配点")?;
+            let parent = doc.find_main(parent_id).ok_or("缺少父构件")?;
+            let coil = parent
+                .attachments
+                .iter()
+                .find(|a| a.id == coil_id)
+                .ok_or("缺少盘管")?;
+            Ok(fingerprint_attachment_node(
+                doc,
+                coil,
+                ap,
+                parent,
+                Mat4::IDENTITY,
+                parent.kind.end_diameter_mm() * 0.5,
+                3,
+                false,
+            ))
+        };
+        let before = attachment_fp(&doc)?;
+        let nozzle = doc.find_attachment_mut(nozzle_id).ok_or("缺少配套接管")?;
+        let AttachmentKind::Nozzle { angle_deg, .. } = &mut nozzle.kind else {
+            return Err("接管类型错误".to_string());
+        };
+        *angle_deg = 45.0;
+        assert_ne!(
+            before,
+            attachment_fp(&doc)?,
+            "接管方位变化必须使盘管连管缓存失效"
+        );
+
+        let main_fp = |doc: &PvDocument| -> Result<NodeFingerprint, String> {
+            let parent = doc.find_main(parent_id).ok_or("缺少父构件")?;
+            Ok(fingerprint_main_node(
+                doc,
+                parent,
+                Mat4::IDENTITY,
+                3,
+                false,
+                None,
+                None,
+            ))
+        };
+        let main_before = main_fp(&doc)?;
+        doc.set_attachment_extra(
+            coil_id,
+            &AttachmentExtraSpec {
+                sub_mode: "full_pipe".to_string(),
+                ..Default::default()
+            },
+        );
+        assert_ne!(
+            main_before,
+            main_fp(&doc)?,
+            "盘管截面模式变化必须使主壳开孔缓存失效"
+        );
+
+        // Populate then mutate a companion port; incremental cache must match a clean rebuild
+        // for the affected parent, coil and nozzle, not merely change fingerprints.
+        let mut cache = GeometryCache::default();
+        let _ = evaluate_document_cached(&doc, &mut cache);
+        let nozzle = doc.find_attachment_mut(nozzle_id).ok_or("缺少配套接管")?;
+        let AttachmentKind::Nozzle { angle_deg, .. } = &mut nozzle.kind else {
+            return Err("接管类型错误".to_string());
+        };
+        *angle_deg = 90.0;
+        let incremental = evaluate_document_cached(&doc, &mut cache);
+        let rebuilt = evaluate_document(&doc);
+        for id in [parent_id, coil_id, nozzle_id] {
+            let mut a: Vec<_> = incremental
+                .parts
+                .iter()
+                .filter(|p| p.node_id == id)
+                .collect();
+            let mut b: Vec<_> = rebuilt.parts.iter().filter(|p| p.node_id == id).collect();
+            a.sort_by_key(|p| (p.mesh.vertices.len(), p.mesh.indices.len()));
+            b.sort_by_key(|p| (p.mesh.vertices.len(), p.mesh.indices.len()));
+            assert_eq!(a.len(), b.len(), "节点 {id} 的分段数量应一致");
+            for (cached, fresh) in a.iter().zip(&b) {
+                assert_eq!(
+                    cached.mesh.vertices, fresh.mesh.vertices,
+                    "节点 {id} 缓存顶点应匹配全量重建"
+                );
+                assert_eq!(
+                    cached.mesh.indices, fresh.mesh.indices,
+                    "节点 {id} 缓存索引应匹配全量重建"
+                );
+            }
+        }
+        Ok(())
     }
 }

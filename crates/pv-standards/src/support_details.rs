@@ -1193,3 +1193,70 @@ pub fn find_ear_lug_detail_by_code(model_code: &str) -> Option<&'static EarLugDe
         .iter()
         .find(|r| r.model_code == key)
 }
+
+impl EarLugDetailRecord {
+    /// 返回耳式支座系列代号（`'A'` / `'B'` / `'C'`）
+    #[must_use]
+    pub fn series_prefix(&self) -> char {
+        self.model_code.chars().next().unwrap_or('A')
+    }
+
+    /// 返回双立筋中心相对螺栓对称轴的半距（mm）。
+    ///
+    /// NB/T 47065.3-2018 表中 `e` 为筋板边距/操作净空参数而非两筋中距；
+    /// 真实结构中两筋分列底板左右两侧，确保中间留足 `Φd` 地脚螺栓及套筒扳手拆装净空。
+    #[must_use]
+    pub fn rib_center_half_span_mm(&self) -> f64 {
+        let max_half = (self.base_l1_mm * 0.5 - self.rib_thk_d2_mm * 0.5).max(16.0);
+        let candidate = if self.bolt_pitch_c_mm > 1.0 {
+            let dual_bolt_min =
+                self.bolt_pitch_c_mm * 0.5 + self.bolt_hole_d_mm * 0.9 + self.rib_thk_d2_mm * 0.5;
+            (self.base_l1_mm * 0.5 - self.rib_spacing_e_mm).max(dual_bolt_min)
+        } else {
+            let single_bolt_min = self.bolt_hole_d_mm * 1.45 + self.rib_thk_d2_mm * 0.5;
+            (self.base_l1_mm * 0.5 - self.rib_spacing_e_mm * 0.65).max(single_bolt_min)
+        };
+        candidate.min(max_half)
+    }
+
+    /// 返回 `(底板内侧相对垫板外表面的保温退让距 arm_gap_mm, 立筋总径向伸出长度 total_rib_b_mm)`。
+    ///
+    /// - A 型为短臂型，无额外保温悬挑时贴垫板布置；
+    /// - B 型（带保温长臂）及 C 型当 `insulation_gap_mm > 1.0` 时按给定退让距外挑底板，
+    ///   缺省 B 型按标准自带加长臂外伸（不低于盖板宽 `b4` 与 `b2 - b1`）。
+    #[must_use]
+    pub fn arm_layout_mm(&self, insulation_gap_mm: f64) -> (f64, f64) {
+        let std_diff = (self.rib_b2_mm - self.base_b1_mm).max(0.0);
+        let default_b_gap = if self.series_prefix() == 'B' {
+            std_diff.max((self.cap_b4_mm * 1.1).max(60.0))
+        } else {
+            std_diff
+        };
+        let gap = if insulation_gap_mm > 1.0 {
+            insulation_gap_mm
+        } else {
+            default_b_gap
+        };
+        (gap, gap + self.base_b1_mm)
+    }
+}
+
+#[cfg(test)]
+mod ear_layout_tests {
+    use super::*;
+
+    #[test]
+    fn b6_rib_span_clears_anchor_bolt_and_arm_extends_for_insulation() -> Result<(), &'static str> {
+        let b6 = find_ear_lug_detail_by_code("B6").ok_or("应包含 B6 记录")?;
+        let half_y = b6.rib_center_half_span_mm();
+        let clear_span = (half_y - b6.rib_thk_d2_mm * 0.5) * 2.0;
+        if clear_span < b6.bolt_hole_d_mm * 2.5 {
+            return Err("B6 两筋内净距应显著大于地脚孔 2.5 倍以保证 M30 扳手空间");
+        }
+        let (gap, total_b) = b6.arm_layout_mm(158.0);
+        if (gap - 158.0).abs() > 0.1 || (total_b - 388.0).abs() > 0.1 {
+            return Err("B6 加长保温退让布置应为 158mm 退让 + 230mm 底板 = 388mm 总伸出");
+        }
+        Ok(())
+    }
+}

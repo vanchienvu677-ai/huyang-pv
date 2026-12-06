@@ -1,15 +1,16 @@
 //! L2 SolidCore B-Rep 统一几何底座、`solidcore-tess` 视口网格、真马鞍补强圈与 `solidcore_ops::measure` 单元测试
 
 use super::{
-    body_to_cad_mesh, build_main_component_body, build_nozzle_bodies, cut_nozzles_on_main_body,
+    body_to_cad_mesh, build_main_component_body, build_nozzle_bodies,
+    cut_nozzles_on_main_body_for_document, cut_nozzles_on_main_body_with_skip,
     make_hollow_cylinder_body, make_knuckled_cone_body, measure_body_physical_props,
     measure_brep_min_clearance,
 };
 use crate::{evaluate_document, set_brep_viewport_mode};
 use pv_geom::PhysicalProps;
 use pv_model::{
-    AssemblyPoint, Attachment, AttachmentKind, MainComponent, MainComponentKind, NozzleFlangeSpec,
-    Orientation, PartVisual, presets,
+    AssemblyPoint, Attachment, AttachmentKind, JacketKind, MainComponent, MainComponentKind,
+    NozzleFlangeSpec, Orientation, PartVisual, presets,
 };
 
 #[test]
@@ -30,7 +31,9 @@ fn brep_skew_nozzle_has_conformal_saddle_repad_flush_inner_wall_and_calibrated_m
         custom_frame: None,
         main_chain: Vec::new(),
     };
-    let mc = MainComponent {
+    let nozzle_id = doc.alloc_id();
+    let coil_id = doc.alloc_id();
+    let mut mc = MainComponent {
         id: doc.alloc_id(),
         name: "主筒体".to_string(),
         material: "Q345R".to_string(),
@@ -43,7 +46,7 @@ fn brep_skew_nozzle_has_conformal_saddle_repad_flush_inner_wall_and_calibrated_m
         visual: PartVisual::default(),
         mfg: Default::default(),
         attachments: vec![Attachment {
-            id: doc.alloc_id(),
+            id: nozzle_id,
             name: "N1_斜偏心".to_string(),
             material: "20#".to_string(),
             density_kg_m3: 7850.0,
@@ -67,6 +70,22 @@ fn brep_skew_nozzle_has_conformal_saddle_repad_flush_inner_wall_and_calibrated_m
             mfg: Default::default(),
         }],
     };
+    mc.attachments.push(Attachment {
+        id: coil_id,
+        name: "外盘管测试件".to_string(),
+        material: "20#".to_string(),
+        density_kg_m3: 7850.0,
+        kind: AttachmentKind::ExternalJacketOrCoil {
+            jacket_kind: JacketKind::HalfPipeCoil,
+            axial_start_mm: 300.0,
+            jacket_length_mm: 1200.0,
+            gap_or_pipe_dn_mm: 34.0,
+            wall_thickness_mm: 3.5,
+            coil_pitch_mm: 160.0,
+        },
+        visual: PartVisual::default(),
+        mfg: Default::default(),
+    });
     ap.main_chain.push(mc.clone());
     doc.assemblies.push(ap);
 
@@ -74,8 +93,25 @@ fn brep_skew_nozzle_has_conformal_saddle_repad_flush_inner_wall_and_calibrated_m
     let raw_body = build_main_component_body(&mc)?;
     let raw_mass = measure_body_physical_props(&raw_body, 7850.0, PhysicalProps::default());
     let mut warnings = Vec::new();
-    let (cut_body, cut_cnt) = cut_nozzles_on_main_body(&mc, raw_body, &mut warnings);
+    let (cut_body, cut_cnt) = cut_nozzles_on_main_body_with_skip(&mc, raw_body, &mut warnings, &[]);
     assert_eq!(cut_cnt, 1, "应当成功执行 1 处斜接管开孔布尔");
+    let raw_skip_body = build_main_component_body(&mc)?;
+    let mut skip_doc = doc.clone();
+    skip_doc.set_attachment_extra(
+        nozzle_id,
+        &pv_model::AttachmentExtraSpec {
+            sub_mode: "coil_nozzle".to_string(),
+            ..Default::default()
+        },
+    );
+    let (skipped_body, skipped_count) =
+        cut_nozzles_on_main_body_for_document(&skip_doc, &mc, raw_skip_body, &mut warnings);
+    assert_eq!(skipped_count, 0, "显式配套接管跳过名单必须阻止该开孔");
+    let skipped_mass = measure_body_physical_props(&skipped_body, 7850.0, PhysicalProps::default());
+    assert!(
+        (skipped_mass.weight_kg - raw_mass.weight_kg).abs() < 1e-6,
+        "配套接管 skip 后 B-Rep 壳体几何/质量应等于未开孔主体"
+    );
     cut_body
         .check_solid()
         .map_err(|e| format!("B-Rep 实体自检报错: {e}"))?;

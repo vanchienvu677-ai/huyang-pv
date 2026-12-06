@@ -10,9 +10,10 @@ use crate::nozzle_schedule;
 use crate::wizard::{BatchNozzleSpec, EquipmentWizardSpec};
 use pv_fab_quote::PricingProfile;
 use pv_model::{
-    AttachmentKind, CladSpec, ComponentDesignCondition, EnterpriseProfile, LiningSpec,
-    MainComponentKind, MainPartExtraMeta, MainPlacementOverride, MaterialPreset, MfgStage,
-    MfgStatus, NodeId, Orientation, PartVisual, PlatformDetailSpec, ProjectMeta, WorkMode,
+    AttachmentExtraSpec, AttachmentKind, CladSpec, ComponentDesignCondition, EnterpriseProfile,
+    LiningSpec, MainComponentKind, MainPartExtraMeta, MainPlacementOverride, MaterialPreset,
+    MfgStage, MfgStatus, NodeId, Orientation, PartVisual, PlatformDetailSpec, ProjectMeta,
+    WorkMode,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -360,6 +361,13 @@ pub enum EngineCommand {
         /// 平台细部规格
         spec: PlatformDetailSpec,
     },
+    /// 设置附属件国标型号、垫板分材、保温退让与细部构造参数（node_id=0 时自动作用于当前选中构件）
+    SetAttachmentExtraSpec {
+        /// 目标附属件节点 ID（0 表示作用于当前选中节点）
+        node_id: NodeId,
+        /// 附属件细部与国标扩展参数
+        extra: AttachmentExtraSpec,
+    },
     /// Copy-on-Write 批量原子事务（staged 文档上顺序执行，全部成功一次性提交仅 1 次 rebuild_scene，任一步失败整体丢弃零副作用）
     BatchTransaction {
         /// 事务摘要标签（用于状态栏提示）
@@ -492,6 +500,7 @@ impl EngineCommand {
             | Self::SetNodeCladAndDesignCond { .. }
             | Self::SetMainPartExtraMeta { .. }
             | Self::SetPlatformDetailSpec { .. }
+            | Self::SetAttachmentExtraSpec { .. }
             | Self::SetMainPlacementOverride { .. }
             | Self::UpdateEnterpriseProfile { .. }
             | Self::InsertReusableComponent { .. }

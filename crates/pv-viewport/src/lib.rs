@@ -522,14 +522,24 @@ impl OrbitCamera {
         }
     }
 
-    /// 自动居中并适配整个包围盒
+    /// 自动居中并适配整个包围盒（按相机真实投影半高与近端透视景深动态留边距，兼顾卧罐饱满度与高瘦立罐防裁顶）
     pub fn fit_aabb(&mut self, aabb: &Aabb) {
         if !aabb.is_valid() {
             return;
         }
         self.target = aabb.center();
-        let diag = aabb.diagonal();
-        self.distance = (diag * 1.18).max(400.0);
+        let half_tan = (self.fov_y_rad * 0.5).tan().max(0.15);
+        let ext = (Vec3::from_array(aabb.max) - Vec3::from_array(aabb.min)) * 0.5;
+        let view = self.view_matrix();
+        let right = Vec3::new(view.x_axis.x, view.y_axis.x, view.z_axis.x).abs();
+        let up = Vec3::new(view.x_axis.y, view.y_axis.y, view.z_axis.y).abs();
+        let fwd = Vec3::new(view.x_axis.z, view.y_axis.z, view.z_axis.z).abs();
+        let rx = ext.dot(right);
+        let ry = ext.dot(up);
+        let rz = ext.dot(fwd);
+        let d_v = (ry * 1.12 / half_tan) + rz * 0.50;
+        let d_h = (rx * 0.78 / half_tan) + rz * 0.45;
+        self.distance = d_v.max(d_h).max(400.0);
     }
 
     /// 屏幕归一化坐标 `(ndc_x, ndc_y)` 生成世界射线 `(origin, dir)`

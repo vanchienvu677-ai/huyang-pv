@@ -507,28 +507,67 @@ pub fn draw_lifting_lug_diagram(
             );
         }
         _ => {
-            // SP 侧板吊耳：左侧竖直壳体壁 + 垫板 + 带圆角销孔侧吊耳板
-            let wall_x = rect.left() + 52.0;
-            let cy = rect.center().y;
-            let top_y = rect.top() + 28.0;
-            let bot_y = rect.bottom() - 34.0;
-            painter.line_segment([pos2(wall_x, top_y), pos2(wall_x, bot_y)], teal_st);
-            painter.line_segment(
-                [pos2(wall_x - 5.0, top_y), pos2(wall_x - 5.0, bot_y)],
-                blue_st,
+            // SP 侧壁板式吊耳（HG/T 21574-2018 图 6.0.1）：骑跨上封头切线 + 切向竖板 + 水平托板与中央立筋
+            let wall_x = rect.left() + 44.0;
+            let tang_y = rect.center().y + 12.0;
+            let bot_y = rect.bottom() - 28.0;
+
+            // 上封头弧 + 切线下筒体壁
+            let mut shell_pts = Vec::with_capacity(14);
+            shell_pts.push(pos2(wall_x, bot_y));
+            shell_pts.push(pos2(wall_x, tang_y));
+            for i in 1..=10 {
+                let u = i as f32 / 10.0;
+                let px = wall_x - u * u * 18.0;
+                let py = tang_y - (u * 38.0);
+                shell_pts.push(pos2(px, py));
+            }
+            painter.add(Shape::line(shell_pts, teal_st));
+            draw_centerline(
+                painter,
+                pos2(wall_x - 24.0, tang_y),
+                pos2(wall_x + 86.0, tang_y),
             );
 
-            let pad = Rect::from_min_max(pos2(wall_x, cy - 30.0), pos2(wall_x + 5.0, cy + 30.0));
+            // 跨焊缝长垫板（上缘过切线，下贴筒壁）
+            let pad = Rect::from_min_max(
+                pos2(wall_x, tang_y - 24.0),
+                pos2(wall_x + 5.0, tang_y + 26.0),
+            );
             painter.rect_filled(pad, 0.5, Color32::from_rgba_premultiplied(58, 110, 165, 65));
             painter.rect_stroke(pad, 0.5, steel_st, egui::StrokeKind::Inside);
 
-            let tip_x = rect.right() - 38.0;
+            // 切向竖立吊耳主板（贴切面投影成竖立厚度框 + 上方大圆孔虚影；下方加水平撑板与中央立筋）
+            let main_x1 = wall_x + 28.0;
+            let main_box = Rect::from_min_max(
+                pos2(wall_x + 5.0, tang_y - 34.0),
+                pos2(main_x1, tang_y + 12.0),
+            );
+            painter.rect_filled(main_box, 2.0, WALL_FILL);
+            painter.rect_stroke(main_box, 2.0, steel_st, egui::StrokeKind::Inside);
+            // 加强环Boss剖面（切向双凸台）
+            let boss = Rect::from_min_max(
+                pos2(wall_x + 9.0, tang_y - 25.0),
+                pos2(main_x1 - 4.0, tang_y - 10.0),
+            );
+            painter.rect_stroke(boss, 1.0, blue_st, egui::StrokeKind::Inside);
+            // 水平支撑托板 + 封头贴合中央斜立筋
+            let hbrace = Rect::from_min_max(
+                pos2(wall_x + 5.0, tang_y + 12.0),
+                pos2(main_x1 - 2.0, tang_y + 17.0),
+            );
+            painter.rect_filled(hbrace, 0.0, WALL_FILL);
+            painter.rect_stroke(hbrace, 0.0, steel_st, egui::StrokeKind::Inside);
+
+            // 右侧切向正视图（示主吊耳板正圆头、焊环与Φd径向穿孔）
+            let front_cx = rect.right() - 42.0;
+            let front_cy = rect.center().y - 2.0;
             let plate = vec![
-                pos2(wall_x + 5.0, cy - 22.0),
-                pos2(tip_x - 10.0, cy - 14.0),
-                pos2(tip_x, cy),
-                pos2(tip_x - 10.0, cy + 14.0),
-                pos2(wall_x + 5.0, cy + 22.0),
+                pos2(front_cx - 17.0, front_cy + 26.0),
+                pos2(front_cx - 14.0, front_cy - 10.0),
+                pos2(front_cx, front_cy - 22.0),
+                pos2(front_cx + 14.0, front_cy - 10.0),
+                pos2(front_cx + 17.0, front_cy + 26.0),
             ];
             painter.add(Shape::convex_polygon(
                 plate.clone(),
@@ -536,22 +575,19 @@ pub fn draw_lifting_lug_diagram(
                 Stroke::NONE,
             ));
             let mut outline = plate;
-            outline.push(pos2(wall_x + 5.0, cy - 22.0));
+            outline.push(pos2(front_cx - 17.0, front_cy + 26.0));
             painter.add(Shape::line(outline, steel_st));
+            let pin_c = pos2(front_cx, front_cy - 4.0);
+            painter.circle_stroke(pin_c, 10.0, blue_st);
+            painter.circle_filled(pin_c, 6.0, Color32::WHITE);
+            painter.circle_stroke(pin_c, 6.0, steel_st);
 
-            // 吊装销孔
-            let pin_c = pos2(tip_x - 16.0, cy);
-            painter.circle_filled(pin_c, 7.0, Color32::WHITE);
-            painter.circle_stroke(pin_c, 7.0, steel_st);
-            draw_centerline(painter, pos2(wall_x - 12.0, cy), pos2(tip_x + 12.0, cy));
-            draw_centerline(painter, pos2(pin_c.x, cy - 14.0), pos2(pin_c.x, cy + 14.0));
-
-            draw_dim_h(painter, wall_x, tip_x, cy + 32.0);
+            draw_dim_h(painter, wall_x, main_x1, bot_y - 4.0);
             painter.text(
-                pos2((wall_x + tip_x) * 0.5, cy + 43.0),
+                pos2(rect.center().x, bot_y + 10.0),
                 Align2::CENTER_CENTER,
-                format!("外伸 L = {projection_mm:.0} mm"),
-                FontId::proportional(10.5),
+                format!("骑跨切线焊缝 · 外伸 L={projection_mm:.0}mm · 切向主板径向孔"),
+                FontId::proportional(9.8),
                 theme::ACCENT_DARK,
             );
         }

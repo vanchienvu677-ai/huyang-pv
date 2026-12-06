@@ -47,6 +47,7 @@ pub(super) fn build_nozzle_attachment(
         ..
     } = &att.kind
     {
+        let att_extra = doc.get_attachment_extra(att.id);
         let r_in = (*dn_mm * 0.5) as f32;
         let r_out = r_in + (*wall_thickness_mm as f32);
         // 常压人孔（如 HG/T 21515 / 21525，pn_mpa == 0.0）同样自带成套人孔法兰与盖板
@@ -116,8 +117,15 @@ pub(super) fn build_nozzle_attachment(
         let shell_r_in = local_parent_r as f32;
         let shell_r_out = shell_r_in + shell_thk;
 
+        let coil_nozzle_target =
+            super::coil_taper::find_parent_coil_nozzle_target(doc, parent, att, parent_radius_mm);
         let (proj, start_r, repad_z0, _repad_z1, repad_ref_r, pipe_len) =
-            if let Some((head_surf_z, _, _)) = head_axial {
+            if let Some((_, coil_r)) = coil_nozzle_target {
+                let p = (*projection_mm as f32).max(coil_r + 60.0);
+                let sr = coil_r.max(shell_r_out + 2.0);
+                let len = f64::from((p - sr).max(60.0));
+                (p, sr, shell_r_out, shell_r_out, shell_r_out, len)
+            } else if let Some((head_surf_z, _, _)) = head_axial {
                 let p = (*projection_mm as f32)
                     .max(head_surf_z + 100.0)
                     .max(if mh_min_h1 > 0.0 {
@@ -248,8 +256,12 @@ pub(super) fn build_nozzle_attachment(
             flange_back_z
         };
 
-        // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口（含偏心距与斜交角修正）；若指定内伸长度 L2 > 0 则伸入壳体内腔
-        let l2_mm = flange_spec.internal_projection_mm.max(0.0);
+        // 径向圆筒/裙座接管采用精确柱-柱相贯线马鞍口（含偏心距与斜交角修正）；外盘管配套接管不内伸进主壳内腔
+        let l2_mm = if coil_nozzle_target.is_some() {
+            0.0
+        } else {
+            flange_spec.internal_projection_mm.max(0.0)
+        };
         let pipe_len = pipe_len + l2_mm;
         let segs = if *dn_mm >= 600.0 { 48 } else { 36 };
         let saddle_ecc =
@@ -364,10 +376,14 @@ pub(super) fn build_nozzle_attachment(
                 .map(|m| (m.bolt_circle_mm as f32 * 0.5).clamp(bcd_lo, bcd_hi))
                 .or_else(|| std_flange.map(|r| (r.bolt_circle as f32 * 0.5).clamp(bcd_lo, bcd_hi)))
                 .unwrap_or_else(|| ((r_out + flg_ro) * 0.52).clamp(bcd_lo, bcd_hi));
-            // 1:1 密封面凸台高度（RF/MFM/TG/GF 突面 2mm，FF 全平面为 0）
+            // 1:1 密封面凸台高度与阶梯（FF=0, RF=2mm, MFM凹凸面=4.5mm, TG榫槽面=4.5mm窄榫环）
             let eff_facing = mh_rec.map_or(flange_spec.facing.as_str(), |m| m.facing);
+            let is_mfm = eff_facing.eq_ignore_ascii_case("MFM");
+            let is_tg = eff_facing.eq_ignore_ascii_case("TG");
             let rf_h = if eff_facing.eq_ignore_ascii_case("FF") {
                 0.0_f32
+            } else if is_mfm || is_tg {
+                4.5_f32
             } else {
                 2.0_f32
             };
@@ -461,16 +477,17 @@ pub(super) fn build_nozzle_attachment(
                     f.append_transformed(&hub_mesh, Mat4::IDENTITY);
                 }
                 if rf_h > 0.5 {
-                    let rf_ring = make_hollow_frustum(
-                        r_in,
-                        gasket_ro,
-                        r_in,
-                        gasket_ro,
-                        proj - rf_h,
-                        proj,
-                        segs,
-                        true,
-                    );
+                    let (f_ri, f_ro) = if is_tg {
+                        let mid = 0.5 * (r_out + gasket_ro);
+                        let hw = ((gasket_ro - r_out) * 0.24).clamp(4.0, 12.0);
+                        ((mid - hw).max(r_in + 2.0), (mid + hw).min(gasket_ro))
+                    } else if is_mfm {
+                        (r_in, (gasket_ro * 0.94 + r_in * 0.06).max(r_out + 4.0))
+                    } else {
+                        (r_in, gasket_ro)
+                    };
+                    let rf_ring =
+                        make_hollow_frustum(f_ri, f_ro, f_ri, f_ro, proj - rf_h, proj, segs, true);
                     f.append_transformed(&rf_ring, Mat4::IDENTITY);
                 }
                 f
@@ -535,6 +552,7 @@ pub(super) fn build_nozzle_attachment(
                 let (mech_mesh, open_xf) = super::manhole_mech::build_manhole_mechanism_kinematic(
                     mech_kind,
                     &flange_spec.manhole_open_dir,
+                    *dn_mm,
                     mech_flg_ro,
                     mech_r_out,
                     flange_back_z,
@@ -551,14 +569,14 @@ pub(super) fn build_nozzle_attachment(
                 };
                 let mech_spec = if flange_spec.manhole_open_dir.trim().is_empty() {
                     format!(
-                        "示意模型 · {} {}{}（尺寸未定，不可用于制造）",
+                        "{} {}{}（按 DN 分档尺寸）",
                         mh_rec.map_or("HG/T 21517-2014", |m| m.standard),
                         mech_kind,
                         angle_tag
                     )
                 } else {
                     format!(
-                        "示意模型 · {} {} ({}){}（尺寸未定，不可用于制造）",
+                        "{} {} ({}){}（按 DN 分档尺寸）",
                         mh_rec.map_or("HG/T 21517-2014", |m| m.standard),
                         mech_kind,
                         flange_spec.manhole_open_dir.trim(),
@@ -711,6 +729,21 @@ pub(super) fn build_nozzle_attachment(
         // 尺寸优先查 NB/T 11025-2022 标准原表（与 B-Rep 轨道完全对齐），并消除与接管/壳体共面串色：
         // 1. 内孔至少预留 1.5mm 装配焊接间隙，杜绝补强圈内孔壁与接管外壁在 r_out 绝对共面
         // 2. 贴合外表面时底面外浮 0.35mm 偏置，杜绝补强圈底面与母壳外表面三角面绝对共面
+        let pipe_local = {
+            let mut m = pipe_local;
+            let (baffle_opt, _) = super::supports_std::build_manhole_baffle_and_tell_hole(
+                r_in,
+                shell_r_in + 4.0,
+                att_extra.manhole_has_baffle_plate,
+                r_out + 40.0,
+                repad_z0,
+                false,
+            );
+            if let Some(ref b) = baffle_opt {
+                m.append_transformed(b, Mat4::IDENTITY);
+            }
+            m
+        };
         let repad_local = if *has_repad {
             let dn_u32 = dn_mm.round().max(15.0) as u32;
             let std_pad = pv_standards::find_reinforcing_pad(dn_u32)
@@ -718,17 +751,20 @@ pub(super) fn build_nozzle_attachment(
             let repad_thk = std_pad
                 .map(|r| (r.typical_thk_mm as f32).clamp(6.0, 28.0))
                 .unwrap_or_else(|| shell_thk.clamp(8.0, 20.0));
-            let repad = if is_oblong_manhole {
+            let (mut repad, tell_ro) = if is_oblong_manhole {
                 let repad_ri = oblong_r_out + 1.5;
                 let repad_ro = (repad_ri + 55.0).max(oblong_r_out * 1.42);
                 let rz0 = repad_z0.max(start_r) + 0.35;
-                super::manhole_mech::make_racetrack_tube_mesh(
-                    repad_ri,
+                (
+                    super::manhole_mech::make_racetrack_tube_mesh(
+                        repad_ri,
+                        repad_ro,
+                        oblong_half_flat_y,
+                        rz0,
+                        rz0 + repad_thk,
+                        18,
+                    ),
                     repad_ro,
-                    oblong_half_flat_y,
-                    rz0,
-                    rz0 + repad_thk,
-                    18,
                 )
             } else {
                 let repad_ri = std_pad
@@ -745,7 +781,7 @@ pub(super) fn build_nozzle_attachment(
                             .min((repad_ref_r * 0.96).max(repad_ri + 45.0))
                             .max(repad_ri + 45.0)
                     });
-                if is_radial_cyl_shell {
+                let m = if is_radial_cyl_shell {
                     make_saddle_cut_repad(
                         repad_ri,
                         repad_ro,
@@ -761,8 +797,20 @@ pub(super) fn build_nozzle_attachment(
                     make_hollow_frustum(
                         repad_ri, repad_ro, repad_ri, repad_ro, rz0, rz1, segs, true,
                     )
-                }
+                };
+                (m, repad_ro)
             };
+            let (_, tell_opt) = super::supports_std::build_manhole_baffle_and_tell_hole(
+                r_in,
+                shell_r_in + 4.0,
+                false,
+                tell_ro,
+                repad_z0.max(start_r) + repad_thk,
+                att_extra.repad_tell_hole,
+            );
+            if let Some(ref th) = tell_opt {
+                repad.append_transformed(th, Mat4::IDENTITY);
+            }
             Some(repad)
         } else {
             None
@@ -815,7 +863,7 @@ pub(super) fn build_nozzle_attachment(
 
         let xform = parent_to_world * local_xform;
         #[cfg(feature = "solidcore-brep")]
-        let (brep_pipe_parent, brep_repad_parent) = if use_brep {
+        let (brep_pipe_parent, brep_repad_parent) = if use_brep && coil_nozzle_target.is_none() {
             let (pipe_m, repad_m, brep_warns) =
                 crate::brep::build_nozzle_brep_meshes(parent, att, crate::mesh_precision());
             for msg in brep_warns {

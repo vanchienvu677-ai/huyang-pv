@@ -618,6 +618,7 @@ fn canonicalize_engine_command(
         | EngineCommand::SetNodeCladAndDesignCond { .. }
         | EngineCommand::SetMainPartExtraMeta { .. }
         | EngineCommand::SetPlatformDetailSpec { .. }
+        | EngineCommand::SetAttachmentExtraSpec { .. }
         | EngineCommand::SetMainPlacementOverride { .. }
         | EngineCommand::UpdateEnterpriseProfile { .. }
         | EngineCommand::ApplyMaterialToNode { .. }
@@ -1788,6 +1789,7 @@ fn command_target_node_id(cmd: &EngineCommand) -> Option<NodeId> {
         EngineCommand::SetNodeCladAndDesignCond { node_id, .. }
         | EngineCommand::SetMainPartExtraMeta { node_id, .. }
         | EngineCommand::SetPlatformDetailSpec { node_id, .. }
+        | EngineCommand::SetAttachmentExtraSpec { node_id, .. }
             if *node_id != 0 =>
         {
             Some(*node_id)

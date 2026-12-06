@@ -8,9 +8,10 @@
 use glam::{Mat4, Vec3};
 use pv_geom::PhysicalProps;
 use pv_kernel::brep::{
-    body_to_cad_mesh, build_main_component_body, build_nozzle_bodies, cut_nozzles_on_main_body,
-    make_hollow_cone_body, make_hollow_cylinder_body, make_knuckled_cone_body,
-    mat4_to_row_major_f64, measure_body_physical_props, measure_brep_min_clearance,
+    body_to_cad_mesh, build_main_component_body, build_nozzle_bodies,
+    cut_nozzles_on_main_body_with_skip, make_hollow_cone_body, make_hollow_cylinder_body,
+    make_knuckled_cone_body, mat4_to_row_major_f64, measure_body_physical_props,
+    measure_brep_min_clearance,
 };
 use pv_model::{
     Attachment, AttachmentKind, MainComponent, MainComponentKind, NozzleFlangeSpec, PartVisual,
@@ -201,7 +202,7 @@ fn oracle_05_radial_nozzle_cut_mass_delta() -> Result<(), String> {
     let raw_body = build_main_component_body(&mc)?;
     let raw_mass = measure_body_physical_props(&raw_body, STEEL_DENSITY, PhysicalProps::default());
     let mut warnings = Vec::new();
-    let (cut_body, cut_cnt) = cut_nozzles_on_main_body(&mc, raw_body, &mut warnings);
+    let (cut_body, cut_cnt) = cut_nozzles_on_main_body_with_skip(&mc, raw_body, &mut warnings, &[]);
     assert_eq!(cut_cnt, 1, "径向接管应成功开孔 1 处");
     cut_body
         .check_solid()
@@ -255,7 +256,7 @@ fn oracle_06_multi_nozzle_sequential_cuts() -> Result<(), String> {
     let raw_body = build_main_component_body(&mc)?;
     let raw_mass = measure_body_physical_props(&raw_body, STEEL_DENSITY, PhysicalProps::default());
     let mut warnings = Vec::new();
-    let (cut_body, cut_cnt) = cut_nozzles_on_main_body(&mc, raw_body, &mut warnings);
+    let (cut_body, cut_cnt) = cut_nozzles_on_main_body_with_skip(&mc, raw_body, &mut warnings, &[]);
     assert_eq!(cut_cnt, 3, "3 处错开接管应全部成功顺序开孔");
     cut_body
         .check_solid()
