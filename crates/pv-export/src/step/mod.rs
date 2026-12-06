@@ -4,6 +4,7 @@ pub mod analytic_brep;
 pub mod assembly;
 pub mod backend;
 pub mod encoding;
+mod fast_fmt;
 pub mod mesh_clean;
 #[cfg(feature = "solidcore-brep")]
 pub mod solidcore_brep;
@@ -131,8 +132,48 @@ pub fn export_step_to_file(
     tech: Option<&ExportTechSummary>,
     options: &StepExportOptions,
 ) -> Result<ExportReport, ExportError> {
-    let (content, mut report) = export_step_to_string(doc, scene, tech, options)?;
     let path_ref = path.as_ref();
+    // 内置 AP214 后端直接流式写出至缓冲文件，省去大体积 STEP 正文的整块二次内存拷贝
+    let use_stream_builtin = !options.use_solidcore_brep || !cfg!(feature = "solidcore-brep");
+    if use_stream_builtin {
+        let (writer, file_title, mut stats, mut warnings) =
+            assembly::build_step_assembly_writer(doc, scene, tech, options)?;
+        if options.use_solidcore_brep {
+            warnings.insert(
+                0,
+                "当前构建未启用 solidcore-brep 特性，已自动回退至内置解析 STEP AP214 后端"
+                    .to_string(),
+            );
+        }
+        if let Some(parent) = path_ref.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| ExportError::Io(format!("创建导出目录失败: {e}")))?;
+        }
+        let file = std::fs::File::create(path_ref)
+            .map_err(|e| ExportError::Io(format!("创建 STEP 文件失败: {e}")))?;
+        let mut buf_writer = std::io::BufWriter::with_capacity(256 * 1024, file);
+        let written = writer
+            .write_to_writer(
+                &mut buf_writer,
+                &file_title,
+                "PVStudio",
+                &doc.meta.company_name,
+            )
+            .map_err(|e| ExportError::Io(format!("写入 STEP 文件失败: {e}")))?;
+        std::io::Write::flush(&mut buf_writer)
+            .map_err(|e| ExportError::Io(format!("刷新 STEP 文件缓冲失败: {e}")))?;
+        stats.byte_len = written;
+        return Ok(ExportReport {
+            format: "STEP AP214".to_string(),
+            output_path: Some(path_ref.display().to_string()),
+            stats,
+            warnings,
+        });
+    }
+
+    let (content, mut report) = export_step_to_string(doc, scene, tech, options)?;
     if let Some(parent) = path_ref.parent()
         && !parent.as_os_str().is_empty()
     {

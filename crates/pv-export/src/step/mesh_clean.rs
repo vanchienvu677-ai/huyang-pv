@@ -10,6 +10,38 @@ use crate::step::writer::{StepId, StepWriter};
 use glam::Vec3;
 use pv_geom::CadMesh;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// 针对量化整型三维坐标 `(i64, i64, i64)` 的确定性零依赖快速混合哈希器（替代慢速 SipHash）
+#[derive(Default)]
+struct CoordHasher {
+    state: u64,
+}
+
+impl Hasher for CoordHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.state = self.state.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(b);
+        }
+    }
+
+    #[inline]
+    fn write_i64(&mut self, i: i64) {
+        self.state = self
+            .state
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            .wrapping_add(i as u64);
+    }
+}
 
 /// 清洗后的三角网格（供 `FACETED_BREP` 导出）
 #[derive(Debug, Clone)]
@@ -31,9 +63,11 @@ pub fn clean_cad_mesh(mesh: &CadMesh, weld_tolerance_mm: f64) -> Result<CleanedM
     }
 
     let inv_tol = 1.0 / weld_tolerance_mm;
-    let mut vertex_map: HashMap<(i64, i64, i64), usize> = HashMap::new();
-    let mut positions: Vec<[f64; 3]> = Vec::new();
-    let mut remap: Vec<Option<usize>> = Vec::with_capacity(mesh.vertices.len());
+    let vert_len = mesh.vertices.len();
+    let mut vertex_map: HashMap<(i64, i64, i64), usize, BuildHasherDefault<CoordHasher>> =
+        HashMap::with_capacity_and_hasher(vert_len, BuildHasherDefault::default());
+    let mut positions: Vec<[f64; 3]> = Vec::with_capacity(vert_len / 2 + 16);
+    let mut remap: Vec<Option<usize>> = Vec::with_capacity(vert_len);
 
     for v in &mesh.vertices {
         let p = [
@@ -119,28 +153,33 @@ pub fn write_faceted_brep(
         )));
     }
 
-    let mut pt_ids = Vec::with_capacity(cleaned.positions.len());
+    // 预估单部件 STEP 文本字节数并一次预留，消除内循环扩容检查
+    writer.reserve_bytes(
+        cleaned
+            .positions
+            .len()
+            .saturating_mul(64)
+            .saturating_add(cleaned.triangles.len().saturating_mul(145)),
+    );
+
+    let first_pt_id = writer.peek_next_id();
     for &p in &cleaned.positions {
-        pt_ids.push(writer.point("", p));
+        let _ = writer.push_point_unnamed(p);
     }
 
-    let mut face_ids = Vec::with_capacity(cleaned.triangles.len());
+    // 每个三角面严格连续分配 3 条实体（POLY_LOOP, FACE_OUTER_BOUND, FACE），
+    // 故第 t 个 FACE ID 恒等于 first_face_id + 3 * t，免除百万级 Vec<StepId> 堆分配与查表
+    let first_face_id = writer.peek_next_id() + 2;
     for &[i0, i1, i2] in &cleaned.triangles {
-        let lp = writer.push(&format!(
-            "POLY_LOOP('',(#{},#{},#{}))",
-            pt_ids[i0], pt_ids[i1], pt_ids[i2]
-        ));
-        let bound = writer.push(&format!("FACE_OUTER_BOUND('',#{lp},.T.)"));
-        let face = writer.push(&format!("FACE('',(#{bound}))"));
-        face_ids.push(face);
+        let _ = writer.push_faceted_tri(
+            first_pt_id + i0 as StepId,
+            first_pt_id + i1 as StepId,
+            first_pt_id + i2 as StepId,
+        );
     }
 
-    let face_list = face_ids
-        .iter()
-        .map(|id| format!("#{id}"))
-        .collect::<Vec<_>>()
-        .join(",");
     let q_name = quote_step_string(name);
-    let shell = writer.push(&format!("CLOSED_SHELL({q_name},({face_list}))"));
-    Ok(writer.push(&format!("FACETED_BREP({q_name},#{shell})")))
+    let shell =
+        writer.push_closed_shell_strided(&q_name, first_face_id, 3, cleaned.triangles.len());
+    Ok(writer.push_faceted_brep(&q_name, shell))
 }

@@ -75,6 +75,7 @@ pub(crate) struct CachedAttachmentNode {
 pub struct GeometryCache {
     pub(crate) main_nodes: HashMap<NodeId, CachedMainNode>,
     pub(crate) attachment_nodes: HashMap<NodeId, CachedAttachmentNode>,
+    pub(crate) clearance_cache: crate::clearance_cache::ClearancePairCache,
     pub(crate) last_stats: CacheEvalStats,
     pub(crate) last_revision: u64,
 }
@@ -84,6 +85,7 @@ impl GeometryCache {
     pub fn clear(&mut self) {
         self.main_nodes.clear();
         self.attachment_nodes.clear();
+        self.clearance_cache.clear();
         self.last_stats = CacheEvalStats::default();
         self.last_revision = 0;
     }
@@ -111,14 +113,20 @@ impl GeometryCache {
     }
 }
 
-/// 零堆分配查询 `__subhide.<node_id>` 扩展配置键
-fn lookup_subhide(doc: &PvDocument, node_id: NodeId) -> Option<&str> {
+/// 零堆分配查询 `<prefix><node_id>` 扩展配置键（栈缓冲拼接，无键时避免 format! 与 JSON 解析）
+pub(crate) fn lookup_extra_param<'a>(
+    doc: &'a PvDocument,
+    prefix: &[u8],
+    node_id: NodeId,
+) -> Option<&'a str> {
     if doc.meta.extra_params.is_empty() {
         return None;
     }
-    let mut buf = [0u8; 40];
-    let prefix = b"__subhide.";
+    let mut buf = [0u8; 48];
     let plen = prefix.len();
+    if plen + 20 > buf.len() {
+        return None;
+    }
     buf[..plen].copy_from_slice(prefix);
 
     let mut digits = [0u8; 24];
@@ -141,6 +149,11 @@ fn lookup_subhide(doc: &PvDocument, node_id: NodeId) -> Option<&str> {
     }
     let key = std::str::from_utf8(buf.get(..plen + dlen)?).ok()?;
     doc.meta.extra_params.get(key).map(String::as_str)
+}
+
+/// 零堆分配查询 `__subhide.<node_id>` 扩展配置键
+fn lookup_subhide(doc: &PvDocument, node_id: NodeId) -> Option<&str> {
+    lookup_extra_param(doc, b"__subhide.", node_id)
 }
 
 /// 仅向主构件指纹喂入真正影响壳体/封头/裙座/管板开孔几何或爆炸位移的附属件签名
@@ -290,20 +303,17 @@ pub(crate) fn fingerprint_main_node(
     for att in &mc.attachments {
         feed_main_attachment_signature(&mut h, att);
         if matches!(att.kind, AttachmentKind::Nozzle { .. }) {
-            h.feed_serializable(&doc.get_attachment_extra(att.id).sub_mode);
+            h.feed_opt_str(lookup_extra_param(doc, b"__att_extra.", att.id));
         }
         if matches!(att.kind, AttachmentKind::ExternalJacketOrCoil { .. }) {
             // 盘管覆盖区间会决定配套接管是否穿透主壳，不能按普通非开孔附件省略。
             h.feed_serializable(&att.kind);
-            h.feed_serializable(&doc.get_attachment_extra(att.id));
+            h.feed_opt_str(lookup_extra_param(doc, b"__att_extra.", att.id));
         }
     }
-    let clad = doc.get_clad(mc.id);
-    h.feed_serializable(&clad);
-    let placement = doc.get_main_placement(mc.id);
-    h.feed_serializable(&placement);
-    let extra_meta = doc.get_main_extra_meta(mc.id);
-    h.feed_serializable(&extra_meta);
+    h.feed_opt_str(lookup_extra_param(doc, b"__clad.", mc.id));
+    h.feed_opt_str(lookup_extra_param(doc, b"__mc_place.", mc.id));
+    h.feed_opt_str(lookup_extra_param(doc, b"__main_extra.", mc.id));
     // 仅保留影响几何/螺栓长度的衬里字段，剥离检测电压与通气孔等非几何字段
     h.feed_serializable(&doc.lining.kind);
     h.feed_f64(doc.lining.thickness_mm);
@@ -391,32 +401,38 @@ pub(crate) fn fingerprint_attachment_node(
         // 管箱分程隔板轮廓依赖相邻封头/圆筒/法兰/管板内腔尺寸与间距
         for mc in &ap.main_chain {
             h.feed_serializable(&mc.kind);
-            let pl = doc.get_main_placement(mc.id);
-            h.feed_serializable(&pl);
+            h.feed_opt_str(lookup_extra_param(doc, b"__mc_place.", mc.id));
         }
     }
-    if matches!(
-        att.kind,
-        AttachmentKind::ExternalJacketOrCoil { .. } | AttachmentKind::Nozzle { .. }
-    ) {
-        // 盘管连管与配套接管互相依赖兄弟节点的位置、口径和扩展模式。
-        for peer in &parent.attachments {
-            if matches!(
-                peer.kind,
-                AttachmentKind::ExternalJacketOrCoil { .. } | AttachmentKind::Nozzle { .. }
-            ) {
-                h.feed_serializable(&peer.id);
-                h.feed_serializable(&peer.kind);
-                h.feed_serializable(&doc.get_attachment_extra(peer.id));
+    let att_extra_raw = lookup_extra_param(doc, b"__att_extra.", att.id);
+    match &att.kind {
+        AttachmentKind::ExternalJacketOrCoil { .. } => {
+            // 盘管连管依赖同父构件上的配套接管位置、口径与扩展模式
+            for peer in &parent.attachments {
+                if matches!(peer.kind, AttachmentKind::Nozzle { .. }) {
+                    h.feed_serializable(&peer.id);
+                    h.feed_serializable(&peer.kind);
+                    h.feed_opt_str(lookup_extra_param(doc, b"__att_extra.", peer.id));
+                }
             }
         }
+        AttachmentKind::Nozzle { .. } => {
+            // 仅带扩展配置的潜在盘管配套接管才依赖同父构件的外盘管，普通接管互不耦合（消除 O(N^2)）
+            if att_extra_raw.is_some() {
+                for peer in &parent.attachments {
+                    if matches!(peer.kind, AttachmentKind::ExternalJacketOrCoil { .. }) {
+                        h.feed_serializable(&peer.id);
+                        h.feed_serializable(&peer.kind);
+                        h.feed_opt_str(lookup_extra_param(doc, b"__att_extra.", peer.id));
+                    }
+                }
+            }
+        }
+        _ => {}
     }
-    let plat_spec = doc.get_platform_spec(att.id);
-    h.feed_serializable(&plat_spec);
-    let ladder_spec = doc.get_ladder_spec(att.id);
-    h.feed_serializable(&ladder_spec);
-    let att_extra = doc.get_attachment_extra(att.id);
-    h.feed_serializable(&att_extra);
+    h.feed_opt_str(lookup_extra_param(doc, b"__plat.", att.id));
+    h.feed_opt_str(lookup_extra_param(doc, b"__ladder.", att.id));
+    h.feed_opt_str(att_extra_raw);
     h.feed_opt_str(lookup_subhide(doc, att.id));
     h.finish()
 }

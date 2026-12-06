@@ -2,6 +2,7 @@
 
 mod fasteners;
 mod perforated;
+mod perforated_grid;
 mod primitives;
 
 pub(crate) use fasteners::{
