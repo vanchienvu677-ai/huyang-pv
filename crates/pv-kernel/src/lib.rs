@@ -37,7 +37,7 @@ use cache::{
 use glam::{Mat4, Vec3};
 use main_parts::{
     TubesheetBoltContext, assembly_frame_quat, build_clad_inner_mesh,
-    build_main_component_with_meta, build_skirt_chair_mesh, resolve_tubesheet_bolt_context,
+    build_main_component_with_skip, build_skirt_chair_mesh, resolve_tubesheet_bolt_context,
 };
 use mesh_builders::{
     compute_equipment_flange_bolt_plan, equipment_flange_bolt_layout,
@@ -520,6 +520,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
         explode_offset_mm: Vec3,
         end_radial_offset_mm: [f64; 2],
         extra_meta: pv_model::MainPartExtraMeta,
+        skip_opening_ids: Vec<NodeId>,
         eq_bolt_plan: Option<(f32, f32)>,
         tubesheet_ctx: Option<TubesheetBoltContext>,
         #[cfg_attr(not(feature = "solidcore-brep"), allow(dead_code))]
@@ -664,6 +665,16 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 } else {
                     placement.end_radial_offset_mm
                 };
+                let skip_opening_ids = mc
+                    .attachments
+                    .iter()
+                    .filter(|att| {
+                        doc.get_attachment_extra(att.id)
+                            .sub_mode
+                            .eq_ignore_ascii_case("coil_nozzle")
+                    })
+                    .map(|att| att.id)
+                    .collect();
                 main_miss_tasks.push(MainMissTask {
                     plan_idx,
                     mc,
@@ -672,6 +683,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                     explode_offset_mm,
                     end_radial_offset_mm: eff_end_radial_offset,
                     extra_meta,
+                    skip_opening_ids,
                     eq_bolt_plan: plan_bolt,
                     tubesheet_ctx,
                     use_mc_brep,
@@ -743,18 +755,25 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
         let has_eccentric_cone = matches!(mc.kind, MainComponentKind::Cone { .. })
             && (task.end_radial_offset_mm[0].abs() > 0.5
                 || task.end_radial_offset_mm[1].abs() > 0.5);
-        let (mut mesh, mut props, is_shell) = build_main_component_with_meta(
+        let (mut mesh, mut props, is_shell) = build_main_component_with_skip(
             mc,
             task.end_radial_offset_mm,
             &task.extra_meta,
             task.tubesheet_ctx,
+            &task.skip_opening_ids,
         );
         #[cfg_attr(not(feature = "solidcore-brep"), allow(unused_mut))]
         let mut node_warnings: Vec<ModelingWarning> = Vec::new();
         #[cfg(feature = "solidcore-brep")]
         let cg_local_override: Option<[f64; 3]> = if task.use_mc_brep && !has_eccentric_cone {
             let (brep_mesh, brep_props, _cuts, brep_warns, brep_cg_local) =
-                brep::build_main_component_brep_with_cg(mc, precision, mesh, props);
+                brep::build_main_component_brep_with_cg(
+                    mc,
+                    precision,
+                    mesh,
+                    props,
+                    &task.skip_opening_ids,
+                );
             mesh = brep_mesh;
             props = brep_props;
             for msg in brep_warns {

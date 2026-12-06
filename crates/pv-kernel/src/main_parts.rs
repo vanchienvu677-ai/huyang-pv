@@ -2,9 +2,9 @@
 
 use crate::mesh_builders::{
     ShellOpening, collect_disc_openings, collect_head_radial_openings,
-    collect_polar_head_opening_radius, collect_shell_openings, collect_sphere_openings,
-    equipment_flange_bolt_layout, infer_standard_metric_dia_from_hole_mm, make_box,
-    make_eccentric_hollow_frustum, make_elliptical_head, make_expansion_joint_mesh,
+    collect_polar_head_opening_radius, collect_shell_openings, collect_shell_openings_with_skip,
+    collect_sphere_openings, equipment_flange_bolt_layout, infer_standard_metric_dia_from_hole_mm,
+    make_box, make_eccentric_hollow_frustum, make_elliptical_head, make_expansion_joint_mesh,
     make_hollow_frustum, make_hollow_frustum_with_openings, make_perforated_disc_with_openings,
     make_perforated_flange_ring, make_solid_cylinder, make_spherical_dished_head,
     make_standard_anchor_bolt_assembly, make_uv_sphere_with_openings, parse_metric_bolt_dia_mm,
@@ -243,26 +243,23 @@ pub(crate) fn build_clad_inner_mesh(mc: &MainComponent, clad_thk_mm: f64) -> Opt
     }
 }
 
-/// 生成主构件网格与精确物理属性（支持斜接偏心锥壳的终点偏心 `[du, dv]`）
-#[allow(dead_code)]
-pub(crate) fn build_main_component_with_placement(
-    mc: &MainComponent,
-    end_radial_offset_mm: [f64; 2],
-) -> (CadMesh, PhysicalProps, bool) {
-    build_main_component_with_meta(
-        mc,
-        end_radial_offset_mm,
-        &MainPartExtraMeta::default(),
-        None,
-    )
-}
-
-/// 生成主构件网格与精确物理属性（消费侧表扩展工艺细部、管板螺栓孔上下文与终点偏心 `[du, dv]`）
+#[cfg(test)]
 pub(crate) fn build_main_component_with_meta(
     mc: &MainComponent,
     end_radial_offset_mm: [f64; 2],
     meta: &MainPartExtraMeta,
     tubesheet_ctx: Option<TubesheetBoltContext>,
+) -> (CadMesh, PhysicalProps, bool) {
+    build_main_component_with_skip(mc, end_radial_offset_mm, meta, tubesheet_ctx, &[])
+}
+
+/// 同 `build_main_component_with_meta`，并支持跳过盘管配套接管的主壳开孔
+pub(crate) fn build_main_component_with_skip(
+    mc: &MainComponent,
+    end_radial_offset_mm: [f64; 2],
+    meta: &MainPartExtraMeta,
+    tubesheet_ctx: Option<TubesheetBoltContext>,
+    skip_opening_ids: &[pv_model::NodeId],
 ) -> (CadMesh, PhysicalProps, bool) {
     if let MainComponentKind::Tubesheet {
         outer_diameter_mm,
@@ -425,7 +422,7 @@ pub(crate) fn build_main_component_with_meta(
     {
         let r1i = (*d1_mm * 0.5) as f32;
         let r2i = (*d2_mm * 0.5) as f32;
-        let openings = collect_shell_openings(mc, 0.5 * (r1i + r2i));
+        let openings = collect_shell_openings_with_skip(mc, 0.5 * (r1i + r2i), skip_opening_ids);
         let (mesh, props) = build_toriconical_cone_shell_and_props(
             *d1_mm,
             *d2_mm,
@@ -587,11 +584,13 @@ pub(crate) fn build_main_component_with_meta(
         };
         return (mesh, props, false);
     }
-    build_main_component(mc)
+    build_main_component_inner(mc, skip_opening_ids)
 }
 
-/// 生成主构件网格与精确物理属性
-pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProps, bool) {
+fn build_main_component_inner(
+    mc: &MainComponent,
+    skip_opening_ids: &[pv_model::NodeId],
+) -> (CadMesh, PhysicalProps, bool) {
     let rho = mc.density_kg_m3;
     match &mc.kind {
         MainComponentKind::Cylinder {
@@ -602,7 +601,7 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
             let ri = (*inner_diameter_mm * 0.5) as f32;
             let ro = ri + (*thickness_mm as f32);
             let len = *length_mm as f32;
-            let openings = collect_shell_openings(mc, ri);
+            let openings = collect_shell_openings_with_skip(mc, ri, skip_opening_ids);
             let mesh =
                 make_hollow_frustum_with_openings(ri, ro, ri, ro, 0.0, len, 48, true, &openings);
 
@@ -681,7 +680,8 @@ pub(crate) fn build_main_component(mc: &MainComponent) -> (CadMesh, PhysicalProp
             let r1i = (*d1_mm * 0.5) as f32;
             let r2i = (*d2_mm * 0.5) as f32;
             let t = *thickness_mm as f32;
-            let openings = collect_shell_openings(mc, 0.5 * (r1i + r2i));
+            let openings =
+                collect_shell_openings_with_skip(mc, 0.5 * (r1i + r2i), skip_opening_ids);
             let mesh = make_hollow_frustum_with_openings(
                 r1i,
                 r1i + t,

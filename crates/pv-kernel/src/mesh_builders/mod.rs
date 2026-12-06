@@ -73,6 +73,15 @@ pub(crate) struct ShellOpening {
 
 /// 收集筒体/锥壳/裙座上需要真实开孔的径向附件（接管、手孔、视镜、安全泄放、排净放空）
 pub(crate) fn collect_shell_openings(mc: &MainComponent, r_ref: f32) -> Vec<ShellOpening> {
+    collect_shell_openings_with_skip(mc, r_ref, &[])
+}
+
+/// 同 `collect_shell_openings`，额外排除外盘管配套接管等不应在主壳体打通孔的附件
+pub(crate) fn collect_shell_openings_with_skip(
+    mc: &MainComponent,
+    r_ref: f32,
+    skip_ids: &[pv_model::NodeId],
+) -> Vec<ShellOpening> {
     let mut out = Vec::new();
     for att in &mc.attachments {
         match &att.kind {
@@ -83,6 +92,11 @@ pub(crate) fn collect_shell_openings(mc: &MainComponent, r_ref: f32) -> Vec<Shel
                 flange_spec,
                 ..
             } => {
+                if skip_ids.contains(&att.id)
+                    || crate::attachments::coil_taper::is_coil_companion_nozzle(mc, att, None)
+                {
+                    continue;
+                }
                 let hole_r = (*dn_mm * 0.5) as f32;
                 if hole_r >= 2.0 {
                     let ecc =

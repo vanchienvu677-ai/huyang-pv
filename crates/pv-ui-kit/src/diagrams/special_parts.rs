@@ -659,7 +659,7 @@ pub fn draw_flat_cover_diagram(
     );
 }
 
-/// 绘制 NB/T 47065.3 立式耳式支座侧视与底板俯视双视图
+/// 绘制 NB/T 47065.3 立式耳式支座侧视（A/B/C 分型）与底板避孔俯视双视图
 #[allow(clippy::too_many_arguments)]
 pub fn draw_lug_support_diagram(
     painter: &Painter,
@@ -672,23 +672,43 @@ pub fn draw_lug_support_diagram(
 ) {
     draw_canvas(painter, rect);
 
+    let is_type_b = model_code.starts_with('B') || model_code.contains("B型");
+    let has_cap = model_code.contains('6')
+        || model_code.contains('7')
+        || model_code.contains('8')
+        || is_type_b;
     let cy = rect.center().y;
-    let wall_x = rect.left() + 46.0;
-    let teal = Stroke::new(2.0, theme::GH_TEAL);
-    let blue_st = Stroke::new(1.3, theme::ACCENT_BLUE);
+    let wall_x = rect.left() + 34.0;
+    let teal = Stroke::new(1.9, theme::GH_TEAL);
+    let blue_st = Stroke::new(1.2, theme::ACCENT_BLUE);
+    let steel_st = Stroke::new(1.4, STEEL_BLUE);
 
-    // 左侧筒壁与补强垫板
+    // 左侧筒壁与弧形补强垫板（L3×B3×δ3）
     painter.line_segment([pos2(wall_x, cy - 52.0), pos2(wall_x, cy + 52.0)], teal);
-    let pad = Rect::from_min_max(pos2(wall_x, cy - 36.0), pos2(wall_x + 5.0, cy + 36.0));
+    let pad = Rect::from_min_max(pos2(wall_x, cy - 38.0), pos2(wall_x + 5.0, cy + 38.0));
     painter.rect_filled(pad, 0.0, WALL_FILL);
     painter.rect_stroke(pad, 0.0, blue_st, egui::StrokeKind::Inside);
 
-    // 耳座三角筋板 + 水平底板
-    let base_y = cy + 20.0;
-    let lug_w = 46.0_f32;
+    // B 型保温退让指示（壳壁外 15~22px 虚线标识保温包络）
+    let ins_gap = if is_type_b { 16.0_f32 } else { 0.0_f32 };
+    if is_type_b {
+        draw_centerline(
+            painter,
+            pos2(wall_x + 5.0 + ins_gap, cy - 48.0),
+            pos2(wall_x + 5.0 + ins_gap, cy + 48.0),
+        );
+    }
+
+    // 斜切梯形双立筋 + 水平底板 + 全宽横盖板
+    let base_y = cy + 22.0;
+    let rib_top_y = cy - 28.0;
+    let base_x0 = wall_x + 5.0 + ins_gap;
+    let base_w = if is_type_b { 34.0_f32 } else { 42.0_f32 };
+    let base_x1 = base_x0 + base_w;
     let rib_pts = vec![
-        pos2(wall_x + 5.0, cy - 28.0),
-        pos2(wall_x + lug_w - 4.0, base_y),
+        pos2(wall_x + 5.0, rib_top_y),
+        pos2(wall_x + 5.0 + ins_gap + 10.0, rib_top_y),
+        pos2(base_x1 - 3.0, base_y),
         pos2(wall_x + 5.0, base_y),
     ];
     painter.add(Shape::convex_polygon(
@@ -697,28 +717,51 @@ pub fn draw_lug_support_diagram(
         Stroke::NONE,
     ));
     painter.add(Shape::closed_line(rib_pts, teal));
-    let base_r = Rect::from_min_max(
-        pos2(wall_x + 5.0, base_y),
-        pos2(wall_x + lug_w, base_y + 7.0),
-    );
+
+    let base_r = Rect::from_min_max(pos2(base_x0, base_y), pos2(base_x1, base_y + 7.0));
     painter.rect_filled(base_r, 0.0, WALL_FILL);
     painter.rect_stroke(base_r, 0.0, teal, egui::StrokeKind::Inside);
 
-    // 右侧底板孔型俯视（圆孔 vs 长圆孔）
-    let top_cx = rect.right() - 48.0;
-    let top_r = Rect::from_center_size(pos2(top_cx, cy - 2.0), egui::vec2(54.0, 42.0));
+    if has_cap {
+        let cap_r = Rect::from_min_max(
+            pos2(wall_x + 5.0, rib_top_y - 4.0),
+            pos2(wall_x + 5.0 + ins_gap + 12.0, rib_top_y),
+        );
+        painter.rect_filled(
+            cap_r,
+            0.0,
+            Color32::from_rgba_premultiplied(58, 110, 165, 65),
+        );
+        painter.rect_stroke(cap_r, 0.0, steel_st, egui::StrokeKind::Inside);
+    }
+
+    // 右侧俯视：底板 + 两对称立筋(±e/2) + 中间留空地脚孔（圆/长圆）
+    let top_cx = rect.right() - 46.0;
+    let top_r = Rect::from_center_size(pos2(top_cx, cy - 2.0), egui::vec2(52.0, 44.0));
     painter.rect_filled(top_r, 2.0, WALL_FILL);
     painter.rect_stroke(top_r, 2.0, teal, egui::StrokeKind::Inside);
+    for dy in [-13.0_f32, 13.0_f32] {
+        let rib_proj = Rect::from_min_max(
+            pos2(top_r.left() + 2.0, top_r.center().y + dy - 2.5),
+            pos2(top_r.right() - 6.0, top_r.center().y + dy + 2.5),
+        );
+        painter.rect_filled(
+            rib_proj,
+            0.0,
+            Color32::from_rgba_premultiplied(58, 110, 165, 85),
+        );
+        painter.rect_stroke(rib_proj, 0.0, steel_st, egui::StrokeKind::Inside);
+    }
     draw_centerline(
         painter,
         pos2(top_r.left() - 6.0, top_r.center().y),
         pos2(top_r.right() + 6.0, top_r.center().y),
     );
     if slotted_hole {
-        let slot = Rect::from_center_size(top_r.center(), egui::vec2(22.0, 10.0));
-        painter.rect_stroke(slot, 5.0, blue_st, egui::StrokeKind::Inside);
+        let slot = Rect::from_center_size(top_r.center(), egui::vec2(19.0, 9.0));
+        painter.rect_stroke(slot, 4.5, blue_st, egui::StrokeKind::Inside);
     } else {
-        painter.circle_stroke(top_r.center(), 6.0, blue_st);
+        painter.circle_stroke(top_r.center(), 5.5, blue_st);
     }
 
     painter.text(
@@ -732,14 +775,19 @@ pub fn draw_lug_support_diagram(
         pos2(rect.center().x, rect.bottom() - 14.0),
         Align2::CENTER_CENTER,
         format!(
-            "起始角 {start_angle_deg:.0}° · {}",
-            if slotted_hole {
-                "长圆孔防热胀"
+            "起始{start_angle_deg:.0}° · {} · {}",
+            if is_type_b {
+                "B型保温退让"
             } else {
-                "标准圆孔"
-            }
+                "标准斜切双筋"
+            },
+            if slotted_hole {
+                "长圆孔"
+            } else {
+                "圆孔避筋"
+            },
         ),
-        FontId::proportional(10.2),
+        FontId::proportional(9.8),
         STEEL_BLUE,
     );
 }

@@ -3,6 +3,7 @@
 //! 对齐 GHPV V2.1 的 `GHPV Document → 装配点(立/卧/斜) → 主构件链 → 附属件寄生树` 结构，
 //! 并融合智能制造报工状态、特种防腐内衬工艺配方及 3D 检查点/批注能力。
 
+mod attachment_std_fields;
 mod attachments;
 mod document;
 pub mod enterprise_db;
@@ -12,7 +13,6 @@ pub mod skirt_chair;
 pub mod spec;
 mod specs;
 pub mod tech_spec_access;
-
 use attachments::default_true;
 pub use attachments::{
     AttachmentKind, AxialDatum, CustomPartFeature, CustomPartShape, InternalBaffleKind, JacketKind,

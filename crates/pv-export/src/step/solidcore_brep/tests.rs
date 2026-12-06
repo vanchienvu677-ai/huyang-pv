@@ -2,7 +2,7 @@
 
 use crate::step::{StepExportMode, StepExportOptions, StepUpAxis, export_step_to_string};
 use pv_kernel::brep::{
-    build_main_component_body, cut_nozzles_on_main_body, ensure_solidcore_session,
+    build_main_component_body, cut_nozzles_on_main_body_with_skip, ensure_solidcore_session,
 };
 use pv_kernel::evaluate_document;
 use pv_model::{
@@ -92,7 +92,7 @@ fn gate1_dn1200_cylinder_eccentric_45deg_skew_nozzle_boolean()
     );
 
     let mut warnings = Vec::new();
-    let (cut_body, cuts) = cut_nozzles_on_main_body(&cyl, raw_body, &mut warnings);
+    let (cut_body, cuts) = cut_nozzles_on_main_body_with_skip(&cyl, raw_body, &mut warnings, &[]);
     assert_eq!(
         cuts, 1,
         "45° 偏心斜接管必须成功执行 1 次真实开孔布尔: {warnings:?}"
@@ -187,7 +187,7 @@ fn gate2_elliptical_head_revolve_and_nozzle_cut() -> Result<(), Box<dyn std::err
     let vol_top = raw_top.volume(1e-3)?;
 
     let mut warnings = Vec::new();
-    let (cut_top, cuts) = cut_nozzles_on_main_body(&head, raw_top, &mut warnings);
+    let (cut_top, cuts) = cut_nozzles_on_main_body_with_skip(&head, raw_top, &mut warnings, &[]);
     assert_eq!(cuts, 1, "椭圆封头偏心开孔应当成功: {warnings:?}");
     assert!(cut_top.is_manifold_solid()?);
     assert!(cut_top.volume(1e-3)? < vol_top);

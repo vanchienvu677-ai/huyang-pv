@@ -209,7 +209,7 @@ fn build_high_precision_brep_meshes(
     quality: MeshExportQuality,
 ) -> std::collections::HashMap<pv_model::NodeId, CadMesh> {
     use pv_kernel::brep::{
-        assembly_frame_quat_brep, build_main_component_body, cut_nozzles_on_main_body,
+        assembly_frame_quat_brep, build_main_component_body, cut_nozzles_on_main_body_for_document,
         ensure_solidcore_session,
     };
     use solidcore_tess::{MeshTolerance, plan};
@@ -257,7 +257,8 @@ fn build_high_precision_brep_meshes(
                 continue;
             };
             let mut warnings = Vec::new();
-            let (cut_body, _) = cut_nozzles_on_main_body(mc, raw_body, &mut warnings);
+            let (cut_body, _) =
+                cut_nozzles_on_main_body_for_document(doc, mc, raw_body, &mut warnings);
             let Ok((record, _)) = cut_body.to_record() else {
                 continue;
             };

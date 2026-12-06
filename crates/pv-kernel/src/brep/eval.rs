@@ -1,6 +1,6 @@
 //! L2 B-Rep 实体求值与 `solidcore-tess` 视口网格/接管适配入口
 
-use super::nozzle::{NozzleSubRole, build_nozzle_bodies, cut_nozzles_on_main_body};
+use super::nozzle::{NozzleSubRole, build_nozzle_bodies, cut_nozzles_on_main_body_with_skip};
 use super::primitives::build_main_component_body;
 use super::tess::{body_to_cad_mesh, measure_body_physical_props_checked};
 use pv_geom::{CadMesh, PhysicalProps};
@@ -47,7 +47,7 @@ pub fn build_main_component_brep(
     fallback_props: PhysicalProps,
 ) -> (CadMesh, PhysicalProps, usize, Vec<String>) {
     let (mesh, props, cut_count, warnings, _cg_local) =
-        build_main_component_brep_with_cg(mc, precision, fallback_mesh, fallback_props);
+        build_main_component_brep_with_cg(mc, precision, fallback_mesh, fallback_props, &[]);
     (mesh, props, cut_count, warnings)
 }
 
@@ -57,6 +57,7 @@ pub(crate) fn build_main_component_brep_with_cg(
     precision: u8,
     fallback_mesh: CadMesh,
     fallback_props: PhysicalProps,
+    skip_opening_ids: &[pv_model::NodeId],
 ) -> (CadMesh, PhysicalProps, usize, Vec<String>, Option<[f64; 3]>) {
     let mut warnings = Vec::new();
     let raw_body = match build_main_component_body(mc) {
@@ -69,7 +70,8 @@ pub(crate) fn build_main_component_brep_with_cg(
             return (fallback_mesh, fallback_props, 0, warnings, None);
         }
     };
-    let (cut_body, cut_count) = cut_nozzles_on_main_body(mc, raw_body, &mut warnings);
+    let (cut_body, cut_count) =
+        cut_nozzles_on_main_body_with_skip(mc, raw_body, &mut warnings, skip_opening_ids);
 
     let mesh = match body_to_cad_mesh(&cut_body, precision) {
         Ok(m) if !m.vertices.is_empty() && !m.indices.is_empty() => m,

@@ -1,23 +1,24 @@
 //! 标准化 BOM 附属件明细聚合器（管口/法兰/鞍座/管束/支座/梯台/安全附件等）
 
 use super::builder::apply_conformance_mark;
+use super::std_attachments_bom::{
+    push_coil_supports_bom, push_lifting_lug_bom, push_manhole_baffle_bom, push_support_leg_bom,
+    push_support_lug_bom,
+};
 use super::{BomCategory, BomItem, WeightSource};
 use crate::material::{MaterialGroup, parse_material};
 use pv_kernel::EvaluatedScene;
 use pv_lining::compute_extended_bolt_length;
 use pv_model::{
-    Attachment, AttachmentKind, AxialDatum, LegType, LiftingLugKind, NodeId, PvDocument,
-    SafetyReliefKind, SightGlassKind, TowerInternalKind,
+    Attachment, AttachmentKind, AxialDatum, NodeId, PvDocument, SafetyReliefKind, SightGlassKind,
+    TowerInternalKind,
 };
 use pv_standards::{
-    EAR_LUG_SUPPORT_STANDARDS, EarLugActual, FlangeStandard, FlangeType, LegSupportActual,
-    LiftingLugActual, ManholeHandholeActual, SaddleActual, SightGlassActual, StandardConformance,
-    StandardsCatalog, check_ear_lug_conformance, check_elbow_conformance,
-    check_leg_support_conformance, check_lifting_lug_conformance,
+    FlangeStandard, FlangeType, ManholeHandholeActual, SaddleActual, SightGlassActual,
+    StandardConformance, StandardsCatalog, check_elbow_conformance,
     check_manhole_handhole_conformance, check_pipe_flange_conformance,
     check_pipe_gasket_conformance, check_saddle_conformance, check_sight_glass_conformance,
-    check_stiffening_ring_conformance, find_ear_lug_detail_by_code, find_elbow,
-    find_gasket_standard, find_leg_support_detail, find_structural_section,
+    check_stiffening_ring_conformance, find_elbow, find_gasket_standard, find_structural_section,
 };
 use std::collections::BTreeSet;
 
@@ -61,6 +62,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
         }
     };
 
+    let att_cls_for_baffle = att_cls.clone();
     match &att.kind {
         AttachmentKind::Nozzle {
             dn_mm,
@@ -686,6 +688,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     });
                 }
             }
+            push_manhole_baffle_bom(ctx, att, *dn_mm, att_cls_for_baffle);
         }
         AttachmentKind::Saddle {
             wrap_angle_deg,
@@ -821,211 +824,13 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             });
         }
         AttachmentKind::SupportLug { count, .. } => {
-            let ear_rec = EAR_LUG_SUPPORT_STANDARDS
-                .iter()
-                .find(|r| att.name.contains(r.model_code));
-            let ear_detail = ear_rec.and_then(|r| find_ear_lug_detail_by_code(r.model_code));
-            let ear_conf = check_ear_lug_conformance(
-                ear_rec,
-                ear_detail,
-                EarLugActual::default(),
-                att_std_ov.as_ref(),
-            );
-            let (wt, mut src) = if let Some(rec) = ear_rec {
-                (
-                    rec.unit_weight_kg * f64::from(*count),
-                    WeightSource::StandardTable {
-                        standard: format!("{} {} ×{count}", rec.full_standard(), rec.model_code),
-                    },
-                )
-            } else {
-                ctx.warnings.push(format!(
-                    "耳座「{}」名称未匹配 NB/T 47065.3 标准代号，BOM 暂按 3D 几何估算重，请人工核定单重",
-                    att.name
-                ));
-                (att_props.weight_kg, WeightSource::GeometricFallback)
-            };
-            let mut ear_remarks = String::new();
-            apply_conformance_mark(&ear_conf, &mut src, &mut ear_remarks, true);
-            ctx.items.push(BomItem {
-                node_id: att.id,
-                name: att.name.clone(),
-                category: BomCategory::SupportAndRing,
-                material: att_cls.normalized_grade,
-                material_group: att_cls.group,
-                spec: att.kind.spec_description(),
-                cutting_size: format!("耳座组件 ×{count}"),
-                quantity: *count,
-                spare_quantity: 0,
-                unit_weight_kg: wt / f64::from((*count).max(1)),
-                total_weight_kg: wt,
-                weight_source: src,
-                outer_area_m2: att_props.outer_area_m2,
-                inner_area_m2: 0.0,
-                internal_volume_m3: 0.0,
-                process_route: "下料→组焊→涂装".to_string(),
-                nozzle_group: None,
-                is_standard_purchased: false,
-                bolt_count: None,
-                extended_bolt_length_mm: None,
-                remarks: ear_remarks,
-                standard_status: ear_conf,
-            });
+            push_support_lug_bom(ctx, att, &att_props, att_cls, att_std_ov.as_ref(), *count);
         }
-        AttachmentKind::SupportLeg {
-            leg_type,
-            count,
-            section_size_mm,
-            leg_height_mm,
-            ..
-        } => {
-            let grp = match leg_type {
-                LegType::TypeA => "A",
-                LegType::TypeC => "C",
-            };
-            let leg_rec = StandardsCatalog::find_leg_support(grp, *section_size_mm);
-            let leg_detail = leg_rec.and_then(|r| {
-                let official_type = if r.section_spec.contains('Φ') {
-                    "B"
-                } else if r.section_spec.contains('H') || r.series_group == "C" {
-                    "C"
-                } else {
-                    "A"
-                };
-                find_leg_support_detail(official_type, parent_dn)
-            });
-            let leg_conf = check_leg_support_conformance(
-                leg_rec,
-                leg_detail,
-                LegSupportActual {
-                    section_size_mm: Some(*section_size_mm),
-                    height_mm: Some(*leg_height_mm),
-                    base_width_mm: None,
-                },
-                att_std_ov.as_ref(),
-            );
-            let (wt, mut src) = if let Some(rec) = leg_rec {
-                (
-                    rec.unit_weight_kg * f64::from(*count),
-                    WeightSource::StandardTable {
-                        standard: format!(
-                            "{} {} ({})",
-                            rec.full_standard(),
-                            rec.model_code,
-                            rec.section_spec
-                        ),
-                    },
-                )
-            } else {
-                (att_props.weight_kg, WeightSource::GeometricFallback)
-            };
-            let mut leg_remarks = String::new();
-            apply_conformance_mark(&leg_conf, &mut src, &mut leg_remarks, true);
-            ctx.items.push(BomItem {
-                node_id: att.id,
-                name: att.name.clone(),
-                category: BomCategory::SupportAndRing,
-                material: att_cls.normalized_grade,
-                material_group: att_cls.group,
-                spec: att.kind.spec_description(),
-                cutting_size: format!("型材{section_size_mm:.0} L={leg_height_mm:.0}"),
-                quantity: *count,
-                spare_quantity: 0,
-                unit_weight_kg: wt / f64::from((*count).max(1)),
-                total_weight_kg: wt,
-                weight_source: src,
-                outer_area_m2: att_props.outer_area_m2,
-                inner_area_m2: 0.0,
-                internal_volume_m3: 0.0,
-                process_route: "型材下料→组焊→涂装".to_string(),
-                nozzle_group: None,
-                is_standard_purchased: false,
-                bolt_count: None,
-                extended_bolt_length_mm: None,
-                remarks: leg_remarks,
-                standard_status: leg_conf,
-            });
+        AttachmentKind::SupportLeg { .. } => {
+            push_support_leg_bom(ctx, att, &att_props, att_cls, att_std_ov.as_ref());
         }
-        AttachmentKind::LiftingLug {
-            lug_kind,
-            count,
-            rated_load_ton,
-            projection_mm,
-            sling_angle_deg,
-            device_dn_mm,
-            pin_shaft_dia_mm,
-            ..
-        } => {
-            let code = match lug_kind {
-                LiftingLugKind::PlateSide => "SP",
-                LiftingLugKind::TrunnionShaft => "AX",
-                LiftingLugKind::TopPlate => "TP",
-                LiftingLugKind::TailLug => "TL",
-            };
-            // 吊装细部随 BOM 明细透出：吊索角（影响单耳载荷）、设备 DN（L₂/C 计算输入）与销轴径（挤压校核输入）
-            let mut lifting_detail = String::new();
-            if *sling_angle_deg > 0.0 {
-                lifting_detail.push_str(&format!(" θ{sling_angle_deg:.0}°"));
-            }
-            if *device_dn_mm > 0.0 {
-                lifting_detail.push_str(&format!(" DN{device_dn_mm:.0}"));
-            }
-            if *pin_shaft_dia_mm > 0.0 {
-                lifting_detail.push_str(&format!(" 销轴Φ{pin_shaft_dia_mm:.0}"));
-            }
-            let lug_rec = StandardsCatalog::find_lifting_lug(code, *rated_load_ton);
-            let lug_conf = check_lifting_lug_conformance(
-                lug_rec,
-                LiftingLugActual {
-                    projection_mm: (*projection_mm > 0.0).then_some(*projection_mm),
-                    thickness_or_dia_mm: None,
-                    pin_hole_dia_mm: None,
-                },
-                att_std_ov.as_ref(),
-            );
-            let (wt, mut src) = if let Some(rec) = lug_rec {
-                (
-                    rec.unit_weight_kg * f64::from(*count),
-                    WeightSource::StandardTable {
-                        standard: format!(
-                            "{} {}-{:.0}t",
-                            rec.full_standard(),
-                            rec.lug_code,
-                            rec.rated_load_ton
-                        ),
-                    },
-                )
-            } else {
-                (att_props.weight_kg, WeightSource::GeometricFallback)
-            };
-            let mut lug_remarks = String::new();
-            apply_conformance_mark(&lug_conf, &mut src, &mut lug_remarks, true);
-            ctx.items.push(BomItem {
-                node_id: att.id,
-                name: att.name.clone(),
-                category: BomCategory::SupportAndRing,
-                material: att_cls.normalized_grade,
-                material_group: att_cls.group,
-                spec: att.kind.spec_description(),
-                cutting_size: format!(
-                    "{code}-{rated_load_ton:.0}t 外伸{projection_mm:.0}{lifting_detail}"
-                ),
-                quantity: *count,
-                spare_quantity: 0,
-                unit_weight_kg: wt / f64::from((*count).max(1)),
-                total_weight_kg: wt,
-                weight_source: src,
-                outer_area_m2: att_props.outer_area_m2,
-                inner_area_m2: 0.0,
-                internal_volume_m3: 0.0,
-                process_route: "下料→机加孔→组焊".to_string(),
-                nozzle_group: None,
-                is_standard_purchased: false,
-                bolt_count: None,
-                extended_bolt_length_mm: None,
-                remarks: lug_remarks,
-                standard_status: lug_conf,
-            });
+        AttachmentKind::LiftingLug { .. } => {
+            push_lifting_lug_bom(ctx, att, &att_props, att_cls, att_std_ov.as_ref());
         }
         AttachmentKind::SightGlass {
             glass_kind,
@@ -1817,6 +1622,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 remarks: String::new(),
                 standard_status: StandardConformance::default(),
             });
+            push_coil_supports_bom(ctx, att, *gap_or_pipe_dn_mm);
         }
         AttachmentKind::AgitatorAssembly {
             shaft_diameter_mm,

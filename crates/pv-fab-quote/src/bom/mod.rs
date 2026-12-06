@@ -9,6 +9,7 @@ mod builder;
 mod builder_attachments;
 mod helpers;
 mod render;
+mod std_attachments_bom;
 #[cfg(test)]
 mod tests;
 

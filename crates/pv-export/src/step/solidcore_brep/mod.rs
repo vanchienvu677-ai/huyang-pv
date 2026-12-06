@@ -16,7 +16,7 @@ use glam::{Mat4, Vec3};
 use pv_kernel::EvaluatedScene;
 use pv_kernel::brep::{
     IDENTITY_F64, SolidcoreRecord, assembly_frame_quat_brep, build_main_component_body,
-    build_nozzle_bodies, build_other_attachment_body, cut_nozzles_on_main_body,
+    build_nozzle_bodies, build_other_attachment_body, cut_nozzles_on_main_body_for_document,
     ensure_solidcore_session, make_hollow_cylinder_body, mat4_to_rigid_col_major_f64,
 };
 use pv_model::{AttachmentKind, MainComponentKind, MfgStage, NodeId, PartVisual, PvDocument};
@@ -143,7 +143,8 @@ pub(crate) fn export_step_with_solidcore(
             let mut mc_bodies = Vec::new();
             match build_main_component_body(mc) {
                 Ok(raw_body) => {
-                    let (cut_body, cuts) = cut_nozzles_on_main_body(mc, raw_body, &mut warnings);
+                    let (cut_body, cuts) =
+                        cut_nozzles_on_main_body_for_document(doc, mc, raw_body, &mut warnings);
                     total_cut_nozzles += cuts;
                     match cut_body.to_record() {
                         Ok((record, _)) => mc_bodies.push(PendingBody {

@@ -102,14 +102,8 @@ pub(super) fn build_process_attachment_ext(
                     );
                 }
                 InternalBaffleKind::DistributorPipe => {
-                    let pipe_sz = sz.min(r * 1.85);
-                    let pipe_r = (pipe_sz * 0.08).clamp(20.0, 75.0);
-                    let pipe = make_solid_cylinder(pipe_r, pipe_sz, 16);
-                    let to_radial = Quat::from_rotation_arc(Vec3::Z, -Vec3::X);
-                    local_mesh.append_transformed(
-                        &pipe,
-                        rot * Mat4::from_translation(Vec3::new(r, 0.0, z_pos))
-                            * Mat4::from_quat(to_radial),
+                    local_mesh = super::coil_taper::build_distributor_or_elbow(
+                        &att.name, shell_r_in, sz, thk, z_pos, ang, &att_extra,
                     );
                 }
                 InternalBaffleKind::CenterStandpipe => {
@@ -644,6 +638,8 @@ pub(super) fn build_process_attachment_ext(
                         &bonnet,
                         Mat4::from_translation(Vec3::new(0.0, 0.0, proj)),
                     );
+                    let sv_det = super::supports_std::build_safety_valve_upper_details(r_out, proj);
+                    local_mesh.append_transformed(&sv_det, Mat4::IDENTITY);
                     let outlet = make_solid_cylinder(out_r_out, 130.0, 18);
                     let to_side = Quat::from_rotation_arc(Vec3::Z, Vec3::X);
                     local_mesh.append_transformed(
@@ -688,6 +684,9 @@ pub(super) fn build_process_attachment_ext(
                         &bonnet,
                         Mat4::from_translation(Vec3::new(0.0, 0.0, proj + 68.0)),
                     );
+                    let sv_det =
+                        super::supports_std::build_safety_valve_upper_details(r_out, proj + 68.0);
+                    local_mesh.append_transformed(&sv_det, Mat4::IDENTITY);
                     let outlet = make_solid_cylinder(out_r_out, 130.0, 18);
                     let to_side = Quat::from_rotation_arc(Vec3::Z, Vec3::X);
                     local_mesh.append_transformed(
@@ -804,8 +803,15 @@ pub(super) fn build_process_attachment_ext(
                     let att_extra = doc.get_attachment_extra(att.id);
                     let pipe_r = ((*gap_or_pipe_dn_mm * 0.5) as f32).clamp(14.0, 90.0);
                     let pitch = (*coil_pitch_mm as f32).max(pipe_r * 2.2);
-                    let is_half = att_extra.coil_radius_mm <= 40.0 || att_extra.coil_half_pipe;
-                    let (coil, coil_r) = super::coil_taper::build_coil(
+                    let is_half = super::coil_taper::is_coil_half_pipe(&att_extra);
+                    let coil_ports = super::coil_taper::collect_coil_nozzle_ports(
+                        doc,
+                        parent,
+                        *axial_start_mm,
+                        *jacket_length_mm,
+                        parent_radius_mm,
+                    );
+                    let (coil_mesh, coil_r) = super::coil_taper::build_coil_with_stubs(
                         &parent.kind,
                         z0,
                         j_len,
@@ -813,33 +819,21 @@ pub(super) fn build_process_attachment_ext(
                         pipe_r,
                         parent_radius_mm,
                         &att_extra,
+                        &coil_ports,
                     );
-                    let in_rad = (att_extra.coil_inlet_angle_deg as f32).to_radians();
-                    local_mesh.append_transformed(&coil, Mat4::IDENTITY);
-                    // 进出口径向接管短管及连接法兰示意
-                    let out_rad = (att_extra.coil_outlet_angle_deg as f32).to_radians();
-                    for (z_stub, ang_stub) in [(z0, in_rad), (z0 + j_len, out_rad)] {
-                        let r_stub_base = if att_extra.coil_inside {
-                            coil_r
-                        } else {
-                            coil_r.max(parent_radius_mm as f32)
-                        };
-                        let stub_l = if att_extra.coil_inside {
-                            (parent_radius_mm as f32 - coil_r + 180.0).clamp(150.0, 600.0)
-                        } else {
-                            160.0
-                        };
-                        let stub = make_box(stub_l, pipe_r * 1.4, pipe_r * 1.4);
-                        local_mesh.append_transformed(
-                            &stub,
-                            Mat4::from_translation(Vec3::new(0.0, 0.0, z_stub))
-                                * Mat4::from_rotation_z(ang_stub)
-                                * Mat4::from_translation(Vec3::new(
-                                    r_stub_base + stub_l * 0.5,
-                                    0.0,
-                                    0.0,
-                                )),
+                    local_mesh.append_transformed(&coil_mesh, Mat4::IDENTITY);
+                    if att_extra.coil_support_count > 0 {
+                        let clips = super::supports_std::build_coil_support_clips_mesh(
+                            &parent.kind,
+                            parent_radius_mm,
+                            z0,
+                            j_len,
+                            pipe_r,
+                            att_extra.coil_inlet_angle_deg,
+                            pitch,
+                            att_extra.coil_support_count,
                         );
+                        local_mesh.append_transformed(&clips, Mat4::IDENTITY);
                     }
                     let turns = (j_len / pitch).max(1.0);
                     let coil_len_m = f64::from(turns) * PI * (f64::from(coil_r) * 2.0) / 1000.0;

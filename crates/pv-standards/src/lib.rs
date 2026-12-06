@@ -17,8 +17,11 @@ pub mod heat_exchanger_tables;
 pub mod huyang_enterprise;
 pub mod huyang_flange_weights;
 pub mod instrumentation_safety;
+pub mod lifting_lug_ext;
 pub mod lining_parts;
 pub mod lug_details;
+pub mod manhole_ext;
+pub mod manhole_mech_std;
 pub mod material_density;
 pub mod pipe_fittings;
 pub mod platform;
@@ -140,6 +143,7 @@ pub use instrumentation_safety::{
     find_breather_arrestor, find_level_gauge, find_rupture_disc, find_safety_valve,
     find_tank_hatch,
 };
+pub use lifting_lug_ext::{SP_LUG_COMBO_STANDARDS, SpLugComboRecord, find_sp_lug_combo};
 pub use lining_parts::{
     LINING_FLANGE_SPECS, LINING_MATERIAL_DENSITY_KG_M3, LiningFlangeSpec, VENT_HOLE_BOSS_SPECS,
     VentHoleBossSpec, calc_lined_bolt_length_mm, find_lining_flange_spec, find_vent_hole_boss,
@@ -149,6 +153,9 @@ pub use lug_details::{
     AP_LUG_DETAIL_STANDARDS, AX_LUG_DETAIL_STANDARDS, ApLugDetailRecord, AxLugDetailRecord,
     HP_LUG_DETAIL_STANDARDS, PlateLugDetailRecord, TP_LUG_DETAIL_STANDARDS, find_ap_lug_detail,
     find_ax_lug_detail, find_hp_lug_detail, find_tp_lug_detail,
+};
+pub use manhole_mech_std::{
+    MANHOLE_MECH_DIM_STANDARDS, ManholeMechDimRecord, find_manhole_mech_dims,
 };
 pub use material_density::{AUSTENITIC_STAINLESS_DENSITY_KG_M3, CARBON_STEEL_DENSITY_KG_M3};
 pub use pipe_fittings::{

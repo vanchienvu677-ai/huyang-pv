@@ -1,4 +1,4 @@
-//! 人孔启闭机构示意三维网格。启闭机构细部尺寸尚无可溯源的标准数据，网格仅用于外观预览。
+//! 人孔启闭机构分档标准三维网格（按 HG/T 21514~21526-2014 机械尺寸分档查表生成）。
 //!
 //! 局部坐标系约定（由 `nozzle.rs` 传入）：
 //! - `+Z`: 人孔外伸轴向（由容器壳体指向法兰端面与盲盖外侧）
@@ -21,6 +21,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 pub(super) fn build_manhole_mechanism_kinematic(
     open_mechanism: &str,
     open_dir: &str,
+    dn_mm: f64,
     flg_ro: f32,
     r_out: f32,
     pipe_end: f32,
@@ -30,11 +31,20 @@ pub(super) fn build_manhole_mechanism_kinematic(
     arm_rise_mm: f32,
     open_angle_deg: f32,
 ) -> (CadMesh, Mat4) {
+    let mech_dims = pv_standards::find_manhole_mech_dims(dn_mm.round().max(100.0) as u32);
+    let sleeve_r = (mech_dims.davit_sleeve_od_mm * 0.5) as f32;
+    let arm_r = (mech_dims.davit_arm_od_mm * 0.5) as f32;
+    let screw_r = (mech_dims.davit_screw_dia_mm * 0.5) as f32;
+    let sleeve_off = mech_dims.davit_sleeve_offset_mm as f32;
+    let handle_span = mech_dims.handle_span_mm as f32;
+    let handle_r = (mech_dims.handle_rod_dia_mm * 0.5) as f32;
+
     let mut static_mesh = CadMesh::default();
     let mut moving_mesh = CadMesh::default();
-    let side_x: f32 = if open_dir.contains("左") { -1.0 } else { 1.0 };
-    let is_horizontal_davit = open_mechanism.contains("水平吊盖") || open_dir.contains("水平");
-    let is_vertical_davit = !is_horizontal_davit && open_mechanism.contains("垂直吊盖");
+    let side_x: f32 = if open_dir.contains('左') { -1.0 } else { 1.0 };
+    // 严格以标准机构类型路由；避免 "水平转臂" 的开盖方位标签误劫持回转盖或垂直吊盖
+    let is_horizontal_davit = open_mechanism.contains("水平吊盖");
+    let is_vertical_davit = open_mechanism.contains("垂直吊盖");
     let is_quick_open = open_mechanism.contains("快开");
     let is_atmospheric_cover = open_mechanism.contains("常压盲盖");
 
@@ -45,14 +55,18 @@ pub(super) fn build_manhole_mechanism_kinematic(
     let open_rad = clamped_deg.to_radians();
 
     let cover_open_xform = if is_horizontal_davit {
-        let sleeve_x = side_x * (flg_ro + 34.0);
+        let sleeve_x = side_x * (flg_ro + sleeve_off);
         let sleeve_z0 = pipe_end - 95.0;
         let sleeve_len = (proj - sleeve_z0 + 18.0).max(125.0);
 
         let brace_x0 = side_x * (r_out - 2.0);
         let brace_x1 = sleeve_x;
         let brace_w = (brace_x1 - brace_x0).abs().max(24.0);
-        let brace = make_box(brace_w, 16.0, (sleeve_len * 0.72).max(80.0));
+        let brace = make_box(
+            brace_w,
+            mech_dims.hinge_ear_thk_mm as f32,
+            (sleeve_len * 0.72).max(80.0),
+        );
         static_mesh.append_transformed(
             &brace,
             Mat4::from_translation(Vec3::new(
@@ -62,13 +76,13 @@ pub(super) fn build_manhole_mechanism_kinematic(
             )),
         );
 
-        let sleeve = make_solid_cylinder(24.0, sleeve_len, 18);
+        let sleeve = make_solid_cylinder(sleeve_r, sleeve_len, 18);
         static_mesh.append_transformed(
             &sleeve,
             Mat4::from_translation(Vec3::new(sleeve_x, 0.0, sleeve_z0)),
         );
         for ring_z in [sleeve_z0 + 4.0, sleeve_z0 + sleeve_len - 12.0] {
-            let collar = make_solid_cylinder(32.0, 10.0, 18);
+            let collar = make_solid_cylinder(sleeve_r + 8.0, 10.0, 18);
             static_mesh.append_transformed(
                 &collar,
                 Mat4::from_translation(Vec3::new(sleeve_x, 0.0, ring_z)),
@@ -79,7 +93,7 @@ pub(super) fn build_manhole_mechanism_kinematic(
         let bend_r = 105.0_f32.min((arm_z - (sleeve_z0 + sleeve_len) + 30.0).max(55.0));
         let arm_pts =
             build_bent_arm_path_xz(sleeve_x, sleeve_z0 + 12.0, arm_z, 0.0, bend_r, side_x, 12);
-        let arm_pipe = make_swept_rod_mesh(&arm_pts, 18.0, 14);
+        let arm_pipe = make_swept_rod_mesh(&arm_pts, arm_r, 14);
         moving_mesh.append_transformed(&arm_pipe, Mat4::IDENTITY);
 
         let hook_ring_h = 46.0_f32;
@@ -88,27 +102,27 @@ pub(super) fn build_manhole_mechanism_kinematic(
             Vec3::new(0.0, 0.0, cover_z1),
             28.0,
             hook_ring_h,
-            8.5,
+            handle_r,
             0.0,
         );
         let hook_rod_z0 = cover_z1 + hook_ring_h - 8.0;
         let hook_rod_len = (arm_z - hook_rod_z0 + 52.0).max(55.0);
-        let hook_rod = make_solid_cylinder(10.0, hook_rod_len, 12);
+        let hook_rod = make_solid_cylinder(screw_r, hook_rod_len, 12);
         moving_mesh.append_transformed(
             &hook_rod,
             Mat4::from_translation(Vec3::new(0.0, 0.0, hook_rod_z0)),
         );
-        let washer = make_solid_cylinder(22.0, 5.0, 16);
+        let washer = make_solid_cylinder(screw_r * 2.1, 5.0, 16);
         moving_mesh.append_transformed(
             &washer,
             Mat4::from_translation(Vec3::new(0.0, 0.0, arm_z + 18.0)),
         );
-        let nut1 = make_solid_cylinder(19.0, 16.0, 6);
+        let nut1 = make_solid_cylinder(screw_r * 1.85, 16.0, 6);
         moving_mesh.append_transformed(
             &nut1,
             Mat4::from_translation(Vec3::new(0.0, 0.0, arm_z + 23.0)),
         );
-        let nut2 = make_solid_cylinder(19.0, 14.0, 6);
+        let nut2 = make_solid_cylinder(screw_r * 1.85, 14.0, 6);
         moving_mesh.append_transformed(
             &nut2,
             Mat4::from_translation(Vec3::new(0.0, 0.0, arm_z + 40.0)),
@@ -118,9 +132,9 @@ pub(super) fn build_manhole_mechanism_kinematic(
             append_u_ring_on_z_face(
                 &mut moving_mesh,
                 Vec3::new(0.0, sy * (flg_ro * 0.48), cover_z1),
-                48.0,
+                handle_span,
                 42.0,
-                8.0,
+                handle_r,
                 0.0,
             );
         }
@@ -134,7 +148,7 @@ pub(super) fn build_manhole_mechanism_kinematic(
             Mat4::IDENTITY
         }
     } else if is_vertical_davit {
-        let sleeve_x = side_x * (flg_ro + 38.0);
+        let sleeve_x = side_x * (flg_ro + sleeve_off + 2.0);
         let sleeve_z = pipe_end + flg_h * 0.5;
         let sleeve_y0 = -75.0_f32;
         let sleeve_len = 150.0_f32;
@@ -148,13 +162,13 @@ pub(super) fn build_manhole_mechanism_kinematic(
             Mat4::from_translation(Vec3::new(0.5 * (brace_x0 + sleeve_x), 0.0, sleeve_z)),
         );
 
-        let sleeve = make_solid_cylinder(24.0, sleeve_len, 18);
+        let sleeve = make_solid_cylinder(sleeve_r, sleeve_len, 18);
         static_mesh.append_transformed(
             &sleeve,
             Mat4::from_translation(Vec3::new(sleeve_x, sleeve_y0, sleeve_z)) * rot_z_to_y,
         );
         for ring_y in [sleeve_y0 + 6.0, sleeve_y0 + sleeve_len - 14.0] {
-            let collar = make_solid_cylinder(32.0, 10.0, 18);
+            let collar = make_solid_cylinder(sleeve_r + 8.0, 10.0, 18);
             static_mesh.append_transformed(
                 &collar,
                 Mat4::from_translation(Vec3::new(sleeve_x, ring_y, sleeve_z)) * rot_z_to_y,
@@ -173,7 +187,7 @@ pub(super) fn build_manhole_mechanism_kinematic(
             side_x,
             12,
         );
-        let arm_pipe = make_swept_rod_mesh(&arm_pts, 18.0, 14);
+        let arm_pipe = make_swept_rod_mesh(&arm_pts, arm_r, 14);
         moving_mesh.append_transformed(&arm_pipe, Mat4::IDENTITY);
 
         let lug_base_y = flg_ro - 2.0;
@@ -183,26 +197,26 @@ pub(super) fn build_manhole_mechanism_kinematic(
             Vec3::new(0.0, lug_base_y, cover_mid_z),
             26.0,
             lug_h,
-            8.5,
+            handle_r,
         );
         let rod_y0 = lug_base_y + lug_h - 8.0;
         let rod_len = (arm_top_y - rod_y0 + 48.0).max(52.0);
-        let hook_rod = make_solid_cylinder(10.0, rod_len, 12);
+        let hook_rod = make_solid_cylinder(screw_r, rod_len, 12);
         moving_mesh.append_transformed(
             &hook_rod,
             Mat4::from_translation(Vec3::new(0.0, rod_y0, cover_mid_z)) * rot_z_to_y,
         );
-        let washer = make_solid_cylinder(22.0, 5.0, 16);
+        let washer = make_solid_cylinder(screw_r * 2.1, 5.0, 16);
         moving_mesh.append_transformed(
             &washer,
             Mat4::from_translation(Vec3::new(0.0, arm_top_y + 18.0, cover_mid_z)) * rot_z_to_y,
         );
-        let nut1 = make_solid_cylinder(19.0, 16.0, 6);
+        let nut1 = make_solid_cylinder(screw_r * 1.85, 16.0, 6);
         moving_mesh.append_transformed(
             &nut1,
             Mat4::from_translation(Vec3::new(0.0, arm_top_y + 23.0, cover_mid_z)) * rot_z_to_y,
         );
-        let nut2 = make_solid_cylinder(19.0, 14.0, 6);
+        let nut2 = make_solid_cylinder(screw_r * 1.85, 14.0, 6);
         moving_mesh.append_transformed(
             &nut2,
             Mat4::from_translation(Vec3::new(0.0, arm_top_y + 40.0, cover_mid_z)) * rot_z_to_y,
@@ -212,9 +226,9 @@ pub(super) fn build_manhole_mechanism_kinematic(
             append_u_ring_on_z_face(
                 &mut moving_mesh,
                 Vec3::new(sx * (flg_ro * 0.36), -flg_ro * 0.28, cover_z1),
-                44.0,
+                handle_span,
                 40.0,
-                8.0,
+                handle_r,
                 FRAC_PI_2,
             );
         }
@@ -249,7 +263,7 @@ pub(super) fn build_manhole_mechanism_kinematic(
             &hub,
             Mat4::from_translation(Vec3::new(0.0, 0.0, wheel_z - 11.0)),
         );
-        let wheel_r = (flg_ro * 0.42).clamp(95.0, 155.0);
+        let wheel_r = (mech_dims.handwheel_od_mm as f32 * 0.5).clamp(95.0, 170.0);
         let rim =
             make_closed_torus_mesh(Vec3::new(0.0, 0.0, wheel_z), Vec3::Z, wheel_r, 11.0, 28, 12);
         moving_mesh.append_transformed(&rim, Mat4::IDENTITY);
@@ -319,7 +333,7 @@ pub(super) fn build_manhole_mechanism_kinematic(
     (static_mesh, cover_open_xform)
 }
 
-/// 回转盖铰链（拆分固定耳板/销轴与随盲盖旋转的连臂），返回销轴转轴中心 `(pin_x, 0, pin_z)`。
+/// 回转盖铰链（外置旋转立柱、固定双耳板、销轴及盲盖背面上下双平行拉杆转臂），返回销轴中心。
 #[allow(clippy::too_many_arguments)]
 fn append_hinge_assembly_split(
     static_mesh: &mut CadMesh,
@@ -331,47 +345,71 @@ fn append_hinge_assembly_split(
     cover_z0: f32,
     cover_h: f32,
 ) -> Vec3 {
-    let pin_x = side_x * (flg_ro + 34.0);
+    let pin_x = side_x * (flg_ro + 48.0);
     let pin_z = cover_z0 + cover_h * 0.5;
     let rot_z_to_y = Mat4::from_quat(Quat::from_rotation_arc(Vec3::Z, Vec3::Y));
 
-    let ear_len = 52.0_f32;
-    let ear_x = side_x * (flg_ro + 16.0);
-    for sy in [-20.0_f32, 20.0_f32] {
-        let flg_ear = make_box(ear_len, 14.0, flg_h.min(28.0));
+    // 1. 法兰侧固定双耳板与外置支撑立柱（跨接主法兰至铰链销轴套筒）
+    let ear_len = 72.0_f32;
+    let ear_x = side_x * (flg_ro + 20.0);
+    let col_h = (pin_z - pipe_end + 18.0).max(34.0);
+    let col_post = make_solid_cylinder(15.0, col_h, 16);
+    static_mesh.append_transformed(
+        &col_post,
+        Mat4::from_translation(Vec3::new(pin_x, 0.0, pipe_end - 4.0)),
+    );
+    for sy in [-24.0_f32, 24.0_f32] {
+        let flg_ear = make_box(ear_len, 12.0, flg_h.min(28.0));
         static_mesh.append_transformed(
             &flg_ear,
             Mat4::from_translation(Vec3::new(ear_x, sy, pipe_end + flg_h * 0.5)),
         );
-        let pin_lug = make_box(32.0, 14.0, (pin_z - pipe_end + 14.0).max(28.0));
+        let pin_lug = make_box(36.0, 12.0, (pin_z - pipe_end + 14.0).max(30.0));
         static_mesh.append_transformed(
             &pin_lug,
             Mat4::from_translation(Vec3::new(
-                side_x * (flg_ro + 26.0),
+                side_x * (flg_ro + 38.0),
                 sy,
                 0.5 * (pipe_end + pin_z),
             )),
         );
     }
 
-    let cov_arm = make_box(54.0, 20.0, cover_h.min(24.0));
+    // 2. HG/T 21518 回转盖双平行长转臂拉杆：自盲盖背面上表面跨向铰链套筒，加横向连桥与端套
+    let arm_start_x = side_x * (flg_ro * 0.12);
+    let arm_len = (pin_x - arm_start_x).abs().max(60.0);
+    let arm_mid_x = 0.5 * (arm_start_x + pin_x);
+    let arm_z = (cover_z0 + cover_h + 7.0).max(pin_z);
+    for sy in [-24.0_f32, 24.0_f32] {
+        let arm = make_box(arm_len, 12.0, 14.0);
+        moving_mesh.append_transformed(
+            &arm,
+            Mat4::from_translation(Vec3::new(arm_mid_x, sy, arm_z)),
+        );
+        let sleeve = make_solid_cylinder(13.0, 16.0, 14);
+        moving_mesh.append_transformed(
+            &sleeve,
+            Mat4::from_translation(Vec3::new(pin_x, sy - 8.0, pin_z)) * rot_z_to_y,
+        );
+    }
+    let bridge = make_box(18.0, 60.0, 12.0);
     moving_mesh.append_transformed(
-        &cov_arm,
-        Mat4::from_translation(Vec3::new(side_x * (flg_ro + 17.0), 0.0, pin_z)),
+        &bridge,
+        Mat4::from_translation(Vec3::new(arm_start_x + side_x * 16.0, 0.0, arm_z)),
     );
 
-    let pin_len = 74.0_f32;
-    let pin = make_solid_cylinder(11.0, pin_len, 14);
+    let pin_len = 84.0_f32;
+    let pin = make_solid_cylinder(10.0, pin_len, 14);
     static_mesh.append_transformed(
         &pin,
         Mat4::from_translation(Vec3::new(pin_x, -pin_len * 0.5, pin_z)) * rot_z_to_y,
     );
-    let cap = make_solid_cylinder(16.0, 8.0, 14);
+    let cap = make_solid_cylinder(15.0, 8.0, 14);
     static_mesh.append_transformed(
         &cap,
         Mat4::from_translation(Vec3::new(pin_x, pin_len * 0.5 - 2.0, pin_z)) * rot_z_to_y,
     );
-    let bot_washer = make_solid_cylinder(15.0, 6.0, 14);
+    let bot_washer = make_solid_cylinder(14.0, 6.0, 14);
     static_mesh.append_transformed(
         &bot_washer,
         Mat4::from_translation(Vec3::new(pin_x, -pin_len * 0.5 - 2.0, pin_z)) * rot_z_to_y,
@@ -706,7 +744,7 @@ fn append_u_ring_on_y_top(
 }
 
 /// 沿任意 3D 折线扫掠生成严格水密闭合的圆形截面管/杆实体（Parallel-Transport 无扭转标架 + 两端封盖）
-fn make_swept_rod_mesh(path: &[Vec3], radius: f32, radial_segs: usize) -> CadMesh {
+pub(super) fn make_swept_rod_mesh(path: &[Vec3], radius: f32, radial_segs: usize) -> CadMesh {
     let mut mesh = CadMesh::default();
     if path.len() < 2 || radius <= 0.0 || radial_segs < 3 {
         return mesh;
@@ -877,4 +915,33 @@ fn make_closed_torus_mesh(
         }
     }
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swivel_cover_with_horizontal_open_dir_is_not_hijacked_as_davit() -> Result<(), &'static str>
+    {
+        let (mesh, _) = build_manhole_mechanism_kinematic(
+            "回转盖",
+            "水平转臂",
+            500.0,
+            340.0,
+            262.0,
+            560.0,
+            603.0,
+            606.0,
+            640.0,
+            95.0,
+            0.0,
+        );
+        let aabb = mesh.compute_aabb();
+        // 真实回转盖无向上顶出 +95mm 的长悬臂立杆，Z 顶紧贴盲盖双臂（~690mm 内）且双臂外延跨过外置铰链立柱
+        if aabb.max[2] > 710.0 || aabb.max[0] < 385.0 {
+            return Err("回转盖应生成外置旋转立柱铰链并保留双平行转臂拉杆");
+        }
+        Ok(())
+    }
 }
