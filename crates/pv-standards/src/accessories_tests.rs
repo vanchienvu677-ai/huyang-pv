@@ -101,20 +101,11 @@ fn flange_json_all_facing_dims_and_stud_lengths_loaded() -> Result<(), &'static 
     assert_eq!(gb_lookup.target_standard, "GB/T 9124.1-2019");
     assert_eq!(gb_lookup.record.flange_od, wn_20592.flange_od);
 
-    if crate::vessel_flange::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
-        let vf =
-            StandardsCatalog::find_vessel_flange(crate::VesselFlangeType::TypeBFlatWeld, 16, 700)
-                .ok_or("vessel flange dn700")?;
-        let stud = vf.recommended_stud("MFM", 4.5);
-        assert!(stud.standard_length_mm > 2.0 * vf.thickness_c);
-    } else {
-        assert!(
-            StandardsCatalog::find_vessel_flange(crate::VesselFlangeType::TypeBFlatWeld, 16, 700,)
-                .is_none()
-        );
-    }
-    let vg =
-        crate::vessel_gaskets::find_vessel_gasket(crate::VesselGasketKind::SpiralWound, 700, None);
+    let vg = crate::vessel_gaskets::find_vessel_gasket(
+        crate::VesselGasketKind::SpiralWound,
+        700,
+        Some(16),
+    );
     assert!(vg.is_some());
 
     Ok(())

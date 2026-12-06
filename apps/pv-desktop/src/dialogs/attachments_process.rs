@@ -854,14 +854,7 @@ pub(super) fn try_show_process_attachment_dialog(
                         && let Some(dem) = StandardsCatalog::find_demister("SP")
                     {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("{} {}型：标准厚{:.0}mm / 堆密度{:.0}kg/m³", dem.full_standard(), dem.mesh_type, dem.thickness_mm, dem.bulk_density_kg_m3)).size(10.8).color(theme::ACCENT_DARK));
-                            if ui
-                                .small_button("按国标同步尺寸")
-                                .on_hover_text("按 HG/T 21618 丝网除沫器原表厚度回填单层厚")
-                                .clicked()
-                            {
-                                *layer_thickness_mm = dem.thickness_mm;
-                            }
+                            ui.label(RichText::new(format!("{} {} 型堆密度 {:.0} kg/m³", dem.full_standard(), dem.mesh_type, dem.bulk_density_kg_m3)).size(10.8).color(theme::ACCENT_DARK));
                         });
                     }
                     let ti_code = match internal_kind {
@@ -1639,8 +1632,8 @@ pub(super) fn try_show_process_attachment_dialog(
             let is_edit = edit_id.is_some();
             let btn = "确定";
             // 只在所属手孔分册内匹配；未命中时下方显式披露（图示为经验比例近似，标准号按所属分册标注）
-            let matched_hh =
-                StandardsCatalog::find_handhole(dn_mm.round() as u32, *pn_mpa, *is_quick_open);
+            let table_row = pv_standards::find_handhole_table_row(*dn_mm, *pn_mpa, *is_quick_open);
+            let matched_hh = table_row.map(|row| &row.assembly);
             let can_confirm_cell = std::cell::Cell::new(true);
             let act = crate::dialog_helpers::cad_floating_param_dialog(
                 ctx,
@@ -1701,11 +1694,11 @@ pub(super) fn try_show_process_attachment_dialog(
                                         ui.vertical(|ui| {
                                             ui.add(
                                                 egui::DragValue::new(pn_mpa)
-                                                    .range(0.25..=6.4)
+                                                    .range(0.0..=6.3)
                                                     .speed(0.1),
                                             );
                                             gh_quick_picks_row(ui, |ui| {
-                                                for p in [0.6, 1.0, 1.6, 2.5, 4.0] {
+                                                for p in [0.0, 0.25, 0.6, 1.0, 1.6, 2.5, 4.0, 6.3] {
                                                     let active = (*pn_mpa - p).abs() < 0.02;
                                                     if ui
                                                         .selectable_label(active, format!("{p}"))
@@ -1760,7 +1753,7 @@ pub(super) fn try_show_process_attachment_dialog(
                         let hh_h1 = matched_hh.map_or(110.0, |h| h.total_height_mm);
                         let hh_h3 = matched_hh.map_or(0.0, |h| h.h3_arm_mm);
                         let hh_h4 = matched_hh.map_or(0.0, |h| h.h4_face_mm);
-                        let hh_od = matched_hh.map_or(*dn_mm + 120.0, |h| h.flange_od_mm);
+                        let hh_od = table_row.map_or(*dn_mm + 120.0, |row| row.cover_od_mm);
                         let hh_bolts = matched_hh.map_or(8, |h| h.bolt_count);
                         diagrams::draw_manhole_handhole_detail(
                             ui.painter(),
@@ -1821,22 +1814,21 @@ pub(super) fn try_show_process_attachment_dialog(
                                     );
                                     gh_kv_chip(
                                         ui,
-                                        "法兰/螺孔",
+                                        "盖外径/紧固件",
                                         &format!(
-                                            "D={:.0} K={:.0} {}-Φ{:.0}",
-                                            hh.flange_od_mm,
-                                            hh.bolt_circle_mm,
-                                            hh.bolt_count,
-                                            hh.bolt_hole_dia_mm
+                                            "Φ{:.0} / {}",
+                                            table_row.map_or(0.0, |row| row.cover_od_mm),
+                                            hh.bolt_spec
                                         ),
                                         false,
                                     );
                                     gh_kv_chip(
                                         ui,
-                                        "高/垫片/重",
+                                        "H1/表列质量",
                                         &format!(
-                                            "H1={:.0} {} {:.1}kg",
-                                            hh.total_height_mm, hh.gasket_std, hh.mass_kg
+                                            "{:.0} mm / {:.1} kg（{}）",
+                                            hh.total_height_mm, hh.mass_kg,
+                                            table_row.map_or("材料待定", |row| row.material_classes)
                                         ),
                                         true,
                                     );

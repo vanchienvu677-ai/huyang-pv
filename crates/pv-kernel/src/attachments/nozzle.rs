@@ -671,7 +671,7 @@ pub(super) fn build_nozzle_attachment(
                             3.0,
                             0.0,
                         )
-                        .standard_length_mm
+                        .estimated_length_mm
                     });
                 let std_stud_len = if doc.lining.extend_bolts
                     && doc.lining.kind != pv_model::LiningKind::None

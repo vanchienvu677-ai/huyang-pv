@@ -608,6 +608,13 @@ pub fn draw_nozzle_table(
 /// 汇总当前设备所涉及的国家标准 / 行业标准完整引用（均含年号与《完整标准名称》）
 fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
     let mut refs: Vec<&'static str> = Vec::new();
+    let hx_citation = if pv_standards::gb151_project_standard(&doc.meta.design_code)
+        == pv_standards::GB151_LEGACY_STANDARD
+    {
+        "GB/T 151-2014 《热交换器》"
+    } else {
+        "GB/T 151-2026 《热交换器》"
+    };
     let mut push_unique = |item: &'static str| {
         if !refs.contains(&item) {
             refs.push(item);
@@ -625,7 +632,7 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
                     push_unique("GB/T 16749-2018 《压力容器波形膨胀节》");
                 }
                 MainComponentKind::Tubesheet { .. } => {
-                    push_unique("GB/T 151-2014 《热交换器》");
+                    push_unique(hx_citation);
                 }
                 MainComponentKind::SphereShell { .. } => {
                     push_unique("GB/T 12337-2014 《钢制球形储罐》");
@@ -693,7 +700,7 @@ fn collect_document_standard_citations(doc: &PvDocument) -> Vec<&'static str> {
                         }
                     }
                     AttachmentKind::TubeBundle { .. } => {
-                        push_unique("GB/T 151-2014 《热交换器》");
+                        push_unique(hx_citation);
                     }
                     AttachmentKind::LevelGauge { is_magnetic, .. } => {
                         if *is_magnetic {
@@ -1072,7 +1079,7 @@ mod tests {
     fn equipment_tech_notes_match_exchanger_tower_and_lining_templates() {
         let hx = presets::preset_3e_128_kettle_exchanger();
         let hx_notes = build_equipment_tech_notes(&hx, None, DrawingLanguage::Chinese).join("\n");
-        assert!(hx_notes.contains("GB/T 151-2014"));
+        assert!(hx_notes.contains("GB/T 151-2026"));
         assert!(hx_notes.contains("NB/T 47065.1-2018"));
 
         let tower = presets::preset_y101_spray_tower();

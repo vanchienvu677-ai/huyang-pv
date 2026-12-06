@@ -992,10 +992,6 @@ pub fn collect_part_drawings(doc: &PvDocument, scene: &EvaluatedScene) -> Vec<Pa
     collect_part_drawings_with_options(doc, scene, &PartDrawingCollectOptions::default())
 }
 
-/// 手孔密封面显式回退口径：模型 `AttachmentKind::Handhole` 无密封面型式字段，
-/// 按所属手孔分册常用 RF 突面默认绘制（经标题栏非标覆写可修正）
-const HANDHOLE_FALLBACK_FACING: &str = "RF";
-
 /// 按归集选项构建全部独立部件图（语言 / 单张图幅与比例覆盖 / 加工图模式）
 #[must_use]
 pub fn collect_part_drawings_with_options(
@@ -1006,6 +1002,7 @@ pub fn collect_part_drawings_with_options(
     let tag = sanitize_tag(&doc.meta.equipment_tag);
     let item_map = build_master_item_no_map(doc);
     let bundle_info = find_first_tube_bundle(doc);
+    let hx_standard = pv_standards::gb151_project_standard(&doc.meta.design_code);
     let master_no = format!("{} {}", doc.meta.equipment_tag, doc.meta.equipment_name);
 
     let mut groups: Vec<PartGroup> = Vec::new();
@@ -1271,7 +1268,7 @@ pub fn collect_part_drawings_with_options(
                         mc.material.clone(),
                         mc_wt,
                         format!("Φ{}×{}", fmt(*outer_diameter_mm), fmt(*thickness_mm)),
-                        "GB/T 151-2014".to_string(),
+                        hx_standard.to_string(),
                         1,
                         PartBuildSpec::Tubesheet {
                             outer_diameter_mm: *outer_diameter_mm,
@@ -2381,6 +2378,9 @@ pub fn collect_part_drawings_with_options(
                         let std_hint =
                             pv_standards::select_handhole_series(*pn_mpa, *is_quick_open)
                                 .map_or("21514", |s| s.code);
+                        let face_hint =
+                            pv_standards::find_handhole_table_row(*dn_mm, *pn_mpa, *is_quick_open)
+                                .map_or("", |row| row.assembly.facing);
                         let fp = format!("HH|DN{}|PN{}|{}", fmt(*dn_mm), *pn_mpa, std_hint);
                         push_group(
                             &mut groups,
@@ -2399,9 +2399,8 @@ pub fn collect_part_drawings_with_options(
                                 pn_mpa: *pn_mpa,
                                 has_repad: false,
                                 mh_std_hint: std_hint.to_string(),
-                                // 模型手孔无密封面字段：按所属分册常用 RF 突面回退并标注，其它型式可经非标覆写修正
-                                mh_face_hint: HANDHOLE_FALLBACK_FACING.to_string(),
-                                flange_face_fallback: HANDHOLE_FALLBACK_FACING.to_string(),
+                                mh_face_hint: face_hint.to_string(),
+                                flange_face_fallback: String::new(),
                                 open_dir: "水平转臂".to_string(),
                                 custom_h1_mm: 0.0,
                             },
@@ -2411,16 +2410,21 @@ pub fn collect_part_drawings_with_options(
                         tube_od_mm,
                         pitch_mm,
                         length_mm,
-                        outer_limit_dia_mm,
                         baffle_count,
                         baffle_cut_ratio,
                         ..
                     } if *baffle_count > 0 => {
-                        let shell_di = mc.kind.end_diameter_mm().max(*outer_limit_dia_mm + 16.0);
-                        let span = (*length_mm / (f64::from(*baffle_count) + 1.0)).max(250.0);
+                        let shell_di = mc.kind.end_diameter_mm();
+                        let span = *length_mm / (f64::from((*baffle_count).clamp(2, 32)) + 1.0);
+                        let dimensions = (hx_standard == pv_standards::GB151_CURRENT_STANDARD)
+                            .then(|| {
+                                pv_standards::gb151_baffle_outer_diameter(shell_di).zip(
+                                    pv_standards::gb151_baffle_min_thickness_mm(shell_di, span),
+                                )
+                            })
+                            .flatten();
                         let fp = format!(
-                            "Baf|Do{:.1}|tube{}|pitch{:.1}|cut{:.2}|{}",
-                            shell_di - 4.0,
+                            "Baf|Di{shell_di:.1}|span{span:.1}|tube{}|pitch{:.1}|cut{:.2}|{}",
                             fmt(*tube_od_mm),
                             *pitch_mm,
                             baffle_cut_ratio,
@@ -2434,8 +2438,13 @@ pub fn collect_part_drawings_with_options(
                             "折流板（零件制造图）".to_string(),
                             mc.material.clone(),
                             att_wt / f64::from((*baffle_count).max(1)),
-                            format!("扇形 Φ{:.1}×{}", shell_di - 4.0, fmt(span * 0.06)),
-                            "GB/T 151-2014".to_string(),
+                            dimensions.map_or_else(
+                                || "折流板尺寸待确认".into(),
+                                |((od, _), min_thk)| {
+                                    format!("一般折流板 Φ{od:.1}，最小厚度 {min_thk:.0}")
+                                },
+                            ),
+                            hx_standard.to_string(),
                             *baffle_count,
                             PartBuildSpec::Baffle {
                                 shell_di_mm: shell_di,
@@ -2478,7 +2487,7 @@ pub fn collect_part_drawings_with_options(
                                 fmt(straight_len),
                                 fmt(*thickness_mm)
                             ),
-                            "GB/T 151-2014".to_string(),
+                            hx_standard.to_string(),
                             1,
                             PartBuildSpec::PassPartition {
                                 channel_di_mm: (*size_mm).max(200.0),
@@ -2487,7 +2496,7 @@ pub fn collect_part_drawings_with_options(
                             },
                         );
                     }
-                    // 浮头钩圈组件（GB/T 151-2014 浮头式换热器成套拆图）
+                    // 浮头钩圈组件
                     AttachmentKind::InternalBaffleOrPipe {
                         baffle_kind: InternalBaffleKind::FloatingHeadHookRing,
                         size_mm,
@@ -2510,7 +2519,7 @@ pub fn collect_part_drawings_with_options(
                             att.material.clone(),
                             att_wt,
                             format!("Φ{}×{}", fmt(*size_mm), fmt(*thickness_mm)),
-                            "GB/T 151-2014".to_string(),
+                            hx_standard.to_string(),
                             1,
                             PartBuildSpec::HookRing {
                                 od_mm: (*size_mm).max(shell_di * 0.85),
@@ -2542,7 +2551,7 @@ pub fn collect_part_drawings_with_options(
                                 fmt(*thickness_mm),
                                 fmt(spigot_od)
                             ),
-                            "GB/T 151-2014".to_string(),
+                            hx_standard.to_string(),
                             1,
                             PartBuildSpec::FloatingHeadCover {
                                 od_mm: cover_od,
@@ -2588,7 +2597,7 @@ pub fn collect_part_drawings_with_options(
                                 fmt(*size_mm * 0.4),
                                 fmt(*thickness_mm)
                             ),
-                            "GB/T 151-2014".to_string(),
+                            hx_standard.to_string(),
                             1,
                             PartBuildSpec::ImpingementPlate {
                                 kind_label: kind_label.to_string(),

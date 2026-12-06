@@ -237,6 +237,8 @@ impl CappEngine {
                 .to_string(),
         );
 
+        let hx_standard = pv_standards::gb151_project_standard(&doc.meta.design_code);
+        let hx_citation = format!("{hx_standard} 《热交换器》");
         if has_tubesheet {
             let tube_desc = if tube_leg_count > 0 && u_tube_legs == tube_leg_count {
                 format!(
@@ -257,9 +259,9 @@ impl CappEngine {
                 "管板数控钻孔与管束穿管胀焊",
                 "换热器车间",
                 QcPointLevel::HoldPoint,
-                "GB/T 151-2014 《热交换器》",
+                &hx_citation,
                 format!(
-                    "管板型式[{ts_note}]，钻孔检查孔径/桥宽/垂直度；管束{tube_desc}，按顺序穿管并完成强度焊/贴胀",
+                    "管板型式[{ts_note}]，钻孔检查孔径、孔桥和垂直度。管束{tube_desc}，管头连接按设计文件执行。",
                 ),
             );
         }
@@ -353,12 +355,18 @@ impl CappEngine {
         };
 
         if has_floating_head {
+            // GB/T 151-2026 9.14.4~9.14.7，印刷页 129~130（PDF 第 143~144 页）。
+            let test_sequence = if hx_standard == pv_standards::GB151_CURRENT_STANDARD {
+                "一般浮头式按 9.14.4，先用试验压环及浮头专用试压工具检验管头，再依次试压管程和壳程。压差设计、管程试验压力较高或特殊结构按 9.14.5～9.14.7 及设计文件核定。"
+            } else {
+                "按项目指定标准和设计文件核对管头、管程及壳程的试压顺序和试压工具。"
+            };
             push_step(
-                "浮头换热器抽芯检验与专用试压环装配试压",
+                "浮头换热器管头、管程与壳程试压",
                 "换热器车间/试压站",
                 QcPointLevel::HoldPoint,
-                "GB/T 151-2014 《热交换器》",
-                "装配浮头专用试验环压紧小管板后先试压壳程，检漏合格后松开试压环完成管束抽芯全检、清理再复位装配外头盖并试压管程".to_string(),
+                &hx_citation,
+                test_sequence.to_string(),
             );
         }
 

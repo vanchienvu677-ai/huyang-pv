@@ -26,490 +26,105 @@ pub enum VesselGasketKind {
 /// 容器设备法兰大口径垫片标准记录
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct VesselGasketRecord {
-    /// 垫片类型
     pub kind: VesselGasketKind,
-    /// 公称直径 DN（mm）
     pub dn_mm: u32,
-    /// 适用公称压力上限 PN（bar）
-    pub max_pn_bar: u32,
-    /// 垫片内径 d1（mm）
+    /// 公称压力精确键，2 对应 PN 0.25 MPa。
+    pub pn_bar: u32,
+    /// 软垫片表 2 粗线内且非分母的数据。
+    pub type_a: bool,
     pub inner_dia_mm: f64,
-    /// 垫片外径 d2（mm）
     pub outer_dia_mm: f64,
-    /// 垫片厚度 δ（mm）
+    /// 缠绕本体的 D2、D3 与内环 D1、定位环 D4；非缠绕垫片仅有 d 和 D。
+    pub inner_ring_id_mm: Option<f64>,
+    pub centering_ring_od_mm: Option<f64>,
     pub thickness_mm: f64,
-    /// 参考单重（kg）
-    pub unit_weight_kg: f64,
-    /// 执行标准
     pub standard: &'static str,
+    pub source: &'static str,
 }
 
-/// 压力容器设备法兰专用垫片标准表（DN300 ~ DN3000）
-pub const VESSEL_GASKET_STANDARDS: &[VesselGasketRecord] = &[
-    // NB/T 47024-2012 非金属软垫片（PN ≤ 16 bar）
+impl VesselGasketRecord {
+    /// 垫片总内外径。NB/T 47025 图 1（印刷 85 / PDF 78）。
+    /// 平密封面默认取带内环和定位环的 D 型。
+    #[must_use]
+    pub fn diameters_for_facing(&self, facing: &str) -> Option<(f64, f64)> {
+        if self.kind != VesselGasketKind::SpiralWound {
+            return Some((self.inner_dia_mm, self.outer_dia_mm));
+        }
+        match facing.trim().to_ascii_uppercase().as_str() {
+            "RF" | "FF" | "C-RF" => Some((self.inner_ring_id_mm?, self.centering_ring_od_mm?)),
+            "MFM" | "M" | "FM" | "C-M" | "C-FM" => {
+                Some((self.inner_ring_id_mm?, self.outer_dia_mm))
+            }
+            "TG" | "T" | "G" | "C-T" | "C-G" => Some((self.inner_dia_mm, self.outer_dia_mm)),
+            _ => None,
+        }
+    }
+}
+
+mod metal;
+mod soft;
+mod spiral;
+
+const fn gasket_row(
+    kind: VesselGasketKind,
+    dn_mm: u32,
+    pn_bar: u32,
+    dimensions: [u16; 4],
+    type_a: bool,
+    source: &'static str,
+    thickness_mm: f64,
+) -> VesselGasketRecord {
+    let [outer, inner, ring_inner, ring_outer] = match kind {
+        VesselGasketKind::SpiralWound => {
+            [dimensions[1], dimensions[2], dimensions[3], dimensions[0]]
+        }
+        _ => dimensions,
+    };
     VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 300,
-        max_pn_bar: 16,
-        inner_dia_mm: 325.0,
-        outer_dia_mm: 365.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.14,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 350,
-        max_pn_bar: 16,
-        inner_dia_mm: 375.0,
-        outer_dia_mm: 415.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.16,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 400,
-        max_pn_bar: 16,
-        inner_dia_mm: 425.0,
-        outer_dia_mm: 465.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.18,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 450,
-        max_pn_bar: 16,
-        inner_dia_mm: 475.0,
-        outer_dia_mm: 515.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.20,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 500,
-        max_pn_bar: 16,
-        inner_dia_mm: 525.0,
-        outer_dia_mm: 565.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.22,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 600,
-        max_pn_bar: 16,
-        inner_dia_mm: 625.0,
-        outer_dia_mm: 665.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.26,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 700,
-        max_pn_bar: 16,
-        inner_dia_mm: 728.0,
-        outer_dia_mm: 770.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.32,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 800,
-        max_pn_bar: 16,
-        inner_dia_mm: 830.0,
-        outer_dia_mm: 874.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.38,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 900,
-        max_pn_bar: 16,
-        inner_dia_mm: 930.0,
-        outer_dia_mm: 976.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.44,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 1000,
-        max_pn_bar: 16,
-        inner_dia_mm: 1030.0,
-        outer_dia_mm: 1078.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.50,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 1100,
-        max_pn_bar: 16,
-        inner_dia_mm: 1130.0,
-        outer_dia_mm: 1180.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.58,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 1200,
-        max_pn_bar: 16,
-        inner_dia_mm: 1230.0,
-        outer_dia_mm: 1282.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.66,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 1400,
-        max_pn_bar: 16,
-        inner_dia_mm: 1430.0,
-        outer_dia_mm: 1484.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.80,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 1600,
-        max_pn_bar: 16,
-        inner_dia_mm: 1630.0,
-        outer_dia_mm: 1686.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 0.94,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 1800,
-        max_pn_bar: 16,
-        inner_dia_mm: 1830.0,
-        outer_dia_mm: 1888.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 1.10,
-        standard: "NB/T 47024-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::NonMetallicSoft,
-        dn_mm: 2000,
-        max_pn_bar: 16,
-        inner_dia_mm: 2030.0,
-        outer_dia_mm: 2090.0,
-        thickness_mm: 3.0,
-        unit_weight_kg: 1.26,
-        standard: "NB/T 47024-2012",
-    },
-    // NB/T 47025-2012 缠绕垫片（PN ≤ 40 bar）
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 300,
-        max_pn_bar: 40,
-        inner_dia_mm: 325.0,
-        outer_dia_mm: 365.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 0.62,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 400,
-        max_pn_bar: 40,
-        inner_dia_mm: 425.0,
-        outer_dia_mm: 465.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 0.80,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 500,
-        max_pn_bar: 40,
-        inner_dia_mm: 525.0,
-        outer_dia_mm: 565.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 0.98,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 600,
-        max_pn_bar: 40,
-        inner_dia_mm: 625.0,
-        outer_dia_mm: 665.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 1.16,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 700,
-        max_pn_bar: 40,
-        inner_dia_mm: 728.0,
-        outer_dia_mm: 770.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 1.42,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 800,
-        max_pn_bar: 40,
-        inner_dia_mm: 830.0,
-        outer_dia_mm: 874.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 1.68,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 900,
-        max_pn_bar: 40,
-        inner_dia_mm: 930.0,
-        outer_dia_mm: 976.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 1.96,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 1000,
-        max_pn_bar: 40,
-        inner_dia_mm: 1030.0,
-        outer_dia_mm: 1078.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 2.25,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 1200,
-        max_pn_bar: 40,
-        inner_dia_mm: 1230.0,
-        outer_dia_mm: 1282.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 2.92,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 1400,
-        max_pn_bar: 40,
-        inner_dia_mm: 1430.0,
-        outer_dia_mm: 1484.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 3.52,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 1600,
-        max_pn_bar: 40,
-        inner_dia_mm: 1630.0,
-        outer_dia_mm: 1686.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 4.15,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 1800,
-        max_pn_bar: 40,
-        inner_dia_mm: 1830.0,
-        outer_dia_mm: 1888.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 4.82,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 2000,
-        max_pn_bar: 40,
-        inner_dia_mm: 2030.0,
-        outer_dia_mm: 2090.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 5.55,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 2200,
-        max_pn_bar: 40,
-        inner_dia_mm: 2230.0,
-        outer_dia_mm: 2292.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 6.32,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 2400,
-        max_pn_bar: 40,
-        inner_dia_mm: 2430.0,
-        outer_dia_mm: 2494.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 7.10,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 2600,
-        max_pn_bar: 40,
-        inner_dia_mm: 2630.0,
-        outer_dia_mm: 2695.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 7.92,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 2800,
-        max_pn_bar: 40,
-        inner_dia_mm: 2830.0,
-        outer_dia_mm: 2896.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 8.76,
-        standard: "NB/T 47025-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::SpiralWound,
-        dn_mm: 3000,
-        max_pn_bar: 40,
-        inner_dia_mm: 3030.0,
-        outer_dia_mm: 3098.0,
-        thickness_mm: 4.5,
-        unit_weight_kg: 9.65,
-        standard: "NB/T 47025-2012",
-    },
-    // NB/T 47026-2012 金属包垫片（PN ≤ 64 bar）
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 300,
-        max_pn_bar: 64,
-        inner_dia_mm: 325.0,
-        outer_dia_mm: 365.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 0.50,
-        standard: "NB/T 47026-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 400,
-        max_pn_bar: 64,
-        inner_dia_mm: 425.0,
-        outer_dia_mm: 465.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 0.64,
-        standard: "NB/T 47026-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 500,
-        max_pn_bar: 64,
-        inner_dia_mm: 525.0,
-        outer_dia_mm: 565.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 0.80,
-        standard: "NB/T 47026-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 600,
-        max_pn_bar: 64,
-        inner_dia_mm: 625.0,
-        outer_dia_mm: 665.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 0.95,
-        standard: "NB/T 47026-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 800,
-        max_pn_bar: 64,
-        inner_dia_mm: 830.0,
-        outer_dia_mm: 874.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 1.38,
-        standard: "NB/T 47026-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 1000,
-        max_pn_bar: 64,
-        inner_dia_mm: 1030.0,
-        outer_dia_mm: 1078.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 1.85,
-        standard: "NB/T 47026-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 1200,
-        max_pn_bar: 64,
-        inner_dia_mm: 1230.0,
-        outer_dia_mm: 1282.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 2.40,
-        standard: "NB/T 47026-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 1400,
-        max_pn_bar: 64,
-        inner_dia_mm: 1430.0,
-        outer_dia_mm: 1484.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 2.92,
-        standard: "NB/T 47026-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 1600,
-        max_pn_bar: 64,
-        inner_dia_mm: 1630.0,
-        outer_dia_mm: 1686.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 3.45,
-        standard: "NB/T 47026-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 2000,
-        max_pn_bar: 64,
-        inner_dia_mm: 2030.0,
-        outer_dia_mm: 2090.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 4.60,
-        standard: "NB/T 47026-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 2400,
-        max_pn_bar: 64,
-        inner_dia_mm: 2430.0,
-        outer_dia_mm: 2494.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 5.85,
-        standard: "NB/T 47026-2012",
-    },
-    VesselGasketRecord {
-        kind: VesselGasketKind::MetalJacketed,
-        dn_mm: 3000,
-        max_pn_bar: 64,
-        inner_dia_mm: 3030.0,
-        outer_dia_mm: 3098.0,
-        thickness_mm: 3.2,
-        unit_weight_kg: 7.90,
-        standard: "NB/T 47026-2012",
-    },
-];
+        kind,
+        dn_mm,
+        pn_bar,
+        type_a,
+        inner_dia_mm: inner as f64,
+        outer_dia_mm: outer as f64,
+        inner_ring_id_mm: if ring_inner != 0 {
+            Some(ring_inner as f64)
+        } else {
+            None
+        },
+        centering_ring_od_mm: if ring_outer != 0 {
+            Some(ring_outer as f64)
+        } else {
+            None
+        },
+        thickness_mm,
+        standard: match kind {
+            VesselGasketKind::NonMetallicSoft => "NB/T 47024-2012",
+            VesselGasketKind::SpiralWound => "NB/T 47025-2012",
+            VesselGasketKind::MetalJacketed => "NB/T 47026-2012",
+        },
+        source,
+    }
+}
+
+const SERIES: [&[VesselGasketRecord]; 3] = [soft::ROWS, spiral::ROWS, metal::ROWS];
+const COUNT: usize = SERIES[0].len() + SERIES[1].len() + SERIES[2].len();
+
+pub const VESSEL_GASKET_STANDARDS: &[VesselGasketRecord] = &{
+    let mut records = [SERIES[0][0]; COUNT];
+    let mut dest = 0;
+    let mut i = 0;
+    while i < SERIES.len() {
+        let mut j = 0;
+        while j < SERIES[i].len() {
+            records[dest] = SERIES[i][j];
+            dest += 1;
+            j += 1;
+        }
+        i += 1;
+    }
+    records
+};
 
 /// 美标 Class 系列缠绕式垫片记录（HG/T 20631-2009 / ASME B16.20，D 型带内外环）
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -1106,25 +721,49 @@ pub const SMALL_ACCESSORY_STANDARDS: &[SmallAccessoryRecord] = &[
     },
 ];
 
-/// 按类型与公称直径查询设备法兰专用垫片（最近 DN 档）
-///
-/// `service_pn_bar` 传 `Some(pn)` 时过滤 `max_pn_bar` 不足的档位——修复前该字段存而不用，
-/// DN700 非金属软垫（限 PN16）在 PN25 场景会被静默返回（审计 P1 修正，2026-12-04）；
-/// 调用方暂无压力上下文时可传 `None`（保留最近 DN 语义，但应在后续迭代补传压力）。
+/// 压力、口径和法兰型式均已知时，选择原表的垫片尺寸行。
+/// 缠绕垫片按图 1 选结构：平面 C/D、凹凸 B、榫槽 A。
+#[must_use]
+pub fn find_vessel_flange_gasket(
+    kind: VesselGasketKind,
+    flange: &crate::VesselFlangeRecord,
+    facing: &str,
+) -> Option<&'static VesselGasketRecord> {
+    use crate::VesselFlangeType::TypeAFlatWeld;
+    let type_a = flange.flange_type == TypeAFlatWeld;
+    let flat_or_mf = matches!(
+        facing,
+        "FF" | "RF" | "MFM" | "FM" | "M" | "C-RF" | "C-M" | "C-FM"
+    );
+    let tg = matches!(facing, "TG" | "T" | "G" | "C-T" | "C-G");
+    match kind {
+        VesselGasketKind::NonMetallicSoft if flat_or_mf => {}
+        VesselGasketKind::SpiralWound | VesselGasketKind::MetalJacketed
+            if !type_a && (flat_or_mf || tg) => {}
+        _ => return None,
+    }
+    VESSEL_GASKET_STANDARDS.iter().find(|row| {
+        row.kind == kind
+            && row.dn_mm == flange.dn_mm
+            && row.pn_bar == flange.pn_bar
+            && row.type_a == type_a
+    })
+}
+
+/// 兼容只按 DN/PN 查找尺寸的调用，多个候选时要求提供法兰型式。
 #[must_use]
 pub fn find_vessel_gasket(
     kind: VesselGasketKind,
     dn_mm: u32,
     service_pn_bar: Option<u32>,
 ) -> Option<&'static VesselGasketRecord> {
-    VESSEL_GASKET_STANDARDS
+    let pn = service_pn_bar?;
+    let mut rows = VESSEL_GASKET_STANDARDS
         .iter()
-        .filter(|r| r.kind == kind)
-        .filter(|r| service_pn_bar.is_none_or(|pn| r.max_pn_bar >= pn))
-        .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
+        .filter(|row| row.kind == kind && row.dn_mm == dn_mm && row.pn_bar == pn);
+    let first = rows.next()?;
+    rows.next().is_none().then_some(first)
 }
-
-/// 按磅级与公称直径查询 HG/T 20631 美标 Class 系列缠绕式垫片（超磅级上限返回 `None`，禁止静默降级至 Class 150）
 #[must_use]
 pub fn find_class_spiral_gasket(
     class_rating: u16,

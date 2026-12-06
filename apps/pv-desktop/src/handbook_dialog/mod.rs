@@ -33,7 +33,7 @@ pub enum HandbookTab {
     FlangeMawp,
     /// 人手孔 / 支承式支座 / 补强圈 / 垫片标准原表
     StandardTables,
-    /// GB/T 151-2014 管壳式热交换器制造公差 (VCAD httol)
+    /// GB/T 151-2026 管壳式热交换器管板管孔公差
     HxTolerances,
     /// GB/T 150.3 法兰垫片系数 m 与最小设计压紧比压 y (VCAD gasketmy)
     GasketMy,

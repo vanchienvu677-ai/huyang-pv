@@ -6,6 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod handholes;
+pub use handholes::{HANDHOLE_TABLE_ROWS, HandholeTableRow};
+
 // ============================================================================
 // 1. 人孔 / 手孔标准原表（HG/T 21515~21527-2014 人孔 / HG/T 21528~21535-2014 手孔）
 // ============================================================================
@@ -122,7 +125,7 @@ pub(crate) const fn mh_rec(
     }
 }
 
-/// 全系列人孔 / 手孔标准表（HG/T 21515~21535-2014 & HG/T 21596~21599-2014）
+/// HG/T 21515~21527-2014 基础人孔表。手孔另见 `HANDHOLE_TABLE_ROWS`。
 pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
     // --- HG/T 21515-2014 常压人孔 (R-A, FF) ---
     mh_rec(
@@ -1347,22 +1350,6 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         "HG/T 20610-2009",
         186.0,
     ),
-    // --- 手孔 HG/T 21528~21535-2014：分册与适用范围（工信部 2014-07-09 批准公告，代替 2005 版）---
-    // 常压手孔 21528(<0.7bar) / 板式平焊法兰手孔 21529(PN6) / 带颈平焊法兰手孔 21530(PN10~16) /
-    // 带颈对焊法兰手孔 21531(PN25~63) / 回转盖带颈对焊法兰手孔 21532(PN40~63) / 常压快开手孔
-    // 21533(<0.7bar) / 旋柄快开手孔 21534(PN2.5) / 回转盖快开手孔 21535(PN6)；2014 版无「垂直吊盖」手孔。
-    // TODO(审核待核准)：手孔原 16 行已全部摘除，本表暂无手孔行，检索返回 None，由调用方按分册披露
-    //（分册选型见 select_handhole_series / find_handhole）。摘除依据（审计 P0-7，2026-12-05）：
-    // 1) 标准号/型式错位：板式平焊行挂 21528、带颈对焊行挂 21529、21531 挂虚构的「垂直吊盖手孔」、
-    //    21535 误标「长圆形」；2) 超分册压力范围：板式平焊法兰手孔（仅 PN6）的 PN10/16 共 5 行、
-    //    带颈对焊法兰手孔（仅 PN25~63）与回转盖带颈对焊法兰手孔（仅 PN40~63）的 PN16 行；
-    // 3) 余下 6 行经标准正文摘录比对仍不符：法兰列逐项等于 HG/T 20592 同规格 PL/WN 管法兰，筒节列
-    //    全不符——21529 DN150 行 159×6（正文 159×4）、21531 DN150 行 159×8（正文 159×6/7/9）、DN250
-    //    行 273×12（正文 273×8）；DN200 三行：正文表 2.0.3 摘录的筒节列仅见 159、273，未见 219
-    //   （是否收录待原文确认）；21535 行筒节 Φ265、12×M16、D340（正文筒节 159×6/273×5、活节螺栓
-    //    M20×100/M24×120）。
-    // 补录口径：待 HG/T 21528~21535-2014 原文，逐行录筒节 d1×s、法兰 D/K/L、螺柱直径×长度、法兰盖厚、
-    // H1、总质量与适用材料类别；新分册须先在 exact_fallback_tests 的适用范围表登记。
 ];
 
 pub(crate) fn all_manhole_handhole_records() -> impl Iterator<Item = &'static ManholeHandholeRecord>
@@ -1370,6 +1357,7 @@ pub(crate) fn all_manhole_handhole_records() -> impl Iterator<Item = &'static Ma
     MANHOLE_HANDHOLE_STANDARDS
         .iter()
         .chain(crate::manhole_ext::EXTRA_MANHOLE_RECORDS.iter())
+        .chain(HANDHOLE_TABLE_ROWS.iter().map(|row| &row.assembly))
 }
 
 /// 按类型（人孔/手孔）、DN 与 PN 查询最匹配的标准原表记录
@@ -1493,29 +1481,31 @@ pub fn handhole_series_standard(pn_mpa: f64, is_quick_open: bool) -> &'static st
         .map_or(HandholeSeries::GENERIC_STANDARD, |s| s.standard)
 }
 
-/// 手孔标准行检索：先按 DN / PN / 是否快开归所属分册（`select_handhole_series`），再只在该分册内
-/// 就近扩容（DN/PN 不低于请求）。分册内无收录行时返回 `None`——不跨分册冒充（如拿带颈对焊
-/// 手孔充当快开手孔、拿 PN25 档充当 PN16 档），由调用方显式披露。
+/// 手孔默认结构按分册查精确 DN / PN。未指定材料时取原表第一种材料方案。
+/// 其他结构、密封面及材料组合见 `HANDHOLE_TABLE_ROWS`。
 #[must_use]
 pub fn find_handhole(
     dn_mm: u32,
     pn_mpa: f64,
     is_quick_open: bool,
 ) -> Option<&'static ManholeHandholeRecord> {
+    find_handhole_table_row(f64::from(dn_mm), pn_mpa, is_quick_open).map(|row| &row.assembly)
+}
+
+/// 按模型的手孔参数匹配原表，不对 DN 或 PN 取整。
+#[must_use]
+pub fn find_handhole_table_row(
+    dn_mm: f64,
+    pn_mpa: f64,
+    is_quick_open: bool,
+) -> Option<&'static HandholeTableRow> {
     let series = select_handhole_series(pn_mpa, is_quick_open)?;
-    MANHOLE_HANDHOLE_STANDARDS
-        .iter()
-        .filter(|r| {
-            r.is_handhole
-                && r.series_code == series.code
-                && r.dn_mm >= dn_mm
-                && r.pn_mpa + 1e-6 >= pn_mpa
-        })
-        .min_by(|a, b| {
-            a.dn_mm
-                .cmp(&b.dn_mm)
-                .then_with(|| a.pn_mpa.total_cmp(&b.pn_mpa))
-        })
+    HANDHOLE_TABLE_ROWS.iter().find(|row| {
+        !row.discouraged
+            && row.assembly.series_code == series.code
+            && (f64::from(row.assembly.dn_mm) - dn_mm).abs() <= 1e-6
+            && (row.assembly.pn_mpa - pn_mpa).abs() <= 1e-6
+    })
 }
 
 /// 返回标准表中 HG/T 21526 长圆人孔的短轴尺寸，仅接受已收录的精确 DN。

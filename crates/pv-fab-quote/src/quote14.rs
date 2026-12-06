@@ -1437,10 +1437,11 @@ mod tests {
             "复合板焊缝必须携带过渡层焊材牌号并触发 100% 复层 PT"
         );
 
-        // 2. CAPP 工艺卡：浮头试压环抽芯 + PressureTestEngine 双腔水压 + 泄漏试验 + 外保温
+        // 2. CAPP 工艺卡：浮头耐压试验 + PressureTestEngine 双腔水压 + 泄漏试验 + 外保温
         let card = crate::capp::CappEngine::generate(&doc, &scene, &profile)?;
         let md = crate::capp::CappEngine::to_markdown(&card);
-        assert!(md.contains("浮头换热器抽芯检验与专用试压环装配试压"));
+        assert!(md.contains("浮头换热器管头、管程与壳程试压"));
+        assert!(md.contains(pv_standards::GB151_CURRENT_STANDARD));
         assert!(md.contains("B 腔"));
         assert!(md.contains("致密性及泄漏试验"));
         assert!(md.contains("氦质谱检漏"));

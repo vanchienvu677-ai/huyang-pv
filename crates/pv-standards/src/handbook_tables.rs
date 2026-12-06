@@ -1,7 +1,6 @@
 //! 工程规范速查表数据（L0 纯数据与静态查表函数，零外部依赖）
 //!
-//! 对齐 VCAD-2024 & GHPV-2025 工程工具箱：
-//! - GB/T 151-2014 管壳式热交换器关键制造公差 (`httol`)
+//! - GB/T 151-2014 管壳式热交换器历史公差资料
 //! - GB/T 150.3-2024 法兰垫片系数 `m` 与比压 `y` (`gasketmy`)
 //! - HG/T 20583-2020 螺栓扳手操作空间 (`bskj`)
 //! - API RP 941 纳尔逊曲线抗氢选材界限 (`nelson`) 与 TSG 21 / HG/T 20660 常用介质危害分类
@@ -21,7 +20,7 @@ pub struct HxToleranceRecord {
     pub note: &'static str,
 }
 
-/// GB/T 151-2014 常用换热器制造公差速查表
+/// GB/T 151-2014 历史速查表，保留供读取旧资料使用。
 pub const HX_TOLERANCE_TABLE: &[HxToleranceRecord] = &[
     HxToleranceRecord {
         item: "管板管孔直径 (I级)",

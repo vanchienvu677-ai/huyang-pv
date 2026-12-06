@@ -1,4 +1,4 @@
-//! 换热器部件图：管板零件图、折流板零件制造图、管箱分程隔板下料图（GB/T 151-2014）
+//! 换热器部件图：管板零件图、折流板零件制造图、管箱分程隔板下料图。
 //!
 //! 由原 `part_drawings.rs` 机械拆分而来（提交1 纯重构，零行为变化）。
 
@@ -10,9 +10,13 @@ use crate::dxf::PaperSize;
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_model::PvDocument;
 use pv_model::TubeLayoutPattern;
-use pv_standards::{TubeBundleGrade, gb151_hx_tolerance_summary};
+use pv_standards::{
+    GB151_CURRENT_STANDARD, TubeBundleGrade, find_gb151_tube_pitch,
+    find_gb151_tubesheet_hole_tolerance, gb151_baffle_hole, gb151_baffle_min_thickness_mm,
+    gb151_baffle_outer_diameter, gb151_ligament_widths, gb151_project_standard,
+};
 
-/// 1. 管板零件图（A2：布管孔位正视图 + 兼作法兰螺栓孔 + 分程槽 + GB/T 151-2014 I/II 级公差）
+/// 管板零件图（布管孔位、法兰螺栓孔、分程槽及管孔公差）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_tubesheet_part_sheet(
     doc: &PvDocument,
@@ -27,6 +31,7 @@ pub(super) fn build_tubesheet_part_sheet(
     adj_bolts: Option<(u32, f64, f64)>,
     over: &PartDrawOverrides,
 ) -> DrawingSheet {
+    let standard = gb151_project_standard(&doc.meta.design_code);
     let auto_scale = (od_mm / 220.0).clamp(2.0, 20.0).ceil();
     let paper = over.paper.unwrap_or(PaperSize::A2);
     let scale = over.forced_scale.unwrap_or(auto_scale);
@@ -38,7 +43,7 @@ pub(super) fn build_tubesheet_part_sheet(
         &format!("{part_name} (管板零件图)"),
         material,
         quantity,
-        "GB/T 151-2014",
+        standard,
         over.lang,
     );
     let th = 3.2 * scale;
@@ -83,21 +88,19 @@ pub(super) fn build_tubesheet_part_sheet(
         })
         .unwrap_or((25.0, 32.0, true));
 
-    let grade = if ts_meta.tubesheet_grade.eq_ignore_ascii_case("I")
-        || ts_meta.tubesheet_grade.contains("I级")
-    {
-        TubeBundleGrade::GradeI
-    } else {
-        TubeBundleGrade::GradeII
+    let grade = match ts_meta.tubesheet_grade.trim().to_ascii_uppercase().as_str() {
+        "TI" | "TI级" | "TI 级" => TubeBundleGrade::GradeTI,
+        "I" | "I级" | "I 级" | "Ⅰ级" => TubeBundleGrade::GradeI,
+        _ => TubeBundleGrade::GradeII,
     };
-    let tol = gb151_hx_tolerance_summary(r_otl * 2.0 + 20.0, tube_od, pitch, 600.0, grade);
+    let hole = bundle
+        .filter(|_| standard == GB151_CURRENT_STANDARD)
+        .and_then(|_| find_gb151_tubesheet_hole_tolerance(tube_od, grade));
 
     let dy = if is_tri { pitch * 0.866_025_4 } else { pitch };
     let max_rows = ((r_otl / dy).ceil() as i32).min(12);
     let max_cols = ((r_otl / pitch).ceil() as i32).min(12);
-    let hole_r = tol.map_or((tube_od * 0.5 + 0.2).max(6.0), |t| {
-        (t.tubesheet_hole_dia_mm * 0.5).max(6.0)
-    });
+    let hole_r = hole.map_or(tube_od, |t| t.tubesheet_hole_dia_mm) * 0.5;
     let mut drawn_holes = 0_usize;
     for row in -max_rows..=max_rows {
         let hy = (row as f64) * dy;
@@ -124,12 +127,12 @@ pub(super) fn build_tubesheet_part_sheet(
     let groove_w = if ts_meta.tubesheet_groove_width_mm > 2.0 {
         ts_meta.tubesheet_groove_width_mm
     } else {
-        tol.map_or(12.0, |t| t.partition_groove_width_mm)
+        12.0
     };
     let groove_d = if ts_meta.tubesheet_groove_depth_mm > 1.0 {
         ts_meta.tubesheet_groove_depth_mm
     } else {
-        tol.map_or(5.0, |t| t.partition_groove_depth_mm)
+        5.0
     };
     let groove_half = (groove_w * 0.5).max(5.0);
     sheet.add_line(
@@ -224,39 +227,40 @@ pub(super) fn build_tubesheet_part_sheet(
 
     let groove_area_mm2 = (r_otl * 2.0) * groove_w;
     let grade_lbl = match grade {
-        TubeBundleGrade::GradeI => "I级",
-        TubeBundleGrade::GradeII => "II级",
+        TubeBundleGrade::GradeTI => "TI 级",
+        TubeBundleGrade::GradeI => "I 级",
+        TubeBundleGrade::GradeII => "II 级",
     };
-    let notes = if let Some(t) = tol {
-        vec![
+    let mut notes = vec![hole.map_or_else(
+        || format!("管孔直径及公差待按 {standard} 和设计文件确认，图示孔位仅供参考。"),
+        |t| {
             format!(
-                "换热管孔径 Φ{:.2} (+{:.2}/0)（GB/T 151-2014 {grade_lbl}管束），孔内壁粗糙度 Ra≤12.5μm，严禁纵向划痕。",
-                t.tubesheet_hole_dia_mm, t.tubesheet_hole_upper_tol_mm
-            ),
-            format!(
-                "管心距 t={pitch:.1}mm，96% 孔桥宽≥{:.2}mm，4% 允许最小孔桥≥{:.2}mm；隔板槽两侧相邻管距 sn={:.0}mm。",
-                t.min_ligament_96pct_mm, t.min_ligament_4pct_mm, t.partition_adjacent_pitch_mm
-            ),
-            format!(
-                "密封面及分程隔板槽底面 Ra3.2，槽宽 {groove_w:.0}mm×槽深 {groove_d:.0}mm（槽面积 Ad≈{groove_area_mm2:.0}mm²），倒角 2×45°。"
-            ),
-            "管板锻件按 NB/T 47008-2017 III级供货，100% UT 检测按 NB/T 47013.3-2023 I级合格。"
-                .to_string(),
-        ]
+                "钢制 {grade_lbl}管束管孔 Φ{:.2} ({:+.2}/{:+.2}) mm（{standard}）。",
+                t.tubesheet_hole_dia_mm,
+                t.tubesheet_hole_upper_tol_mm,
+                t.tubesheet_hole_lower_tol_mm,
+            )
+        },
+    )];
+    if let Some((allowed, minimum)) =
+        hole.and_then(|t| gb151_ligament_widths(t, pitch, thickness_mm))
+    {
+        notes.push(format!("管中心距 t={pitch:.1} mm，孔桥允许宽度≥{allowed:.2} mm，最小宽度≥{minimum:.2} mm（9.4.5）。"));
+    }
+    if bundle.is_some()
+        && standard == GB151_CURRENT_STANDARD
+        && let Some(row) = find_gb151_tube_pitch(tube_od)
+    {
+        notes.push(format!(
+            "分程隔板槽两侧相邻管中心距参考值 {:.0} mm（表 7-2）。",
+            row.partition_adjacent_pitch_mm
+        ));
+    }
+    notes.push(if ts_meta.tubesheet_groove_width_mm > 2.0 && ts_meta.tubesheet_groove_depth_mm > 1.0 {
+        format!("分程隔板槽宽 {groove_w:.0} mm，槽深 {groove_d:.0} mm，槽面积约 {groove_area_mm2:.0} mm²。")
     } else {
-        vec![
-            format!(
-                "换热管孔径 Φ{:.1} H12（GB/T 151-2014 表 21），孔内壁表面粗糙度 Ra≤12.5μm，胀接区严禁有纵向划痕。",
-                tube_od + 0.3
-            ),
-            format!(
-                "管中心距 t={pitch:.1}mm，管孔中心距允许偏差 ±0.5mm，任意两孔中心距偏差 ≤1.0mm。"
-            ),
-            "密封面及分程隔板槽底面表面粗糙度 Ra3.2，槽深 5mm，倒角 2×45°。".to_string(),
-            "管板锻件按 NB/T 47008-2017 III级供货，100% UT 检测按 NB/T 47013.3-2023 I级合格。"
-                .to_string(),
-        ]
-    };
+        "分程隔板槽宽、槽深待按垫片及设计文件确定。".to_string()
+    });
     draw_part_notes(
         &mut sheet,
         ix0 + 8.0 * scale,
@@ -267,7 +271,7 @@ pub(super) fn build_tubesheet_part_sheet(
     sheet
 }
 
-/// 1B. 折流板零件制造图（A3：单弓形切口正视图 + GB/T 151-2014 外径下偏差/管孔公差/最小厚度）
+/// 折流板零件制造图（单弓形切口及尺寸公差）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_baffle_part_sheet(
     doc: &PvDocument,
@@ -277,23 +281,18 @@ pub(super) fn build_baffle_part_sheet(
     quantity: u32,
     shell_di_mm: f64,
     tube_od_mm: f64,
-    pitch_mm: f64,
+    _pitch_mm: f64,
     cut_ratio: f64,
     unsupported_span_mm: f64,
     over: &PartDrawOverrides,
 ) -> DrawingSheet {
-    let tol = gb151_hx_tolerance_summary(
-        shell_di_mm,
-        tube_od_mm,
-        pitch_mm,
-        unsupported_span_mm,
-        TubeBundleGrade::GradeII,
-    );
-    let baffle_od = tol.map_or((shell_di_mm - 4.0).max(100.0), |t| t.baffle_od_mm);
-    let od_tol = tol.map_or(0.8, |t| t.baffle_od_lower_tol_mm);
-    let min_thk = tol.map_or(6.0, |t| t.baffle_min_thickness_mm);
-    let hole_d = tol.map_or(tube_od_mm + 0.6, |t| t.baffle_hole_dia_mm);
-    let hole_tol = tol.map_or(0.4, |t| t.baffle_hole_upper_tol_mm);
+    let standard = gb151_project_standard(&doc.meta.design_code);
+    let dn = (standard == GB151_CURRENT_STANDARD).then_some(shell_di_mm);
+    let outer = dn.and_then(gb151_baffle_outer_diameter);
+    let baffle_od = outer.map_or(shell_di_mm, |(diameter, _)| diameter);
+    let min_thk = dn.and_then(|d| gb151_baffle_min_thickness_mm(d, unsupported_span_mm));
+    let hole = dn
+        .and_then(|_| gb151_baffle_hole(tube_od_mm, unsupported_span_mm, TubeBundleGrade::GradeII));
     let cut = cut_ratio.clamp(0.15, 0.45);
     let r = baffle_od * 0.5;
     let y_cut = r * (1.0 - 2.0 * cut);
@@ -310,7 +309,7 @@ pub(super) fn build_baffle_part_sheet(
         &format!("{part_name} (折流板零件图)"),
         material,
         quantity,
-        "GB/T 151-2014",
+        standard,
         over.lang,
     );
     let th = 3.0 * scale;
@@ -343,7 +342,10 @@ pub(super) fn build_baffle_part_sheet(
         cy - r,
         cy - r - 14.0 * scale,
         th,
-        format!("Φ{baffle_od:.1} (0/-{od_tol:.1})"),
+        outer.map_or_else(
+            || "外径待确认".into(),
+            |(od, tol)| format!("Φ{od:.1} (0/-{tol:.1})"),
+        ),
     );
     sheet.add_vertical_dim(
         cy - r,
@@ -360,15 +362,18 @@ pub(super) fn build_baffle_part_sheet(
         th * 1.05,
         0.0,
         TextAlign::Center,
-        format!("单弓形折流板  厚 δ={min_thk:.0}mm  共 {quantity} 块"),
+        format!("单弓形折流板  共 {quantity} 块"),
     );
 
     let notes = vec![
-        format!(
-            "折流板外径 Φ{baffle_od:.1} (0/-{od_tol:.1})mm，最小板厚 δ≥{min_thk:.0}mm（GB/T 151-2014 6.8.2）。"
+        "折流板外径按一般情况查表。管材成壳或浮头结构按表 7-28 注及设计文件确认。".to_string(),
+        min_thk.map_or_else(
+            || "折流板最小厚度待设计确认。".into(),
+            |t| format!("折流板最小名义厚度 {t:.0} mm（{standard} 表 7-29）。"),
         ),
-        format!(
-            "折流板管孔 Φ{hole_d:.2} (+{hole_tol:.2}/0)mm，两面孔口倒角 1×45° 去毛刺，严禁划伤换热管。"
+        hole.map_or_else(
+            || "折流板管孔尺寸及允许偏差待设计确认。".into(),
+            |(d, t)| format!("钢制 II 级管束折流板管孔 Φ{d:.2} (+{t:.2}/0) mm（表 7-32）。"),
         ),
         "卧式/立式折流板最低处按图开设排液孔（Φ20），相邻折流板切口 180° 交替组装。".to_string(),
     ];
@@ -409,7 +414,7 @@ pub(super) fn build_pass_partition_part_sheet(
         &format!("{part_name} (分程隔板下料图)"),
         material,
         quantity,
-        "GB/T 151-2014",
+        gb151_project_standard(&doc.meta.design_code),
         over.lang,
     );
     let th = 3.0 * scale;
@@ -514,7 +519,7 @@ pub(super) fn build_hook_ring_part_sheet(
         part_name,
         material,
         quantity,
-        "GB/T 151-2014",
+        gb151_project_standard(&doc.meta.design_code),
         over.lang,
     );
     let th = 3.0 * scale;
@@ -636,7 +641,7 @@ pub(super) fn build_floating_head_cover_sheet(
         part_name,
         material,
         quantity,
-        "GB/T 151-2014",
+        gb151_project_standard(&doc.meta.design_code),
         over.lang,
     );
     let th = 3.0 * scale;
@@ -821,7 +826,7 @@ pub(super) fn build_impingement_plate_part_sheet(
         part_name,
         material,
         quantity,
-        "GB/T 151-2014",
+        gb151_project_standard(&doc.meta.design_code),
         over.lang,
     );
     let th = 3.0 * scale;

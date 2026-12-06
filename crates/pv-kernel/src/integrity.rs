@@ -293,7 +293,7 @@ fn check_nozzle_bounds_on_parent(mc: &MainComponent, warnings: &mut Vec<Modeling
         }
     }
 
-    // 换热管束拉杆规格与 GB/T 151-2014 最低标准校核
+    // 换热管束拉杆规格与 GB/T 151-2026 最低标准校核
     let parent_di_mm = mc.kind.end_diameter_mm();
     for att in &mc.attachments {
         if let AttachmentKind::TubeBundle {
@@ -323,7 +323,7 @@ fn check_nozzle_bounds_on_parent(mc: &MainComponent, warnings: &mut Vec<Modeling
                     part_name: att.name.clone(),
                     code: "TIE_ROD_BELOW_GB151_MIN",
                     message: format!(
-                        "换热管束「{}」拉杆配置（{eff_count}根 Φ{eff_dia:.0}）低于 GB/T 151-2014 最低要求（至少 {}根 Φ{:.0}）",
+                        "换热管束「{}」拉杆配置（{eff_count}根 Φ{eff_dia:.0}）低于 GB/T 151-2026 最低要求（至少 {}根 Φ{:.0}）",
                         att.name, std_rod.min_count, std_rod.tie_rod_dia_mm
                     ),
                     severity: ModelingWarningSeverity::Warning,

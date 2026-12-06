@@ -6,13 +6,13 @@ use pv_standards::{
     ANCHOR_BOLT_SPECS, ASME_CLASS_FLANGE_STANDARDS, BRACKET_SUPPORT_STANDARDS,
     BREATHER_ARRESTOR_STANDARDS, CLASS_SPIRAL_GASKET_STANDARDS, DESIGN_QA_TABLE, ELBOW_45_SPECS,
     FLANGE_BOLT_SET_STANDARDS, FORGED_FITTING_SPECS, GASKET_MY_TABLE, GASKET_STANDARDS,
-    HX_TOLERANCE_TABLE, KAMMPROFILE_GASKET_STANDARDS, LEVEL_GAUGE_STANDARDS, LINING_FLANGE_SPECS,
-    MANHOLE_HANDHOLE_STANDARDS, MEDIUM_HAZARD_TABLE, NELSON_CURVE_TABLE, PIPE_CAP_SPECS,
-    RAL_PAINT_TABLE, REDUCER_SPECS, REINFORCING_PAD_STANDARDS, REINFORCING_PAD_THICKNESSES_MM,
-    RING_JOINT_GASKET_STANDARDS, RUPTURE_DISC_STANDARDS, SAFETY_VALVE_STANDARDS,
-    SMALL_ACCESSORY_STANDARDS, STRUCTURAL_SECTION_STANDARDS, StandardsCatalog,
-    TANK_HATCH_STANDARDS, TEE_SPECS, VENT_HOLE_BOSS_SPECS, VESSEL_GASKET_STANDARDS,
-    WELD_CONSUMABLE_TABLE, WRENCH_CLEARANCE_TABLE, recommend_nelson_steel,
+    GB151_TUBESHEET_HOLE_TOLERANCES, KAMMPROFILE_GASKET_STANDARDS, LEVEL_GAUGE_STANDARDS,
+    LINING_FLANGE_SPECS, MANHOLE_HANDHOLE_STANDARDS, MEDIUM_HAZARD_TABLE, NELSON_CURVE_TABLE,
+    PIPE_CAP_SPECS, RAL_PAINT_TABLE, REDUCER_SPECS, REINFORCING_PAD_STANDARDS,
+    REINFORCING_PAD_THICKNESSES_MM, RING_JOINT_GASKET_STANDARDS, RUPTURE_DISC_STANDARDS,
+    SAFETY_VALVE_STANDARDS, SMALL_ACCESSORY_STANDARDS, STRUCTURAL_SECTION_STANDARDS,
+    StandardsCatalog, TANK_HATCH_STANDARDS, TEE_SPECS, TubeBundleGrade, VENT_HOLE_BOSS_SPECS,
+    VESSEL_GASKET_STANDARDS, WELD_CONSUMABLE_TABLE, WRENCH_CLEARANCE_TABLE, recommend_nelson_steel,
 };
 use pv_ui_kit::theme;
 
@@ -238,7 +238,7 @@ pub(super) fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHand
                             ui.label(format!("{}×Φ{:.0}", r.bolt_count, r.bolt_hole_dia));
                             ui.label(format!("{:.0} / {:.0}", r.thickness_c, r.total_height_h));
                             ui.label(format!("{:.0}", r.rf_dia_d));
-                            ui.label(format!("{:.1}", r.estimated_mass_kg()));
+                            ui.label(r.mass_kg("FF").map_or_else(|| "待核".to_string(), |kg| format!("{kg:.1}")));
                             ui.end_row();
                         }
                     });
@@ -655,10 +655,10 @@ pub(super) fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHand
                             "标准号",
                             "型式",
                             "DN",
-                            "PN上限",
+                            "PN",
                             "内径×外径",
                             "厚度",
-                            "单重(kg)",
+                            "适用法兰",
                         ] {
                             ui.label(RichText::new(h).strong());
                         }
@@ -667,10 +667,10 @@ pub(super) fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHand
                             ui.label(r.standard);
                             ui.label(format!("{:?}", r.kind));
                             ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
-                            ui.label(format!("PN{}", r.max_pn_bar));
+                            ui.label(if r.pn_bar == 2 { "PN2.5".to_string() } else { format!("PN{}", r.pn_bar) });
                             ui.label(format!("{:.0}×{:.0}", r.inner_dia_mm, r.outer_dia_mm));
                             ui.label(format!("{:.1}mm", r.thickness_mm));
-                            ui.label(format!("{:.2}", r.unit_weight_kg));
+                            ui.label(if r.type_a { "甲型平焊" } else { "乙型平焊 / 长颈对焊" });
                             ui.end_row();
                         }
                     });
@@ -806,7 +806,7 @@ pub(super) fn render_standard_tables_tab(ui: &mut egui::Ui, state: &mut CodeHand
 
 pub(super) fn render_hx_tolerances_tab(ui: &mut egui::Ui) {
     ui.label(
-        RichText::new("一、GB/T 151-2014 管壳式热交换器关键制造公差与间隙速查")
+        RichText::new("一、GB/T 151-2026 钢制管板管孔直径与允许偏差")
             .size(12.0)
             .strong()
             .color(theme::ACCENT_DARK),
@@ -819,25 +819,33 @@ pub(super) fn render_hx_tolerances_tab(ui: &mut egui::Ui) {
             .spacing([12.0, 4.0])
             .show(ui, |ui| {
                 for h in [
-                    "检验项目",
-                    "依据条款",
-                    "适用范围",
-                    "允许公差 / 间隙 (mm)",
-                    "制造检验要点",
+                    "管束等级",
+                    "原表",
+                    "管外径 (mm)",
+                    "管孔直径 (mm)",
+                    "允许偏差 (mm)",
                 ] {
                     ui.label(RichText::new(h).strong());
                 }
                 ui.end_row();
-                for r in HX_TOLERANCE_TABLE {
-                    ui.label(RichText::new(r.item).strong());
-                    ui.label(r.standard_clause);
-                    ui.label(r.nominal_range);
+                for r in GB151_TUBESHEET_HOLE_TOLERANCES {
+                    let (grade, table) = match r.grade {
+                        TubeBundleGrade::GradeTI => ("TI", "7-12"),
+                        TubeBundleGrade::GradeI => ("I", "7-13"),
+                        TubeBundleGrade::GradeII => ("II", "7-14"),
+                    };
+                    ui.label(RichText::new(grade).strong());
+                    ui.label(table);
+                    ui.label(format!("{:.0}", r.tube_od_mm));
                     ui.label(
-                        RichText::new(r.tolerance_mm)
+                        RichText::new(format!("{:.2}", r.tubesheet_hole_dia_mm))
                             .strong()
                             .color(theme::ACCENT_DARK),
                     );
-                    ui.label(r.note);
+                    ui.label(format!(
+                        "{:+.2} / {:+.2}",
+                        r.tubesheet_hole_upper_tol_mm, r.tubesheet_hole_lower_tol_mm
+                    ));
                     ui.end_row();
                 }
             });
@@ -910,8 +918,14 @@ pub(super) fn render_hx_tolerances_tab(ui: &mut egui::Ui) {
                 ui.end_row();
                 for r in pv_standards::GB29465_SHELL_FLANGE_STANDARDS {
                     ui.label(format!("PN{}", r.pn_bar));
-                    ui.label(RichText::new(format!("DN{}", r.shell_dn_mm)).strong());
-                    ui.label(format!("DN{}", r.outer_cover_dn_mm));
+                    ui.label(RichText::new(format!("DN{}", r.dn_mm)).strong());
+                    ui.label(match r.pair {
+                        pv_standards::FloatingHeadFlangePair::Table5(dn) => format!("DN{dn}"),
+                        pv_standards::FloatingHeadFlangePair::Nbt47023(dn) => {
+                            format!("NB/T 47023 DN{dn}")
+                        }
+                        _ => "表 4 未注明".to_string(),
+                    });
                     ui.label(format!("{:.0}", r.flange_od_mm));
                     ui.label(format!("{:.0}", r.bcd_mm));
                     ui.label(format!("{}×{}", r.bolt_count, r.bolt_spec));

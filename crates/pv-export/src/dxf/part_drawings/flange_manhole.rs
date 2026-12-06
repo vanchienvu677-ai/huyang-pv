@@ -193,6 +193,7 @@ pub(super) fn build_manhole_part_sheet(
     );
     let rec = candidate.filter(|r| {
         r.dn_mm == requested_dn
+            && (!is_handhole || (f64::from(requested_dn) - dn_mm).abs() <= 1e-6)
             && (r.pn_mpa - pn_mpa).abs() <= 1e-6
             && std_opt.is_some_and(|standard| {
                 r.standard.eq_ignore_ascii_case(standard)
@@ -244,6 +245,72 @@ pub(super) fn build_manhole_part_sheet(
         );
         return sheet;
     };
+
+    if let Some(row) = pv_standards::HANDHOLE_TABLE_ROWS
+        .iter()
+        .find(|row| std::ptr::eq(&row.assembly, rec))
+    {
+        let paper = over.paper.unwrap_or(PaperSize::A3);
+        let (mut sheet, (ix0, iy0, _, iy1)) = setup_part_sheet_frame(
+            paper,
+            over.forced_scale.unwrap_or(1.0),
+            doc,
+            part_no,
+            part_name,
+            material,
+            quantity,
+            rec.standard,
+            over.lang,
+        );
+        let mut data = vec![
+            format!(
+                "{} 表 2.0.3（印刷 {} / PDF {}）",
+                rec.standard, row.printed_page, row.pdf_page
+            ),
+            format!(
+                "DN {} / PN {} MPa  {}  {}",
+                rec.dn_mm, rec.pn_mpa, rec.open_mechanism, rec.facing
+            ),
+            format!(
+                "筒节 Φ{} × {} mm，盖 Φ{} × {} mm，H1 {} mm",
+                rec.neck_od_mm,
+                rec.neck_thk_mm,
+                row.cover_od_mm,
+                rec.cover_thk_mm,
+                rec.total_height_mm
+            ),
+        ];
+        if rec.flange_od_mm > 0.0 {
+            data.push(format!(
+                "法兰或座圈 Φ{} × {} mm，定位圆 Φ{} mm",
+                rec.flange_od_mm, rec.flange_thk_mm, rec.bolt_circle_mm
+            ));
+        }
+        if !rec.bolt_spec.is_empty() {
+            data.push(if rec.bolt_length_mm > 0.0 {
+                format!("紧固件 {}，长 {} mm", rec.bolt_spec, rec.bolt_length_mm)
+            } else {
+                format!("紧固件 {}", rec.bolt_spec)
+            });
+        }
+        data.push(format!(
+            "表列成套质量 {} kg（{}）",
+            rec.mass_kg, row.material_classes
+        ));
+        data.push("手孔选型尺寸，制造详图见对应分册。".to_string());
+        for (i, line) in data.into_iter().enumerate() {
+            sheet.add_text(
+                "PV_TEXT",
+                ix0 + 12.0,
+                iy0 + (iy1 - iy0) * 0.80 - i as f64 * 10.0,
+                3.5,
+                0.0,
+                TextAlign::Left,
+                line,
+            );
+        }
+        return sheet;
+    }
 
     let std_ref = rec.standard;
     let mech = rec.open_mechanism;

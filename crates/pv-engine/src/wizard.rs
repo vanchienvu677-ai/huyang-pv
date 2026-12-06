@@ -966,7 +966,7 @@ pub(crate) fn build_wizard_document(spec: &EquipmentWizardSpec) -> PvDocument {
             equipment_name: spec.equipment_name.clone(),
             equipment_type: spec.equipment_type.label().to_string(),
             design_code: if is_hx {
-                "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》".to_string()
+                "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2026 《热交换器》".to_string()
             } else {
                 "GB/T 150.1~150.4-2024 《压力容器》".to_string()
             },

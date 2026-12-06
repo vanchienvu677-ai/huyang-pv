@@ -289,7 +289,7 @@ pub fn resolve_nozzle_flange(dn_mm: f64, pn_mpa: f64) -> Option<UnifiedFlangeRec
     if let Some(rec) = StandardsCatalog::find_flange_20592_wn(pn_bar, dn_mm) {
         return Some(rec.clone());
     }
-    let pn_bar_u = pn_bar.round().clamp(2.0, 420.0) as u32;
+    let pn_bar_u = pv_standards::vessel_flange_pressure_key(pn_mpa)?;
     let dn_u = dn_mm.round() as u32;
     if let Some(rec) = StandardsCatalog::find_vessel_flange(
         pv_standards::VesselFlangeType::LongWeldNeck,
@@ -310,8 +310,6 @@ pub fn resolve_nozzle_flange(dn_mm: f64, pn_mpa: f64) -> Option<UnifiedFlangeRec
             dn_u,
         )
     }) {
-        // 容器设备法兰表无螺栓规格字段，按螺栓孔直径反推 M 规格（L ≈ 1.1d）
-        let bolt_dia = (rec.bolt_hole_dia / 1.1).round().clamp(12.0, 80.0) as u32;
         let mapped_type = match rec.flange_type {
             pv_standards::VesselFlangeType::LongWeldNeck => pv_standards::FlangeType::LongWeldNeck,
             pv_standards::VesselFlangeType::TypeBFlatWeld => pv_standards::FlangeType::SlipOn,
@@ -331,13 +329,13 @@ pub fn resolve_nozzle_flange(dn_mm: f64, pn_mpa: f64) -> Option<UnifiedFlangeRec
             bolt_circle: rec.bolt_circle,
             bolt_count: rec.bolt_count,
             bolt_hole_dia: rec.bolt_hole_dia,
-            bolt_spec: format!("M{bolt_dia}"),
+            bolt_spec: rec.bolt_spec_label().to_string(),
             flange_thickness: rec.thickness_c,
             total_height: Some(rec.total_height_h),
             neck_diameter: None,
             rf_diameter: Some(rec.rf_dia_d),
             rf_height: Some(rec.rf_height_f1),
-            mass_kg: Some(rec.estimated_mass_kg()),
+            mass_kg: rec.mass_kg("FF"),
             ..Default::default()
         });
     }
@@ -376,13 +374,11 @@ pub fn nozzle_clearance_demand(
         .and_then(|f| bolt_dia_from_spec(&f.bolt_spec))
         .unwrap_or_else(|| estimate_bolt_dia_mm(dn_mm, pn_mpa));
 
-    // NB/T 47027-2012 等长双头螺柱标准长度（垫片按 3mm 常规金属包垫片，无附加衬里裕量）
+    // 装配行程估算采用 3 mm 垫片，不计衬里附加量。
     let stud =
         StandardsCatalog::calc_nbt47027_stud(f64::from(bolt_dia_mm), flange_thickness_mm, 3.0, 0.0);
-    // NB/T 47027 线程表下限为 M16，小规格螺栓会被就近归入上一档；
-    // 后续工具选型与螺母对边宽一律以**实际归入后的规格**为准，避免口径不一致。
     let effective_bolt_dia_mm = stud.bolt_dia_mm;
-    let stud_length_mm = stud.standard_length_mm;
+    let stud_length_mm = stud.estimated_length_mm;
     let insertion_stroke_mm = stud_length_mm + HAND_GUIDANCE_CLEARANCE_MM;
 
     // 工具选型：大口径/高压必须上液压扳手，中规格用套筒，小口径手动梅花扳手
@@ -594,11 +590,10 @@ mod tests {
             mid.required_clearance_mm()
         );
 
-        // ---- 失效二：放行死图。DN1000/PN10（M33）旧判据 180mm 即放行，动态模型要求 200mm ----
-        // 取可用净空 190mm：旧判据判合格，动态模型判不合格
+        // DN1000/PN10（M33）净空 182 mm：旧判据判合格，动态模型判不合格。
         let shell_r_big = 520.0;
         let flg_c_big = 34.0; // HG/T 20592 DN1000/PN10 WN 法兰厚度 C
-        let proj_big = shell_r_big + flg_c_big + 190.0;
+        let proj_big = shell_r_big + flg_c_big + 182.0;
         let big = nozzle_clearance_demand(1000.0, 1.0, proj_big, shell_r_big);
         assert_eq!(big.bolt_dia_mm, 33, "DN1000/PN10 应为 M33");
         assert!(
@@ -608,7 +603,7 @@ mod tests {
         );
         assert!(
             !big.is_satisfied(),
-            "净空 190mm 应不满足动态需求 {}mm（旧判据会放行死图）",
+            "净空 182 mm 应不满足动态需求 {} mm",
             big.required_clearance_mm()
         );
 
@@ -655,16 +650,12 @@ mod tests {
     }
 
     /// SEC-15：工具选型应随螺栓规格/压力逐级升级。
-    ///
-    /// 注：NB/T 47027-2012 螺纹表下限为 M16，故 `calc_nbt47027_stud` 会把 M12 等
-    /// 小规格就近归入 M16，`ManualSpanner` 分支在当前标准库下不可达（保留作正确性
-    /// 兜底与未来接入 sub-M16 螺栓表后的扩展点）。此处断言实际可达的升级链路。
     #[test]
     fn sec15_tool_selection_escalates_with_bolt_size_and_pressure() {
-        // M16（由 M12 归入）→ 套筒
+        // M12 → 手动扳手
         let small = nozzle_clearance_demand(25.0, 1.6, 200.0, 40.0);
-        assert_eq!(small.bolt_dia_mm, 16);
-        assert_eq!(small.tool, TighteningToolKind::SocketWrench);
+        assert_eq!(small.bolt_dia_mm, 12);
+        assert_eq!(small.tool, TighteningToolKind::ManualSpanner);
 
         // M20 → 套筒
         let mid = nozzle_clearance_demand(200.0, 1.0, 500.0, 120.0);

@@ -948,7 +948,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             });
         }
 
-        // 高惠 2.1 对齐：设备法兰按 NB/T 47027-2012 生成重型六角螺母(H=d，无平垫圈) + 配对法兰贯通单套螺柱
+        // 配对设备法兰使用一套贯通螺柱，两端重型六角螺母。
         if let MainComponentKind::EquipmentFlange {
             inner_diameter_mm,
             outer_diameter_mm,
@@ -967,36 +967,24 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
             } else {
                 default_bcd_r
             };
-            let pn_bar = (*pn_mpa * 10.0).round().max(2.0) as u32;
-            let dn_u32 = inner_diameter_mm.round().max(100.0) as u32;
-            let std_vf = pv_standards::StandardsCatalog::find_vessel_flange(
-                pv_standards::VesselFlangeType::LongWeldNeck,
-                pn_bar,
-                dn_u32,
+            let std_vf = pv_standards::VesselFlangeType::from_designation(
+                &task.extra_meta.flange_type_label,
+                &task.extra_meta.flange_standard,
             )
-            .or_else(|| {
-                pv_standards::StandardsCatalog::find_vessel_flange(
-                    pv_standards::VesselFlangeType::TypeBFlatWeld,
-                    pn_bar,
-                    dn_u32,
-                )
-            })
-            .or_else(|| {
-                pv_standards::StandardsCatalog::find_vessel_flange(
-                    pv_standards::VesselFlangeType::TypeAFlatWeld,
-                    pn_bar,
-                    dn_u32,
+            .and_then(|ft| {
+                pv_standards::StandardsCatalog::select_vessel_flange(
+                    ft,
+                    *pn_mpa,
+                    *inner_diameter_mm,
                 )
             });
-            let hole_dia_mm = std_vf
-                .map(|vf| vf.bolt_hole_dia as f32)
-                .unwrap_or(hole_r * 2.0);
             let bolt_dia_mm = task
                 .extra_meta
                 .flange_bolt_dia_mm
                 .filter(|v| *v > 0.0)
                 .map(|v| v.round().clamp(12.0, 80.0) as u32)
-                .unwrap_or_else(|| infer_standard_metric_dia_from_hole_mm(hole_dia_mm));
+                .or_else(|| std_vf.map(|vf| vf.stud_diameter_mm))
+                .unwrap_or_else(|| infer_standard_metric_dia_from_hole_mm(hole_r * 2.0));
             let grip_span = (grip_z1 - grip_z0).abs().max(16.0);
             let lining_extra = if doc.lining.extend_bolts && doc.lining.kind != LiningKind::None {
                 doc.lining.thickness_mm * 2.0
@@ -1014,7 +1002,7 @@ pub fn evaluate_document_cached(doc: &PvDocument, cache: &mut GeometryCache) -> 
                 .flange_stud_length_mm
                 .filter(|v| *v > 0.0)
                 .map(|l| l + lining_extra)
-                .unwrap_or(stud_calc.standard_length_mm);
+                .unwrap_or(stud_calc.estimated_length_mm);
             let bolt_unit = make_standard_stud_bolt_assembly_with_len(
                 stud_calc.bolt_dia_mm,
                 grip_z0,

@@ -19,7 +19,7 @@ pub fn preset_e301_spiral_wound_exchanger() -> PvDocument {
             equipment_name: "立式缠绕管式换热器 (SWHE)".to_string(),
             client: "煤化工低温甲醇洗装置".to_string(),
             company_name: String::new(),
-            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》"
+            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2026 《热交换器》"
                 .to_string(),
             design_life_years: 20,
             equipment_type: "GB绕管换热器".to_string(),
@@ -250,7 +250,7 @@ pub fn preset_e301_spiral_wound_exchanger() -> PvDocument {
     doc
 }
 
-/// 预置示例 8：E-208 AES 浮头式换热器（GB/T 150.1~150.4-2024 / GB/T 151-2014）
+/// 预置示例 8：E-208 AES 浮头式换热器（GB/T 150.1~150.4-2024 / GB/T 151-2026）
 ///
 /// 完整构建前管箱平盖 + 设备法兰 + 固定管板 + 可抽芯浮头管束 + 双鞍座 + 外头盖筒体 + 浮头小管板 + 外头盖椭圆封头。
 #[must_use]
@@ -265,7 +265,7 @@ pub fn preset_aes_floating_head_exchanger() -> PvDocument {
             equipment_name: "AES 浮头式换热器".to_string(),
             client: "化工炼化装置".to_string(),
             company_name: String::new(),
-            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2014 《热交换器》"
+            design_code: "GB/T 150.1~150.4-2024 《压力容器》 / GB/T 151-2026 《热交换器》"
                 .to_string(),
             design_life_years: 20,
             equipment_type: "GB浮头式换热器 (AES)".to_string(),

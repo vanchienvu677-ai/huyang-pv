@@ -174,7 +174,7 @@ fn lookup_nut_washer_dims(thread_dia_mm: u32, heavy_nut: bool) -> (f32, f32, f32
         pv_standards::NBT47027_THREAD_SPECS
             .iter()
             .find(|t| t.diameter_mm == thread_dia_mm)
-            .map_or(thread_dia_mm as f32, |t| t.nut_height_mm as f32)
+            .map_or(thread_dia_mm as f32, |t| t.max_nut_height_mm() as f32)
             .max(std_m)
     } else {
         std_m

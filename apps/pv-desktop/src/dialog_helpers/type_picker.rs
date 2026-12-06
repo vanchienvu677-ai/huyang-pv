@@ -126,7 +126,7 @@ pub fn sight_glass_type_options(dn_mm: u32, pn_bar: u32) -> Vec<TypeOption> {
     let mut opts = Vec::new();
     for (id, oblong, label) in [
         ("round", false, "圆形视镜（带颈/平焊）"),
-        ("oblong", true, "长圆形视镜（HG/T 21619~21620）"),
+        ("oblong", true, "长圆形视镜"),
     ] {
         if let Some(rec) = StandardsCatalog::find_sight_glass(oblong, dn_mm, pn_bar) {
             opts.push(TypeOption {
@@ -460,14 +460,11 @@ mod tests {
     fn vessel_flange_type_options_filtered_by_standard_table() -> Result<(), String> {
         let opts = vessel_flange_type_options(16, 1000);
         let ids: Vec<&str> = opts.iter().map(|o| o.id.as_str()).collect();
-        if !pv_standards::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
-            assert!(ids.is_empty(), "未签核设备法兰表不得提供标准型式选项");
-            return Ok(());
-        }
-        assert!(ids.contains(&"A"), "DN1000/PN16 应含甲型平焊: {ids:?}");
+        assert_eq!(ids, ["B", "WN"]);
         assert!(
-            ids.contains(&"WN") || ids.contains(&"TypeB"),
-            "应含乙型或长颈: {ids:?}"
+            vessel_flange_type_options(16, 500)
+                .iter()
+                .any(|o| o.id == "A")
         );
         // 未收录组合 → 空集（不造数）
         let none = vessel_flange_type_options(63, 200);
@@ -475,13 +472,12 @@ mod tests {
         Ok(())
     }
 
-    /// 视镜型式选项：圆形/长圆形按 NB/T 47017 / HG/T 21619~21620 原表命中
+    /// DN 80 / PN 6 视镜只命中圆形标准件。
     #[test]
     fn sight_glass_type_options_from_standard_table() -> Result<(), String> {
         let opts = sight_glass_type_options(80, 6);
-        assert_eq!(opts.len(), 2, "DN80/PN6 圆形与长圆形均应命中");
+        assert_eq!(opts.len(), 1);
         assert!(opts.iter().any(|o| o.id == "round"));
-        assert!(opts.iter().any(|o| o.id == "oblong"));
         Ok(())
     }
 

@@ -382,37 +382,31 @@ pub(super) fn try_show_main_part_ext_dialog(
                     ui.horizontal(|ui| {
                         ui.label("GB/T 16749 标准选型:");
                         let selected_lbl = std_ej
-                            .map(|r| format!("DN{} ({}层×{}波, h={:.0}/q={:.0})", r.dn_mm, r.recommended_plies, r.recommended_waves, r.wave_height_mm, r.wave_pitch_mm))
+                            .map(|r| format!("ZX DN{}（波高 {:.0}，最多 {} 层）", r.dn_mm, r.wave_height_mm, r.max_plies))
                             .unwrap_or_else(|| "自定义非标规格".to_string());
                         egui::ComboBox::from_id_salt("ej_std_pick_cb")
                             .width(245.0)
                             .selected_text(selected_lbl)
                             .show_ui(ui, |ui| {
-                                for rec in pv_standards::EXPANSION_JOINT_STANDARDS {
+                                for rec in pv_standards::EXPANSION_JOINT_STANDARDS.iter().filter(|r| r.form == pv_standards::BellowsForm::Zx) {
                                     let lbl = format!(
-                                        "DN{} | 波高{:.0} / 波距{:.0} | {}层×{}波",
-                                        rec.dn_mm, rec.wave_height_mm, rec.wave_pitch_mm, rec.recommended_plies, rec.recommended_waves
+                                        "ZX DN{} | 波高 {:.0} | 最多 {} 层",
+                                        rec.dn_mm, rec.wave_height_mm, rec.max_plies
                                     );
                                     let active = (di_mm.round() as u32) == rec.dn_mm;
                                     if ui.selectable_label(active, lbl).clicked() {
                                         *di_mm = f64::from(rec.dn_mm);
                                         *wave_height_mm = rec.wave_height_mm;
-                                        *wave_pitch_mm = rec.wave_pitch_mm;
-                                        *ply_count = rec.recommended_plies;
-                                        *wave_count = rec.recommended_waves;
-                                        *length_mm = (f64::from(rec.recommended_waves) * rec.wave_pitch_mm + 240.0).max(400.0);
+                                        *ply_count = (*ply_count).clamp(1, rec.max_plies);
                                         *standard = rec.full_standard().to_string();
                                     }
                                 }
                             });
                         if let Some(ej) = std_ej
-                            && ui.small_button("按国标同步尺寸").clicked()
+                            && ui.small_button("采用附录 A 波高").clicked()
                         {
                             *wave_height_mm = ej.wave_height_mm;
-                            *wave_pitch_mm = ej.wave_pitch_mm;
-                            *ply_count = ej.recommended_plies;
-                            *wave_count = ej.recommended_waves;
-                            *length_mm = (f64::from(ej.recommended_waves) * ej.wave_pitch_mm + 240.0).max(400.0);
+                            *ply_count = (*ply_count).clamp(1, ej.max_plies);
                             *standard = ej.full_standard().to_string();
                         }
                     });
@@ -438,7 +432,7 @@ pub(super) fn try_show_main_part_ext_dialog(
                             ui.add(egui::DragValue::new(wave_count).range(1..=16));
                             ui.end_row();
                             ui.label("层数:");
-                            ui.add(egui::DragValue::new(ply_count).range(1..=4));
+                            ui.add(egui::DragValue::new(ply_count).range(1..=5));
                             ui.end_row();
                             ui.label("波高 (mm):");
                             ui.add(egui::DragValue::new(wave_height_mm).range(15.0..=160.0));

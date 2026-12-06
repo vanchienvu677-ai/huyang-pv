@@ -762,48 +762,53 @@ pub(super) fn build_process_attachment(
         } => {
             let local_r =
                 shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm);
-            let r_in = (*dn_mm * 0.5).clamp(50.0, 250.0) as f32;
-            let r_out = r_in + 8.0;
+            let hh_row = pv_standards::find_handhole_table_row(*dn_mm, *pn_mpa, *is_quick_open);
+            let std_hh = hh_row.map(|row| &row.assembly);
+            let r_out = std_hh.map_or((*dn_mm * 0.5).clamp(50.0, 250.0) as f32 + 8.0, |m| {
+                m.neck_od_mm as f32 * 0.5
+            });
+            let wall = std_hh.map_or(8.0, |m| m.neck_thk_mm);
+            let r_in = r_out - wall as f32;
             let proj = (*projection_mm as f32).max(local_r as f32 + 120.0);
             let start_r = (local_r as f32 * 0.86).max(10.0);
-            let dn_u32 = dn_mm.round().max(100.0) as u32;
-            // 优先查 HG/T 21514~21535 手孔标准原表驱动法兰外径、厚度、盖板厚与螺栓孔圆
-            // （只在所属分册内检索，不跨分册冒充；未命中时按经验比例绘制并经对话框披露）
-            let std_hh = pv_standards::find_handhole(dn_u32, *pn_mpa, *is_quick_open)
-                .filter(|m| m.dn_mm.abs_diff(dn_u32) <= 25);
             let flg_ro = std_hh
-                .map(|m| (m.flange_od_mm as f32 * 0.5).max(r_out + 24.0))
+                .map(|m| m.flange_od_mm as f32 * 0.5)
                 .unwrap_or_else(|| r_out + (r_out * 0.45).clamp(36.0, 80.0));
-            let flg_thk = std_hh
-                .map(|m| (m.flange_thk_mm as f32).clamp(14.0, 60.0))
-                .unwrap_or(18.0);
-            let cover_thk = std_hh
-                .map(|m| (m.cover_thk_mm as f32).clamp(12.0, 60.0))
-                .unwrap_or(20.0);
-            let hh_n_bolts = std_hh
-                .map(|m| m.bolt_count)
-                .filter(|&n| n >= 4)
-                .unwrap_or(if *dn_mm >= 200.0 { 12 } else { 8 });
-            let hh_hole_r = std_hh
-                .map(|m| (m.bolt_hole_dia_mm as f32 * 0.5).clamp(5.0, 20.0))
-                .unwrap_or_else(|| ((flg_ro - r_out) * 0.16).clamp(5.0, 13.0));
-            let hh_bcd = std_hh
-                .map(|m| {
-                    (m.bolt_circle_mm as f32 * 0.5).clamp(
-                        r_out + hh_hole_r + 2.0,
-                        (flg_ro - hh_hole_r - 2.0).max(r_out + hh_hole_r + 2.0),
+            let cover_ro = hh_row.map_or(flg_ro, |row| row.cover_od_mm as f32 * 0.5);
+            let flg_thk = std_hh.map(|m| m.flange_thk_mm as f32).unwrap_or(18.0);
+            let cover_thk = std_hh.map(|m| m.cover_thk_mm as f32).unwrap_or(20.0);
+            let (mut hh_bcd, mut hh_hole_r, mut hh_n_bolts) = std_hh.map_or_else(
+                || {
+                    (
+                        (r_out + flg_ro) * 0.52,
+                        ((flg_ro - r_out) * 0.16).clamp(5.0, 13.0),
+                        if *dn_mm >= 200.0 { 12 } else { 8 },
                     )
-                })
-                .unwrap_or((r_out + flg_ro) * 0.52);
+                },
+                |m| {
+                    (
+                        m.bolt_circle_mm as f32 * 0.5,
+                        m.bolt_hole_dia_mm as f32 * 0.5,
+                        m.bolt_count,
+                    )
+                },
+            );
+            if hh_hole_r <= 0.0 || hh_bcd + hh_hole_r >= flg_ro {
+                hh_bcd = 0.0;
+                hh_hole_r = 0.0;
+                hh_n_bolts = 0;
+            }
             let flg_z0 = (proj - flg_thk).max(start_r + 20.0);
             let mut local_mesh =
                 make_hollow_frustum(r_in, r_out, r_in, r_out, start_r, flg_z0, 28, true);
-            let flange = make_perforated_flange_ring(
-                r_in, flg_ro, flg_z0, proj, hh_bcd, hh_hole_r, hh_n_bolts, true,
-            );
-            local_mesh.append_transformed(&flange, Mat4::IDENTITY);
+            if flg_thk > 0.0 {
+                let flange = make_perforated_flange_ring(
+                    r_in, flg_ro, flg_z0, proj, hh_bcd, hh_hole_r, hh_n_bolts, true,
+                );
+                local_mesh.append_transformed(&flange, Mat4::IDENTITY);
+            }
             let cover = make_perforated_blind_flange(
-                flg_ro,
+                cover_ro,
                 proj + 3.0,
                 proj + 3.0 + cover_thk,
                 hh_bcd,
@@ -813,12 +818,12 @@ pub(super) fn build_process_attachment(
             );
             local_mesh.append_transformed(&cover, Mat4::IDENTITY);
             if *is_quick_open {
-                let hinge = make_box(flg_ro * 0.7, 26.0, 36.0);
+                let hinge = make_box(cover_ro * 0.7, 26.0, 36.0);
                 local_mesh.append_transformed(
                     &hinge,
-                    Mat4::from_translation(Vec3::new(flg_ro * 0.95, 0.0, proj + 3.0 + cover_thk)),
+                    Mat4::from_translation(Vec3::new(cover_ro * 0.95, 0.0, proj + 3.0 + cover_thk)),
                 );
-                let handle = make_box(24.0, flg_ro * 0.75, 42.0);
+                let handle = make_box(24.0, cover_ro * 0.75, 42.0);
                 local_mesh.append_transformed(
                     &handle,
                     Mat4::from_translation(Vec3::new(0.0, 0.0, proj + 13.0 + cover_thk)),
@@ -836,10 +841,12 @@ pub(super) fn build_process_attachment(
             scene.total_aabb.union(&aabb);
             let tip_world = xform.transform_point3(Vec3::new(0.0, 0.0, proj + cover_thk + 65.0));
             let pipe_len = (f64::from(proj) - local_r).max(120.0);
-            let pipe_vol = formulas::cylinder_solid_volume_m3(*dn_mm, 8.0, pipe_len);
-            let cover_vol = PI
-                * (f64::from(flg_ro) / 1000.0).powi(2)
-                * (f64::from(flg_thk + cover_thk) / 1000.0);
+            let pipe_vol =
+                formulas::cylinder_solid_volume_m3(f64::from(r_in) * 2.0, wall, pipe_len);
+            let cover_vol = PI / 1e9
+                * (f64::from(cover_ro).powi(2) * f64::from(cover_thk)
+                    + (f64::from(flg_ro).powi(2) - f64::from(r_in).powi(2)).max(0.0)
+                        * f64::from(flg_thk));
             let solid_vol = pipe_vol + cover_vol * if *is_quick_open { 1.18 } else { 1.0 };
             let weight = solid_vol * rho;
             let cg = aabb.center();

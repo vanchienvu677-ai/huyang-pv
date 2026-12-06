@@ -164,7 +164,7 @@ pub fn show_gasket_dialog(
                         ui.end_row();
                         ui.label("标准垫片快选:");
                         let selected_lbl = if let Some(vg) = std_vessel_gasket {
-                            format!("{} DN{} (≤PN{})", vg.standard, vg.dn_mm, vg.max_pn_bar)
+                            format!("{} DN{} (PN{})", vg.standard, vg.dn_mm, vg.pn_bar)
                         } else if let Some(g) = std_gasket {
                             format!("{} DN{} (PN{})", g.standard, g.dn_mm, g.pn_bar)
                         } else {
@@ -182,8 +182,8 @@ pub fn show_gasket_dialog(
                                         VesselGasketKind::MetalJacketed => "金属包垫片",
                                     };
                                     let lbl = format!(
-                                        "{} DN{} — {} ({:.0}/{:.0}×{:.1})",
-                                        vg.standard, vg.dn_mm, kind_zh, vg.inner_dia_mm, vg.outer_dia_mm, vg.thickness_mm
+                                        "{} DN{} PN{} | {} ({:.0}/{:.0}×{:.1})",
+                                        vg.standard, vg.dn_mm, vg.pn_bar, kind_zh, vg.inner_dia_mm, vg.outer_dia_mm, vg.thickness_mm
                                     );
                                     if ui.selectable_label(false, lbl).clicked() {
                                         *inner_diameter_mm = vg.inner_dia_mm;
@@ -334,8 +334,8 @@ pub fn show_gasket_dialog(
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!(
-                            "✓ 推荐设备法兰垫片 {}: DN{} (≤PN{}) d1={:.0} d2={:.0} δ={:.1} ({:.2}kg)",
-                            vg.standard, vg.dn_mm, vg.max_pn_bar, vg.inner_dia_mm, vg.outer_dia_mm, vg.thickness_mm, vg.unit_weight_kg,
+                            "✓ 设备法兰垫片 {} DN{}：内径 {:.0} / 外径 {:.0} / 厚 {:.1} mm",
+                            vg.standard, vg.dn_mm, vg.inner_dia_mm, vg.outer_dia_mm, vg.thickness_mm,
                         ))
                         .size(10.8)
                         .color(theme::WORKSHOP_GREEN),
@@ -456,11 +456,11 @@ pub fn show_tubesheet_dialog(
     let is_edit = edit_id.is_some();
     let init_tp = find_gb151_tube_pitch(*tube_od_mm);
     let init_ts_dev = init_tp.is_none_or(|tp| (*tube_pitch_mm - tp.min_pitch_mm).abs() > 0.1);
-    let mut std_hdr = load_dialog_std_hdr(ctx, std_id, "GB/T 151-2014", is_edit, init_ts_dev);
+    let mut std_hdr = load_dialog_std_hdr(ctx, std_id, "GB/T 151-2026", is_edit, init_ts_dev);
     let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
         "tubesheet_param",
-        "固定管板 · GB/T 151-2014",
+        "固定管板 · GB/T 151-2026",
         [720.0, 480.0],
         keep_open,
         |ui| {
@@ -481,7 +481,7 @@ pub fn show_tubesheet_dialog(
             let ts_conf = match std_tp {
                 Some(tp) if (*tube_pitch_mm - tp.min_pitch_mm).abs() > 0.1 => {
                     StandardConformance::ModifiedFromStandard {
-                        base_standard: "GB/T 151-2014".to_string(),
+                        base_standard: "GB/T 151-2026".to_string(),
                         deviations: vec![DimDeviation {
                             field: "换热管最小中心距 S".to_string(),
                             actual_mm: *tube_pitch_mm,
@@ -491,7 +491,7 @@ pub fn show_tubesheet_dialog(
                     }
                 }
                 Some(_) => StandardConformance::StandardExact {
-                    standard: "GB/T 151-2014".to_string(),
+                    standard: "GB/T 151-2026".to_string(),
                 },
                 None => StandardConformance::CustomNonStandard {
                     reason: format!("换热管外径 {:.1}mm 未命中 GB/T 151 常用管距表", *tube_od_mm),

@@ -758,7 +758,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                         *gasket_thickness_mm,
                                         lining_extra,
                                     );
-                                    spec_form.values.set_num("stud_length_mm", s.standard_length_mm);
+                                    spec_form.values.set_num("stud_length_mm", s.estimated_length_mm);
                                 }
                                 ui.label(
                                     RichText::new("以当前 δn / M 联动重算螺柱长 L")
@@ -973,7 +973,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
 
                     let pn_bar = (*pn_mpa * 10.0).round() as u32;
                     let dn_u32 = di_mm.round() as u32;
-                    let exact_vf = StandardsCatalog::find_vessel_flange(*flange_type, pn_bar, dn_u32);
+                    let exact_vf = StandardsCatalog::select_vessel_flange(*flange_type, *pn_mpa, *di_mm);
                     let fallback_vf = if exact_vf.is_none() {
                         [
                             VesselFlangeType::LongWeldNeck,
@@ -981,7 +981,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             VesselFlangeType::TypeAFlatWeld,
                         ]
                         .into_iter()
-                        .find_map(|ft| StandardsCatalog::find_vessel_flange(ft, pn_bar, dn_u32))
+                        .find_map(|ft| StandardsCatalog::select_vessel_flange(ft, *pn_mpa, *di_mm))
                     } else {
                         None
                     };
@@ -993,14 +993,18 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         lining_extra,
                     );
                     let grip_mm = stud.grip_length_mm;
-                    let std_bolt_len = (*stud_length_mm).max(stud.standard_length_mm);
+                    let std_bolt_len = (*stud_length_mm).max(stud.estimated_length_mm);
                     let one_side_protrusion = (std_bolt_len - grip_mm) * 0.5;
 
                     if let Some(vf) = exact_vf {
+                        let mass = vf.mass_kg(facing).map_or_else(
+                            || "原表质量待核或未列".to_string(),
+                            |kg| format!("表列质量 {kg:.2} kg"),
+                        );
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 RichText::new(format!(
-                                    "✓ 匹配 {} ({}): D={:.0} K={:.0} {}-Φ{:.0} ({}) C={:.0} H={:.0} 突面d={:.0}×{:.0} | 理论单重≈{:.1}kg",
+                                    "✓ 匹配 {} ({}): D={:.0} K={:.0} {}-Φ{:.0} ({}) C={:.0} H={:.0} | {mass}",
                                     vf.full_standard(),
                                     vf.pn_label(),
                                     vf.flange_od,
@@ -1010,9 +1014,6 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                     vf.bolt_spec_label(),
                                     vf.thickness_c,
                                     vf.total_height_h,
-                                    vf.rf_dia_d,
-                                    vf.rf_height_f1,
-                                    vf.estimated_mass_kg(),
                                 ))
                                 .size(11.0)
                                 .color(theme::ACCENT_DARK),
@@ -1063,22 +1064,14 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 );
                             }
                         });
-                        if matches!(facing.as_str(), "MFM" | "FM" | "M" | "TG") {
-                            let (d1, d2, d3, d4, f2, f3) = vf.mfm_tg_interface_dims();
-                            ui.label(
-                                RichText::new(format!(
-                                    "  NB/T 47020 {facing} 密封面台阶：凸/榫外径 d1={d1:.1} 内径 d2={d2:.1} | 凹/槽外径 d3={d3:.1} 内径 d4={d4:.1} | 高 f2={f2:.1} 深 f3={f3:.1} mm"
-                                ))
-                                .size(10.5)
-                                .color(theme::TEXT_SECONDARY),
-                            );
-                        }
                         let gasket_kind = if pn_bar <= 16 {
                             pv_standards::VesselGasketKind::NonMetallicSoft
                         } else {
                             pv_standards::VesselGasketKind::SpiralWound
                         };
-                        if let Some(vg) = StandardsCatalog::find_vessel_gasket(gasket_kind, dn_u32, Some(pn_bar)) {
+                        if let Some(vg) = pv_standards::find_vessel_flange_gasket(gasket_kind, vf, facing)
+                            && let Some((g_id, g_od)) = vg.diameters_for_facing(facing)
+                        {
                             let kind_name = match vg.kind {
                                 pv_standards::VesselGasketKind::NonMetallicSoft => "非金属软垫片",
                                 pv_standards::VesselGasketKind::SpiralWound => "缠绕垫片",
@@ -1087,7 +1080,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             ui.label(
                                 RichText::new(format!(
                                     "  推荐配对垫片 ({})：内径 {:.0} / 外径 {:.0} / 厚 {:.1} mm ({kind_name})",
-                                    vg.standard, vg.inner_dia_mm, vg.outer_dia_mm, vg.thickness_mm
+                                    vg.standard, g_id, g_od, vg.thickness_mm
                                 ))
                                 .size(10.5)
                                 .color(theme::TEXT_SECONDARY),
@@ -1109,7 +1102,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 *do_mm = vf.flange_od;
                                 *height_mm = vf.total_height_h;
                                 *bolt_count = vf.bolt_count;
-                                *bolt_dia_mm = vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia);
+                                *bolt_dia_mm = vf.bolt_diameter_mm();
                                 let details = vessel_flange_detail_defaults(
                                     *flange_type,
                                     *di_mm,
@@ -1171,11 +1164,11 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             ui.horizontal(|ui| {
                                 ui.label(format!("夹紧总厚: {grip_mm:.1} mm"));
                                 ui.separator();
-                                ui.label(RichText::new(format!("标准长 L = {std_bolt_len:.0} mm")).strong().color(theme::ACCENT_DARK));
+                                ui.label(RichText::new(format!("装配长 L = {std_bolt_len:.0} mm")).strong().color(theme::ACCENT_DARK));
                                 ui.separator();
                                 ui.label(format!("一侧露头: {one_side_protrusion:.1} mm"));
                                 ui.separator();
-                                ui.label(format!("单套重: {:.2} kg", stud.unit_assembly_weight_kg));
+                                ui.label(format!("单套估重: {:.2} kg", stud.unit_assembly_weight_kg));
                             });
                             if lining_extra > 0.0 {
                                 ui.label(RichText::new(format!("已自动叠加双侧翻边内衬厚度 +{lining_extra:.1} mm")).size(10.5).color(theme::WORKSHOP_GREEN));
@@ -1206,9 +1199,8 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 act,
                 DialogAction::ApplyKeepOpen | DialogAction::ConfirmClose
             ) {
-                let dn_u32 = di_mm.round() as u32;
-                let pn_bar = (*pn_mpa * 10.0).round() as u32;
-                let exact_vf = StandardsCatalog::find_vessel_flange(*flange_type, pn_bar, dn_u32);
+                let exact_vf =
+                    StandardsCatalog::select_vessel_flange(*flange_type, *pn_mpa, *di_mm);
                 let kind = MainComponentKind::EquipmentFlange {
                     inner_diameter_mm: *di_mm,
                     outer_diameter_mm: *do_mm,
@@ -1233,51 +1225,6 @@ pub(super) fn try_show_cone_or_flange_dialog(
                         kind: kind.clone(),
                         visual: PartVisual::rgb(132, 66, 206),
                     });
-                    if *paired_with_gasket {
-                        let (g_id, g_od) = if dn_u32 >= 300
-                            && let Some(vg) = StandardsCatalog::find_vessel_gasket(
-                                pv_standards::VesselGasketKind::SpiralWound,
-                                dn_u32,
-                                Some(pn_bar),
-                            )
-                            && vg.outer_dia_mm < *do_mm - 10.0
-                        {
-                            (vg.inner_dia_mm, vg.outer_dia_mm)
-                        } else {
-                            (
-                                *di_mm,
-                                (*di_mm + (*do_mm - *di_mm) * 0.55).min(*do_mm - 20.0),
-                            )
-                        };
-                        extra_cmds.push(EngineCommand::AppendMainComponent {
-                            assembly_index: active_ap_idx,
-                            name: format!("{name}-垫片"),
-                            material: "金属缠绕垫".to_string(),
-                            kind: MainComponentKind::Gasket {
-                                inner_diameter_mm: g_id,
-                                outer_diameter_mm: g_od,
-                                thickness_mm: *gasket_thickness_mm,
-                                radial_expand_mm: 0.0,
-                            },
-                            visual: PartVisual::rgb(228, 76, 112),
-                        });
-                        let paired_kind = MainComponentKind::EquipmentFlange {
-                            inner_diameter_mm: *di_mm,
-                            outer_diameter_mm: *do_mm,
-                            height_mm: *height_mm,
-                            bolt_count: *bolt_count,
-                            facing: facing.clone(),
-                            pn_mpa: *pn_mpa,
-                            flipped: !*flipped,
-                        };
-                        extra_cmds.push(EngineCommand::AppendMainComponent {
-                            assembly_index: active_ap_idx,
-                            name: format!("{name}-配对"),
-                            material: material.clone(),
-                            kind: paired_kind,
-                            visual: PartVisual::rgb(112, 82, 214),
-                        });
-                    }
                 }
                 let flange_std_code = match flange_type {
                     VesselFlangeType::TypeAFlatWeld => "NB/T 47021-2012",
@@ -1317,25 +1264,29 @@ pub(super) fn try_show_cone_or_flange_dialog(
                     meta: flange_meta,
                 });
                 if edit_id.is_none() && *paired_with_gasket {
-                    // TODO(标准审核)：本闭包无设计压力上下文，暂传 None；接入压力后应传 Some(pn) 启用 max_pn 过滤
-                    let (g_id, g_od) = if dn_u32 >= 300
-                        && let Some(vg) = StandardsCatalog::find_vessel_gasket(
+                    let gasket = exact_vf.and_then(|vf| {
+                        pv_standards::find_vessel_flange_gasket(
                             pv_standards::VesselGasketKind::SpiralWound,
-                            dn_u32,
-                            None,
+                            vf,
+                            facing,
                         )
-                        && vg.outer_dia_mm < *do_mm - 10.0
-                    {
-                        (vg.inner_dia_mm, vg.outer_dia_mm)
-                    } else {
-                        (
-                            *di_mm,
-                            (*di_mm + (*do_mm - *di_mm) * 0.55).min(*do_mm - 20.0),
-                        )
-                    };
+                    });
+                    let (g_id, g_od) = gasket
+                        .and_then(|vg| vg.diameters_for_facing(facing))
+                        .filter(|&(_, od)| od < *do_mm)
+                        .unwrap_or_else(|| {
+                            (
+                                *di_mm,
+                                (*di_mm + (*do_mm - *di_mm) * 0.55).min(*do_mm - 20.0),
+                            )
+                        });
                     extra_cmds.push(EngineCommand::AppendMainComponent {
                         assembly_index: active_ap_idx,
-                        name: format!("{name}-垫片"),
+                        name: if gasket.is_some() {
+                            format!("{name}-垫片")
+                        } else {
+                            format!("{name}-非标垫片")
+                        },
                         material: "金属缠绕垫".to_string(),
                         kind: MainComponentKind::Gasket {
                             inner_diameter_mm: g_id,

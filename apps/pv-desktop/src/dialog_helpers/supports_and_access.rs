@@ -1253,7 +1253,7 @@ mod t2b_dialog_tests {
         assert!(sk_dev.is_non_standard(), "待签核尺寸必须保持待核状态");
 
         // 2) 垫片：设备法兰垫片查表与偏离标定
-        let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 600, None);
+        let vg = StandardsCatalog::find_vessel_gasket(VesselGasketKind::SpiralWound, 500, Some(25));
         assert!(vg.is_some());
         if let Some(rec) = vg {
             let ok = check_vessel_gasket_conformance(
@@ -1342,27 +1342,23 @@ mod t2b_dialog_tests {
             16,
             600,
         );
-        if !pv_standards::VESSEL_FLANGE_TRANSCRIPTION_REVIEWED {
-            assert!(vf.is_none(), "未签核设备法兰不得进入标准件校核路径");
-        } else {
-            assert!(vf.is_some());
-            if let Some(frec) = vf {
-                let fc = check_vessel_flange_conformance(
-                    Some(frec),
-                    VesselFlangeActual {
-                        outer_diameter_mm: Some(frec.flange_od + 20.0),
-                        bolt_circle_mm: Some(frec.bolt_circle),
-                        bolt_hole_dia_mm: Some(frec.bolt_hole_dia),
-                        bolt_count: Some(frec.bolt_count),
-                        thickness_c_mm: None,
-                        total_height_h_mm: Some(frec.total_height_h),
-                        rf_dia_d_mm: None,
-                        rf_height_f1_mm: None,
-                    },
-                    None,
-                );
-                assert!(fc.is_non_standard());
-            }
+        assert!(vf.is_some());
+        if let Some(frec) = vf {
+            let fc = check_vessel_flange_conformance(
+                Some(frec),
+                VesselFlangeActual {
+                    outer_diameter_mm: Some(frec.flange_od + 20.0),
+                    bolt_circle_mm: Some(frec.bolt_circle),
+                    bolt_hole_dia_mm: Some(frec.bolt_hole_dia),
+                    bolt_count: Some(frec.bolt_count),
+                    thickness_c_mm: None,
+                    total_height_h_mm: Some(frec.total_height_h),
+                    rf_dia_d_mm: None,
+                    rf_height_f1_mm: None,
+                },
+                None,
+            );
+            assert!(fc.is_non_standard());
         }
     }
 

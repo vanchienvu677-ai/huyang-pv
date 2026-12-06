@@ -1193,7 +1193,7 @@ pub(super) fn try_show_nozzle_dialog(
                                                 );
                                                 gh_kv_chip(ui, "盲板标准", &format!("{} BL {} {}", flange_standard_label(*flange_standard), bl.pressure_str, facing), true);
                                                 gh_kv_chip(ui, "盲板外径 D / 厚 C", &format!("D={:.0} mm  ×  C={:.0} mm", bl.flange_od, bl.flange_thickness), false);
-                                                gh_kv_chip(ui, "配对紧固件", &format!("{} × {} (推荐螺柱长 L={:.0} mm)", bl.bolt_count, bl.bolt_spec, stud.standard_length_mm), false);
+                                                gh_kv_chip(ui, "配对紧固件", &format!("{} × {} (推荐螺柱长 L={:.0} mm)", bl.bolt_count, bl.bolt_spec, stud.estimated_length_mm), false);
                                                 if let Some(m) = bl.mass_kg {
                                                     gh_kv_chip(ui, "法兰盖单重", &format!("{m:.1} kg"), true);
                                                 }
@@ -2222,7 +2222,7 @@ fn recommended_center_projection_with_drc(dn_mm: f64, pn_mpa: f64, shell_r_out: 
         });
     let stud = StandardsCatalog::calc_nbt47027_stud(bolt_dia, flg_thk, 3.0, 0.0);
     let eff_d = f64::from(stud.bolt_dia_mm);
-    let insertion = stud.standard_length_mm + 30.0;
+    let insertion = stud.estimated_length_mm + 30.0;
     let nut_af = 1.5 * eff_d;
     let tool_env = if stud.bolt_dia_mm >= 30 || pn_mpa >= 6.3 {
         1.5 * nut_af + 20.0

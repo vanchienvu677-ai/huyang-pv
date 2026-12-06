@@ -616,7 +616,7 @@ impl PvDocument {
             }
             MainComponentKind::EquipmentFlange { .. } => "NB/T 47021-2012".to_string(),
             MainComponentKind::Gasket { .. } => "NB/T 47024-2012".to_string(),
-            MainComponentKind::Tubesheet { .. } => "GB/T 151-2014".to_string(),
+            MainComponentKind::Tubesheet { .. } => pv_standards::GB151_CURRENT_STANDARD.to_string(),
             MainComponentKind::SphereShell { .. } => "GB/T 12337-2014".to_string(),
             MainComponentKind::Skirt { .. } => "NB/T 47041-2014".to_string(),
             MainComponentKind::TankBottom { .. } | MainComponentKind::TankRoof { .. } => {
@@ -653,7 +653,7 @@ impl PvDocument {
             AttachmentKind::SupportLeg { .. } => "NB/T 47065.2-2018".to_string(),
             AttachmentKind::SupportLug { .. } => "NB/T 47065.3-2018".to_string(),
             AttachmentKind::BracketSupport { .. } => "NB/T 47065.4-2018".to_string(),
-            AttachmentKind::TubeBundle { .. } => "GB/T 151-2014".to_string(),
+            AttachmentKind::TubeBundle { .. } => pv_standards::GB151_CURRENT_STANDARD.to_string(),
             AttachmentKind::SphereColumns { .. } => "GB/T 12337-2014".to_string(),
             AttachmentKind::StiffeningRing { .. } => "GB/T 150.3-2024".to_string(),
             AttachmentKind::Platform { .. } => "HG/T 21543-2009".to_string(),

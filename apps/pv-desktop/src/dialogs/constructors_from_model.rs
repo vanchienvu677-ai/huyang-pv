@@ -786,7 +786,7 @@ impl ActiveDialog {
                     (*pn_mpa * 10.0).round() as u32,
                     inner_diameter_mm.round() as u32,
                 )
-                .map(|vf| vessel_flange_bolt_dia_from_hole(vf.bolt_hole_dia))
+                .map(pv_standards::VesselFlangeRecord::bolt_diameter_mm)
                 .unwrap_or(24.0);
                 let details = vessel_flange_detail_defaults(
                     flange_type,

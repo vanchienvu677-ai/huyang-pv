@@ -214,7 +214,6 @@ impl BomBuilder {
                     }
                     MainComponentKind::ExpansionJoint {
                         inner_diameter_mm,
-                        wave_count,
                         wave_height_mm,
                         wave_pitch_mm,
                         ply_count,
@@ -231,23 +230,11 @@ impl BomBuilder {
                             },
                             mc_std_ov.as_ref(),
                         );
-                        let src = if let Some(rec) = ej_rec {
-                            WeightSource::StandardTable {
-                                standard: format!(
-                                    "{} DN{} ({}波)",
-                                    rec.full_standard(),
-                                    rec.dn_mm,
-                                    wave_count
-                                ),
-                            }
-                        } else {
-                            WeightSource::GeometricFallback
-                        };
                         (
                             BomCategory::SupportAndRing,
                             true,
                             geom_props.weight_kg,
-                            src,
+                            WeightSource::GeometricFallback,
                             None,
                             None,
                             conf,
@@ -314,29 +301,17 @@ impl BomBuilder {
                         pn_mpa,
                         bolt_count,
                         height_mm,
+                        facing,
                         ..
                     } => {
-                        let dn = inner_diameter_mm.round().max(0.0) as u32;
-                        let pn_bar = (pn_mpa * 10.0).round().max(0.0) as u32;
                         let fl_meta = doc.get_main_extra_meta(mc.id);
-                        let preferred_ft = if fl_meta.flange_type_label.contains("甲型")
-                            || fl_meta.flange_standard.contains("47021")
-                        {
-                            Some(VesselFlangeType::TypeAFlatWeld)
-                        } else if fl_meta.flange_type_label.contains("乙型")
-                            || fl_meta.flange_standard.contains("47022")
-                        {
-                            Some(VesselFlangeType::TypeBFlatWeld)
-                        } else if fl_meta.flange_type_label.contains("长颈")
-                            || fl_meta.flange_type_label.contains("WN")
-                            || fl_meta.flange_standard.contains("47023")
-                        {
-                            Some(VesselFlangeType::LongWeldNeck)
-                        } else {
-                            None
-                        };
-                        let vf_hit = preferred_ft
-                            .and_then(|ft| StandardsCatalog::find_vessel_flange(ft, pn_bar, dn));
+                        let vf_hit = VesselFlangeType::from_designation(
+                            &fl_meta.flange_type_label,
+                            &fl_meta.flange_standard,
+                        )
+                        .and_then(|ft| {
+                            StandardsCatalog::select_vessel_flange(ft, *pn_mpa, *inner_diameter_mm)
+                        });
                         let conf = check_vessel_flange_conformance(
                             vf_hit,
                             VesselFlangeActual {
@@ -350,30 +325,44 @@ impl BomBuilder {
                                     .flange_ring_thickness_mm
                                     .filter(|v| *v > 0.0),
                                 total_height_h_mm: (*height_mm > 0.0).then_some(*height_mm),
-                                rf_dia_d_mm: fl_meta.flange_facing_d_mm.filter(|v| *v > 0.0),
-                                rf_height_f1_mm: fl_meta.flange_facing_f1_mm.filter(|v| *v > 0.0),
+                                rf_dia_d_mm: fl_meta
+                                    .flange_facing_d_mm
+                                    .filter(|_| matches!(facing.as_str(), "RF" | "FF")),
+                                rf_height_f1_mm: fl_meta
+                                    .flange_facing_f1_mm
+                                    .filter(|_| matches!(facing.as_str(), "RF" | "FF")),
                             },
                             mc_std_ov.as_ref(),
                         );
-                        let (src, n_bolts, std_bolt_len) = if let Some(vf) = vf_hit {
+                        let nominal_mass = vf_hit
+                            .filter(|_| conf.is_exact())
+                            .and_then(|vf| vf.mass_kg(facing).map(|mass| (vf, mass)));
+                        let (src, mass) = if let Some((vf, mass)) = nominal_mass {
                             (
                                 WeightSource::StandardTable {
                                     standard: format!("{} {}", vf.full_standard(), vf.spec_key),
                                 },
-                                vf.bolt_count,
-                                vf.thickness_c * 2.4,
+                                mass,
                             )
                         } else {
-                            (
-                                WeightSource::GeometricFallback,
-                                *bolt_count,
-                                height_mm * 1.6,
-                            )
+                            (WeightSource::GeometricFallback, geom_props.weight_kg)
                         };
+                        let n_bolts = *bolt_count;
                         let base_bolt_len = fl_meta
                             .flange_stud_length_mm
                             .filter(|v| *v > 0.0)
-                            .unwrap_or(std_bolt_len);
+                            .or_else(|| {
+                                vf_hit.filter(|_| conf.is_exact()).map(|vf| {
+                                    StandardsCatalog::calc_nbt47027_stud(
+                                        vf.bolt_diameter_mm(),
+                                        vf.thickness_c,
+                                        0.0,
+                                        0.0,
+                                    )
+                                    .estimated_length_mm
+                                })
+                            })
+                            .unwrap_or(height_mm * 1.6);
                         total_bolts = total_bolts.saturating_add(n_bolts);
                         let ext = extend_bolts.then(|| {
                             compute_extended_bolt_length(base_bolt_len, doc.lining.thickness_mm, 2)
@@ -382,7 +371,7 @@ impl BomBuilder {
                         (
                             BomCategory::VesselFlange,
                             true,
-                            geom_props.weight_kg,
+                            mass,
                             src,
                             Some(n_bolts),
                             ext,

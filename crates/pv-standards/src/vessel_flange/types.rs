@@ -13,6 +13,20 @@ pub enum VesselFlangeType {
 }
 
 impl VesselFlangeType {
+    /// 读取已持久化的法兰型式或标准编号。
+    #[must_use]
+    pub fn from_designation(label: &str, standard: &str) -> Option<Self> {
+        if standard.contains("47021") || label.contains("甲型") || label == "A" {
+            Some(Self::TypeAFlatWeld)
+        } else if standard.contains("47022") || label.contains("乙型") || label == "B" {
+            Some(Self::TypeBFlatWeld)
+        } else if standard.contains("47023") || label.contains("长颈") || label.contains("WN") {
+            Some(Self::LongWeldNeck)
+        } else {
+            None
+        }
+    }
+
     /// 返回标准代号（`A` / `B` / `WN`）
     #[must_use]
     pub fn as_code(&self) -> &'static str {
@@ -35,7 +49,7 @@ impl VesselFlangeType {
 }
 
 /// 压力容器设备法兰标准规格记录
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct VesselFlangeRecord {
     pub standard: &'static str,
     pub spec_key: &'static str,
@@ -54,10 +68,23 @@ pub struct VesselFlangeRecord {
     pub thickness_c: f64,
     /// 法兰总高 H (mm)
     pub total_height_h: f64,
-    /// 密封面外径 d (mm)
+    /// 原表 D3（平面密封带外径、凹面或槽面外径）。
     pub rf_dia_d: f64,
-    /// 突面高度 f1 (mm)
+    /// 通用平面查表接口中的密封面高度。
     pub rf_height_f1: f64,
+    /// 原表 D2，凹面/槽面外缘或衬环外径。
+    pub concave_rim_od_mm: f64,
+    /// 原表 D4，凸面或榫面外径。
+    pub convex_od_mm: f64,
+    pub stud_diameter_mm: u32,
+    pub stud_thread: &'static str,
+    pub neck: VesselFlangeNeck,
+    /// 原表 a（槽宽）和 a1（榫宽）。
+    pub tongue_groove_width_mm: Option<(u32, u32)>,
+    /// 表 2，依次为平面、凸面、凹面、榫面、槽面。
+    pub nominal_masses_kg: [Option<f64>; 5],
+    /// 表 2，独立衬环质量，顺序同法兰质量。
+    pub lining_ring_masses_kg: [Option<f64>; 5],
     pub source: &'static str,
 }
 
@@ -83,29 +110,18 @@ impl VesselFlangeRecord {
         }
     }
 
-    /// 按法兰环 + 颈部近似几何扣除螺栓孔计算的理论单重（kg，碳钢 ρ = 7850 kg/m³）
+    /// 表 2 原列质量。需明确单侧密封面，表中疑值和缺项返回空。
     #[must_use]
-    pub fn estimated_mass_kg(&self) -> f64 {
-        use std::f64::consts::PI;
-        let r_out = self.flange_od * 0.5 / 1000.0;
-        let r_in = f64::from(self.dn_mm) * 0.5 / 1000.0;
-        let c_m = self.thickness_c / 1000.0;
-        let h_m = self.total_height_h / 1000.0;
-        let ring_vol = PI * (r_out * r_out - r_in * r_in).max(0.0) * c_m;
-        let hole_r = self.bolt_hole_dia * 0.5 / 1000.0;
-        let holes_vol = f64::from(self.bolt_count) * PI * hole_r * hole_r * c_m;
-        let neck_h = (h_m - c_m).max(0.0);
-        let neck_thk = match self.flange_type {
-            VesselFlangeType::TypeAFlatWeld => 0.016,
-            VesselFlangeType::TypeBFlatWeld => 0.024,
-            VesselFlangeType::LongWeldNeck => {
-                (self.thickness_c * 0.42 / 1000.0).clamp(0.022, 0.065)
-            }
+    pub fn mass_kg(&self, facing: &str) -> Option<f64> {
+        let column = match facing.trim().to_ascii_uppercase().as_str() {
+            "RF" | "FF" => 0,
+            "M" => 1,
+            "FM" => 2,
+            "T" => 3,
+            "G" => 4,
+            _ => return None,
         };
-        let neck_r_out = r_in + neck_thk;
-        let neck_vol = PI * (neck_r_out * neck_r_out - r_in * r_in).max(0.0) * neck_h;
-        let wt = ((ring_vol - holes_vol).max(0.0) + neck_vol) * 7850.0;
-        (wt * 10.0).round() / 10.0
+        self.nominal_masses_kg[column]
     }
 
     /// 转换为通用法兰几何规格结构
@@ -125,97 +141,48 @@ impl VesselFlangeRecord {
         }
     }
 
-    /// 依据螺栓孔直径 L 按 NB/T 47020~47023-2012 推导配对双头螺柱规格（如 `M20` / `M27` / `M36`）
+    /// 表 1 螺柱规格。
     #[must_use]
     pub fn bolt_spec_label(&self) -> &'static str {
-        let d = self.bolt_hole_dia;
-        if d <= 18.5 {
-            "M16"
-        } else if d <= 22.5 {
-            "M20"
-        } else if d <= 26.5 {
-            "M24"
-        } else if d <= 30.5 {
-            "M27"
-        } else if d <= 33.5 {
-            "M30"
-        } else if d <= 36.5 {
-            "M33"
-        } else if d <= 40.5 {
-            "M36"
-        } else if d <= 43.5 {
-            "M39"
-        } else if d <= 46.5 {
-            "M42"
-        } else if d <= 49.5 {
-            "M45"
-        } else if d <= 53.5 {
-            "M48"
-        } else if d <= 57.5 {
-            "M52"
-        } else if d <= 63.0 {
-            "M56"
-        } else {
-            "M64"
-        }
+        self.stud_thread
     }
 
-    /// 推导螺栓名义直径（mm）
     #[must_use]
     pub fn bolt_diameter_mm(&self) -> f64 {
-        let digits: String = self
-            .bolt_spec_label()
-            .chars()
-            .filter(char::is_ascii_digit)
-            .collect();
-        digits.parse::<f64>().unwrap_or(24.0)
+        f64::from(self.stud_diameter_mm)
     }
+}
 
-    /// 依据 NB/T 47020-2012 计算容器法兰全密封面接口尺寸（MFM 凹凸面 / TG 榫槽面，mm）
-    /// 返回 `(d1 凹凸凸台/榫外径, d2 凹槽/榫内径, d3 凹面/槽外径, d4 槽内径, f2 凸台/榫高, f3 槽深)`
-    #[must_use]
-    pub fn mfm_tg_interface_dims(&self) -> (f64, f64, f64, f64, f64, f64) {
-        let dn = f64::from(self.dn_mm);
-        let d_rf = self.rf_dia_d;
-        // 垫片压紧环带宽度按 DN 分级 (NB/T 47020 表2 梯级规律)
-        let ring_w = if self.dn_mm <= 600 {
-            16.0
-        } else if self.dn_mm <= 1200 {
-            20.0
-        } else if self.dn_mm <= 2000 {
-            24.0
-        } else {
-            28.0
-        };
-        let f2 = if self.dn_mm <= 800 { 5.0 } else { 6.0 };
-        let f3 = f2 - 1.0;
-        let tg_outer = (d_rf - 4.0).max(dn + ring_w * 2.0);
-        let tg_inner = (tg_outer - ring_w * 2.0).max(dn + 10.0);
-        let groove_outer = tg_outer + 2.0;
-        let groove_inner = (tg_inner - 2.0).max(dn + 8.0);
-        (tg_outer, tg_inner, groove_outer, groove_inner, f2, f3)
-    }
+/// 表 1 附表尺寸。乙型为焊接短节，长颈为与法兰环连成一体的锥颈。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VesselFlangeNeck {
+    None,
+    WeldedStub {
+        wall_mm: u32,
+    },
+    Integral {
+        taper_height_mm: u32,
+        end_wall_mm: u32,
+        base_wall_mm: u32,
+        fillet_radius_mm: u32,
+        min_shell_wall_mm: u32,
+    },
+}
 
-    /// 联动 `NB/T 47027-2012` 计算配对等长双头螺柱规格、标准长度与单套理论重
-    #[must_use]
-    pub fn recommended_stud(
-        &self,
-        facing: &str,
-        gasket_thk_mm: f64,
-    ) -> crate::accessories::StudBoltCalcResult {
-        let f = facing.trim().to_ascii_uppercase();
-        let extra = match f.as_str() {
-            "MFM" | "FM" | "M" => 4.0,
-            "TG" | "T" | "G" => 6.0,
-            _ => 0.0,
-        };
-        crate::accessories::calc_nbt47027_stud(
-            self.bolt_diameter_mm(),
-            self.thickness_c,
-            gasket_thk_mm,
-            extra,
-        )
-    }
+/// 将精确 MPa 等级转换为容器法兰索引。0.25 MPa 沿用历史键 2。
+#[must_use]
+pub fn vessel_flange_pressure_key(pn_mpa: f64) -> Option<u32> {
+    [
+        (0.25, 2),
+        (0.6, 6),
+        (1.0, 10),
+        (1.6, 16),
+        (2.5, 25),
+        (4.0, 40),
+        (6.4, 64),
+    ]
+    .into_iter()
+    .find_map(|(level, key)| ((pn_mpa - level).abs() < 1e-8).then_some(key))
 }
 
 /// 设备法兰索引键
