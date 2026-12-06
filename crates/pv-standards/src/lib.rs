@@ -30,6 +30,7 @@ pub mod pwht;
 pub mod rigid_ring;
 pub mod saddle;
 pub mod skirt_chair_tables;
+pub mod static_earthing;
 pub mod steel_pipes;
 pub mod structural_steel;
 pub mod support_details;
