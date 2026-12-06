@@ -1,6 +1,10 @@
 //! 标准化 BOM 附属件明细聚合器（管口/法兰/鞍座/管束/支座/梯台/安全附件等）
 
 use super::builder::apply_conformance_mark;
+use super::lining_bolt_source::{
+    NozzleFastenerRowInput, manhole_lining_bolt, pipe_flange_lining_bolt,
+    push_nozzle_fastener_bom_item,
+};
 use super::net_length::{self, NozzleNetLengthInput};
 use super::std_attachments_bom::{
     push_coil_supports_bom, push_lifting_lug_bom, push_manhole_baffle_bom, push_support_leg_bom,
@@ -10,7 +14,6 @@ use super::tube_bundle_gate;
 use super::{BomCategory, BomItem, WeightSource};
 use crate::material::{MaterialGroup, parse_material};
 use pv_kernel::EvaluatedScene;
-use pv_lining::compute_extended_bolt_length;
 use pv_model::{
     Attachment, AttachmentKind, AxialDatum, MainComponentKind, NodeId, PvDocument,
     SafetyReliefKind, SightGlassKind, TowerInternalKind,
@@ -115,10 +118,17 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                 ) = mh_rec
                 {
                     *ctx.total_bolts = ctx.total_bolts.saturating_add(rec.bolt_count);
-                    let ext = extend_bolts.then(|| {
-                        compute_extended_bolt_length(rec.bolt_length_mm, doc.lining.thickness_mm, 2)
-                            .recommended_bolt_length_mm
-                    });
+                    let ext = extend_bolts
+                        .then(|| {
+                            manhole_lining_bolt(
+                                rec,
+                                doc.lining.thickness_mm,
+                                &att.name,
+                                ctx.warnings,
+                            )
+                        })
+                        .flatten()
+                        .map(|r| r.recommended_bolt_length_mm);
                     (
                         rec.mass_kg,
                         WeightSource::StandardTable {
@@ -267,15 +277,19 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     if let Some(frec) = flg_rec_opt {
                         let n_b = frec.bolt_count;
                         *ctx.total_bolts = ctx.total_bolts.saturating_add(n_b);
-                        // 内衬翻边加长螺栓：以标准真实螺柱长（按密封面型式查表，禁止 2.8C 经验近似）
-                        // 为基准，再按 pv-lining 翻边延展核算加长量。
-                        let ext = extend_bolts.then(|| {
-                            let base_stud_mm = frec
-                                .stud_length_for_facing(&flange_spec.facing)
-                                .unwrap_or(frec.flange_thickness * 2.8);
-                            compute_extended_bolt_length(base_stud_mm, doc.lining.thickness_mm, 2)
-                                .recommended_bolt_length_mm
-                        });
+                        // 内衬翻边加长螺栓：优先官标原表，缺失经 pv-lining 几何实算，失源诊断
+                        let ext = extend_bolts
+                            .then(|| {
+                                pipe_flange_lining_bolt(
+                                    frec,
+                                    &flange_spec.facing,
+                                    doc.lining.thickness_mm,
+                                    &att.name,
+                                    ctx.warnings,
+                                )
+                            })
+                            .flatten()
+                            .map(|r| r.recommended_bolt_length_mm);
                         let label = format!(
                             "{} {} {} {} DN{:.0}",
                             flange_spec.full_standard_citation(),
@@ -537,16 +551,6 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     } else {
                         "HG/T 20610-2009 《钢制管法兰用缠绕式垫片(PN系列)》"
                     };
-                    let fastener_std_code = if is_class_series {
-                        "HG/T 20634-2009"
-                    } else {
-                        "HG/T 20613-2009"
-                    };
-                    let fastener_std_str = if is_class_series {
-                        "HG/T 20634-2009 《钢制管法兰用紧固件》"
-                    } else {
-                        "HG/T 20613-2009 《钢制管法兰用紧固件(PN系列)》"
-                    };
                     let gasket_wt = ((*dn_mm / 100.0) * 0.18).clamp(0.05, 4.5);
                     let gasket_mat = if doc.meta.material_preset.gasket.trim().is_empty() {
                         "304缠绕垫".to_string()
@@ -605,47 +609,22 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     if let Some(nb) = n_bolts
                         && nb > 0
                     {
-                        let stud_mat = if doc.meta.material_preset.fastener_bolt.trim().is_empty() {
-                            "35CrMoA".to_string()
-                        } else {
-                            doc.meta.material_preset.fastener_bolt.trim().to_string()
-                        };
-                        let stud_unit_wt = ((*dn_mm / 150.0) * 0.45).clamp(0.15, 3.2);
-                        ctx.items.push(BomItem {
-                            node_id: att.id,
-                            name: format!("{} 螺柱/螺母", att.name),
-                            category: BomCategory::StandardFlange,
-                            material: stud_mat,
-                            material_group: MaterialGroup::CarbonSteel,
-                            spec: format!("DN{dn_mm:.0} {p_disp} 全螺纹螺柱配双螺母 ×{nb}"),
-                            cutting_size: ext_len.map_or_else(
-                                || format!("{fastener_std_code} 成套紧固件 ×{nb}"),
-                                |l| format!("内衬加长 L={l:.0}mm ×{nb}"),
-                            ),
-                            quantity: nb,
-                            pipe_section_mm: None,
-                            net_length_mm: None,
-                            spare_quantity: 0,
-                            unit_weight_kg: stud_unit_wt,
-                            total_weight_kg: stud_unit_wt * f64::from(nb),
-                            weight_source: WeightSource::Estimated {
-                                basis: format!(
-                                    "{fastener_std_str}（成套标准，未给单重，按 DN 经验公式估算）"
-                                ),
+                        push_nozzle_fastener_bom_item(
+                            ctx.items,
+                            NozzleFastenerRowInput {
+                                node_id: att.id,
+                                att_name: &att.name,
+                                dn_mm: *dn_mm,
+                                p_disp: &p_disp,
+                                nb,
+                                is_class_series,
+                                frec: flg_rec_opt,
+                                facing: &flange_spec.facing,
+                                ext_len,
+                                preset_bolt_material: &doc.meta.material_preset.fastener_bolt,
+                                nozzle_group: grp_tag.clone(),
                             },
-                            outer_area_m2: 0.0,
-                            inner_area_m2: 0.0,
-                            internal_volume_m3: 0.0,
-                            process_route: "外购入库→复验".to_string(),
-                            nozzle_group: grp_tag.clone(),
-                            is_standard_purchased: true,
-                            bolt_count: None,
-                            extended_bolt_length_mm: ext_len,
-                            remarks: String::new(),
-                            standard_status: StandardConformance::StandardExact {
-                                standard: fastener_std_code.to_string(),
-                            },
-                        });
+                        );
                     }
                 }
                 // 配对盲板法兰盖 (BL) 独立 BOM 行

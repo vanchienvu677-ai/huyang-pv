@@ -8,6 +8,7 @@
 mod builder;
 mod builder_attachments;
 mod helpers;
+mod lining_bolt_source;
 mod nameplate_ground_bom;
 #[cfg(test)]
 mod net_length_tests;
