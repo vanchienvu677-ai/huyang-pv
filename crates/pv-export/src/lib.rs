@@ -14,6 +14,7 @@ pub mod excel;
 pub mod fea;
 pub mod html_viewer;
 pub mod issue_gate;
+pub mod layout_ir;
 pub mod mesh_export;
 pub mod pdms;
 pub mod sei_gate;
