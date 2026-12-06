@@ -36,6 +36,10 @@ pub struct ExportBomRow {
     /// 所属管口代号（如 `N1` / `A` / `M1`，用于管口明细表按管口分组展示）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nozzle_tag: Option<String>,
+    /// 来源 BOM 行 ID（pv-fab-quote 稳定行 ID；轻量重建行缺省为 `None`）。
+    /// 2D 预览/DXF 气泡按 NodeId 与此字段精确反查件号，重名构件不再串泡。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<u64>,
 }
 
 impl ExportBomRow {
@@ -92,6 +96,7 @@ impl ExportBomTable {
                     remark: String::new(),
                     is_nozzle_part: false,
                     nozzle_tag: None,
+                    node_id: Some(mc.id),
                 });
                 item_no += 1;
 
@@ -123,6 +128,7 @@ impl ExportBomTable {
                         remark: String::new(),
                         is_nozzle_part,
                         nozzle_tag: is_nozzle_part.then(|| att.name.clone()),
+                        node_id: Some(att.id),
                     });
                     item_no += 1;
                 }

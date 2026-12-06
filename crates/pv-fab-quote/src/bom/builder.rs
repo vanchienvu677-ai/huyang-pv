@@ -4,6 +4,7 @@ use super::builder_attachments::{AttachmentBomCtx, append_attachment_bom_items};
 use super::helpers::{
     main_component_cutting_size, main_component_extra_note_and_route, main_component_process_route,
 };
+use super::net_length;
 use super::{BomBuilder, BomCategory, BomItem, BomSummary, WeightSource};
 use crate::error::FabQuoteError;
 use crate::material::{MaterialGroup, parse_material};
@@ -456,8 +457,31 @@ impl BomBuilder {
                 };
 
                 let clad = doc.get_clad(mc.id);
+                // 管板覆层补偿：pv-kernel 对 Tubesheet 置 inner_area_m2=0（管孔面不参与壳体
+                // 衬里面积），但覆层重量按内表面积计。此处按管板几何（外径 D、管孔 n×Φd）
+                // 精确重建有效覆层面积：π/4·(D² - n·d²)，与内核实心扣除口径同源。
+                let clad_effective_area_m2 =
+                    if clad.is_active() && matches!(mc.kind, MainComponentKind::Tubesheet { .. }) {
+                        match &mc.kind {
+                            MainComponentKind::Tubesheet {
+                                outer_diameter_mm,
+                                tube_od_mm,
+                                hole_count,
+                                ..
+                            } => {
+                                let d = outer_diameter_mm / 1000.0;
+                                let tube_d = tube_od_mm / 1000.0;
+                                (std::f64::consts::FRAC_PI_4
+                                    * (d * d - f64::from(*hole_count) * tube_d * tube_d))
+                                    .max(0.0)
+                            }
+                            _ => 0.0,
+                        }
+                    } else {
+                        geom_props.inner_area_m2
+                    };
                 let (mc_material, mc_group, mc_spec, mc_remarks) = if clad.is_active() {
-                    let clad_wt = clad.clad_weight_kg(geom_props.inner_area_m2);
+                    let clad_wt = clad.clad_weight_kg(clad_effective_area_m2);
                     let spec_str = if let MainComponentKind::EllipticalHead {
                         inner_diameter_mm,
                         thickness_mm,
@@ -489,7 +513,9 @@ impl BomBuilder {
                             clad_thickness_mm: clad.clad_thickness_mm,
                         },
                         spec_str,
-                        format!("S.S={clad_wt:.3}"),
+                        format!(
+                            "S.S={clad_wt:.3}（覆层有效面积 {clad_effective_area_m2:.3} m²，管板按 π/4(D²-n·d²) 重建）"
+                        ),
                     )
                 } else {
                     (
@@ -534,6 +560,8 @@ impl BomBuilder {
                         geom_props.unfold_length_mm,
                     ),
                     quantity: 1,
+                    pipe_section_mm: None,
+                    net_length_mm: None,
                     spare_quantity: 0,
                     unit_weight_kg: unit_wt,
                     total_weight_kg: unit_wt,
@@ -596,6 +624,8 @@ impl BomBuilder {
                         ),
                         cutting_size: format!("{size_lbl}×{:.0} (配双螺母垫圈)", bolt_len_m * 1000.0),
                         quantity: *anchor_bolt_count,
+                        pipe_section_mm: None,
+                        net_length_mm: None,
                         spare_quantity: 0,
                         unit_weight_kg: unit_bolt_wt,
                         total_weight_kg: tot_bolt_wt,
@@ -685,6 +715,8 @@ impl BomBuilder {
                                 if chair_spec.has_thermal_slot { " 顶带隔热槽" } else { "" }
                             ),
                             quantity: chair_qty,
+                            pipe_section_mm: None,
+                            net_length_mm: None,
                             spare_quantity: 0,
                             unit_weight_kg: unit_chair_wt,
                             total_weight_kg: chair_total_wt,
@@ -706,11 +738,14 @@ impl BomBuilder {
                 }
 
                 let parent_dn = mc.kind.end_diameter_mm().round().max(0.0) as u32;
+                let parent_inner_radius = net_length::parent_fallback_inner_radius_mm(&mc.kind);
                 for att in &mc.attachments {
                     let mut ctx = AttachmentBomCtx {
                         doc,
                         scene,
                         parent_dn,
+                        parent_kind: &mc.kind,
+                        parent_inner_radius_mm: parent_inner_radius,
                         saddle_use_solid_weight_override,
                         extend_bolts,
                         items: &mut items,
@@ -855,6 +890,10 @@ impl BomBuilder {
             }
         }
 
+        // 稳定 BOM 行 ID：与 items 一一对应（1 起连续，构建原序），供单一导出快照
+        // 与采购溯源消费；旧序列化文件缺省时按行序补齐（serde default）。
+        let bom_line_ids: Vec<u64> = (1..=items.len() as u64).collect();
+
         Ok(BomSummary {
             items,
             total_net_weight_kg,
@@ -872,6 +911,7 @@ impl BomBuilder {
             total_bolts,
             warnings,
             enterprise_header: Some(doc.enterprise_profile()),
+            bom_line_ids,
         })
     }
 }
