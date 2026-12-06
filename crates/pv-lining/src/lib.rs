@@ -7,12 +7,19 @@
 //!   单层耐酸橡胶、双层硬/软复合橡胶(3+3mm)、丁基橡胶(IIR)、乙烯基酯玻璃鳞片胶泥，
 //!   同时兼容 PTFE 钠化板贴衬 / 模压紧衬。
 
+pub mod bolt_flange;
 pub mod layout;
 pub mod process;
+pub mod vent_and_card;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use bolt_flange::{
+    FlangeBoltLengthInput, NozzleFlaringDetail, NozzleFlaringDetailInput, SegmentedLiningPlan,
+    compute_lining_bolt_length_from_geometry, compute_nozzle_flaring_detail,
+    default_max_segment_length_mm, evaluate_lining_segmentation,
+};
 pub use layout::{
     DishedHeadLiningInput, LiningJointParams, LiningJointType, LiningLayoutEngine,
     LiningSheetWidth, LiningStripBlank, NozzleLiningFlaringBlank, NozzleLiningInput,
@@ -23,6 +30,11 @@ pub use process::{
     ItpStep, LiningCuringThermalSpec, LiningFabricationCard, LiningInspectionCriteria,
     LiningProcessEngine, LiningProcessSpec, SubstrateSurfacePrepGate, VulcanizationCondition,
     WitnessLevel,
+};
+pub use vent_and_card::{
+    LiningDetailSupplement, VentHoleZone, VentNozzleEntry, VentWeepHoleInput, VentWeepHolePlan,
+    VentWeepHoleSpec, build_lining_detail_supplement, derive_vent_weep_holes,
+    format_lining_supplement_summary,
 };
 
 /// 聚烯烃细分牌号
