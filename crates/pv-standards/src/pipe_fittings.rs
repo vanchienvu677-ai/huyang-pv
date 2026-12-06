@@ -746,28 +746,33 @@ pub const FORGED_FITTING_SPECS: &[ForgedFittingSpec] = &[
     },
 ];
 
-/// 按公称直径查找 45° 长半径弯头（精确匹配优先，否则取最近档位）
+/// 按公称直径查找 45° 长半径弯头（主表 DN15~DN600 优先，大口径表 DN650~DN3400 兜底；
+/// 精确匹配优先，否则取最近档位）
 #[must_use]
 pub fn find_elbow_45(dn_mm: u32) -> Option<&'static Elbow45Spec> {
     ELBOW_45_SPECS
         .iter()
+        .chain(crate::pipe_fittings_bw::BW_ELBOW_45_SPECS.iter())
         .find(|r| r.dn_mm == dn_mm)
         .or_else(|| {
             ELBOW_45_SPECS
                 .iter()
+                .chain(crate::pipe_fittings_bw::BW_ELBOW_45_SPECS.iter())
                 .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
         })
 }
 
-/// 按主管与支管公称直径查找对焊三通
+/// 按主管与支管公称直径查找对焊三通（主表优先，大口径等径表 DN650~DN2400 兜底）
 #[must_use]
 pub fn find_tee(run_dn_mm: u32, branch_dn_mm: u32) -> Option<&'static TeeSpec> {
     TEE_SPECS
         .iter()
+        .chain(crate::pipe_fittings_bw::BW_TEE_SPECS.iter())
         .find(|r| r.run_dn_mm == run_dn_mm && r.branch_dn_mm == branch_dn_mm)
         .or_else(|| {
             TEE_SPECS
                 .iter()
+                .chain(crate::pipe_fittings_bw::BW_TEE_SPECS.iter())
                 .filter(|r| r.run_dn_mm == r.branch_dn_mm)
                 .min_by_key(|r| r.run_dn_mm.abs_diff(run_dn_mm))
         })
@@ -786,15 +791,17 @@ pub fn find_reducer(large_dn_mm: u32, small_dn_mm: u32) -> Option<&'static Reduc
         })
 }
 
-/// 按公称直径查找对焊管帽
+/// 按公称直径查找对焊管帽（主表 DN25~DN600 优先，大口径表 DN650~DN3400 兜底）
 #[must_use]
 pub fn find_pipe_cap(dn_mm: u32) -> Option<&'static PipeCapSpec> {
     PIPE_CAP_SPECS
         .iter()
+        .chain(crate::pipe_fittings_bw::BW_PIPE_CAP_SPECS.iter())
         .find(|r| r.dn_mm == dn_mm)
         .or_else(|| {
             PIPE_CAP_SPECS
                 .iter()
+                .chain(crate::pipe_fittings_bw::BW_PIPE_CAP_SPECS.iter())
                 .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
         })
 }
