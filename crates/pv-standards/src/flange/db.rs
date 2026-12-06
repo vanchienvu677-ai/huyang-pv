@@ -9,6 +9,8 @@ const JSON_20592: &str = include_str!("../../../../assets/standards/HGT20592-200
 const JSON_20615: &str = include_str!("../../../../assets/standards/20615-2009法兰数据.json");
 const JSON_20623A: &str = include_str!("../../../../assets/standards/HG20623A-2009法兰数据.json");
 const JSON_20623B: &str = include_str!("../../../../assets/standards/HG20623B-2009法兰数据.json");
+const JSON_9124_1: &str = include_str!("../../../../assets/standards/GB9124.1-2019法兰数据.json");
+const JSON_9124_2: &str = include_str!("../../../../assets/standards/GB9124.2-2019法兰数据.json");
 
 fn dn_to_nps_inch(dn: f64) -> Option<f64> {
     let d = dn.round() as u32;
@@ -64,10 +66,13 @@ fn build_unified_flange(
     let flange_thickness = required_positive(row.thickness_c, "C", context)?;
     let total_height = row.flange_height_h.or(row.ring_height_h);
     let pressure_str = match standard {
-        FlangeStandard::Hgt20592_2009 => format!("PN{pressure_value}"),
+        FlangeStandard::Hgt20592_2009 | FlangeStandard::Gb9124_1_2019 => {
+            format!("PN{pressure_value}")
+        }
         FlangeStandard::Hgt20615_2009
         | FlangeStandard::Hgt20623A_2009
-        | FlangeStandard::Hgt20623B_2009 => format!("Class {}", pressure_value.round() as u32),
+        | FlangeStandard::Hgt20623B_2009
+        | FlangeStandard::Gb9124_2_2019 => format!("Class {}", pressure_value.round() as u32),
     };
     Ok(UnifiedFlangeRecord {
         standard,
@@ -147,7 +152,7 @@ pub fn load_all_flanges() -> Result<HashMap<FlangeIndexKey, UnifiedFlangeRecord>
 
 pub fn load_all_flanges_with_count()
 -> Result<(HashMap<FlangeIndexKey, UnifiedFlangeRecord>, usize), String> {
-    let mut map = HashMap::with_capacity(2500);
+    let mut map = HashMap::with_capacity(3200);
     let mut raw_count = 0usize;
 
     // 1. 加载 HG/T 20592-2009 (欧标 9 大类, 1,010 条)
@@ -260,6 +265,67 @@ pub fn load_all_flanges_with_count()
                 };
                 insert_unique(&mut map, key, record, &context)?;
             }
+        }
+    }
+
+    // 5. 加载 GB/T 9124.1-2019 (PN 系列 5 大类, 1,073 条)
+    //
+    // 数据为官标 PDF 视觉核录直录：厚度 C 在大 DN 印「主值(括号)脚注」复合值，
+    // 括号内为原标准法兰厚度（脚注 b，104 格保真字段法兰厚度C括号，serde 忽略）；
+    // 螺栓全部粗牙规格（原文无 × 细牙记法）；运行时 neck 取 A 系列颈值，
+    // B 系列 NB 仅存 JSON 保真（与 HG/T 20592 资产既有口径一致）。
+    let raw_91241 = parse_groups("GB/T 9124.1-2019", JSON_9124_1)?;
+    for (group_name, rows) in raw_91241 {
+        raw_count += rows.len();
+        let ftype = match group_name.as_str() {
+            "9124.1板式平焊(PL)" => FlangeType::PlateWeld,
+            "9124.1带颈平焊(SO)" => FlangeType::SlipOn,
+            "9124.1带颈对焊(WN)" => FlangeType::WeldNeck,
+            "9124.1整体(IF)" => FlangeType::Integral,
+            "9124.1法兰盖(BL)" => FlangeType::Blind,
+            _ => return Err(format!("GB/T 9124.1-2019: 未知法兰型式组 {group_name}")),
+        };
+
+        for (row_index, row) in rows.into_iter().enumerate() {
+            let nps = row.nps_inch.or_else(|| row.dn_mm.and_then(dn_to_nps_inch));
+            let context = format!("GB/T 9124.1-2019/{group_name}/行 {}", row_index + 1);
+            let record =
+                build_unified_flange(FlangeStandard::Gb9124_1_2019, ftype, nps, row, &context)?;
+            let key = FlangeIndexKey {
+                standard: record.standard,
+                flange_type: record.flange_type,
+                pressure: PressureDesignation::for_standard(record.standard, record.pressure_value)
+                    .ok_or_else(|| format!("{context}: 压力等级格式无效"))?,
+                dn_fixed: record.dn_mm.round() as i64,
+            };
+            insert_unique(&mut map, key, record, &context)?;
+        }
+    }
+
+    // 6. 加载 GB/T 9124.2-2019 (Class 系列 3 大类, 218 条)
+    let raw_91242 = parse_groups("GB/T 9124.2-2019", JSON_9124_2)?;
+    for (group_name, rows) in raw_91242 {
+        raw_count += rows.len();
+        let ftype = match group_name.as_str() {
+            "9124.2带颈平焊(SO)" => FlangeType::SlipOn,
+            "9124.2带颈对焊(WN)" => FlangeType::WeldNeck,
+            "9124.2整体(IF)" => FlangeType::Integral,
+            _ => return Err(format!("GB/T 9124.2-2019: 未知法兰型式组 {group_name}")),
+        };
+
+        for (row_index, row) in rows.into_iter().enumerate() {
+            let nps = row.nps_inch.or_else(|| row.dn_mm.and_then(dn_to_nps_inch));
+            let context = format!("GB/T 9124.2-2019/{group_name}/行 {}", row_index + 1);
+            let record =
+                build_unified_flange(FlangeStandard::Gb9124_2_2019, ftype, nps, row, &context)?;
+            let key = FlangeIndexKey {
+                standard: record.standard,
+                flange_type: record.flange_type,
+                pressure: PressureDesignation::for_standard(record.standard, record.pressure_value)
+                    .ok_or_else(|| format!("{context}: 压力等级格式无效"))?,
+                dn_fixed: record.dn_mm.round() as i64,
+            };
+            insert_unique(&mut map, key, record, &context)?;
         }
     }
 

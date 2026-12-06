@@ -1,10 +1,11 @@
 use pv_standards::*;
 
 #[test]
-fn test_total_flange_records_is_1866() {
+fn test_total_flange_records_is_3157() {
     // JSON 必须完整解码，坏行不得把错误吞成空库。
-    assert_eq!(StandardsCatalog::flange_data_status(), Ok(1866));
-    assert_eq!(StandardsCatalog::raw_flange_count(), 1866);
+    // 6 套资产：HG 20592/20615/20623A/20623B (1,866) + GB/T 9124.1 (1,073) + GB/T 9124.2 (218)。
+    assert_eq!(StandardsCatalog::flange_data_status(), Ok(3157));
+    assert_eq!(StandardsCatalog::raw_flange_count(), 3157);
 }
 
 #[test]
@@ -58,7 +59,7 @@ fn typed_flange_keys_keep_class_and_pn_distinct() -> Result<(), &'static str> {
 #[test]
 fn flange_records_satisfy_required_geometry_invariants() -> Result<(), String> {
     let (records, count) = flange::load_all_flanges_with_count()?;
-    assert_eq!(count, 1866);
+    assert_eq!(count, 3157);
     assert_eq!(records.len(), count, "重复主键不得静默覆盖记录");
     for record in records.values() {
         assert!(record.flange_od > record.bolt_circle);
@@ -602,10 +603,10 @@ fn test_expanded_standard_parts_catalog_modules() -> Result<(), &'static str> {
         Some(76.1),
         "自由函数应与 StandardsCatalog 共享唯一查表实现"
     );
-    assert!(
-        StandardsCatalog::find_steel_pipe(65, PipeSeries::SeriesB).is_none(),
-        "无精确钢管记录时不得回退到相邻 DN"
-    );
+    // GB/T 17395-2024 纠偏后 DN65 系列 2（77.0）已补录，仍要求精确命中、禁止回退相邻 DN
+    let pipe_65_b =
+        StandardsCatalog::find_steel_pipe(65, PipeSeries::SeriesB).ok_or("pipe DN65 B")?;
+    assert_eq!(pipe_65_b.od_mm, 77.0);
     assert!(
         StandardsCatalog::find_steel_pipe(500, PipeSeries::SeriesB).is_none(),
         "未收录大口径不得命中最近 DN"

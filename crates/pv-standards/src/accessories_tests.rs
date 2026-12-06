@@ -65,8 +65,8 @@ fn flange_json_all_facing_dims_and_stud_lengths_loaded() -> Result<(), &'static 
 
     assert_eq!(
         StandardsCatalog::raw_flange_count(),
-        1866,
-        "4 套管法兰 JSON 必须零丢行全量加载"
+        3157,
+        "6 套管法兰 JSON 必须零丢行全量加载"
     );
 
     let wn_20592 = StandardsCatalog::find_flange(
