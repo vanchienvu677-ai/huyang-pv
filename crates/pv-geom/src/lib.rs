@@ -33,6 +33,7 @@ pub mod bvh;
 pub mod clearance;
 pub mod drafting;
 pub mod mesh_io;
+pub mod smooth_normals;
 pub use bvh::{Bvh, MeshBvh, ray_intersects_aabb_t_min};
 pub use clearance::mesh_pair_clearance_mm;
 pub use drafting::{

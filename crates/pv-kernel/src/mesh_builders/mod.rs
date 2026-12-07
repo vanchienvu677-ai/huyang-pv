@@ -2,6 +2,7 @@
 
 mod fasteners;
 mod flange_profile;
+mod head_profiles;
 mod perforated;
 mod perforated_grid;
 mod primitives;
@@ -15,6 +16,10 @@ pub(crate) use fasteners::{
 #[cfg(test)]
 pub(crate) use fasteners::{make_hex_prism, make_standard_stud_bolt_assembly};
 pub(crate) use flange_profile::{resolve_equipment_flange_profile, resolve_flange_profile};
+pub(crate) use head_profiles::{
+    DishedHeadProfileSpec, EllipticalHeadProfileSpec, dished_head_profiles,
+    elliptical_head_profiles, offset_profile_inward,
+};
 pub(crate) use perforated::{
     build_revolved_shell_with_openings, make_hollow_frustum_with_openings,
     make_perforated_disc_with_openings, make_perforated_profile_with_openings,

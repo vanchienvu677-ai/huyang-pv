@@ -3,6 +3,7 @@
 use super::{ShellOpening, make_hollow_frustum, make_solid_cylinder, push_quad};
 use crate::{scale_hole_refine, scale_radial_segs};
 use glam::Vec3;
+use pv_geom::smooth_normals::{CREASE_COS_35_DEG, smooth_normals};
 use pv_geom::{CadMesh, MeshVertex};
 use std::f32::consts::TAU;
 
@@ -397,6 +398,7 @@ pub(crate) fn build_revolved_shell_with_openings(
                 ]);
             }
         }
+        smooth_normals(&mut mesh, CREASE_COS_35_DEG);
         return mesh;
     }
 
@@ -756,6 +758,7 @@ pub(crate) fn build_revolved_shell_with_openings(
             ]);
         }
     }
+    smooth_normals(&mut mesh, CREASE_COS_35_DEG);
     mesh
 }
 

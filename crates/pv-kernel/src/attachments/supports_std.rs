@@ -7,13 +7,15 @@
 //! 4. `SupportLeg`（修正 A/B/C 型式映射、角钢 L 截面、弧面垫板与底板加劲肋/开孔）；
 //! 5. `NameplateAndGround` 折弯 U 型钣金支架与独立接地板、`coil` U 型卡子支撑及分段保温支承圈。
 
+pub(crate) use super::coil_support::build_coil_support_clips_mesh;
+pub(crate) use super::stiffening_ring::build_stiffening_ring_mesh;
 use crate::main_parts::{shell_local_inner_radius_mm, shell_wall_thickness_mm};
 use crate::mesh_builders::{make_box, make_hollow_frustum, make_solid_cylinder, push_quad};
 use glam::{Mat4, Quat, Vec3, Vec4};
+use pv_geom::smooth_normals::{CREASE_COS_35_DEG, smooth_normals};
 use pv_geom::{CadMesh, MeshVertex};
 use pv_model::{
     Attachment, AttachmentExtraSpec, AttachmentKind, LegType, MainComponent, MainComponentKind,
-    StiffeningRingSection,
 };
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -718,119 +720,6 @@ pub(crate) fn build_sp_lifting_lug_geometry(
     (local_mesh, unit_wt)
 }
 
-/// 构造 `StiffeningRing` 全截面型钢加强圈（支持 T型钢 / 角钢 / 槽钢 / 工字钢 / 扁钢真实轮廓）
-#[must_use]
-pub(crate) fn build_stiffening_ring_mesh(
-    shell_ri: f32,
-    shell_thk: f32,
-    axial_offset_mm: f64,
-    height_mm: f64,
-    thickness_mm: f64,
-    section: &StiffeningRingSection,
-) -> (CadMesh, f32, f32) {
-    let h = height_mm as f32;
-    let thk = (thickness_mm as f32).max(4.0);
-    let z0 = axial_offset_mm as f32;
-    let (ri, ro) = if section.on_inside {
-        ((shell_ri - h).max(20.0), shell_ri)
-    } else {
-        let ob = shell_ri + shell_thk;
-        (ob, ob + h)
-    };
-    let mut mesh = make_hollow_frustum(ri, ro, ri, ro, z0 - thk * 0.5, z0 + thk * 0.5, 56, true);
-    let fw = (section.flange_width_mm as f32).max(
-        if section.profile_kind.contains("T")
-            || section.profile_kind.contains("工")
-            || section.profile_kind.contains("槽")
-            || section.profile_kind.contains("角")
-        {
-            h * 0.72
-        } else {
-            0.0
-        },
-    );
-    let ft = (section.flange_thickness_mm as f32).max(thk);
-    let pk = section.profile_kind.as_str();
-    let tip_r = if section.on_inside { ri } else { ro };
-    let (f_ri, f_ro) = if section.on_inside {
-        (tip_r, (tip_r + ft).min(shell_ri))
-    } else {
-        ((tip_r - ft).max(shell_ri + shell_thk), tip_r)
-    };
-    if (pk.contains('T') || pk.contains("工")) && fw > thk + 2.0 {
-        let flange_out = make_hollow_frustum(
-            f_ri,
-            f_ro,
-            f_ri,
-            f_ro,
-            z0 - fw * 0.5,
-            z0 + fw * 0.5,
-            56,
-            true,
-        );
-        mesh.append_transformed(&flange_out, Mat4::IDENTITY);
-        if pk.contains("工") {
-            let base_ri = if section.on_inside {
-                shell_ri - ft
-            } else {
-                shell_ri + shell_thk
-            };
-            let base_ro = if section.on_inside {
-                shell_ri
-            } else {
-                shell_ri + shell_thk + ft
-            };
-            let inner_fl = make_hollow_frustum(
-                base_ri,
-                base_ro,
-                base_ri,
-                base_ro,
-                z0 - fw * 0.5,
-                z0 + fw * 0.5,
-                56,
-                true,
-            );
-            mesh.append_transformed(&inner_fl, Mat4::IDENTITY);
-        }
-    } else if (pk.contains("角") || pk.contains("槽")) && fw > thk + 2.0 {
-        let leg = make_hollow_frustum(
-            f_ri,
-            f_ro,
-            f_ri,
-            f_ro,
-            z0 - thk * 0.5,
-            z0 - thk * 0.5 + fw,
-            56,
-            true,
-        );
-        mesh.append_transformed(&leg, Mat4::IDENTITY);
-        if pk.contains("槽") {
-            let leg_base_ri = if section.on_inside {
-                shell_ri - ft
-            } else {
-                shell_ri + shell_thk
-            };
-            let leg_base_ro = if section.on_inside {
-                shell_ri
-            } else {
-                shell_ri + shell_thk + ft
-            };
-            let base_leg = make_hollow_frustum(
-                leg_base_ri,
-                leg_base_ro,
-                leg_base_ri,
-                leg_base_ro,
-                z0 - thk * 0.5,
-                z0 - thk * 0.5 + fw,
-                56,
-                true,
-            );
-            mesh.append_transformed(&base_leg, Mat4::IDENTITY);
-        }
-    }
-    (mesh, ri, ro)
-}
-
 /// 构造 `NB/T 47065.2-2018` 腿式支座 3D 网格（区分角钢 A / 钢管 B / 槽钢 C、弧面垫板及底板肋板/开孔）
 #[must_use]
 pub(crate) fn build_support_leg_mesh(
@@ -986,59 +875,6 @@ pub(crate) fn build_support_leg_mesh(
     local_mesh
 }
 
-/// 沿螺旋盘管周向均布生成 `δ=6` U 型槽卡子支撑（匹配锥面或圆柱插值半径）
-#[must_use]
-pub(crate) fn build_coil_support_clips_mesh(
-    parent_kind: &MainComponentKind,
-    parent_radius_mm: f64,
-    z0: f32,
-    j_len: f32,
-    pipe_r: f32,
-    inlet_ang_deg: f64,
-    pitch: f32,
-    clip_count: u32,
-) -> CadMesh {
-    let mut mesh = CadMesh::default();
-    if clip_count == 0 || j_len <= 10.0 || pitch <= 10.0 {
-        return mesh;
-    }
-    let thk = shell_wall_thickness_mm(parent_kind) as f32;
-    let turns = (j_len / pitch).max(0.5);
-    let in_rad = (inlet_ang_deg as f32).to_radians();
-    let clip_h = (pipe_r * 2.0 + 36.0).clamp(68.0, 96.0);
-    let clip_w = (pipe_r * 2.0 + 36.0).clamp(56.0, 82.0);
-    let arm_w = (pipe_r * 2.0 + 14.0).clamp(32.0, clip_w * 0.78);
-    let leg_h = ((clip_h - pipe_r * 2.0 - 2.0) * 0.5).clamp(14.0, 24.0);
-    let mut clip = CadMesh::default();
-    let back_w = (clip_w - arm_w).max(14.0);
-    clip.append_transformed(
-        &make_box(back_w, 6.0, clip_h),
-        Mat4::from_translation(Vec3::new(-arm_w * 0.5, 0.0, 0.0)),
-    );
-    let arm = make_box(arm_w, 6.0, leg_h);
-    clip.append_transformed(
-        &arm,
-        Mat4::from_translation(Vec3::new(back_w * 0.5, 0.0, (clip_h - leg_h) * 0.5)),
-    );
-    clip.append_transformed(
-        &arm,
-        Mat4::from_translation(Vec3::new(back_w * 0.5, 0.0, -(clip_h - leg_h) * 0.5)),
-    );
-    for i in 0..clip_count {
-        let frac = (i as f32 + 0.5) / (clip_count as f32);
-        let z = z0 + frac * j_len;
-        let theta = in_rad + frac * turns * TAU;
-        let r_local =
-            shell_local_inner_radius_mm(parent_kind, f64::from(z), parent_radius_mm) as f32 + thk;
-        mesh.append_transformed(
-            &clip,
-            Mat4::from_rotation_z(theta)
-                * Mat4::from_translation(Vec3::new(r_local + clip_w * 0.35, 0.0, z)),
-        );
-    }
-    mesh
-}
-
 /// 构造保温支承圈网格：按 `D_o+3` 装配隙、`segments` 分段及吊耳避让区 `(z_min, z_max, ang_rad, half_gap_rad)` 断开缺口
 #[must_use]
 pub(crate) fn build_insulation_ring_mesh(
@@ -1091,6 +927,7 @@ pub(crate) fn build_insulation_ring_mesh(
             local_mesh.append_transformed(&sector, Mat4::IDENTITY);
         }
     }
+    smooth_normals(&mut local_mesh, CREASE_COS_35_DEG);
     local_mesh
 }
 
@@ -1366,25 +1203,6 @@ mod tests {
         let aabb = mesh.compute_aabb();
         if aabb.max[2] < 4370.0 || aabb.min[2] > 3810.0 {
             return Err("SP-1-3 应向下跨越 3800mm 且向上高出切线至 4377mm 附近");
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn stiffening_ring_t80x10_includes_outer_flange() -> Result<(), &'static str> {
-        let sec = StiffeningRingSection {
-            profile_kind: "T型钢".to_string(),
-            section_model: "T80×10".to_string(),
-            flange_width_mm: 80.0,
-            flange_thickness_mm: 10.0,
-            kg_per_m: 11.78,
-            on_inside: false,
-        };
-        let (mesh, _, ro) = build_stiffening_ring_mesh(1000.0, 12.0, 2200.0, 80.0, 10.0, &sec);
-        let aabb = mesh.compute_aabb();
-        // 外翼缘宽 80mm → Z 向应跨越 2200 ± 40 = [2160..2240]
-        if ro < 1090.0 || (aabb.max[2] - aabb.min[2]) < 78.0 {
-            return Err("T80×10 加强圈应包含 80mm 轴向外翼缘");
         }
         Ok(())
     }

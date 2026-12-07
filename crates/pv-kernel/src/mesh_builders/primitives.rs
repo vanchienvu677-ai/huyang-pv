@@ -1,11 +1,16 @@
 //! 标准参数化回转/实体/法兰/封头/球壳/膨胀节网格原语生成器
 
+use super::head_profiles::{
+    DishedHeadProfileSpec, EllipticalHeadProfileSpec, dished_head_profiles,
+    elliptical_head_profiles,
+};
 use super::{ShellOpening, SphereOpening, build_revolved_shell_with_openings, push_quad};
 use crate::{
     bolt_hole_angle_deg, mesh_precision, scale_hole_refine, scale_meridional_segs,
     scale_radial_segs,
 };
 use glam::{Mat4, Vec3};
+use pv_geom::smooth_normals::{CREASE_COS_35_DEG, smooth_normals};
 use pv_geom::{CadMesh, MeshVertex};
 use pv_model::SphericalHeadKind;
 use std::f32::consts::TAU;
@@ -75,6 +80,7 @@ pub(crate) fn make_hollow_frustum(
             }
         }
     }
+    smooth_normals(&mut mesh, CREASE_COS_35_DEG);
     mesh
 }
 
@@ -140,6 +146,7 @@ pub(crate) fn make_eccentric_hollow_frustum(
             }
         }
     }
+    smooth_normals(&mut mesh, CREASE_COS_35_DEG);
     mesh
 }
 
@@ -166,7 +173,18 @@ pub(crate) fn make_helical_tube_mesh(
     let p = pitch.max(tr * 1.8);
     let turns = (len / p).clamp(0.4, 60.0);
     let sweep_rad = turns * TAU;
-    let steps = ((turns * 36.0).ceil() as usize).clamp(24, 720);
+    let axial_rate = len / sweep_rad.max(1.0e-3);
+    let curvature_radius =
+        ((r_start.max(r_end).powi(2) + axial_rate.powi(2)) / r_start.max(r_end).max(1.0)).max(1.0);
+    let chord_error =
+        crate::attachments::curve_sampling::chord_error_for_precision(mesh_precision());
+    let steps = crate::attachments::curve_sampling::adaptive_arc_steps(
+        curvature_radius,
+        sweep_rad,
+        chord_error,
+        36,
+        16_384,
+    );
     let ring_segs = scale_radial_segs(12).clamp(16, 36);
 
     let phis: Vec<f32> = if half_pipe_outer {
@@ -260,6 +278,7 @@ pub(crate) fn make_helical_tube_mesh(
         prev_pts = cur_pts;
         prev_norms = cur_norms;
     }
+    smooth_normals(&mut mesh, CREASE_COS_35_DEG);
     mesh
 }
 
@@ -721,51 +740,21 @@ pub(crate) fn make_elliptical_head(
     polar_hole_r: f32,
     radial_openings: &[ShellOpening],
 ) -> CadMesh {
-    let v_segs = scale_meridional_segs(v_segs);
-    let r_out = r_inner + thk;
-    let dome_h_out = r_out * 0.5;
-    let dome_h_in = r_inner * 0.5;
-    let total_h = dome_h_out + straight_h;
-    let has_hole = polar_hole_r > 2.0;
-    let hr = if has_hole {
-        polar_hole_r.min(r_inner * 0.82)
-    } else {
-        0.0
-    };
-
-    let phi_max_out = if has_hole {
-        (hr / r_out).clamp(0.0, 0.98).acos()
-    } else {
-        std::f32::consts::FRAC_PI_2
-    };
-    let mut outer_profile: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 3);
-    outer_profile.push((r_out, 0.0));
-    outer_profile.push((r_out, straight_h));
-    for j in 1..=v_segs {
-        let phi = (j as f32 / v_segs as f32) * phi_max_out;
-        outer_profile.push((r_out * phi.cos(), straight_h + dome_h_out * phi.sin()));
-    }
-
-    let phi_max_in = if has_hole {
-        (hr / r_inner).clamp(0.0, 0.98).acos()
-    } else {
-        std::f32::consts::FRAC_PI_2
-    };
-    let mut inner_profile: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 3);
-    inner_profile.push((r_inner, 0.0));
-    inner_profile.push((r_inner, straight_h));
-    for j in 1..=v_segs {
-        let phi = (j as f32 / v_segs as f32) * phi_max_in;
-        inner_profile.push((r_inner * phi.cos(), straight_h + dome_h_in * phi.sin()));
-    }
+    let profiles = elliptical_head_profiles(EllipticalHeadProfileSpec {
+        inner_radius: r_inner,
+        thickness: thk,
+        straight_height: straight_h,
+        meridional_segments: v_segs,
+        polar_hole_radius: polar_hole_r,
+    });
 
     build_revolved_shell_with_openings(
-        &outer_profile,
-        &inner_profile,
-        total_h,
+        &profiles.outer,
+        &profiles.inner,
+        profiles.total_height,
         flipped,
         u_segs,
-        hr,
+        profiles.polar_hole_radius,
         radial_openings,
     )
 }
@@ -1205,108 +1194,24 @@ pub(crate) fn make_spherical_dished_head(
     polar_hole_r: f32,
     radial_openings: &[ShellOpening],
 ) -> CadMesh {
-    let v_segs = scale_meridional_segs(v_segs);
-    let r_in = r_inner.max(1.0);
-    let r_out = r_in + thk;
-    let h_in = dome_h.max(r_in * 0.12);
-    let h_out = h_in + thk;
-    let total_h = h_out + straight_h;
-    let has_hole = polar_hole_r > 2.0;
-    let hr = if has_hole {
-        polar_hole_r.min(r_in * 0.82)
-    } else {
-        0.0
-    };
-
-    // 碟形封头（GB/T 25198 THA）真实双圆弧参数：转角圆心 (dx, 0)，球冠圆心 (0, z_c)，内外壁同心等厚
-    let ri_crown = crown_r_in.max(r_in * 1.6);
-    let rk_knuckle = knuckle_r_in.clamp(r_in * 0.12, r_in * 0.8);
-    let tori_dx = (r_in - rk_knuckle).max(0.0);
-    let tori_span = (ri_crown - rk_knuckle).max(tori_dx + 1.0);
-    let tori_zc = -(tori_span * tori_span - tori_dx * tori_dx).max(0.0).sqrt();
-    let tori_alpha_t = tori_dx.atan2((-tori_zc).max(1e-3));
-    let knuckle_segs = (v_segs / 3).max(4);
-    let crown_segs = v_segs.saturating_sub(knuckle_segs).max(6);
-
-    let build_profile = |rad: f32, h_dome: f32, wall_off: f32, min_r: f32| -> Vec<(f32, f32)> {
-        let mut prof: Vec<(f32, f32)> = Vec::with_capacity(v_segs + 6);
-        prof.push((rad, 0.0));
-        if straight_h > 0.5 {
-            prof.push((rad, straight_h));
-        }
-        let push_clipped = |prof: &mut Vec<(f32, f32)>, r: f32, z_cur: f32| -> bool {
-            if min_r > 0.0 && r < min_r {
-                if let Some(&(rp, zp)) = prof.last() {
-                    let denom = (rp - r).abs();
-                    let frac = if denom > 1e-5 {
-                        ((rp - min_r) / denom).clamp(0.0, 1.0)
-                    } else {
-                        0.5
-                    };
-                    prof.push((min_r, zp + (z_cur - zp) * frac));
-                }
-                return true;
-            }
-            prof.push((r, z_cur));
-            false
-        };
-        match head_kind {
-            SphericalHeadKind::Torispherical => {
-                let r_arc = rk_knuckle + wall_off;
-                let r_cr = ri_crown + wall_off;
-                let theta_max = (std::f32::consts::FRAC_PI_2 - tori_alpha_t).max(1e-3);
-                for j in 1..=knuckle_segs {
-                    let theta = (j as f32 / knuckle_segs as f32) * theta_max;
-                    let r = tori_dx + r_arc * theta.cos();
-                    let z_cur = straight_h + r_arc * theta.sin();
-                    if push_clipped(&mut prof, r, z_cur) {
-                        return prof;
-                    }
-                }
-                for j in 1..=crown_segs {
-                    let alpha = (1.0 - j as f32 / crown_segs as f32) * tori_alpha_t;
-                    let r = r_cr * alpha.sin();
-                    let z_cur = straight_h + tori_zc + r_cr * alpha.cos();
-                    if push_clipped(&mut prof, r, z_cur) {
-                        return prof;
-                    }
-                }
-            }
-            SphericalHeadKind::Hemispherical => {
-                for j in 1..=v_segs {
-                    let t = j as f32 / v_segs as f32;
-                    let phi = t * std::f32::consts::FRAC_PI_2;
-                    if push_clipped(&mut prof, rad * phi.cos(), straight_h + h_dome * phi.sin()) {
-                        break;
-                    }
-                }
-            }
-            SphericalHeadKind::SphericalCap => {
-                let r_cap = (rad * rad + h_dome * h_dome) / (2.0 * h_dome.max(1.0));
-                let max_alpha = (rad / r_cap).clamp(0.05, 1.0).asin();
-                for j in 1..=v_segs {
-                    let t = j as f32 / v_segs as f32;
-                    let alpha = (1.0 - t) * max_alpha;
-                    let r = r_cap * alpha.sin();
-                    let z = h_dome - (r_cap - r_cap * alpha.cos());
-                    if push_clipped(&mut prof, r, straight_h + z) {
-                        break;
-                    }
-                }
-            }
-        }
-        prof
-    };
-
-    let outer_profile = build_profile(r_out, h_out, thk, hr);
-    let inner_profile = build_profile(r_in, h_in, 0.0, hr);
+    let profiles = dished_head_profiles(DishedHeadProfileSpec {
+        head_kind,
+        inner_radius: r_inner,
+        thickness: thk,
+        dome_height: dome_h,
+        crown_radius: crown_r_in,
+        knuckle_radius: knuckle_r_in,
+        straight_height: straight_h,
+        meridional_segments: v_segs,
+        polar_hole_radius: polar_hole_r,
+    });
     build_revolved_shell_with_openings(
-        &outer_profile,
-        &inner_profile,
-        total_h,
+        &profiles.outer,
+        &profiles.inner,
+        profiles.total_height,
         flipped,
         u_segs,
-        hr,
+        profiles.polar_hole_radius,
         radial_openings,
     )
 }

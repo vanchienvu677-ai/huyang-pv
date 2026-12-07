@@ -1,5 +1,8 @@
 //! 主构件几何生成（筒体/封头/锥壳/法兰/裙座/球壳/膨胀节）与装配坐标系
 
+mod clad;
+pub(crate) use clad::build_clad_inner_mesh;
+
 use crate::mesh_builders::{
     ShellOpening, build_tubesheet_3d, collect_disc_openings, collect_head_radial_openings,
     collect_polar_head_opening_radius, collect_shell_openings, collect_shell_openings_with_skip,
@@ -212,110 +215,6 @@ pub(crate) fn assembly_frame_quat(ap: &AssemblyPoint) -> Quat {
         glam::Vec4::new(0.0, 0.0, 0.0, 1.0),
     );
     Quat::from_mat4(&mat)
-}
-
-/// 为启用复合板/堆焊的主承压壳体生成内表面复层实体网格（局部坐标，同步执行真实接管开孔）
-pub(crate) fn build_clad_inner_mesh(mc: &MainComponent, clad_thk_mm: f64) -> Option<CadMesh> {
-    let ct = (clad_thk_mm as f32).clamp(1.5, 25.0);
-    match &mc.kind {
-        MainComponentKind::Cylinder {
-            inner_diameter_mm,
-            length_mm,
-            ..
-        } => {
-            let ro = (*inner_diameter_mm * 0.5) as f32;
-            let ri = (ro - ct).max(5.0);
-            let openings = collect_shell_openings(mc, ri);
-            Some(make_hollow_frustum_with_openings(
-                ri,
-                ro,
-                ri,
-                ro,
-                0.0,
-                *length_mm as f32,
-                48,
-                false,
-                &openings,
-            ))
-        }
-        MainComponentKind::EllipticalHead {
-            inner_diameter_mm,
-            straight_flange_mm,
-            flipped,
-            ..
-        } => {
-            let ri = ((*inner_diameter_mm * 0.5) as f32 - ct).max(10.0);
-            let polar_hole_r = collect_polar_head_opening_radius(mc);
-            let radial_openings = collect_head_radial_openings(mc, ri);
-            Some(make_elliptical_head(
-                ri,
-                ct,
-                *straight_flange_mm as f32,
-                *flipped,
-                48,
-                16,
-                polar_hole_r,
-                &radial_openings,
-            ))
-        }
-        MainComponentKind::Cone {
-            d1_mm,
-            d2_mm,
-            length_mm,
-            ..
-        } => {
-            let r1o = (*d1_mm * 0.5) as f32;
-            let r2o = (*d2_mm * 0.5) as f32;
-            let r1i = (r1o - ct).max(5.0);
-            let r2i = (r2o - ct).max(5.0);
-            let openings = collect_shell_openings(mc, 0.5 * (r1i + r2i));
-            Some(make_hollow_frustum_with_openings(
-                r1i,
-                r1o,
-                r2i,
-                r2o,
-                0.0,
-                *length_mm as f32,
-                48,
-                false,
-                &openings,
-            ))
-        }
-        MainComponentKind::SphericalDishedHead {
-            head_kind,
-            inner_diameter_mm,
-            crown_radius_mm,
-            knuckle_radius_mm,
-            straight_flange_mm,
-            flipped,
-            ..
-        } => {
-            let dome_h = spherical_head_dome_height_mm(
-                *head_kind,
-                *inner_diameter_mm,
-                *crown_radius_mm,
-                *knuckle_radius_mm,
-            );
-            let ri = ((*inner_diameter_mm * 0.5) as f32 - ct).max(10.0);
-            let polar_hole_r = collect_polar_head_opening_radius(mc);
-            let radial_openings = collect_head_radial_openings(mc, ri);
-            Some(make_spherical_dished_head(
-                *head_kind,
-                ri,
-                ct,
-                (dome_h as f32 - ct).max(10.0),
-                (*crown_radius_mm as f32 - ct).max(ri * 1.6),
-                (*knuckle_radius_mm as f32 - ct).max(ri * 0.12),
-                *straight_flange_mm as f32,
-                *flipped,
-                48,
-                16,
-                polar_hole_r,
-                &radial_openings,
-            ))
-        }
-        _ => None,
-    }
 }
 
 #[cfg(test)]

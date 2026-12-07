@@ -206,7 +206,13 @@ pub(crate) fn build_coil_with_stubs(
             if d_ang.abs() > 2.9 {
                 d_ang = PI * d_ang.signum();
             }
-            let arc_steps = ((d_ang.abs() / 0.25).ceil() as usize).clamp(4, 12);
+            let arc_steps = super::curve_sampling::adaptive_arc_steps(
+                r_end.max(pr),
+                d_ang,
+                super::curve_sampling::chord_error_for_precision(crate::mesh_precision()),
+                4,
+                2048,
+            );
             let mut path = Vec::with_capacity(arc_steps + 3);
             for s in 0..=arc_steps {
                 let frac = s as f32 / arc_steps as f32;

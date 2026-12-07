@@ -1,12 +1,40 @@
 //! AP242-specific B-Rep construction for common attachment assemblies.
 
+use super::attachments_ap242_standard::build_standard_attachment_bodies_ap242;
 use super::nozzle::build_other_attachment_body;
 use super::{ensure_solidcore_session, main_shell_geom_info, mat4_to_rigid_col_major_f64};
 use glam::{Mat4, Vec3};
-use pv_model::{Attachment, AttachmentKind, MainComponent};
+use pv_model::{Attachment, AttachmentExtraSpec, AttachmentKind, MainComponent};
 use solidcore_ops::boolean::{BooleanOp, boolean};
 use solidcore_ops::{Body, make_box, make_cylinder};
 use std::f64::consts::PI;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentBrepDiagnostic {
+    pub component_name: String,
+    pub component_type: String,
+    pub rejection_reason: String,
+    pub downgrade_suggestion: String,
+}
+
+#[derive(Debug, Default)]
+pub struct AttachmentBrepBuildResult {
+    pub bodies: Vec<(String, Body)>,
+    pub diagnostics: Vec<AttachmentBrepDiagnostic>,
+}
+
+impl AttachmentBrepDiagnostic {
+    /// Render a human-readable warning for export logs.
+    pub fn warning_text(&self) -> String {
+        format!(
+            "AP242 附件 {}（{}）未构造：{}；建议：{}",
+            self.component_name,
+            self.component_type,
+            self.rejection_reason,
+            self.downgrade_suggestion
+        )
+    }
+}
 
 /// Build AP242 bodies for one attachment, preserving separate saddle subparts.
 pub fn build_attachment_bodies_ap242(
@@ -14,7 +42,25 @@ pub fn build_attachment_bodies_ap242(
     att: &Attachment,
     warnings: &mut Vec<String>,
 ) -> Vec<(String, Body)> {
+    let result = build_attachment_bodies_ap242_with_extra(mc, att, &AttachmentExtraSpec::default());
+    warnings.extend(
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.warning_text()),
+    );
+    result.bodies
+}
+
+/// Build AP242 bodies and preserve structured diagnostics for unsupported or rejected parts.
+pub fn build_attachment_bodies_ap242_with_extra(
+    mc: &MainComponent,
+    att: &Attachment,
+    extra: &AttachmentExtraSpec,
+) -> AttachmentBrepBuildResult {
     ensure_solidcore_session();
+    let mut result = AttachmentBrepBuildResult::default();
+    let mut construction_warnings = Vec::new();
     if let AttachmentKind::Saddle {
         axial_offset_mm,
         center_height_mm,
@@ -23,7 +69,7 @@ pub fn build_attachment_bodies_ap242(
         spec,
     } = &att.kind
     {
-        return build_saddle_bodies(
+        result.bodies = build_saddle_bodies(
             mc,
             att,
             *axial_offset_mm,
@@ -33,20 +79,80 @@ pub fn build_attachment_bodies_ap242(
             &spec.saddle_type,
             spec.is_sliding,
             spec.angle_deg,
-            warnings,
+            &mut construction_warnings,
         );
+    } else {
+        match build_standard_attachment_bodies_ap242(mc, att, extra) {
+            Ok(Some(bodies)) => result.bodies = bodies,
+            Ok(None) => match build_other_attachment_body(mc, att, &mut construction_warnings) {
+                Some(body) => result.bodies.push((att.name.clone(), body)),
+                None => {
+                    let reason = construction_warnings
+                        .last()
+                        .cloned()
+                        .unwrap_or_else(|| unsupported_reason(att));
+                    result.diagnostics.push(AttachmentBrepDiagnostic {
+                        component_name: att.name.clone(),
+                        component_type: att.kind.type_label().to_string(),
+                        rejection_reason: reason,
+                        downgrade_suggestion: downgrade_suggestion(att),
+                    });
+                }
+            },
+            Err(reason) => result.diagnostics.push(AttachmentBrepDiagnostic {
+                component_name: att.name.clone(),
+                component_type: att.kind.type_label().to_string(),
+                rejection_reason: reason,
+                downgrade_suggestion: downgrade_suggestion(att),
+            }),
+        }
     }
 
-    match build_other_attachment_body(mc, att, warnings) {
-        Some(body) => vec![(att.name.clone(), body)],
-        None => {
-            warnings.push(format!(
-                "AP242 未导出附件 {}（{}）：当前无可用 B-Rep 构造器",
-                att.name,
-                att.kind.type_label()
-            ));
-            Vec::new()
+    for warning in construction_warnings {
+        result.diagnostics.push(AttachmentBrepDiagnostic {
+            component_name: att.name.clone(),
+            component_type: att.kind.type_label().to_string(),
+            rejection_reason: warning,
+            downgrade_suggestion: downgrade_suggestion(att),
+        });
+    }
+    if result.bodies.is_empty() && result.diagnostics.is_empty() {
+        result.diagnostics.push(AttachmentBrepDiagnostic {
+            component_name: att.name.clone(),
+            component_type: att.kind.type_label().to_string(),
+            rejection_reason: unsupported_reason(att),
+            downgrade_suggestion: downgrade_suggestion(att),
+        });
+    }
+    result
+}
+
+fn unsupported_reason(att: &Attachment) -> String {
+    match &att.kind {
+        AttachmentKind::Platform {
+            is_horizontal_vessel: true,
+            ..
+        } => "卧式平台的异形踏板、支腿与护栏尚无解析 B-Rep 构造器".to_string(),
+        AttachmentKind::Ladder {
+            is_spiral: true, ..
+        } => "螺旋盘梯需要连续扫掠 B-Rep 曲线，目前解析轨道未构造该路径".to_string(),
+        AttachmentKind::CustomPart { shape, .. } => {
+            format!(
+                "自定义件的{}尚未实现 B-Rep 记录导入或回转构造",
+                shape.label()
+            )
         }
+        _ => format!("{} 尚无可用的解析 B-Rep 构造器", att.kind.type_label()),
+    }
+}
+
+fn downgrade_suggestion(att: &Attachment) -> String {
+    match &att.kind {
+        AttachmentKind::CustomPart { .. } => {
+            "将自定义实体导入为可编辑 B-Rep 记录后重试 AP242，或使用 AP214 网格实体导出".to_string()
+        }
+        _ => "使用 AP214 网格实体导出并核对部件名称，或将附件简化为已支持的参数化实体后重试 AP242"
+            .to_string(),
     }
 }
 
@@ -268,8 +374,8 @@ fn build_base_plate(
 mod tests {
     use super::build_attachment_bodies_ap242;
     use pv_model::{
-        Attachment, AttachmentKind, MainComponent, MainComponentKind, MfgStatus, PartVisual,
-        SaddleDetailSpec,
+        Attachment, AttachmentExtraSpec, AttachmentKind, MainComponent, MainComponentKind,
+        MfgStatus, PartVisual, SaddleDetailSpec,
     };
 
     #[test]
@@ -315,5 +421,55 @@ mod tests {
             ["S1_垫板", "S1_腹板", "S1_筋板", "S1_底板"]
         );
         assert!(bodies.iter().all(|(_, body)| body.to_record().is_ok()));
+    }
+
+    #[test]
+    fn unsupported_platform_reports_structured_ap242_diagnostic() -> Result<(), String> {
+        let parent = MainComponent {
+            id: 1,
+            name: "筒体".to_string(),
+            material: "Q345R".to_string(),
+            density_kg_m3: 7850.0,
+            kind: MainComponentKind::Cylinder {
+                inner_diameter_mm: 2000.0,
+                thickness_mm: 12.0,
+                length_mm: 4000.0,
+            },
+            visual: PartVisual::default(),
+            mfg: MfgStatus::default(),
+            attachments: Vec::new(),
+        };
+        let attachment = Attachment {
+            id: 3,
+            name: "卧式检修平台".to_string(),
+            material: "Q235B".to_string(),
+            density_kg_m3: 7850.0,
+            kind: AttachmentKind::Platform {
+                elevation_mm: 1800.0,
+                start_angle_deg: 0.0,
+                sweep_angle_deg: 120.0,
+                width_mm: 600.0,
+                guardrail_height_mm: 1050.0,
+                is_horizontal_vessel: true,
+            },
+            visual: PartVisual::default(),
+            mfg: MfgStatus::default(),
+        };
+
+        let result = super::build_attachment_bodies_ap242_with_extra(
+            &parent,
+            &attachment,
+            &AttachmentExtraSpec::default(),
+        );
+
+        assert!(result.bodies.is_empty());
+        let Some(diagnostic) = result.diagnostics.first() else {
+            return Err("未支持的平台应返回结构化诊断".to_string());
+        };
+        assert_eq!(diagnostic.component_name, "卧式检修平台");
+        assert_eq!(diagnostic.component_type, "卧式平台");
+        assert!(diagnostic.rejection_reason.contains("卧式平台"));
+        assert!(!diagnostic.downgrade_suggestion.is_empty());
+        Ok(())
     }
 }
