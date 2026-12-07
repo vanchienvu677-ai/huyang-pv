@@ -11,8 +11,13 @@
 mod dual_track_panel;
 mod part_drawings_bar;
 mod toolbar;
+mod view_cache;
+
+#[cfg(test)]
+mod view_cache_tests;
 
 use crate::PvStudioApp;
+use crate::drawing_2d_preview::view_cache::PreviewViewCache;
 use egui::{Color32, Context, RichText};
 use pv_engine::{DrawingSheet, DxfExportOptions, FabricationDxfOptions, ShellWeldSeamReport};
 use pv_export::layout_ir::{
@@ -112,6 +117,8 @@ pub struct Drawing2DPreviewState {
     pub dark_cad_bg: bool,
     pub monochrome_print: bool,
     pub layer_mask: canvas_2d::LayerMask,
+    /// 逐帧离散缓存（悬停命中测试与遥测，同键零重离散）
+    pub view_cache: PreviewViewCache,
     pub cache: Option<Box<Drawing2DPreviewCache>>,
     pub pending_key: Option<Drawing2DPreviewCacheKey>,
     pub cancelled_key: Option<Drawing2DPreviewCacheKey>,
@@ -166,6 +173,7 @@ impl Drawing2DPreviewState {
             dark_cad_bg: false,
             monochrome_print: false,
             layer_mask: canvas_2d::LayerMask::all(),
+            view_cache: PreviewViewCache::default(),
             cache: None,
             pending_key: None,
             cancelled_key: None,
