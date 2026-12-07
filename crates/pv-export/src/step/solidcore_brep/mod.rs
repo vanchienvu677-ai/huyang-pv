@@ -15,9 +15,10 @@ use crate::step::{StepExportMode, StepExportOptions, StepUpAxis};
 use glam::{Mat4, Vec3};
 use pv_kernel::EvaluatedScene;
 use pv_kernel::brep::{
-    IDENTITY_F64, SolidcoreRecord, assembly_frame_quat_brep, build_attachment_bodies_ap242,
-    build_main_component_body, build_nozzle_bodies, cut_nozzles_on_main_body_for_document,
-    ensure_solidcore_session, make_hollow_cylinder_body, mat4_to_rigid_col_major_f64,
+    IDENTITY_F64, SolidcoreRecord, assembly_frame_quat_brep,
+    build_attachment_bodies_ap242_with_extra, build_main_component_body, build_nozzle_bodies,
+    cut_nozzles_on_main_body_for_document, ensure_solidcore_session, make_hollow_cylinder_body,
+    mat4_to_rigid_col_major_f64,
 };
 use pv_model::{AttachmentKind, MainComponentKind, MfgStage, NodeId, PartVisual, PvDocument};
 use solidcore_step::write::product::{Colour, ExportBody, ExportProduct, Header, products};
@@ -311,8 +312,18 @@ pub(crate) fn export_step_with_solidcore(
                         ));
                     }
                     _ => {
-                        let attachment_bodies =
-                            build_attachment_bodies_ap242(mc, att, &mut warnings);
+                        let build_result = build_attachment_bodies_ap242_with_extra(
+                            mc,
+                            att,
+                            &doc.get_attachment_extra(att.id),
+                        );
+                        warnings.extend(
+                            build_result
+                                .diagnostics
+                                .iter()
+                                .map(|diagnostic| diagnostic.warning_text()),
+                        );
+                        let attachment_bodies = build_result.bodies;
                         let mut bodies = Vec::new();
                         for (body_name, body) in attachment_bodies {
                             match body.to_record() {

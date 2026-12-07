@@ -2,7 +2,7 @@
 
 use super::nozzle::{NozzleSubRole, build_nozzle_bodies, cut_nozzles_on_main_body_with_skip};
 use super::primitives::build_main_component_body;
-use super::tess::{body_to_cad_mesh, measure_body_physical_props_checked};
+use super::tess::{body_to_cad_mesh_with_diagnostics, measure_body_physical_props_checked};
 use pv_geom::{CadMesh, PhysicalProps};
 use pv_model::{Attachment, AttachmentKind, MainComponent, MainComponentKind};
 
@@ -73,8 +73,18 @@ pub(crate) fn build_main_component_brep_with_cg(
     let (cut_body, cut_count) =
         cut_nozzles_on_main_body_with_skip(mc, raw_body, &mut warnings, skip_opening_ids);
 
-    let mesh = match body_to_cad_mesh(&cut_body, precision) {
-        Ok(m) if !m.vertices.is_empty() && !m.indices.is_empty() => m,
+    let mesh = match body_to_cad_mesh_with_diagnostics(&cut_body, precision) {
+        Ok((mesh, diagnostics)) if !mesh.vertices.is_empty() && !mesh.indices.is_empty() => {
+            if diagnostics.refused_face_count > 0 {
+                warnings.push(format!(
+                    "主构件「{}」B-Rep 网格化拒绝裁剪面数量 {}：{}",
+                    mc.name,
+                    diagnostics.refused_face_count,
+                    diagnostics.warnings.join("；")
+                ));
+            }
+            mesh
+        }
         Ok(_) => {
             warnings.push(format!(
                 "主构件「{}」B-Rep 离散化返回空网格，已回退至参数化解析网格",
@@ -123,8 +133,16 @@ pub fn build_nozzle_brep_meshes(
 
     for (_name, role, body) in bodies {
         match role {
-            NozzleSubRole::Pipe => match body_to_cad_mesh(&body, precision) {
-                Ok(m) if !m.vertices.is_empty() && !m.indices.is_empty() => {
+            NozzleSubRole::Pipe => match body_to_cad_mesh_with_diagnostics(&body, precision) {
+                Ok((m, diagnostics)) if !m.vertices.is_empty() && !m.indices.is_empty() => {
+                    if diagnostics.refused_face_count > 0 {
+                        warnings.push(format!(
+                            "接管「{}」B-Rep 管颈网格化拒绝裁剪面数量 {}：{}",
+                            att.name,
+                            diagnostics.refused_face_count,
+                            diagnostics.warnings.join("；")
+                        ));
+                    }
                     pipe_mesh = Some(m);
                 }
                 Ok(_) => warnings.push(format!(
@@ -136,8 +154,16 @@ pub fn build_nozzle_brep_meshes(
                     att.name
                 )),
             },
-            NozzleSubRole::Repad => match body_to_cad_mesh(&body, precision) {
-                Ok(m) if !m.vertices.is_empty() && !m.indices.is_empty() => {
+            NozzleSubRole::Repad => match body_to_cad_mesh_with_diagnostics(&body, precision) {
+                Ok((m, diagnostics)) if !m.vertices.is_empty() && !m.indices.is_empty() => {
+                    if diagnostics.refused_face_count > 0 {
+                        warnings.push(format!(
+                            "接管「{}」B-Rep 补强圈网格化拒绝裁剪面数量 {}：{}",
+                            att.name,
+                            diagnostics.refused_face_count,
+                            diagnostics.warnings.join("；")
+                        ));
+                    }
                     repad_mesh = Some(m);
                 }
                 Ok(_) => warnings.push(format!(

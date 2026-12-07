@@ -6,6 +6,7 @@
 //! 3. 通过 `solidcore_ops::measure` 对开孔扣除后的复杂实体执行精确积分重量/质心与 `closest_faces` 最小净距校验。
 
 pub mod attachments_ap242;
+mod attachments_ap242_standard;
 pub mod eval;
 pub mod nozzle;
 pub mod primitives;
@@ -14,7 +15,10 @@ pub mod tess;
 #[cfg(test)]
 mod tests;
 
-pub use attachments_ap242::build_attachment_bodies_ap242;
+pub use attachments_ap242::{
+    AttachmentBrepBuildResult, AttachmentBrepDiagnostic, build_attachment_bodies_ap242,
+    build_attachment_bodies_ap242_with_extra,
+};
 pub(crate) use eval::build_main_component_brep_with_cg;
 pub use eval::{
     attachment_is_complex_nozzle, build_main_component_brep, build_nozzle_brep_meshes,

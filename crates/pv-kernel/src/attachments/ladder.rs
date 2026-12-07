@@ -69,25 +69,46 @@ pub(super) fn straight_ladder_mesh(
                     Mat4::from_translation(Vec3::new(radius(z) + 320.0, y, z)),
                 );
             }
-            let bar_count = 8usize;
-            let bar = make_box(30.0, 30.0, rise - 2100.0);
             let cage_mid_z = low + 2100.0 + (rise - 2100.0) * 0.5;
             let cage_center_x = radius(cage_mid_z) + 320.0;
-            for index in 0..bar_count {
-                let angle = index as f32 * std::f32::consts::TAU / bar_count as f32;
-                let center = Vec3::new(
-                    cage_center_x + 350.0 * angle.cos(),
-                    y + 350.0 * angle.sin(),
-                    cage_mid_z,
-                );
-                mesh.append_transformed(&bar, Mat4::from_translation(center) * tilt);
-            }
+            append_cage_longitudinal_flat_bars(
+                &mut mesh,
+                cage_center_x,
+                y,
+                cage_mid_z,
+                rise - 2100.0,
+                tilt,
+            );
         }
         if flight + 2 < breaks.len() {
             append_landing(&mut mesh, radius(high), high, y, center(flight + 1), width);
         }
     }
     mesh
+}
+
+fn append_cage_longitudinal_flat_bars(
+    mesh: &mut CadMesh,
+    center_x: f32,
+    center_y: f32,
+    center_z: f32,
+    height: f32,
+    tilt: Mat4,
+) {
+    let bar_count = 8usize;
+    let bar = make_box(6.0, 30.0, height);
+    for index in 0..bar_count {
+        let angle = index as f32 * std::f32::consts::TAU / bar_count as f32;
+        let center = Vec3::new(
+            center_x + 350.0 * angle.cos(),
+            center_y + 350.0 * angle.sin(),
+            center_z,
+        );
+        mesh.append_transformed(
+            &bar,
+            Mat4::from_translation(center) * Mat4::from_rotation_z(angle) * tilt,
+        );
+    }
 }
 
 fn append_landing(mesh: &mut CadMesh, radius: f32, z: f32, incoming: f32, next: f32, width: f32) {
@@ -133,6 +154,39 @@ fn append_landing(mesh: &mut CadMesh, radius: f32, z: f32, incoming: f32, next: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Mat4;
+    use pv_geom::CadMesh;
+
+    #[test]
+    fn cage_has_eight_longitudinal_flat_bars() {
+        let mut mesh = CadMesh::default();
+        append_cage_longitudinal_flat_bars(&mut mesh, 0.0, 0.0, 3000.0, 4000.0, Mat4::IDENTITY);
+        let first_bar: Vec<_> = mesh
+            .vertices
+            .iter()
+            .filter(|vertex| vertex.position[0] > 340.0 && vertex.position[0] < 360.0)
+            .filter(|vertex| vertex.position[1].abs() < 20.0)
+            .collect();
+        let min_x = first_bar
+            .iter()
+            .map(|vertex| vertex.position[0])
+            .fold(f32::INFINITY, f32::min);
+        let max_x = first_bar
+            .iter()
+            .map(|vertex| vertex.position[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let min_y = first_bar
+            .iter()
+            .map(|vertex| vertex.position[1])
+            .fold(f32::INFINITY, f32::min);
+        let max_y = first_bar
+            .iter()
+            .map(|vertex| vertex.position[1])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(!first_bar.is_empty());
+        assert!((max_x - min_x - 6.0).abs() < 0.01);
+        assert!((max_y - min_y - 30.0).abs() < 0.01);
+    }
 
     #[test]
     fn intermediate_landing_splits_flights_and_adds_deck_geometry() {

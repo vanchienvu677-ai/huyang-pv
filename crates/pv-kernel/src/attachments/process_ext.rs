@@ -770,9 +770,8 @@ pub(super) fn build_process_attachment_ext(
                             z0,
                             j_len,
                             pipe_r,
-                            att_extra.coil_inlet_angle_deg,
+                            &att_extra,
                             pitch,
-                            att_extra.coil_support_count,
                         );
                         local_mesh.append_transformed(&clips, Mat4::IDENTITY);
                     }

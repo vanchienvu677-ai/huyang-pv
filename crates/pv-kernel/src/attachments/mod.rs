@@ -1,7 +1,10 @@
 //! 寄生附属件几何生成入口与核心结构件（接管/人孔委托至 `nozzle`，鞍座、耳座、加强圈、管束、球罐支柱、平台、梯子、预焊件）
 
 mod bracket;
+mod coil_support;
 pub(crate) mod coil_taper;
+mod continuous_sweep;
+pub(crate) mod curve_sampling;
 mod ladder;
 mod manhole_mech;
 mod nameplate_ground;
@@ -10,6 +13,9 @@ mod pre_weld_clip;
 mod process;
 mod process_ext;
 mod saddle;
+mod stiffening_ring;
+#[cfg(feature = "solidcore-brep")]
+pub(crate) use stiffening_ring::stiffening_ring_profile;
 mod supports_std;
 
 use crate::heat_exchanger::{
@@ -377,6 +383,15 @@ pub(crate) fn build_attachment(
                 shell_local_inner_radius_mm(&parent.kind, *axial_offset_mm, parent_radius_mm)
                     as f32;
             let shell_thk = shell_wall_thickness_mm(&parent.kind) as f32;
+            let shell_radial_slope = match &parent.kind {
+                pv_model::MainComponentKind::Cone {
+                    d1_mm,
+                    d2_mm,
+                    length_mm,
+                    ..
+                } => ((*d2_mm - *d1_mm) / (2.0 * length_mm.max(1.0))) as f32,
+                _ => 0.0,
+            };
             let (local_mesh, ri, ro) = supports_std::build_stiffening_ring_mesh(
                 shell_ri,
                 shell_thk,
@@ -384,6 +399,7 @@ pub(crate) fn build_attachment(
                 *height_mm,
                 *thickness_mm,
                 section,
+                shell_radial_slope,
             );
             let mut world_mesh = CadMesh::default();
             world_mesh.append_transformed(&local_mesh, parent_to_world);
@@ -797,55 +813,21 @@ pub(crate) fn build_attachment(
                 let sweep_rad = (*sweep_angle_deg as f32).to_radians();
                 let deck_bar_w = (r_out - r_in).max(200.0);
                 let r_mid = 0.5 * (r_in + r_out);
-                for i in 0..segs {
-                    let a0 = start_rad + sweep_rad * (i as f32 / segs as f32);
-                    let a1 = start_rad + sweep_rad * ((i + 1) as f32 / segs as f32);
-                    let am = 0.5 * (a0 + a1);
-                    let chord = (r_mid * (a1 - a0).abs()).max(80.0);
-                    let outer_chord = (r_out * (a1 - a0).abs()).max(80.0);
-                    // 平台格栅铺板
-                    let seg_box = make_box(deck_bar_w, chord * 1.05, 45.0);
-                    let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, elev))
-                        * Mat4::from_rotation_z(am)
-                        * Mat4::from_translation(Vec3::new(r_mid, 0.0, 0.0));
-                    local_mesh.append_transformed(&seg_box, xf);
-                    // 外缘立柱 + 顶部/中部护栏 + 踢脚板
-                    let post = make_box(42.0, 42.0, rail_h);
-                    let xf_p = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.5))
-                        * Mat4::from_rotation_z(a0)
-                        * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
-                    local_mesh.append_transformed(&post, xf_p);
-                    if is_top_ring {
-                        // 顶平台内环孔侧同样配备护栏保障检修安全
-                        let inner_post = make_box(36.0, 36.0, rail_h);
-                        let xf_ip =
-                            Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.5))
-                                * Mat4::from_rotation_z(a0)
-                                * Mat4::from_translation(Vec3::new(r_in + 25.0, 0.0, 0.0));
-                        local_mesh.append_transformed(&inner_post, xf_ip);
-                        let inner_chord = (r_in * (a1 - a0).abs()).max(60.0);
-                        let inner_top = make_box(34.0, inner_chord * 1.04, 34.0);
-                        let xf_ir = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h))
-                            * Mat4::from_rotation_z(am)
-                            * Mat4::from_translation(Vec3::new(r_in + 25.0, 0.0, 0.0));
-                        local_mesh.append_transformed(&inner_top, xf_ir);
-                    }
-                    let top_rail = make_box(38.0, outer_chord * 1.04, 38.0);
-                    let xf_r = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h))
-                        * Mat4::from_rotation_z(am)
-                        * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
-                    local_mesh.append_transformed(&top_rail, xf_r);
-                    let mid_rail = make_box(30.0, outer_chord * 1.04, 30.0);
-                    let xf_mr = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + rail_h * 0.52))
-                        * Mat4::from_rotation_z(am)
-                        * Mat4::from_translation(Vec3::new(r_out - 25.0, 0.0, 0.0));
-                    local_mesh.append_transformed(&mid_rail, xf_mr);
-                    let kickplate = make_box(8.0, outer_chord * 1.04, 100.0);
-                    let xf_kp = Mat4::from_translation(Vec3::new(0.0, 0.0, elev + 50.0))
-                        * Mat4::from_rotation_z(am)
-                        * Mat4::from_translation(Vec3::new(r_out - 12.0, 0.0, 0.0));
-                    local_mesh.append_transformed(&kickplate, xf_kp);
-                }
+                local_mesh.append_transformed(
+                    &continuous_sweep::build_platform_surface(
+                        &continuous_sweep::PlatformSweepSpec {
+                            start_angle: start_rad,
+                            sweep_angle: sweep_rad,
+                            segments: segs,
+                            inner_radius: r_in,
+                            outer_radius: r_out,
+                            elevation: elev,
+                            rail_height: rail_h,
+                            has_inner_rail: is_top_ring,
+                        },
+                    ),
+                    Mat4::IDENTITY,
+                );
 
                 // 优先读取高惠真实托架角度序列 ld_psAngle（* 分隔）
                 let explicit_brk_rads: Vec<f32> = plat_spec
@@ -1064,61 +1046,18 @@ pub(crate) fn build_attachment(
                 } else {
                     (height / (r_mid * 0.825)).min(TAU * 1.5)
                 };
-                let step_dz = height / steps as f32;
-                let step_da = spiral_sign * total_arc_rad / steps as f32;
-                let r_outer = r_base + w;
-                let outer_chord = (r_outer * step_da.abs()).hypot(step_dz);
-                let inner_chord = (r_base * step_da.abs()).hypot(step_dz);
-                let slope_sign = spiral_sign;
-                let outer_slope = slope_sign * step_dz.atan2((r_outer * step_da.abs()).max(1.0));
-                let inner_slope = slope_sign * step_dz.atan2((r_base * step_da.abs()).max(1.0));
-                for i in 0..steps {
-                    let t = i as f32 / steps as f32;
-                    let ang = start_ang + spiral_sign * total_arc_rad * t;
-                    let ang_mid = ang + step_da * 0.5;
-                    let z = z0 + height * t;
-                    let z_mid = z + step_dz * 0.5;
-                    let tread = make_box(w, 260.0, 35.0);
-                    let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, z))
-                        * Mat4::from_rotation_z(ang)
-                        * Mat4::from_translation(Vec3::new(r_base + w * 0.5, 0.0, 0.0));
-                    local_mesh.append_transformed(&tread, xf);
-                    let outer_str = make_box(55.0, outer_chord * 1.06, 160.0);
-                    let xf_os = Mat4::from_translation(Vec3::new(0.0, 0.0, z_mid - 40.0))
-                        * Mat4::from_rotation_z(ang_mid)
-                        * Mat4::from_translation(Vec3::new(r_outer, 0.0, 0.0))
-                        * Mat4::from_rotation_x(outer_slope);
-                    local_mesh.append_transformed(&outer_str, xf_os);
-                    let inner_str = make_box(55.0, inner_chord * 1.06, 160.0);
-                    let xf_is = Mat4::from_translation(Vec3::new(0.0, 0.0, z_mid - 40.0))
-                        * Mat4::from_rotation_z(ang_mid)
-                        * Mat4::from_translation(Vec3::new(r_base, 0.0, 0.0))
-                        * Mat4::from_rotation_x(inner_slope);
-                    local_mesh.append_transformed(&inner_str, xf_is);
-                    for rail_z in [1050.0_f32, 550.0_f32] {
-                        let rail = make_box(34.0, outer_chord * 1.06, 34.0);
-                        let xf_hr = Mat4::from_translation(Vec3::new(0.0, 0.0, z_mid + rail_z))
-                            * Mat4::from_rotation_z(ang_mid)
-                            * Mat4::from_translation(Vec3::new(r_outer, 0.0, 0.0))
-                            * Mat4::from_rotation_x(outer_slope);
-                        local_mesh.append_transformed(&rail, xf_hr);
-                    }
-                    if i % 3 == 0 {
-                        let post = make_box(36.0, 36.0, 1050.0);
-                        let xf_p = Mat4::from_translation(Vec3::new(0.0, 0.0, z + 525.0))
-                            * Mat4::from_rotation_z(ang)
-                            * Mat4::from_translation(Vec3::new(r_outer, 0.0, 0.0));
-                        local_mesh.append_transformed(&post, xf_p);
-                    }
-                    if i % 6 == 0 {
-                        let brk_span = r_outer - r_shell;
-                        let brk = make_box(brk_span, 60.0, 80.0);
-                        let xf_b = Mat4::from_translation(Vec3::new(0.0, 0.0, z - 110.0))
-                            * Mat4::from_rotation_z(ang)
-                            * Mat4::from_translation(Vec3::new(r_shell + brk_span * 0.5, 0.0, 0.0));
-                        local_mesh.append_transformed(&brk, xf_b);
-                    }
-                }
+                local_mesh =
+                    continuous_sweep::build_spiral_ladder(&continuous_sweep::SpiralLadderSpec {
+                        start_z: z0,
+                        height,
+                        width: w,
+                        inner_radius: r_base,
+                        shell_radius: r_shell,
+                        start_angle: start_ang,
+                        sweep_angle: total_arc_rad,
+                        direction: spiral_sign,
+                        steps,
+                    });
             } else {
                 // 两种安装方向共用一套直梯几何。X 朝攀登侧，Y 横跨梯宽，Z 沿攀登方向。
                 let (frame, base, end) = if lad_spec.is_horizontal_vessel {
