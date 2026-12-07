@@ -1037,14 +1037,16 @@ pub(crate) fn build_saddle_ribs_and_base(
     let mut ribs_local = CadMesh::default();
     let rib_h = web_h * 0.92;
     let rib = make_trapezoid_ear_rib(rib_w_ax, rib_h, rib_thk, rib_h * 0.78, rib_w_ax * 0.15);
-    let rib_rot = Mat4::from_rotation_y(-FRAC_PI_2);
+    // rot_y(+90°)：筋板本体 Z(高度)→世界 +X（自底板顶面向上起立）、X(径向外伸)→世界 -Z（轴向），
+    // 锚点 Z 取 z_ax + rib_w_ax/2 使筋板轴向居中；旧 rot_y(-90°) 会把高度翻向 -X，倒插穿出底板
+    let rib_rot = Mat4::from_rotation_y(FRAC_PI_2);
     for &side in rib_positions {
         ribs_local.append_transformed(
             &rib,
             Mat4::from_translation(Vec3::new(
                 -h + base_thk,
                 side * span_y * 0.42,
-                z_ax - rib_w_ax * 0.5,
+                z_ax + rib_w_ax * 0.5,
             )) * rib_rot,
         );
     }
@@ -1163,6 +1165,49 @@ mod tests {
         // 壳外半径 1012 + 垫板 12 + 退让 158 + 底板 230 = 1412mm
         if aabb.max[0] < 1405.0 {
             return Err("B6 加长臂底板外缘应伸出至 1412mm 附近以避让保温层");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn saddle_ribs_stand_on_base_plate_and_stay_axially_centered() -> Result<(), &'static str> {
+        // DN2000×12 卧式鞍座典型参数：轴高 1500、底板厚 28、筋板轴向宽 240、外半径 1012
+        let h = 1500.0_f32;
+        let base_thk = 28.0_f32;
+        let shell_r_out = 1012.0_f32;
+        let rib_w_ax = 240.0_f32;
+        let web_h = (h - base_thk - shell_r_out).max(80.0);
+        let (ribs, base) = build_saddle_ribs_and_base(
+            web_h,
+            2000.0,
+            240.0,
+            base_thk,
+            18.0,
+            rib_w_ax,
+            h,
+            800.0,
+            &[-1.0, -0.35, 0.35, 1.0],
+            720.0,
+            20.0,
+            false,
+        );
+        let ribs_aabb = ribs.compute_aabb();
+        let base_aabb = base.compute_aabb();
+        // 缺陷回归：旧实现 rot_y(-90°) 把筋板高度翻向 -X，倒插穿出底板约 0.92×腹板高
+        if ribs_aabb.min[0] < base_aabb.min[0] - 1e-3 {
+            return Err("鞍座筋板最低点不得低于底板底面（倒插穿板）");
+        }
+        if ribs_aabb.min[0] < -h + base_thk - 1.0 {
+            return Err("鞍座筋板应自底板顶面向上起立");
+        }
+        // 筋板顶不得越过壳体外表面最低点
+        if ribs_aabb.max[0] > -shell_r_out + 1.0 {
+            return Err("鞍座筋板顶面不得穿入壳体外壁");
+        }
+        // 筋板应以鞍座轴向位置为中心对称展开
+        let z_center = 0.5 * (ribs_aabb.min[2] + ribs_aabb.max[2]);
+        if (z_center - 800.0).abs() > 1.0 {
+            return Err("鞍座筋板轴向中心应与鞍座定位轴线对齐");
         }
         Ok(())
     }

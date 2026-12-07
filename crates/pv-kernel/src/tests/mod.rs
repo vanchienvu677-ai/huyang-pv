@@ -71,6 +71,7 @@ fn sec17_offset_deg_matches_number_theory_solution() {
 }
 
 mod sec17_hole_sets;
+mod solid_heads_regression;
 
 /// SEC-17 退化输入：`n < 2` 不得产生 NaN/inf。
 #[test]
