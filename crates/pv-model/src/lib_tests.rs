@@ -380,3 +380,27 @@ fn test_legacy_pvdoc_deserializes_with_new_project_meta_defaults() -> Result<(),
     assert!(doc.get_standard_override(node_id).is_none());
     Ok(())
 }
+
+/// 鞍座显示名端型清洗回归：手填名旧端型尾缀必须剥离并按实际端型重拼，
+/// 避免「鞍座1(固定) (滑动端S)」式自相矛盾标注（v2.5.1 实机复现）。
+#[test]
+fn saddle_display_name_strips_stale_role_suffix_and_appends_actual_role() {
+    // 手填名带旧「(固定)」尾缀、实选滑动端 → 保留主体 + 实际端型
+    assert_eq!(saddle_display_name("鞍座1(固定)", true), "鞍座1(S 滑动端)");
+    // 全角括号旧尾缀同样清洗
+    assert_eq!(
+        saddle_display_name("鞍座2（滑动）", false),
+        "鞍座2(F 固定端)"
+    );
+    // 「固定端 / 滑动端」长尾缀与无尾缀手填名
+    assert_eq!(
+        saddle_display_name("鞍座A(固定端)", true),
+        "鞍座A(S 滑动端)"
+    );
+    assert_eq!(saddle_display_name("鞍座B", false), "鞍座B(F 固定端)");
+    // 非端型尾缀不误伤
+    assert_eq!(
+        saddle_display_name("鞍座C-基础", true),
+        "鞍座C-基础(S 滑动端)"
+    );
+}

@@ -1537,6 +1537,44 @@ impl PvDocument {
     }
 }
 
+/// 清洗鞍座手填名称中与实际端型冲突的旧尾缀，保留手填名主体。
+///
+/// 既有项目与预设数据常用「鞍座1(固定)」式默认名，用户在弹窗改选端型后
+/// 名称不会跟随变化；显示层（面包屑 / BOM / 明细）统一先用本函数剥离
+/// 旧端型尾缀，再按 [`saddle_display_name`] 拼接实际端型，避免
+/// 「鞍座1(固定) (滑动端S)」式自相矛盾标注。
+#[must_use]
+pub fn strip_saddle_role_suffix(name: &str) -> &str {
+    let trimmed = name.trim_end();
+    const SUFFIXES: [&str; 8] = [
+        "(固定端)",
+        "（固定端）",
+        "(滑动端)",
+        "（滑动端）",
+        "(固定)",
+        "（固定）",
+        "(滑动)",
+        "（滑动）",
+    ];
+    for suffix in SUFFIXES {
+        if let Some(base) = trimmed.strip_suffix(suffix) {
+            return base.trim_end();
+        }
+    }
+    trimmed
+}
+
+/// 鞍座显示名：手填名主体 + 实际端型（面包屑 / BOM / 明细统一口径）。
+#[must_use]
+pub fn saddle_display_name(name: &str, is_sliding: bool) -> String {
+    let role = if is_sliding {
+        "S 滑动端"
+    } else {
+        "F 固定端"
+    };
+    format!("{}({})", strip_saddle_role_suffix(name), role)
+}
+
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
