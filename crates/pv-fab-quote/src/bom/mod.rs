@@ -15,6 +15,7 @@ mod net_length_tests;
 #[cfg(test)]
 mod procurement_tests;
 mod render;
+mod saddle_pad;
 #[cfg(test)]
 mod snapshot_tests;
 mod std_attachments_bom;

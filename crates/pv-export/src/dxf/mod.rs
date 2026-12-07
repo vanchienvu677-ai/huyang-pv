@@ -29,11 +29,14 @@ pub use fabrication::{
     FabricationDxfOptions, ShellWeldSeamEntry, ShellWeldSeamReport, StiffeningRingWeldSpec,
     analyze_shell_weld_seams, calc_stiffening_ring_intermittent_weld,
 };
+mod foundation_report;
 pub use foundation::{
-    FoundationLoadSummary, FoundationSupportKind, SaddleFoundationPoint,
-    build_foundation_layout_sheet, export_foundation_dxf_to_file, export_foundation_dxf_to_string,
-    export_foundation_load_csv, extract_foundation_load_summary,
+    AnchorBoltHole, FoundationLoadSummary, FoundationSupportKind, SaddleFoundationPoint,
+    SaddleReactionLoad, build_foundation_layout_sheet, export_foundation_dxf_to_file,
+    export_foundation_dxf_to_string, extract_foundation_load_summary, saddle_anchor_bolt_holes,
+    saddle_moment_reactions_kn,
 };
+pub use foundation_report::export_foundation_load_csv;
 pub use hlr_iso::{
     HlrDxfOptions, HlrViewPreset, build_hlr_projection_sheet, export_hlr_projection_dxf_to_file,
     export_hlr_projection_dxf_to_string,
@@ -214,11 +217,8 @@ impl TitleBlockStyle {
     /// 加长幅按其短边所属基本幅面归档。无装订边紧凑模板仍取四边 10mm。
     #[must_use]
     pub const fn margins_mm_for(self, paper: PaperSize) -> (f64, f64) {
-        let side_c = if paper.dimensions_mm().1 >= 594.0 {
-            10.0
-        } else {
-            5.0
-        };
+        let long_side_mm = paper.dimensions_mm().1;
+        let side_c = if long_side_mm >= 594.0 { 10.0 } else { 5.0 };
         match self {
             Self::GbCompactNoBinding => (10.0, 10.0),
             _ => (25.0, side_c),
