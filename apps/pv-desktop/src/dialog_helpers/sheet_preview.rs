@@ -4,6 +4,7 @@
 //! 紧凑区域画布渲染及按需放大独立预览窗，避免各弹窗重复样板代码。
 
 use egui::{Context, Id, RichText, Ui, Vec2};
+#[cfg(test)]
 use pv_export::dxf::dialog_sheets::{TubesheetLayoutSheetParams, build_tubesheet_layout_sheet};
 use pv_export::dxf::sheet::{DrawingSheet, TextAlign};
 use pv_ui_kit::canvas_2d::{
@@ -24,6 +25,7 @@ pub mod extra_view_kind {
     /// 平盖封头及焊缝坡口图
     pub const FLAT_COVER: u32 = 104;
     /// 管板与布管图纸（复用 `pv_export::build_tubesheet_layout_sheet`）
+    #[cfg(test)]
     pub const TUBESHEET: u32 = 105;
     /// 支柱腿 / 耳式支座视图
     pub const SUPPORT_LEG_LUG: u32 = 106;
@@ -422,6 +424,7 @@ pub fn build_flat_cover_dialog_sheet(
 }
 
 /// 第 2 批图纸 #5：管板工程图纸（直接复用生产级 `pv_export::build_tubesheet_layout_sheet`）
+#[cfg(test)]
 #[must_use]
 pub fn build_tubesheet_dialog_sheet(
     name: &str,

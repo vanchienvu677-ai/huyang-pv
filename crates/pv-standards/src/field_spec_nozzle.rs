@@ -24,6 +24,13 @@ pub const REINFORCE_TYPE_OPTIONS: [&str; 3] = ["无补强", "补强圈", "整体
 /// 接管法兰密封面既有选项集（HG/T 20592 / 20615 管法兰弹窗快选口径）
 pub const PIPE_FACING_OPTIONS: [&str; 5] = ["RF", "MFM", "TG", "RJ", "FF"];
 
+/// 接管外径配管系列选项集（自动 / A=I系列英制大外径 / B=II系列公制）
+pub const PIPE_SERIES_OPTIONS: [&str; 3] = ["自动", "A", "B"];
+
+/// 接管壁厚 SCH 系列选项集
+pub const PIPE_SCHEDULE_OPTIONS: [&str; 5] =
+    ["自动", "SCH20", "SCH40 / STD", "SCH80 / XS", "SCH160"];
+
 /// 由人孔开启机构真源记录映射既有弹窗开盖方向默认值：
 /// 水平吊盖机构 → 水平转臂；回转盖 / 垂直吊盖等垂直向机构 → 垂直左开（既有弹窗默认口径）
 #[must_use]
@@ -114,19 +121,32 @@ pub fn manhole_field_spec_group(
                 &format!("{} 原表密封面 {} 回填", rec.standard, rec.facing),
                 "std",
             ))
-            .with_field(FieldSpec::choice(
-                "manhole_open_dir",
-                "开盖方向",
-                manhole_open_dir_from_mechanism(rec.open_mechanism),
-                &MANHOLE_OPEN_DIR_OPTIONS,
-                &format!(
-                    "{} 原表开启机构 {} → {}（垂直向左开为既有弹窗默认）",
-                    rec.standard,
-                    rec.open_mechanism,
-                    manhole_open_dir_from_mechanism(rec.open_mechanism)
-                ),
-                "std",
-            ));
+            .with_field(
+                FieldSpec::choice(
+                    "manhole_open_dir",
+                    "开盖方向",
+                    manhole_open_dir_from_mechanism(rec.open_mechanism),
+                    &MANHOLE_OPEN_DIR_OPTIONS,
+                    &format!(
+                        "{} 原表开启机构 {} → {}（垂直向左开为既有弹窗默认）",
+                        rec.standard,
+                        rec.open_mechanism,
+                        manhole_open_dir_from_mechanism(rec.open_mechanism)
+                    ),
+                    "std",
+                )
+                .with_diagram_anchor("manhole_open_dir"),
+            )
+            .with_field(
+                FieldSpec::bool_flag(
+                    "manhole_has_baffle_plate",
+                    "人孔内部防料落挡板",
+                    false,
+                    "卸料/物料人孔内部挡料板与定位挡块开关",
+                    "",
+                )
+                .with_diagram_anchor("manhole_baffle"),
+            );
     } else {
         group = group
             .with_field(FieldSpec::choice(
@@ -144,7 +164,17 @@ pub fn manhole_field_spec_group(
                 &MANHOLE_OPEN_DIR_OPTIONS,
                 "未命中原表，保留既有弹窗默认开盖方向（不参与联动）",
                 "",
-            ));
+            ))
+            .with_field(
+                FieldSpec::bool_flag(
+                    "manhole_has_baffle_plate",
+                    "人孔内部防料落挡板",
+                    false,
+                    "卸料/物料人孔内部挡料板与定位挡块开关",
+                    "",
+                )
+                .with_diagram_anchor("manhole_baffle"),
+            );
     }
     group
 }
@@ -201,30 +231,60 @@ pub fn nozzle_flange_field_spec_group(
         ));
     }
     let allowed = pipe_flange_allowed_type_codes(flange_standard);
+    let default_series = match flange_standard {
+        FlangeStandard::Hgt20615_2009
+        | FlangeStandard::Hgt20623A_2009
+        | FlangeStandard::Hgt20623B_2009
+        | FlangeStandard::Gb9124_2_2019 => "A",
+        FlangeStandard::Hgt20592_2009 | FlangeStandard::Gb9124_1_2019 => "B",
+    };
     group
-        .with_field(FieldSpec::choice(
-            "flange_type",
-            "法兰型式",
-            pipe_flange_type_code(flange_type),
-            &allowed,
-            &type_src,
-            linkage,
-        ))
-        .with_field(FieldSpec::choice(
-            "facing",
-            "密封面",
-            "RF",
-            &PIPE_FACING_OPTIONS,
-            "既有弹窗密封面默认 RF 突面（HG/T 20592 常用突面口径）",
-            linkage,
-        ))
-        .with_field(FieldSpec::text(
-            "flange_material",
-            "法兰材料",
-            flange_material,
-            "既有弹窗法兰材料（随元件分材，不参与标准联动）",
-            "",
-        ))
+        .with_field(
+            FieldSpec::choice(
+                "flange_type",
+                "法兰型式",
+                pipe_flange_type_code(flange_type),
+                &allowed,
+                &type_src,
+                linkage,
+            )
+            .with_diagram_anchor("flange_type")
+            .with_override_confirm(true),
+        )
+        .with_field(
+            FieldSpec::choice(
+                "facing",
+                "密封面",
+                "RF",
+                &PIPE_FACING_OPTIONS,
+                "既有弹窗密封面默认 RF 突面（HG/T 20592 常用突面口径）",
+                linkage,
+            )
+            .with_diagram_anchor("facing")
+            .with_override_confirm(true),
+        )
+        .with_field(
+            FieldSpec::choice(
+                "pipe_series",
+                "配管外径系列",
+                default_series,
+                &PIPE_SERIES_OPTIONS,
+                &format!("{code} 默认配管外径系列（A=I系列大外径 / B=II系列公制）"),
+                linkage,
+            )
+            .with_diagram_anchor("pipe_od")
+            .with_override_confirm(false),
+        )
+        .with_field(
+            FieldSpec::text(
+                "flange_material",
+                "法兰材料",
+                flange_material,
+                "既有弹窗法兰材料（随元件分材，不参与标准联动）",
+                "",
+            )
+            .with_diagram_anchor("material"),
+        )
 }
 
 /// NB/T 11025-2022 补强圈关联参数规格组（表 A.1 精确 DN 查表）。
@@ -279,13 +339,24 @@ pub fn repad_field_spec_group(
             "",
         ));
     }
-    group.with_field(FieldSpec::text(
-        "repad_material",
-        "补强圈材料",
-        current_material,
-        "既有弹窗补强材料（随元件分材，不参与标准联动）",
-        "",
-    ))
+    group
+        .with_field(FieldSpec::text(
+            "repad_material",
+            "补强圈材料",
+            current_material,
+            "既有弹窗补强材料（随元件分材，不参与标准联动）",
+            "",
+        ))
+        .with_field(
+            FieldSpec::bool_flag(
+                "repad_tell_hole",
+                "M10 检漏信号孔",
+                false,
+                "NB/T 11025-2022 补强圈外缘 M10 检漏信号丝堵孔",
+                "",
+            )
+            .with_diagram_anchor("repad_tell_hole"),
+        )
 }
 
 // ---------------------------------------------------------------------------

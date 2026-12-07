@@ -3,14 +3,15 @@
 use crate::PvStudioApp;
 use crate::dialog_helpers::{
     DialogAction, DialogSheetPreviewSpec, StandardDrivenHeaderState, active_material_preset,
-    clear_dialog_sheet_preview, dialog_footer_buttons_ui, dialog_footer_checked_buttons_ui,
-    dialog_sheet_toggle_ui, exact_gb150_material, gh_bottom_summary_bar, gh_form_left_column_width,
-    gh_group_box, gh_kv_chip, gh_tab_bar, gh_validation_banner, material_picker_ui,
+    clear_dialog_sheet_preview, collect_tubesheet_node_ids, dialog_footer_buttons_ui,
+    dialog_footer_checked_buttons_ui, dialog_sheet_toggle_ui, exact_gb150_material,
+    find_new_tubesheet_node_id, gh_bottom_summary_bar, gh_form_left_column_width, gh_group_box,
+    gh_kv_chip, gh_tab_bar, gh_validation_banner, material_picker_ui, merge_vessel_flange_details,
     next_incremented_tag, primary_shell_material, render_dialog_sheet_preview,
     render_parent_el_banner, render_standard_driven_header, resolve_parent_context,
-    sheet_params_hash, show_flat_cover_dialog, show_gasket_dialog, show_ladder_dialog,
-    show_platform_dialog, show_skirt_dialog, show_stiffening_ring_dialog, show_support_lug_dialog,
-    show_tubesheet_dialog, suggest_next_nozzle_tag,
+    restore_vessel_flange_meta, sheet_params_hash, show_flat_cover_dialog, show_gasket_dialog,
+    show_ladder_dialog, show_platform_dialog, show_skirt_dialog, show_stiffening_ring_dialog,
+    show_support_lug_dialog, suggest_next_nozzle_tag,
 };
 use crate::tube_layout_dialog::{TubeLayoutDialogState, show_tube_layout_window};
 use egui::{Color32, Context, CornerRadius, Frame, Grid, Margin, RichText, Stroke, Vec2};
@@ -28,9 +29,8 @@ use pv_model::{
     spherical_head_dome_height_mm,
 };
 use pv_standards::{
-    BRACKET_SUPPORT_STANDARDS, FlangeStandard, FlangeType, LEG_SUPPORT_STANDARDS,
-    LIFTING_LUG_STANDARDS, MANHOLE_HANDHOLE_STANDARDS, SIGHT_GLASS_STANDARDS, StandardsCatalog,
-    VesselFlangeType, find_reinforcing_pad,
+    BRACKET_SUPPORT_STANDARDS, FlangeStandard, FlangeType, MANHOLE_HANDHOLE_STANDARDS,
+    SIGHT_GLASS_STANDARDS, StandardsCatalog, VesselFlangeType, find_reinforcing_pad,
 };
 use pv_ui_kit::{diagrams, theme};
 use pv_viewport::{BackgroundConfig, ViewportColorScheme};
@@ -44,11 +44,9 @@ mod attachments_special;
 mod command_palette;
 mod constructors;
 mod constructors_from_model;
-mod flange_infer;
+pub(crate) mod flange_infer;
 
-use flange_infer::{
-    infer_vessel_flange_type, vessel_flange_type_from_stored_label, vessel_flange_type_label,
-};
+use flange_infer::{infer_vessel_flange_type, vessel_flange_type_label};
 mod constructors_tools;
 pub mod lug_standard_tables;
 mod main_parts;
@@ -244,7 +242,7 @@ pub enum ActiveDialog {
         ply_count: u32,
         standard: String,
     },
-    /// A/C 型立式支腿参数对话框（NB/T 47065.2）
+    /// A/B/C 型立式支腿参数对话框（NB/T 47065.2）
     SupportLeg {
         edit_id: Option<NodeId>,
         name: String,
@@ -256,6 +254,7 @@ pub enum ActiveDialog {
         axial_offset_mm: f64,
         start_angle_deg: f64,
         has_repad: bool,
+        extra_spec: pv_model::AttachmentExtraSpec,
     },
     /// 吊耳 / 轴耳 / 顶板吊耳参数对话框（HG/T 21574）
     LiftingLug {
@@ -268,16 +267,12 @@ pub enum ActiveDialog {
         axial_offset_mm: f64,
         start_angle_deg: f64,
         projection_mm: f64,
-        /// 吊索与铅垂线夹角 θ（度，默认 0° 垂直起吊）
         sling_angle_deg: f64,
-        /// 吊装设备公称直径 DN（mm）
         device_dn_mm: f64,
-        /// 封头名义厚度 δ（mm）
         head_thk_mm: f64,
-        /// 销轴直径 d₁（mm）
         pin_shaft_dia_mm: f64,
-        /// 封头型式（0=标准椭圆 1=半球 2=其他）
         head_kind_idx: usize,
+        extra_spec: pv_model::AttachmentExtraSpec,
     },
     /// 圆形 / 长圆形视镜参数对话框（HG/T 21619~21620）
     SightGlass {
@@ -558,6 +553,9 @@ pub enum ActiveDialog {
         manhole_standard: String,
         manhole_facing: String,
         generate_part_drawing: bool,
+        pipe_series: String,
+        pipe_schedule: String,
+        extra_spec: pv_model::AttachmentExtraSpec,
     },
     /// 卧式鞍座对话框（支持新建挂载与二次编辑，持久化 NB/T 47065.1 细部）
     Saddle {
@@ -646,7 +644,7 @@ pub enum ActiveDialog {
         thickness_mm: f64,
         radial_expand_mm: f64,
     },
-    /// 固定管板参数对话框（对齐高惠 4.5a 实心毛重/开孔净重）
+    /// 固定管板参数对话框（含三区端面参数化与 `__hx_face` 侧表）
     Tubesheet {
         edit_id: Option<NodeId>,
         name: String,
@@ -656,6 +654,7 @@ pub enum ActiveDialog {
         tube_od_mm: f64,
         tube_pitch_mm: f64,
         hole_count: u32,
+        face_spec: pv_model::TubesheetFaceSpec,
     },
     /// 平盖封头参数对话框
     FlatCover {
@@ -674,6 +673,7 @@ pub enum ActiveDialog {
         count: u32,
         start_angle_deg: f64,
         slotted_hole: bool,
+        extra_spec: pv_model::AttachmentExtraSpec,
     },
     /// 外/内压加强圈参数对话框（GB/T 150.3，持久化型钢截面与内外侧配置）
     StiffeningRing {
@@ -966,13 +966,42 @@ pub(crate) fn finalize_active_dialog_frame(
     }
     // 轻悬浮实时预览事务结算（票 4 T4-B）：先判定本帧是否产生了提交命令；
     // 结算本身延迟到丢弃确认（Esc / × 的「放弃修改？」）落定之后执行。
-    let had_preview_submission = state.submit_cmd.is_some() || !state.extra_cmds.is_empty();
+    let pending_hx_face = ctx.data_mut(|d| {
+        d.remove_temp::<(Option<NodeId>, pv_model::TubesheetFaceSpec)>(
+            egui::Id::NULL.with("pv_pending_hx_face"),
+        )
+    });
+    // 新建管板（target_opt=None）：提交前先快照现有管板节点集合，提交后定位新生成的管板节点；
+    // 绝不回退提交前毫不相干的 tab.selected_node，防止端面侧表写错节点（仅非管板新增且无目标时跳过）。
+    let tubesheet_ids_before = match &pending_hx_face {
+        Some((None, _)) => app
+            .engine
+            .current()
+            .map(|t| collect_tubesheet_node_ids(&t.doc.assemblies))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let had_preview_submission =
+        state.submit_cmd.is_some() || !state.extra_cmds.is_empty() || pending_hx_face.is_some();
     if let Some(cmd) = state.submit_cmd.take() {
         app.dispatch_core_command(cmd);
         app.dialogs.active_dialog_dirty = false;
     }
     for cmd in state.extra_cmds.drain(..) {
         app.dispatch_core_command(cmd);
+    }
+    if let Some((target_opt, face_spec)) = pending_hx_face
+        && let Some(tab) = app.engine.current()
+        && let Some(nid) = target_opt
+            .or_else(|| find_new_tubesheet_node_id(&tubesheet_ids_before, &tab.doc.assemblies))
+    {
+        let mut doc_copy = tab.doc.clone();
+        let mut hx_face = doc_copy.get_hx_face(nid);
+        hx_face.tubesheet_face = face_spec;
+        doc_copy.set_hx_face(nid, &hx_face);
+        app.dispatch_core_command(EngineCommand::UpdateProjectMeta {
+            meta: doc_copy.meta,
+        });
     }
     // Esc / × / 取消 遇到已编辑内容时先确认，避免整表单输入被静默丢弃。
     if (state.close_clicked || !state.keep_open)
@@ -1091,6 +1120,7 @@ pub(super) fn remap_zero_node_id_in_cmds(cmds: &mut [EngineCommand], pid: NodeId
             | EngineCommand::SetMainPartExtraMeta { node_id, .. }
             | EngineCommand::SetMainPlacementOverride { node_id, .. }
             | EngineCommand::SetPlatformDetailSpec { node_id, .. }
+            | EngineCommand::SetAttachmentExtraSpec { node_id, .. }
                 if *node_id == 0 =>
             {
                 *node_id = pid;
@@ -1224,7 +1254,7 @@ impl ActiveDialog {
 }
 
 /// 设备法兰细部尺寸默认值集合（由 NB/T 47021~47023 标准表与几何参数联合派生）
-pub(super) struct VesselFlangeDetailDefaults {
+pub(crate) struct VesselFlangeDetailDefaults {
     pub ring_thickness_mm: f64,
     pub neck_height_h2_mm: f64,
     pub straight_height_h1_mm: f64,
@@ -1306,57 +1336,9 @@ pub(super) fn vessel_flange_detail_defaults(
     }
 }
 
-/// 全套 8 种管法兰标准清单 `(持久化代号, 显示标签, 底层真源枚举, 是否 Class 体系)`
-pub(super) const PIPE_FLANGE_STANDARD_OPTIONS: [(&str, &str, FlangeStandard, bool); 8] = [
-    (
-        "HG/T 20592-2009",
-        "HG/T 20592-2009 (PN)",
-        FlangeStandard::Hgt20592_2009,
-        false,
-    ),
-    (
-        "HG/T 20615-2009",
-        "HG/T 20615-2009 (Class)",
-        FlangeStandard::Hgt20615_2009,
-        true,
-    ),
-    (
-        "HG/T 20623A-2009",
-        "HG/T 20623A (大口径A)",
-        FlangeStandard::Hgt20623A_2009,
-        true,
-    ),
-    (
-        "HG/T 20623B-2009",
-        "HG/T 20623B (大口径B)",
-        FlangeStandard::Hgt20623B_2009,
-        true,
-    ),
-    (
-        "GB/T 9124.1-2019",
-        "GB/T 9124.1-2019 (PN)",
-        FlangeStandard::Hgt20592_2009,
-        false,
-    ),
-    (
-        "GB/T 9124.2-2019",
-        "GB/T 9124.2-2019 (Class)",
-        FlangeStandard::Hgt20615_2009,
-        true,
-    ),
-    (
-        "SH/T 3406-2022 (PN)",
-        "SH/T 3406-2022 (PN)",
-        FlangeStandard::Hgt20592_2009,
-        false,
-    ),
-    (
-        "SH/T 3406-2022 (Class)",
-        "SH/T 3406-2022 (Class)",
-        FlangeStandard::Hgt20615_2009,
-        true,
-    ),
-];
+/// 全套 8 种管法兰标准清单（复用 `dialog_helpers::CASCADE_PIPE_FLANGE_STANDARDS` 真源）
+pub(super) const PIPE_FLANGE_STANDARD_OPTIONS: [(&str, &str, FlangeStandard, bool); 8] =
+    crate::dialog_helpers::CASCADE_PIPE_FLANGE_STANDARDS;
 
 pub(super) fn is_class_flange_standard_code(code: &str, _fallback: FlangeStandard) -> bool {
     let trimmed = code.trim();
@@ -1467,15 +1449,7 @@ pub(super) fn flange_facing_label(code: &str) -> &'static str {
 }
 
 pub(super) fn class_to_pn_mpa(class: u32) -> f64 {
-    match class {
-        150 => 2.0,
-        300 => 5.0,
-        600 => 11.0,
-        900 => 15.0,
-        1500 => 26.0,
-        2500 => 42.0,
-        _ => 2.0,
-    }
+    crate::dialog_helpers::class_rating_to_equivalent_mpa(class)
 }
 
 pub(super) fn pn_mpa_to_nearest_class(pn_mpa: f64) -> u32 {

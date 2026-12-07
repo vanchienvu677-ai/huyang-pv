@@ -7,10 +7,10 @@ mod flange_field_refs;
 use super::*;
 use crate::dialog_helpers::{
     StandardDrivenHeaderState, TypeDiagramParams, gh_conformance_banner_ui,
-    gh_form_left_column_width, gh_quick_picks_row, gh_validation_banner, override_banner_ui,
-    render_material_mech_card, render_standard_driven_header, spec_field_row_ui,
-    spec_form_align_standard, spec_form_notes_save, spec_form_session, spec_param_form_ui,
-    type_picker_button_ui, vessel_flange_type_options,
+    gh_form_left_column_width, gh_quick_picks_row, gh_validation_banner, render_material_mech_card,
+    render_standard_driven_header, spec_field_row_ui, spec_form_align_standard,
+    spec_form_notes_save, spec_form_session, spec_param_form_ui, type_picker_button_ui,
+    vessel_flange_type_options,
 };
 use flange_field_refs::{
     FLANGE_FIELD_CODES, FlangeFieldRefs, flange_detail_derived, flange_seed_pairs,
@@ -533,6 +533,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
             } else {
                 "确定"
             };
+            let can_confirm_cell = std::cell::Cell::new(true);
             // —— ② 表驱动骨架：细部派生载荷 + 会话接入（加载状态/播种/联动标记由接入件托管） ——
             let spec_key = egui::Id::NULL.with(("pv_vf_spec_form", edit_id.unwrap_or(0)));
             let detail_d = flange_detail_derived(&vessel_flange_detail_defaults(
@@ -715,31 +716,11 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 });
                             });
                             ui.end_row();
-                            // —— ② 联动刷新：型式/PN/Di 变更或标准头应用时重建规格组，
-                            // 未覆盖（未被用户手动编辑）字段重取标准默认值，覆盖字段保持用户值 ——
                             if std_key_changed || hdr_out.standard_applied {
-                                spec_group = vessel_flange_full_field_spec_group(
-                                    *flange_type,
-                                    (*pn_mpa * 10.0).round() as u32,
-                                    di_mm.round() as u32,
-                                    &VesselFlangeCurrentValues {
-                                        do_mm: *do_mm,
-                                        height_mm: *height_mm,
-                                        bolt_count: *bolt_count,
-                                        bolt_dia_mm: *bolt_dia_mm,
-                                    },
-                                    &flange_detail_derived(&vessel_flange_detail_defaults(
-                                        *flange_type,
-                                        *di_mm,
-                                        *do_mm,
-                                        *height_mm,
-                                        facing,
-                                        *pn_mpa,
-                                        *gasket_thickness_mm,
-                                        *bolt_dia_mm,
-                                    )),
-                                );
-                                spec_form.apply_linkage_refresh(&spec_group);
+                                let cur_vals = VesselFlangeCurrentValues { do_mm: *do_mm, height_mm: *height_mm, bolt_count: *bolt_count, bolt_dia_mm: *bolt_dia_mm };
+                                let det = flange_detail_derived(&vessel_flange_detail_defaults(*flange_type, *di_mm, *do_mm, *height_mm, facing, *pn_mpa, *gasket_thickness_mm, *bolt_dia_mm));
+                                spec_group = vessel_flange_full_field_spec_group(*flange_type, (*pn_mpa * 10.0).round() as u32, di_mm.round() as u32, &cur_vals, &det);
+                                let _ = spec_form.apply_cascade_transaction(&spec_group);
                             }
                             let _ = spec_field_row_ui(ui, &spec_group, &mut spec_form, "do_mm", !lock_vf);
                             ui.end_row();
@@ -782,13 +763,26 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                         ] {
                                             if ui.selectable_label(facing == code, lbl).clicked() {
                                                 *facing = code.to_string();
+                                                std_key_changed = true;
                                             }
                                         }
                                     });
                                 ui.label("垫片:");
-                                ui.add(egui::DragValue::new(gasket_thickness_mm).range(1.5..=20.0).speed(0.5));
+                                if ui.add(egui::DragValue::new(gasket_thickness_mm).range(1.5..=20.0).speed(0.5)).changed() {
+                                    std_key_changed = true;
+                                }
                             });
                             ui.end_row();
+                            if std_key_changed {
+                                spec_group = vessel_flange_full_field_spec_group(
+                                    *flange_type,
+                                    (*pn_mpa * 10.0).round() as u32,
+                                    di_mm.round() as u32,
+                                    &VesselFlangeCurrentValues { do_mm: *do_mm, height_mm: *height_mm, bolt_count: *bolt_count, bolt_dia_mm: *bolt_dia_mm },
+                                    &flange_detail_derived(&vessel_flange_detail_defaults(*flange_type, *di_mm, *do_mm, *height_mm, facing, *pn_mpa, *gasket_thickness_mm, *bolt_dia_mm)),
+                                );
+                                let _ = spec_form.apply_cascade_transaction(&spec_group);
+                            }
                             if edit_id.is_none() {
                                 ui.label("配对法兰组合:");
                                 ui.checkbox(paired_with_gasket, "一键生成「法兰+垫片+配对法兰」")
@@ -798,27 +792,21 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 ui.end_row();
                             }
                         });
+                        if let Some(hx) = crate::dialog_helpers::render_hx_floating_head_flange_selector_ui(ui, pn_bar_top, dn_u32_top) {
+                            *di_mm = hx.di_mm; *do_mm = hx.do_mm; *height_mm = hx.height_mm;
+                            *ring_thickness_mm = hx.ring_thickness_mm; *neck_height_h2_mm = hx.neck_height_h2_mm;
+                            *fillet_r_mm = hx.fillet_r_mm; *facing_d_mm = hx.facing_d_mm;
+                            *bolt_count = hx.bolt_count; *bolt_dia_mm = hx.bolt_dia_mm; *pn_mpa = hx.pn_mpa;
+                            crate::dialog_helpers::sync_hx_flange_to_spec_form(&mut spec_form, &hx);
+                        }
                         egui::CollapsingHeader::new("标准细部尺寸 h1/h2/R/f1~f3/δ/d（切非标解锁）")
                             .id_salt("eq_flange_detail_collapse")
                             .default_open(false)
                             .show(ui, |ui| {
                                 ui.add_enabled_ui(!lock_vf, |ui| {
-                                    // ② 细部尺寸由骨架网格渲染（δ/h2/h1/R/d/f1/f2/f3），来源悬停可溯
-                                    let mut detail_group = spec_group.clone();
-                                    detail_group.fields.retain(|f| {
-                                        matches!(
-                                            f.code.as_str(),
-                                            "ring_thickness_mm"
-                                                | "neck_height_h2_mm"
-                                                | "straight_height_h1_mm"
-                                                | "fillet_r_mm"
-                                                | "facing_d_mm"
-                                                | "facing_f1_mm"
-                                                | "facing_f2_mm"
-                                                | "facing_f3_mm"
-                                        )
-                                    });
-                                    let _ = spec_param_form_ui(ui, &detail_group, &mut spec_form, !lock_vf);
+                                let mut detail_group = spec_group.clone();
+                                detail_group.fields.retain(|f| matches!(f.code.as_str(), "ring_thickness_mm" | "neck_height_h2_mm" | "straight_height_h1_mm" | "fillet_r_mm" | "facing_d_mm" | "facing_f1_mm" | "facing_f2_mm" | "facing_f3_mm"));
+                                let _ = spec_param_form_ui(ui, &detail_group, &mut spec_form, !lock_vf);
                                 });
                                 // 螺柱长 L 沿用基线语义不受锁定灰置约束（锁定态始终可编辑）——
                                 // 必须在 add_enabled_ui 禁用块之外渲染：egui 外层禁用会压制内层 enabled=true
@@ -842,22 +830,13 @@ pub(super) fn try_show_cone_or_flange_dialog(
                             pn_bar_preview,
                             dn_u32_preview,
                         );
-                        // —— ② 骨架写回：联动/编辑结果落回弹窗真实字段（覆盖字段保持用户值） ——
                         *do_mm = spec_form.num("do_mm").unwrap_or(*do_mm);
                         *height_mm = spec_form.num("height_mm").unwrap_or(*height_mm);
-                        *bolt_count = spec_form
-                            .num("bolt_count")
-                            .map_or(*bolt_count, |v| (v.round().max(8.0)) as u32);
+                        *bolt_count = spec_form.num("bolt_count").map_or(*bolt_count, |v| (v.round().max(8.0)) as u32);
                         *bolt_dia_mm = spec_form.num("bolt_dia_mm").unwrap_or(*bolt_dia_mm);
-                        *ring_thickness_mm = spec_form
-                            .num("ring_thickness_mm")
-                            .unwrap_or(*ring_thickness_mm);
-                        *neck_height_h2_mm = spec_form
-                            .num("neck_height_h2_mm")
-                            .unwrap_or(*neck_height_h2_mm);
-                        *straight_height_h1_mm = spec_form
-                            .num("straight_height_h1_mm")
-                            .unwrap_or(*straight_height_h1_mm);
+                        *ring_thickness_mm = spec_form.num("ring_thickness_mm").unwrap_or(*ring_thickness_mm);
+                        *neck_height_h2_mm = spec_form.num("neck_height_h2_mm").unwrap_or(*neck_height_h2_mm);
+                        *straight_height_h1_mm = spec_form.num("straight_height_h1_mm").unwrap_or(*straight_height_h1_mm);
                         *fillet_r_mm = spec_form.num("fillet_r_mm").unwrap_or(*fillet_r_mm);
                         *facing_d_mm = spec_form.num("facing_d_mm").unwrap_or(*facing_d_mm);
                         *facing_f1_mm = spec_form.num("facing_f1_mm").unwrap_or(*facing_f1_mm);
@@ -889,6 +868,10 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                         dialog_sheet_toggle_ui(ui, ctx, sheet_cache_id);
                                 });
                             });
+                            if let Some(a) = spec_form.active_anchor.as_deref() {
+                                crate::dialog_helpers::set_active_diagram_anchor(ctx, "vessel_flange_param", Some(a));
+                            }
+                            crate::dialog_helpers::render_diagram_anchor_badge(ui, ctx, "vessel_flange_param");
                             if show_std_sheet {
                                 let tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
                                 let sheet_kind_code = match *flange_type {
@@ -1184,13 +1167,21 @@ pub(super) fn try_show_cone_or_flange_dialog(
                                 }
                             }
                         });
-                    // —— ④ 非标覆盖横幅：列出用户手动覆盖并偏离标准联动值的字段（纯前端反馈） ——
-                    override_banner_ui(ui, &spec_group, &spec_form);
-                    // —— ② 参数范围校验横幅 + 备注/状态持久化（共享收尾接入件） ——
-                    let _ = gh_validation_banner(ui, &spec_group.validate(&spec_form.values), &[]);
+                    let ov_out = crate::dialog_helpers::override_confirm_panel_ui(ui, &spec_group, &mut spec_form);
+                    if !ov_out.restored_codes.is_empty() {
+                        *do_mm = spec_form.num("do_mm").unwrap_or(*do_mm);
+                        *height_mm = spec_form.num("height_mm").unwrap_or(*height_mm);
+                        *bolt_count = spec_form.num("bolt_count").map_or(*bolt_count, |v| (v.round().max(8.0)) as u32);
+                        *bolt_dia_mm = spec_form.num("bolt_dia_mm").unwrap_or(*bolt_dia_mm);
+                        *ring_thickness_mm = spec_form.num("ring_thickness_mm").unwrap_or(*ring_thickness_mm);
+                        *facing_d_mm = spec_form.num("facing_d_mm").unwrap_or(*facing_d_mm);
+                        *facing_f1_mm = spec_form.num("facing_f1_mm").unwrap_or(*facing_f1_mm);
+                    }
+                    let vf_errs = crate::dialog_helpers::validate_vessel_flange_dialog(name, *di_mm, *do_mm, *height_mm, *ring_thickness_mm, &spec_group, &spec_form);
+                    can_confirm_cell.set(gh_validation_banner(ui, &vf_errs, &[]) && ov_out.allow_save);
                     spec_form_notes_save(ui, ctx, spec_key, &spec_group, &spec_form);
                 },
-                |ui| dialog_footer_buttons_ui(ui, is_edit, false, btn_text),
+                |ui| dialog_footer_checked_buttons_ui(ui, is_edit, false, btn_text, can_confirm_cell.get()),
             )
             .unwrap_or(DialogAction::None);
             if act == DialogAction::Cancel {
@@ -1237,6 +1228,8 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 // E5：编辑态以既有侧表为基底（保留弹窗未管理的扩展字段，绝不静默覆写非空持久值），
                 // 弹窗表单管理的法兰字段随当前值落库；侧表缺失时按表单值写入。
                 // 本命令必须先于配对垫片/配对法兰的追加执行，否则 node_id=0 会命中最后追加的配对件。
+                // 新建时 node_id=0 由引擎解析为「刚追加的主构件」（AppendMainComponent 同步更新
+                // selected_node），命令顺序即目标确定性：submit 追加 → 本侧表 → 配对件追加。
                 let mut flange_meta = edit_id
                     .and_then(|id| app.engine.current().map(|t| t.doc.get_main_extra_meta(id)))
                     .unwrap_or_default();
@@ -1247,7 +1240,7 @@ pub(super) fn try_show_cone_or_flange_dialog(
                 flange_meta.flange_bolt_dia_mm = (*bolt_dia_mm > 0.0).then_some(*bolt_dia_mm);
                 flange_meta.flange_gasket_thickness_mm =
                     (*gasket_thickness_mm > 0.0).then_some(*gasket_thickness_mm);
-                flange_meta.flange_paired_with_gasket = (*paired_with_gasket).then_some(true);
+                flange_meta.flange_paired_with_gasket = Some(*paired_with_gasket);
                 flange_meta.flange_ring_thickness_mm =
                     (*ring_thickness_mm > 0.0).then_some(*ring_thickness_mm);
                 flange_meta.flange_neck_height_h2_mm = Some(*neck_height_h2_mm);

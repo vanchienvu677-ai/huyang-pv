@@ -59,6 +59,7 @@ fn support_leg_dialog_route_claims_when_open() -> Result<(), String> {
         axial_offset_mm: 800.0,
         start_angle_deg: 45.0,
         has_repad: true,
+        extra_spec: pv_model::AttachmentExtraSpec::default(),
     };
     assert!(
         render_one_frame(&mut dlg),
@@ -85,6 +86,7 @@ fn lifting_lug_dialog_route_claims_when_open() -> Result<(), String> {
         head_thk_mm: 14.0,
         pin_shaft_dia_mm: 50.0,
         head_kind_idx: 0,
+        extra_spec: pv_model::AttachmentExtraSpec::default(),
     };
     assert!(
         render_one_frame(&mut dlg),

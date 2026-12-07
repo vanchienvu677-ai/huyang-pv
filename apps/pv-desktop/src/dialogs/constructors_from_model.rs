@@ -70,6 +70,9 @@ impl ActiveDialog {
                     flange_spec.manhole_facing.clone()
                 },
                 generate_part_drawing: flange_spec.should_generate_part_drawing(*is_manhole),
+                pipe_series: flange_spec.pipe_series.clone(),
+                pipe_schedule: flange_spec.pipe_schedule.clone(),
+                extra_spec: pv_model::AttachmentExtraSpec::default(),
             }),
             AttachmentKind::Saddle {
                 axial_offset_mm,
@@ -106,6 +109,7 @@ impl ActiveDialog {
                 axial_offset_mm: *axial_offset_mm,
                 start_angle_deg: *start_angle_deg,
                 has_repad: *has_repad,
+                extra_spec: pv_model::AttachmentExtraSpec::default(),
             }),
             AttachmentKind::LiftingLug {
                 lug_kind,
@@ -134,6 +138,7 @@ impl ActiveDialog {
                 head_thk_mm: *head_thk_mm,
                 pin_shaft_dia_mm: *pin_shaft_dia_mm,
                 head_kind_idx: *head_kind_idx,
+                extra_spec: pv_model::AttachmentExtraSpec::default(),
             }),
             AttachmentKind::SightGlass {
                 glass_kind,
@@ -496,11 +501,7 @@ impl ActiveDialog {
                         *height_mm,
                         220.0,
                         180.0,
-                        "60,0
-110,40
-90,140
-60,180"
-                            .to_string(),
+                        "60,0\n110,40\n90,140\n60,180".to_string(),
                         String::new(),
                         1.0,
                     ),
@@ -515,11 +516,7 @@ impl ActiveDialog {
                         160.0,
                         *od_mm,
                         *id_mm,
-                        "60,0
-110,40
-90,140
-60,180"
-                            .to_string(),
+                        "60,0\n110,40\n90,140\n60,180".to_string(),
                         String::new(),
                         1.0,
                     ),
@@ -528,10 +525,7 @@ impl ActiveDialog {
                             .iter()
                             .map(|p| format!("{:.1},{:.1}", p[0], p[1]))
                             .collect::<Vec<_>>()
-                            .join(
-                                "
-",
-                            );
+                            .join("\n");
                         (
                             2,
                             240.0,
@@ -551,11 +545,7 @@ impl ActiveDialog {
                         160.0,
                         220.0,
                         180.0,
-                        "60,0
-110,40
-90,140
-60,180"
-                            .to_string(),
+                        "60,0\n110,40\n90,140\n60,180".to_string(),
                         mesh_path.clone(),
                         *scale,
                     ),
@@ -568,11 +558,7 @@ impl ActiveDialog {
                         160.0,
                         220.0,
                         180.0,
-                        "60,0
-110,40
-90,140
-60,180"
-                            .to_string(),
+                        "60,0\n110,40\n90,140\n60,180".to_string(),
                         source_file.clone(),
                         *scale,
                     ),
@@ -622,6 +608,7 @@ impl ActiveDialog {
                 count: *count,
                 start_angle_deg: *start_angle_deg,
                 slotted_hole: *slotted_hole,
+                extra_spec: pv_model::AttachmentExtraSpec::default(),
             }),
             AttachmentKind::StiffeningRing {
                 axial_offset_mm,
@@ -970,6 +957,7 @@ impl ActiveDialog {
                 tube_od_mm: *tube_od_mm,
                 tube_pitch_mm: *tube_pitch_mm,
                 hole_count: *hole_count,
+                face_spec: pv_model::TubesheetFaceSpec::default(),
             },
             MainComponentKind::FlatCover {
                 outer_diameter_mm,

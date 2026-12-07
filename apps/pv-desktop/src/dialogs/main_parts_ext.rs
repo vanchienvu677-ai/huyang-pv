@@ -725,20 +725,24 @@ pub(super) fn try_show_main_part_ext_dialog(
             tube_od_mm,
             tube_pitch_mm,
             hole_count,
+            face_spec,
         } => {
-            let (act, cmd) = show_tubesheet_dialog(
+            let (act, cmd) = crate::dialog_helpers::show_tubesheet_three_zone_dialog(
                 ctx,
                 &mut keep_open,
-                active_ap_idx,
-                shell_mat.as_deref(),
-                *edit_id,
-                name,
-                material,
-                outer_diameter_mm,
-                thickness_mm,
-                tube_od_mm,
-                tube_pitch_mm,
-                hole_count,
+                crate::dialog_helpers::TubesheetDialogArgs {
+                    assembly_index: active_ap_idx,
+                    shell_mat: shell_mat.as_deref(),
+                    edit_id: *edit_id,
+                    name,
+                    material,
+                    outer_diameter_mm,
+                    thickness_mm,
+                    tube_od_mm,
+                    tube_pitch_mm,
+                    hole_count,
+                    face_spec,
+                },
             );
             submit_cmd = cmd;
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {

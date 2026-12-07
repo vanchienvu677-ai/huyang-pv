@@ -7,18 +7,19 @@
 
 use super::skirt_and_parts::{load_dialog_std_hdr, render_conformance_banner};
 use super::{
-    DialogAction, DialogSheetPreviewSpec, ParentMountContext, StandardDrivenHeaderState,
-    build_support_leg_lug_dialog_sheet, clear_dialog_sheet_preview, dialog_footer_buttons_ui,
-    dialog_sheet_toggle_ui, extra_view_kind, material_picker_ui, render_dialog_sheet_preview,
-    render_parent_el_banner, render_standard_driven_header, sheet_params_hash,
+    DialogAction, DialogSheetPreviewSpec, EarLugDetailUiArgs, ParentMountContext,
+    StandardDrivenHeaderState, build_support_leg_lug_dialog_sheet, clear_dialog_sheet_preview,
+    dialog_footer_buttons_ui, dialog_sheet_toggle_ui, extra_view_kind, material_picker_ui,
+    render_dialog_sheet_preview, render_ear_lug_detail_rows, render_parent_el_banner,
+    render_standard_driven_header, resolve_ear_lug_detail, sheet_params_hash,
 };
 use egui::{Grid, RichText, Vec2};
 use pv_engine::EngineCommand;
-use pv_model::{AttachmentKind, NodeId, PartVisual};
+use pv_model::{AttachmentExtraSpec, AttachmentKind, NodeId, PartVisual};
 use pv_standards::{EAR_LUG_SUPPORT_STANDARDS, StandardConformance, StandardsCatalog};
 use pv_ui_kit::{diagrams, theme};
 
-/// 5. 立式耳座参数弹窗（NB/T 47065.3-2018 查表 + 标高换算 + 长圆孔防热胀）
+/// 5. 立式耳座参数弹窗（NB/T 47065.3-2018 24 档 A1–C8 选型 + B 型保温退让 + GB/T 150 垫板材质）
 #[allow(clippy::too_many_arguments)]
 pub fn show_support_lug_dialog(
     ctx: &egui::Context,
@@ -32,32 +33,32 @@ pub fn show_support_lug_dialog(
     count: &mut u32,
     start_angle_deg: &mut f64,
     slotted_hole: &mut bool,
+    extra_spec: &mut AttachmentExtraSpec,
 ) -> (DialogAction, Option<EngineCommand>) {
     let std_id = egui::Id::NULL.with(("pv_lug_std_hdr", edit_id.unwrap_or(0)));
     let is_edit = edit_id.is_some();
-    let init_matched_ear = EAR_LUG_SUPPORT_STANDARDS
-        .iter()
-        .find(|r| name.contains(r.model_code));
+    let init_matched_detail = resolve_ear_lug_detail(&extra_spec.std_model_code, name);
     let mut std_hdr = load_dialog_std_hdr(
         ctx,
         std_id,
         "NB/T 47065.3-2018",
         is_edit,
-        init_matched_ear.is_none(),
+        init_matched_detail.is_none(),
     );
     let btn = "确定";
     let action = crate::dialog_helpers::cad_floating_param_dialog(
         ctx,
         "support_lug_param",
         "立式耳式支座 · NB/T 47065.3-2018",
-        [720.0, 480.0],
+        [720.0, 505.0],
         keep_open,
         |ui| {
             render_parent_el_banner(ui, parent_ctx, *axial_offset_mm);
             ui.add_space(4.0);
-            let matched_ear = EAR_LUG_SUPPORT_STANDARDS
-                .iter()
-                .find(|r| name.contains(r.model_code));
+            let matched_detail = resolve_ear_lug_detail(&extra_spec.std_model_code, name);
+            let matched_ear = matched_detail
+                .and_then(|d| EAR_LUG_SUPPORT_STANDARDS.iter().find(|r| r.model_code == d.model_code))
+                .or_else(|| EAR_LUG_SUPPORT_STANDARDS.iter().find(|r| name.contains(r.model_code)));
             let default_ear = StandardsCatalog::find_ear_lug_support(40.0);
             let selected_ear = matched_ear.or(default_ear);
             let hdr_out = render_standard_driven_header(
@@ -65,19 +66,20 @@ pub fn show_support_lug_dialog(
                 "lug_std_hdr_cb",
                 "耳座",
                 &mut std_hdr,
-                matched_ear.is_some() || default_ear.is_some(),
+                matched_detail.is_some() || default_ear.is_some(),
             );
             if hdr_out.standard_applied
                 && let Some(ear) = selected_ear
-                && matched_ear.is_none()
+                && matched_detail.is_none()
             {
+                extra_spec.std_model_code = ear.model_code.to_string();
                 *name = format!("耳式支座 {}", ear.model_code);
             }
-            if matched_ear.is_none() {
+            if matched_detail.is_none() {
                 render_conformance_banner(
                     ui,
                     &StandardConformance::CustomNonStandard {
-                        reason: "名称未命中 NB/T 47065.3 标准型号代码".to_string(),
+                        reason: "未命中 NB/T 47065.3 标准型号代码（A1–C8）".to_string(),
                         custom_drawing_no: None,
                     },
                 );
@@ -88,33 +90,16 @@ pub fn show_support_lug_dialog(
                     .num_columns(2)
                     .spacing([8.0, 6.0])
                     .show(ui, |ui| {
-                        ui.label("标准型号选型:");
-                        egui::ComboBox::from_id_salt("ear_lug_std_cb")
-                            .selected_text(
-                                selected_ear
-                                    .map(|e| format!("{} ({:.0}kN / {})", e.model_code, e.max_load_kn, e.anchor_bolt))
-                                    .unwrap_or_else(|| "选择 NB/T 47065.3 型号".to_string()),
-                            )
-                            .width(205.0)
-                            .show_ui(ui, |ui| {
-                                for e in EAR_LUG_SUPPORT_STANDARDS {
-                                    let is_cur = selected_ear.is_some_and(|s| s.model_code == e.model_code);
-                                    let lbl = format!(
-                                        "{} — 许用 {:.0}kN | {:.0}×{:.0} H={:.0} {} ({:.1}kg)",
-                                        e.model_code,
-                                        e.max_load_kn,
-                                        e.base_width_mm,
-                                        e.base_length_mm,
-                                        e.height_mm,
-                                        e.anchor_bolt,
-                                        e.unit_weight_kg,
-                                    );
-                                    if ui.selectable_label(is_cur, lbl).clicked() {
-                                        *name = format!("耳式支座 {}", e.model_code);
-                                    }
-                                }
-                            });
-                        ui.end_row();
+                        let _ = render_ear_lug_detail_rows(
+                            ui,
+                            &mut EarLugDetailUiArgs {
+                                std_model_code: &mut extra_spec.std_model_code,
+                                pad_material: &mut extra_spec.pad_material,
+                                insulation_gap_mm: &mut extra_spec.insulation_gap_mm,
+                                name,
+                                shell_mat,
+                            },
+                        );
                         ui.label("名称:");
                         ui.add_enabled(
                             !std_hdr.lock_to_standard,
@@ -315,6 +300,7 @@ mod support_lug_route_tests {
             let mut count = 2_u32;
             let mut angle = 0.0_f64;
             let mut slotted = true;
+            let mut extra = AttachmentExtraSpec::default();
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::pos2(0.0, 0.0),
@@ -335,6 +321,7 @@ mod support_lug_route_tests {
                     &mut count,
                     &mut angle,
                     &mut slotted,
+                    &mut extra,
                 );
             });
             out.textures_delta.clear();
@@ -353,6 +340,12 @@ mod support_lug_route_tests {
         let mut count = 4_u32;
         let mut angle = 90.0_f64;
         let mut slotted = false;
+        let mut extra = AttachmentExtraSpec {
+            std_model_code: "B4".to_string(),
+            insulation_gap_mm: 120.0,
+            pad_material: "Q345R".to_string(),
+            ..Default::default()
+        };
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::pos2(0.0, 0.0),
@@ -373,6 +366,7 @@ mod support_lug_route_tests {
                 &mut count,
                 &mut angle,
                 &mut slotted,
+                &mut extra,
             );
         });
         out.textures_delta.clear();

@@ -740,6 +740,8 @@ fn submit_attachment_kind(dlg: &ActiveDialog) -> Option<AttachmentKind> {
             manhole_standard,
             manhole_facing,
             generate_part_drawing,
+            pipe_series,
+            pipe_schedule,
             edit_id,
             ..
         } => {
@@ -753,6 +755,34 @@ fn submit_attachment_kind(dlg: &ActiveDialog) -> Option<AttachmentKind> {
             } else {
                 0.0
             };
+            let mut flg_spec = flange_spec_from_dialog(
+                *flange_standard,
+                flange_standard_code,
+                *flange_type,
+                flange_type_raw,
+                *class_rating,
+                facing,
+                flange_material,
+                repad_material,
+                *internal_projection_mm,
+                *eccentricity_mm,
+                *has_blind_flange,
+                *has_mating_fasteners,
+                *has_elbow,
+                service_purpose,
+                reinforce_type,
+                *tilt_angle_deg,
+                elbow_radius_kind,
+                *elbow_orient_deg,
+                manhole_open_dir,
+                *manhole_open_angle_deg,
+                manhole_standard,
+                manhole_facing,
+                is_manhole.then_some(manhole_h1),
+                Some(*generate_part_drawing),
+            );
+            flg_spec.pipe_series = pipe_series.trim().to_string();
+            flg_spec.pipe_schedule = pipe_schedule.trim().to_string();
             Some(AttachmentKind::Nozzle {
                 dn_mm: *dn_mm,
                 projection_mm: *projection_mm,
@@ -762,32 +792,7 @@ fn submit_attachment_kind(dlg: &ActiveDialog) -> Option<AttachmentKind> {
                 has_repad: *has_repad,
                 pn_mpa: *pn_mpa,
                 is_manhole: *is_manhole,
-                flange_spec: flange_spec_from_dialog(
-                    *flange_standard,
-                    flange_standard_code,
-                    *flange_type,
-                    flange_type_raw,
-                    *class_rating,
-                    facing,
-                    flange_material,
-                    repad_material,
-                    *internal_projection_mm,
-                    *eccentricity_mm,
-                    *has_blind_flange,
-                    *has_mating_fasteners,
-                    *has_elbow,
-                    service_purpose,
-                    reinforce_type,
-                    *tilt_angle_deg,
-                    elbow_radius_kind,
-                    *elbow_orient_deg,
-                    manhole_open_dir,
-                    *manhole_open_angle_deg,
-                    manhole_standard,
-                    manhole_facing,
-                    is_manhole.then_some(manhole_h1),
-                    Some(*generate_part_drawing),
-                ),
+                flange_spec: flg_spec,
             })
         }
         ActiveDialog::Saddle {

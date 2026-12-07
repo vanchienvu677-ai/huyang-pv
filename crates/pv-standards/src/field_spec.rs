@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::StandardsCatalog;
 use crate::vessel_flange::VesselFlangeType;
 
-/// 弹窗字段当前值（数值 / 文本）
+/// 弹窗字段当前值（数值 / 文本 / 布尔）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "v")]
 pub enum FieldValue {
@@ -24,6 +24,8 @@ pub enum FieldValue {
     Num(f64),
     /// 文本（材料牌号 / 型式代号 / 材质等）
     Text(String),
+    /// 布尔开关（复选框：如人孔挡板 / 补强圈信号孔 / 吊耳切线骑跨等）
+    Bool(bool),
 }
 
 impl FieldValue {
@@ -39,8 +41,26 @@ impl FieldValue {
                 }
             }
             Self::Text(s) => s.clone(),
+            Self::Bool(b) => if *b { "是" } else { "否" }.to_string(),
         }
     }
+}
+
+/// 字段控件渲染偏好（默认 `Auto` 按值与校验规则自动选择，枚举优先可搜索下拉）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldControlKind {
+    /// 自动推导（布尔→复选框，枚举→可搜索下拉，数值→拖拽，自由文本→单行输入）
+    #[default]
+    Auto,
+    /// 复选框控件
+    Checkbox,
+    /// 标准表驱动可搜索下拉框（下拉优先，替代自由输入和平铺按钮）
+    SearchableDropdown,
+    /// 紧凑分段按钮（仅限少量互斥选项）
+    SegmentedButtons,
+    /// 带单位数值拖拽控件
+    NumericDrag,
 }
 
 /// 数值范围或枚举集校验规则（范围沿用弹窗既有钳位，枚举集引用既有选项）
@@ -77,6 +97,15 @@ pub struct FieldSpec {
     pub range: FieldRange,
     /// 联动组归属（`std` = 随联动触发键刷新；空串 = 独立字段不参与联动）
     pub linkage_group: String,
+    /// 控件渲染偏好（默认 `Auto`，枚举集默认可搜索下拉）
+    #[serde(default)]
+    pub control_kind: FieldControlKind,
+    /// 2D 示意图标注锚点编码（如 `"D"` / `"C"` / `"H"` / `"f1"`；悬停或聚焦时高亮对应标注）
+    #[serde(default)]
+    pub diagram_anchor: String,
+    /// 用户覆写偏离标准值时是否需要显式非标确认
+    #[serde(default)]
+    pub requires_override_confirm: bool,
 }
 
 impl FieldSpec {
@@ -99,6 +128,9 @@ impl FieldSpec {
             default_source: source.to_string(),
             range,
             linkage_group: linkage_group.to_string(),
+            control_kind: FieldControlKind::NumericDrag,
+            diagram_anchor: String::new(),
+            requires_override_confirm: !linkage_group.is_empty(),
         }
     }
 
@@ -113,10 +145,13 @@ impl FieldSpec {
             default_source: source.to_string(),
             range: FieldRange::None,
             linkage_group: linkage_group.to_string(),
+            control_kind: FieldControlKind::Auto,
+            diagram_anchor: String::new(),
+            requires_override_confirm: false,
         }
     }
 
-    /// 枚举集字段构建辅助（选项集与弹窗既有快选一致）
+    /// 枚举集字段构建辅助（默认采用可搜索标准下拉框，替代平铺按钮）
     #[must_use]
     pub fn choice(
         code: &str,
@@ -134,7 +169,54 @@ impl FieldSpec {
             default_source: source.to_string(),
             range: FieldRange::EnumSet(allowed.iter().map(|s| (*s).to_string()).collect()),
             linkage_group: linkage_group.to_string(),
+            control_kind: FieldControlKind::SearchableDropdown,
+            diagram_anchor: String::new(),
+            requires_override_confirm: !linkage_group.is_empty(),
         }
+    }
+
+    /// 布尔开关字段构建辅助（复选框控件）
+    #[must_use]
+    pub fn bool_flag(
+        code: &str,
+        label: &str,
+        default: bool,
+        source: &str,
+        linkage_group: &str,
+    ) -> Self {
+        Self {
+            code: code.to_string(),
+            label: label.to_string(),
+            unit_label: String::new(),
+            default: FieldValue::Bool(default),
+            default_source: source.to_string(),
+            range: FieldRange::None,
+            linkage_group: linkage_group.to_string(),
+            control_kind: FieldControlKind::Checkbox,
+            diagram_anchor: String::new(),
+            requires_override_confirm: false,
+        }
+    }
+
+    /// 设置控件渲染偏好（链式）
+    #[must_use]
+    pub const fn with_control_kind(mut self, kind: FieldControlKind) -> Self {
+        self.control_kind = kind;
+        self
+    }
+
+    /// 绑定 2D 示意图标注锚点（链式）
+    #[must_use]
+    pub fn with_diagram_anchor(mut self, anchor: &str) -> Self {
+        self.diagram_anchor = anchor.to_string();
+        self
+    }
+
+    /// 设置是否需要非标覆写确认（链式）
+    #[must_use]
+    pub const fn with_override_confirm(mut self, required: bool) -> Self {
+        self.requires_override_confirm = required;
+        self
     }
 
     /// 枚举集允许值（非枚举集返回空切片）
@@ -271,6 +353,15 @@ impl FieldValues {
         }
     }
 
+    /// 取布尔值
+    #[must_use]
+    pub fn get_bool(&self, code: &str) -> Option<bool> {
+        match self.0.get(code) {
+            Some(FieldValue::Bool(b)) => Some(*b),
+            _ => None,
+        }
+    }
+
     /// 写数值
     pub fn set_num(&mut self, code: &str, v: f64) {
         self.0.insert(code.to_string(), FieldValue::Num(v));
@@ -280,6 +371,11 @@ impl FieldValues {
     pub fn set_text(&mut self, code: &str, v: &str) {
         self.0
             .insert(code.to_string(), FieldValue::Text(v.to_string()));
+    }
+
+    /// 写布尔值
+    pub fn set_bool(&mut self, code: &str, v: bool) {
+        self.0.insert(code.to_string(), FieldValue::Bool(v));
     }
 }
 
@@ -643,7 +739,7 @@ pub fn vessel_flange_full_field_spec_group(
             vf.standard
         );
     }
-    group
+    let mut group = group
         .with_field(FieldSpec::number(
             "ring_thickness_mm",
             "法兰盘厚 C",
@@ -760,7 +856,27 @@ pub fn vessel_flange_full_field_spec_group(
                 max: 800.0,
             },
             linkage,
-        ))
+        ));
+    for (code, anchor) in [
+        ("do_mm", "D"),
+        ("height_mm", "H"),
+        ("bolt_count", "n"),
+        ("bolt_dia_mm", "M"),
+        ("ring_thickness_mm", "C"),
+        ("neck_height_h2_mm", "h2"),
+        ("straight_height_h1_mm", "h1"),
+        ("fillet_r_mm", "R"),
+        ("facing_d_mm", "d"),
+        ("facing_f1_mm", "f1"),
+        ("facing_f2_mm", "f2"),
+        ("facing_f3_mm", "f3"),
+        ("stud_length_mm", "L"),
+    ] {
+        if let Some(f) = group.spec_mut(code) {
+            f.diagram_anchor = anchor.to_string();
+        }
+    }
+    group
 }
 
 #[cfg(test)]
