@@ -1403,6 +1403,9 @@ pub(super) fn try_show_nozzle_dialog(
                                 _ => match noz_ui.tab {
                                     3 => 3,
                                     1 => 1,
+                                    // 成套人孔命中原表：兜底视图优先人孔装配图，
+                                    // 避免右侧误展示接管法兰（HG/T 20592 WN）标准图
+                                    _ if matched_mh.is_some() && *is_manhole => 3,
                                     _ if std_flg.is_some() => 2,
                                     _ => 1,
                                 },
@@ -1739,7 +1742,40 @@ pub(super) fn try_show_nozzle_dialog(
                             }
                             ui.add_space(4.0);
                             gh_group_box(ui, "标准法兰明细与全密封面数据", |ui| {
-                                if let Some(flg) = std_flg {
+                                if *is_manhole
+                                    && let Some(mh) = matched_mh
+                                {
+                                    // 成套人孔：本体法兰/盖板/紧固件一律按人孔标准原表显示，
+                                    // 与 3D 模型、BOM、详图同源；接管法兰数据仅独立法兰模式参与建模
+                                    gh_kv_chip(ui, "人孔成套标准 / 型式", &format!("{} ({}) [{}]", mh.standard, mh.kind_label, mh.open_mechanism), true);
+                                    gh_kv_chip(ui, "法兰 D / 孔圆 K", &format!("{:.0} / {:.0} mm", mh.flange_od_mm, mh.bolt_circle_mm), false);
+                                    gh_kv_chip(
+                                        ui,
+                                        "孔数 n-ΦL",
+                                        &format!(
+                                            "{}-Φ{:.0} ({} L={:.0})",
+                                            mh.bolt_count, mh.bolt_hole_dia_mm, mh.bolt_spec, mh.bolt_length_mm
+                                        ),
+                                        false,
+                                    );
+                                    gh_kv_chip(ui, "厚 C / 总高 H1", &format!("{:.1} / {:.0} mm", mh.flange_thk_mm, mh.total_height_mm), false);
+                                    gh_kv_chip(ui, "盖板 δc / 垫片", &format!("{:.0} mm | {}", mh.cover_thk_mm, mh.gasket_std), false);
+                                    gh_kv_chip(ui, "人孔成套单重", &format!("{:.1} kg", mh.mass_kg), true);
+                                    if let Some(flg) = std_flg {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "独立法兰模式备查：{} {} {}-Φ{:.0} ({})（未参与人孔本体建模）",
+                                                flange_standard_label_by_code(flange_standard_code, *flange_standard),
+                                                flange_type_label(*flange_type),
+                                                flg.bolt_count,
+                                                flg.bolt_hole_dia,
+                                                flg.bolt_spec
+                                            ))
+                                            .size(10.0)
+                                            .color(theme::TEXT_SECONDARY),
+                                        );
+                                    }
+                                } else if let Some(flg) = std_flg {
                                     let std_cit = std_flg_lookup
                                         .as_ref()
                                         .map(|l| l.target_standard)

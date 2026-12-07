@@ -943,18 +943,69 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     ak,
                                     hovered_hint,
                                 );
-                                glossary_prop_row(
-                                    ui,
-                                    "法兰标准与型式",
-                                    &format!(
-                                        "{}  {} {}",
-                                        flange_spec.short_standard_label(),
-                                        flange_spec.pressure_display(*pn_mpa),
-                                        flange_spec.facing
-                                    ),
-                                    ak,
-                                    hovered_hint,
-                                );
+                                // 成套人孔命中原表：属性面板按人孔标准原表显示实际紧固件口径
+                                // （与 3D 模型 / BOM / 详图同源），接管法兰标准降为独立模式备查
+                                let mh_prop = if *is_manhole && !flange_spec.is_class_series() {
+                                    let std_f = (!flange_spec.manhole_standard.trim().is_empty())
+                                        .then_some(flange_spec.manhole_standard.as_str());
+                                    let face_f = if !flange_spec.manhole_facing.trim().is_empty() {
+                                        Some(flange_spec.manhole_facing.as_str())
+                                    } else {
+                                        (!flange_spec.facing.trim().is_empty())
+                                            .then_some(flange_spec.facing.as_str())
+                                    };
+                                    pv_standards::StandardsCatalog::find_manhole_handhole_exact(
+                                        false,
+                                        std_f,
+                                        face_f,
+                                        (*dn_mm).round().max(100.0) as u32,
+                                        *pn_mpa,
+                                    )
+                                } else {
+                                    None
+                                };
+                                if let Some(mh) = mh_prop {
+                                    glossary_prop_row(
+                                        ui,
+                                        "人孔成套标准 / 型式",
+                                        &format!(
+                                            "{} ({}) [{}] {}-Φ{:.0} ({})",
+                                            mh.standard,
+                                            mh.kind_label,
+                                            mh.open_mechanism,
+                                            mh.bolt_count,
+                                            mh.bolt_hole_dia_mm,
+                                            mh.bolt_spec
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "接管法兰 (独立模式备查)",
+                                        &format!(
+                                            "{}  {} {}",
+                                            flange_spec.short_standard_label(),
+                                            flange_spec.pressure_display(*pn_mpa),
+                                            flange_spec.facing
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                } else {
+                                    glossary_prop_row(
+                                        ui,
+                                        "法兰标准与型式",
+                                        &format!(
+                                            "{}  {} {}",
+                                            flange_spec.short_standard_label(),
+                                            flange_spec.pressure_display(*pn_mpa),
+                                            flange_spec.facing
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
                                 glossary_prop_row(
                                     ui,
                                     "法兰材质 / 补强圈",
