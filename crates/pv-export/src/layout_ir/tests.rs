@@ -418,3 +418,82 @@ fn audit_catches_out_of_bounds_and_overlap() {
         report2.out_of_bounds
     );
 }
+
+/// 场景 6：TopDown 排向表格——表头位于区块顶部、首行数据紧随表头（行序自上而下），
+/// 全部文本框均落在区块顶部门名带之下（防投影层块名压住表头顶行）。
+#[test]
+fn topdown_table_header_on_top_with_name_band() {
+    let req = LayoutRequest {
+        bom_table: Some(bom_table(6)),
+        ..LayoutRequest::default()
+    };
+    let doc = plan_document_layout(&req);
+    let bom = doc.pages[0].blocks.iter().find(|b| b.name == "BOM明细表");
+    assert!(
+        bom.is_some(),
+        "首页应含 BOM明细表区块，实际 {:?}",
+        doc.pages[0]
+            .blocks
+            .iter()
+            .map(|b| b.name.as_str())
+            .collect::<Vec<_>>()
+    );
+    let Some(bom) = bom else {
+        return;
+    };
+    // 表头列齐全，且位于全部数据行之上（TopDown：表头在顶）
+    let header_boxes: Vec<_> = bom
+        .text_boxes
+        .iter()
+        .filter(|t| BOM_HEADERS.contains(&t.text.as_str()))
+        .collect();
+    assert_eq!(header_boxes.len(), BOM_HEADERS.len(), "表头列应齐全");
+    let min_header_y = header_boxes
+        .iter()
+        .map(|t| t.rect.y)
+        .fold(f64::INFINITY, f64::min);
+    let max_data_top = bom
+        .text_boxes
+        .iter()
+        .filter(|t| !BOM_HEADERS.contains(&t.text.as_str()))
+        .map(|t| t.rect.y + t.rect.h)
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        max_data_top <= min_header_y + 1e-6,
+        "TopDown 表头必须位于全部数据行之上：表头最低 y={min_header_y}，数据最高顶={max_data_top}"
+    );
+    // 行序自上而下：首行（筒体 DN1600×10）应高于次行（椭圆封头 DN1600×12）
+    let y_of = |needle: &str| {
+        bom.text_boxes
+            .iter()
+            .find(|t| t.text == needle)
+            .map(|t| t.rect.y)
+    };
+    let (y_first, y_second) = (y_of("DN1600×10"), y_of("DN1600×12"));
+    assert!(
+        y_first.is_some() && y_second.is_some(),
+        "首行/次行规格文本应存在"
+    );
+    assert!(
+        y_first.unwrap_or(0.0) > y_second.unwrap_or(0.0),
+        "首行数据应位于次行之上（行序不得倒置）"
+    );
+    // 块名带：全部文本框顶部不得侵入区块顶部门名带（8mm），防投影块名压顶行
+    let band_bottom = bom.rect.y + bom.rect.h - 8.0;
+    for t in &bom.text_boxes {
+        assert!(
+            t.rect.y + t.rect.h <= band_bottom + 1e-6,
+            "文本「{}」顶部 {} 侵入块名带（带底 {band_bottom}）",
+            t.text,
+            t.rect.y + t.rect.h
+        );
+    }
+    // 修复后审计仍须零违规
+    let report = audit_planned_document(&doc);
+    assert!(
+        report.is_clean(),
+        "越界{:?} 重叠{:?}",
+        report.out_of_bounds,
+        report.overlaps
+    );
+}

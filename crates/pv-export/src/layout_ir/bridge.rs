@@ -8,7 +8,9 @@
 //! - 外图框 + 内图框（`PV_FRAME`）；
 //! - 标题栏 / 主视图保护区外框按整页框线处理（`PV_FRAME`），其余区块外框
 //!   按 `PV_TABLE`；
-//! - 区块名称与全部文本行落 `PV_TEXT`（字高 3.5 mm，左对齐，旋转 0）；
+//! - 标题栏 / 主视图保护区是占位骨架（真实分格与视图由双轨填充器补绘），
+//!   跳过其占位块名与占位文本防止叠字；其余区块名称与全部文本行落
+//!   `PV_TEXT`（字高取文本框自身高度并钳制，左对齐，旋转 0）；
 //! - 续表页页码右下角附「（续）」标记。
 //!
 //! 坐标约定与 [`crate::layout_ir::paper`] 一致——原点为图纸左下角、y 轴
@@ -18,8 +20,10 @@
 use crate::dxf::sheet::{DrawingSheet, TextAlign};
 use crate::layout_ir::paper::{PlannedPage, ZoneKind};
 
-/// 投影文字统一字高（mm）
+/// 投影文字统一字高上限（mm）
 const PROJECTION_TEXT_HEIGHT_MM: f64 = 3.5;
+/// 投影文字字高下限（mm），防止极小文本框渲染出不可读文字
+const MIN_PROJECTION_TEXT_HEIGHT_MM: f64 = 1.5;
 /// 页码文字距图纸右缘的水平偏移（mm）
 const PAGE_LABEL_RIGHT_OFFSET_MM: f64 = 30.0;
 /// 页码文字基线距图纸底缘的高度（mm）
@@ -54,6 +58,11 @@ pub fn project_page_to_drawing_sheet(page: &PlannedPage) -> DrawingSheet {
             block.rect.w,
             block.rect.h,
         );
+        // 标题栏 / 主视图保护区是占位骨架：真实分格文字与视图图元由
+        // `render_planned_page_sheet` 按轨道补绘，此处跳过占位块名与文本防叠字
+        if matches!(block.zone, ZoneKind::TitleBlock | ZoneKind::MainViews) {
+            continue;
+        }
         // 区块名称：外框内左上角，基线距顶边一个字高
         sheet.add_text(
             "PV_TEXT",
@@ -65,11 +74,16 @@ pub fn project_page_to_drawing_sheet(page: &PlannedPage) -> DrawingSheet {
             block.name.clone(),
         );
         for text_box in &block.text_boxes {
+            // 字高取规划期文本框自身高度（与折行度量同口径，防右溢），并钳制可读范围
+            let text_h = text_box
+                .rect
+                .h
+                .clamp(MIN_PROJECTION_TEXT_HEIGHT_MM, PROJECTION_TEXT_HEIGHT_MM);
             sheet.add_text(
                 "PV_TEXT",
                 text_box.rect.x,
                 text_box.rect.y + TEXT_BASELINE_LIFT_MM,
-                PROJECTION_TEXT_HEIGHT_MM,
+                text_h,
                 0.0,
                 TextAlign::Left,
                 text_box.text.clone(),

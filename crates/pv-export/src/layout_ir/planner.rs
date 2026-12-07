@@ -7,18 +7,22 @@
 //! （A0 仍装不下记 warnings，严禁静默出框）。
 //!
 //! 坐标约定与 [`crate::layout_ir::paper`] 一致：原点左下、y 向上、单位 mm。
-//! 表格 text_boxes 按冻结公式自底向上堆叠（首行 y 最低），满足
-//! [`crate::layout_ir::paper::TableFlow::BottomUp`] 排向；两种排向共用同一几何。
+//! 表格 text_boxes 统一按自底向上公式堆叠生成（首行 y 最低，满足
+//! [`crate::layout_ir::paper::TableFlow::BottomUp`] 排向）；[`TableFlow::TopDown`]
+//! 排向在区块内容区内整体垂直镜像（表头位于顶部、行序自上而下与阅读方向一致），
+//! 并在区块顶部预留块名带，防止投影层块名压住表头顶行。
 
 use crate::layout_ir::paper::{
     LAYOUT_EPS_MM, LayoutRequest, MeasuredTable, PaperOrientation, PlacedBlock, PlannedDocument,
-    PlannedPage, Rect2D, SizeMM, StandardPaper, TableColumn, TableInput, TableStyle, TextBoxBounds,
-    ZoneKind,
+    PlannedPage, Rect2D, SizeMM, StandardPaper, TableColumn, TableFlow, TableInput, TableStyle,
+    TextBoxBounds, ZoneKind,
 };
 use crate::layout_ir::text_metrics;
 
 const BLOCK_GAP_MM: f64 = 4.0; // 区块间距（mm）
 const CONT_HEADER_H_MM: f64 = 8.0; // 续表页页眉带高度（mm）
+/// TopDown 排向表格在区块顶部预留的块名带高度（mm），防投影层块名压住表头顶行
+const TABLE_NAME_BAND_H_MM: f64 = 8.0;
 const LINE_SPACING: f64 = 1.35; // 文字行距系数
 const TECH_NOTES_FONT_H_MM: f64 = 3.5; // 技术要求字高（mm）
 const MAIN_VIEWS_WIDTH_RATIO: f64 = 0.55; // 主视图最小宽度占可用宽比例
@@ -59,6 +63,17 @@ struct TableBlockSpec<'a> {
     include_header: bool,
     /// 续表页眉文本（`Some` 时区块顶部预留 8mm 页眉带）
     title_text: Option<&'a str>,
+    /// 表格行排向：TopDown 表头在顶（内容区镜像），BottomUp 表头在底
+    flow: TableFlow,
+}
+
+/// 排向对应的顶部块名带高度：TopDown 预留防压顶行，BottomUp 维持原状
+fn flow_name_band_h(flow: TableFlow) -> f64 {
+    if flow == TableFlow::TopDown {
+        TABLE_NAME_BAND_H_MM
+    } else {
+        0.0
+    }
 }
 
 /// 确定性版面求解：首页锁定右下角标题栏与主视图保护区；动态区块按固定顺序
@@ -281,7 +296,8 @@ fn process_table(
         }
         let measured = text_metrics::measure_table_layout(table, max_w, &ctx.req.table_style);
         if measured.total_width <= zone.w + LAYOUT_EPS_MM
-            && measured.total_height <= zone.h + LAYOUT_EPS_MM
+            && measured.total_height + flow_name_band_h(ctx.req.table_flow)
+                <= zone.h + LAYOUT_EPS_MM
         {
             let spec = TableBlockSpec {
                 measured: &measured,
@@ -292,6 +308,7 @@ fn process_table(
                 to_row: measured.row_count(),
                 include_header: true,
                 title_text: None,
+                flow: ctx.req.table_flow,
             };
             let block = build_table_block(&spec, name.to_string(), zone_kind);
             state.occupied.push(block.rect);
@@ -324,6 +341,7 @@ fn process_table(
         to_row: measured.row_count(),
         include_header: true,
         title_text: None,
+        flow: ctx.req.table_flow,
     };
     let block = build_table_block(&spec, name.to_string(), zone_kind);
     state.occupied.push(block.rect);
@@ -341,7 +359,7 @@ fn paginate_table(
     zone_kind: ZoneKind,
 ) {
     let total = measured.row_count();
-    let avail_h = ctx.usable.h - CONT_HEADER_H_MM;
+    let avail_h = ctx.usable.h - CONT_HEADER_H_MM - flow_name_band_h(ctx.req.table_flow);
     let mut cursor = 0usize;
     while cursor < total {
         let index = state.pages.len() + 1;
@@ -368,6 +386,7 @@ fn paginate_table(
             to_row: to,
             include_header: true,
             title_text: Some(title.as_str()),
+            flow: ctx.req.table_flow,
         };
         let block = build_table_block(&spec, cont_name, cont_zone);
         state.pages.push(PlannedPage {
@@ -382,8 +401,10 @@ fn paginate_table(
     }
 }
 
-/// 表格区块构建：text_boxes 逐格逐行生成（自底向上堆叠，首行 y 最低）。
+/// 表格区块构建：text_boxes 逐格逐行按自底向上公式生成（首行 y 最低）。
 /// 行基址 = 区块底 + 前序行累计高；格内折行行按「字高×行距」步进；可选顶部页眉带。
+/// `flow == TopDown` 时内容区整体垂直镜像（表头位于顶部、行序与折行序
+/// 与阅读方向一致），并在区块顶部预留块名带。
 fn build_table_block(spec: &TableBlockSpec, name: String, zone: ZoneKind) -> PlacedBlock {
     let (bx, by) = spec.anchor;
     let content_h = spec
@@ -394,6 +415,7 @@ fn build_table_block(spec: &TableBlockSpec, name: String, zone: ZoneKind) -> Pla
     } else {
         0.0
     };
+    let name_band_h = flow_name_band_h(spec.flow);
     let width = spec.measured.total_width;
     let mut boxes: Vec<TextBoxBounds> = Vec::new();
     let mut base = by;
@@ -446,17 +468,31 @@ fn build_table_block(spec: &TableBlockSpec, name: String, zone: ZoneKind) -> Pla
         }
         base += row_h;
     }
-    // 续表页眉带（置顶）：文本同时携带页码与表名
+    // TopDown 排向：内容区在 [by, by+content_h] 内整体垂直镜像，
+    // 使表头位于顶部、行序与格内折行序自上而下与阅读方向一致
+    if spec.flow == TableFlow::TopDown {
+        let top = by + content_h;
+        for b in &mut boxes {
+            b.rect.y = top - (b.rect.y - by) - b.rect.h;
+        }
+    }
+    // 续表页眉带（置顶）：文本同时携带页码与表名；字高与表头一致，
+    // 带高仍按页眉带预留，防与投影层块名叠字
     if let Some(t) = spec.title_text {
         boxes.push(TextBoxBounds {
             text: t.to_string(),
-            rect: Rect2D::new(bx, by + content_h, width, CONT_HEADER_H_MM),
+            rect: Rect2D::new(
+                bx,
+                by + content_h + name_band_h,
+                width,
+                spec.style.header_font_height_mm,
+            ),
         });
     }
     PlacedBlock {
         zone,
         name,
-        rect: Rect2D::new(bx, by, width, content_h + band_h),
+        rect: Rect2D::new(bx, by, width, content_h + band_h + name_band_h),
         text_boxes: boxes,
     }
 }

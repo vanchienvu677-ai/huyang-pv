@@ -155,93 +155,111 @@ fn draw_title_block_details(
 
     let th = (row_h * 0.38).clamp(2.4, 3.8);
     let pad = 2.0;
-    sheet.add_text(
-        "PV_TEXT",
+    // 三列宽度（180mm 标题栏 → 57.6/72/50.4mm），文本按列宽折行防右溢压格
+    let col0_w = col1 - r.x;
+    let col1_w = col2 - col1;
+    let col2_w = r.x + r.w - col2;
+    put_title_cell(
+        sheet,
         r.x + pad,
-        r.y + row_h * 2.25,
+        r.y + row_h * 2.0,
+        row_h,
+        col0_w,
         th,
-        0.0,
-        TextAlign::Left,
-        "PVStudio 压力容器数字化出图".to_string(),
+        "PVStudio 压力容器数字化出图",
     );
-    sheet.add_text(
-        "PV_TEXT",
+    put_title_cell(
+        sheet,
         r.x + pad,
-        r.y + row_h * 1.25,
+        r.y + row_h,
+        row_h,
+        col0_w,
         th,
-        0.0,
-        TextAlign::Left,
-        format!(
+        &format!(
             "设计压力 {:.2} MPa / {:.0} ℃",
             snap.design_pressure_mpa, snap.design_temp_c
         ),
     );
-    sheet.add_text(
-        "PV_TEXT",
+    put_title_cell(
+        sheet,
         r.x + pad,
-        r.y + row_h * 0.25,
+        r.y,
+        row_h,
+        col0_w,
         th,
-        0.0,
-        TextAlign::Left,
-        format!(
+        &format!(
             "净重 {:.0} kg | 充水 {:.0} kg",
             snap.dry_weight_kg, snap.hydro_weight_kg
         ),
     );
-    sheet.add_text(
-        "PV_TEXT",
+    put_title_cell(
+        sheet,
         col1 + pad,
-        r.y + row_h * 2.25,
+        r.y + row_h * 2.0,
+        row_h,
+        col1_w,
         th + 0.5,
-        0.0,
-        TextAlign::Left,
-        format!("{} {}", snap.equipment_tag, snap.equipment_name),
+        &format!("{} {}", snap.equipment_tag, snap.equipment_name),
     );
-    sheet.add_text(
-        "PV_TEXT",
+    put_title_cell(
+        sheet,
         col1 + pad,
-        r.y + row_h * 1.25,
+        r.y + row_h,
+        row_h,
+        col1_w,
         th,
-        0.0,
-        TextAlign::Left,
-        sheet_title.to_string(),
+        sheet_title,
     );
-    sheet.add_text(
-        "PV_TEXT",
+    put_title_cell(
+        sheet,
         col1 + pad,
-        r.y + row_h * 0.25,
+        r.y,
+        row_h,
+        col1_w,
         th,
-        0.0,
-        TextAlign::Left,
-        format!("标准：{}", snap.design_code),
+        &format!("标准：{}", snap.design_code),
     );
-    sheet.add_text(
-        "PV_TEXT",
+    put_title_cell(
+        sheet,
         col2 + pad,
-        r.y + row_h * 2.25,
+        r.y + row_h * 2.0,
+        row_h,
+        col2_w,
         th,
-        0.0,
-        TextAlign::Left,
-        format!("图号：{sheet_id}"),
+        &format!("图号：{sheet_id}"),
     );
-    sheet.add_text(
-        "PV_TEXT",
+    put_title_cell(
+        sheet,
         col2 + pad,
-        r.y + row_h * 1.25,
+        r.y + row_h,
+        row_h,
+        col2_w,
         th,
-        0.0,
-        TextAlign::Left,
-        format!("第 {} 页 | Rev 0", page_index + 1),
+        &format!("第 {} 页 | Rev 0", page_index + 1),
     );
-    sheet.add_text(
-        "PV_TEXT",
-        col2 + pad,
-        r.y + row_h * 0.25,
-        th,
-        0.0,
-        TextAlign::Left,
-        "单位：mm".to_string(),
-    );
+    put_title_cell(sheet, col2 + pad, r.y, row_h, col2_w, th, "单位：mm");
+}
+
+/// 标题栏单元格文本：按列宽折行并自行顶自上而下排布，严格落在所在行内
+fn put_title_cell(
+    sheet: &mut DrawingSheet,
+    x: f64,
+    row_y: f64,
+    row_h: f64,
+    col_w: f64,
+    th: f64,
+    text: &str,
+) {
+    let pad = 2.0;
+    let max_w = (col_w - 2.0 * pad).max(8.0);
+    let step = th * 1.35;
+    for (li, line) in crate::layout_ir::text_metrics::wrap_text_to_width(text, max_w, th)
+        .into_iter()
+        .enumerate()
+    {
+        let baseline = row_y + row_h - pad - th - li as f64 * step;
+        sheet.add_text("PV_TEXT", x, baseline, th, 0.0, TextAlign::Left, line);
+    }
 }
 
 /// 在 `MainViews` 保护区内按图册品类分派绘制同源矢量图元

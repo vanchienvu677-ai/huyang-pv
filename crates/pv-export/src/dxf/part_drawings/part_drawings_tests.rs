@@ -170,7 +170,7 @@ fn test_part_drawings_counts_three_saddles_and_four_shells_accurately() {
     );
 
     // 全部图号统一 {设备位号}-{总图件号} 且唯一
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for p in &parts {
         assert!(
             p.part_no.starts_with("V-900-"),
@@ -183,6 +183,117 @@ fn test_part_drawings_counts_three_saddles_and_four_shells_accurately() {
             p.part_no
         );
         assert!(p.master_item_no >= 1, "总图件号应有效");
+    }
+}
+
+/// 缺陷回归（同源业务口径）：
+/// 1. 双鞍座均未显式滑动端时，零件图集应与基础提资图（foundation.rs）同源兜底——
+///    默认轴向末座为滑动端 S，拆 F/S 两张独立图号、数量各 1，不吞并滑动端长圆孔图；
+/// 2. 底板下料尺寸查 NB/T 47065.1-2018 原表（DN2000 命中 BI-2000-120：
+///    底板 1420×220×16），不再使用包角包络自算值，与提资图逐字一致。
+#[test]
+fn dual_saddle_without_explicit_sliding_splits_f_and_s_with_standard_base_plate() {
+    use pv_model::{AssemblyPoint, Attachment, MainComponent, Orientation, PartVisual, WorkMode};
+    use pv_model::{LiningSpec, MainComponentKind, MfgStatus, ProjectMeta, SaddleDetailSpec};
+
+    let mut doc = PvDocument {
+        schema_version: 1,
+        title: "V-901_双鞍座卧式储罐.pvdoc".to_string(),
+        dirty: false,
+        work_mode: WorkMode::Design,
+        meta: ProjectMeta {
+            equipment_tag: "V-901".to_string(),
+            equipment_name: "双鞍座卧式储罐".to_string(),
+            ..ProjectMeta::default()
+        },
+        lining: LiningSpec::default(),
+        assemblies: Vec::new(),
+        notes: Vec::new(),
+        checkpoints: Vec::new(),
+        next_node_id: 9100,
+        standard_snapshot: None,
+    };
+    let saddle_ids = [doc.alloc_id(), doc.alloc_id()];
+    let mk_saddle = |id: NodeId, name: &str, axial: f64| Attachment {
+        id,
+        name: name.to_string(),
+        material: "Q235B".to_string(),
+        density_kg_m3: 7850.0,
+        kind: AttachmentKind::Saddle {
+            axial_offset_mm: axial,
+            center_height_mm: 1100.0,
+            wrap_angle_deg: 120.0,
+            width_mm: 320.0,
+            spec: SaddleDetailSpec::default(),
+        },
+        visual: PartVisual::rgb(120, 120, 120),
+        mfg: MfgStatus::default(),
+    };
+    let main_chain = vec![MainComponent {
+        id: doc.alloc_id(),
+        name: "筒体1".to_string(),
+        material: "Q345R".to_string(),
+        density_kg_m3: 7850.0,
+        kind: MainComponentKind::Cylinder {
+            inner_diameter_mm: 2000.0,
+            thickness_mm: 12.0,
+            length_mm: 5000.0,
+        },
+        visual: PartVisual::rgba(82, 178, 224, 210),
+        mfg: MfgStatus::default(),
+        attachments: vec![
+            mk_saddle(saddle_ids[0], "鞍座1", 800.0),
+            mk_saddle(saddle_ids[1], "鞍座2", 4200.0),
+        ],
+    }];
+    let ap_id = doc.alloc_id();
+    doc.assemblies.push(AssemblyPoint {
+        id: ap_id,
+        name: "装配点1".to_string(),
+        origin_mm: [0.0, 0.0, 0.0],
+        orientation: Orientation::Horizontal,
+        custom_frame: None,
+        main_chain,
+    });
+
+    let scene = evaluate_document(&doc);
+    let parts = collect_part_drawings(&doc, &scene);
+    let saddle_parts: Vec<_> = parts
+        .iter()
+        .filter(|p| p.kind == PartDrawingKind::Support && p.title.contains("鞍"))
+        .collect();
+    assert_eq!(
+        saddle_parts.len(),
+        2,
+        "全未显式滑动端的双鞍座应兜底拆 F/S 两张独立部件图，实际 {:?}",
+        saddle_parts
+            .iter()
+            .map(|p| (&p.title, p.quantity))
+            .collect::<Vec<_>>()
+    );
+    let mut saddle_qty: Vec<u32> = saddle_parts.iter().map(|p| p.quantity).collect();
+    saddle_qty.sort_unstable();
+    assert_eq!(saddle_qty, vec![1, 1], "F/S 两端应各出 1 件");
+    assert!(
+        saddle_parts.iter().any(|p| p.title.contains('F')),
+        "固定端鞍座图名应带 F 端标注"
+    );
+    assert!(
+        saddle_parts.iter().any(|p| p.title.contains('S')),
+        "兜底滑动端鞍座图名应带 S 端标注"
+    );
+    // 底板口径与提资图同源：DN2000 命中 BI-2000-120（b2=1420 / b1=220 / s2=16）
+    for p in &saddle_parts {
+        assert!(
+            p.cutting_size.contains("1420×220×16"),
+            "底板下料尺寸应为 NB/T 47065.1 查表值，实际「{}」",
+            p.cutting_size
+        );
+        assert!(
+            !p.cutting_size.contains("1700"),
+            "不应再出现包角包络自算底板尺寸（0.85×2024≈1700），实际「{}」",
+            p.cutting_size
+        );
     }
 }
 

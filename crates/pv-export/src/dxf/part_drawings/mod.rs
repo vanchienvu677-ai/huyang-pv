@@ -38,7 +38,7 @@ mod platform_ladder;
 mod shell_head_cone;
 mod supports_skirt;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::dwg::{DwgVersion, write_sheet_to_dwg_file};
@@ -953,6 +953,45 @@ impl PartGroup {
     }
 }
 
+/// 鞍座滑动端判定（与 [`crate::dxf::foundation`] 基础提资图同源口径）：
+/// 显式 `is_sliding` 优先；全部未显式指定且鞍座数 ≥ 2 时，默认轴向位置
+/// 最后的鞍座为滑动端（NB/T 47065.1 常规配置）。返回按滑动端（S 长圆孔）
+/// 出图的附件节点集合，保证零件图集不吞并滑动端、与提资图逐座一致。
+fn collect_sliding_saddle_ids(doc: &PvDocument) -> BTreeSet<NodeId> {
+    let mut ordered: Vec<(f64, NodeId, bool)> = Vec::new();
+    for ap in &doc.assemblies {
+        let mut cursor_mm = 0.0_f64;
+        for mc in &ap.main_chain {
+            for att in &mc.attachments {
+                if let AttachmentKind::Saddle {
+                    axial_offset_mm,
+                    spec,
+                    ..
+                } = &att.kind
+                    && !spec.is_transport_saddle
+                {
+                    ordered.push((cursor_mm + *axial_offset_mm, att.id, spec.is_sliding));
+                }
+            }
+            cursor_mm += mc.kind.axial_advance_mm();
+        }
+    }
+    ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut sliding = BTreeSet::new();
+    for (_, id, explicit) in &ordered {
+        if *explicit {
+            sliding.insert(*id);
+        }
+    }
+    if sliding.is_empty()
+        && ordered.len() >= 2
+        && let Some((_, last_id, _)) = ordered.last()
+    {
+        sliding.insert(*last_id);
+    }
+    sliding
+}
+
 /// 总图 BOM 件号映射。
 ///
 /// 件号口径与 [`crate::dto::ExportBomTable::from_document_and_scene`] 保持同序：
@@ -992,6 +1031,8 @@ pub fn collect_part_drawings_with_options(
     let bundle_info = find_first_tube_bundle(doc);
     let hx_standard = pv_standards::gb151_project_standard(&doc.meta.design_code);
     let master_no = format!("{} {}", doc.meta.equipment_tag, doc.meta.equipment_name);
+    // 鞍座滑动端判定与基础提资图同源（显式标记优先，全未显式时末座兜底）
+    let sliding_saddle_ids = collect_sliding_saddle_ids(doc);
 
     let mut groups: Vec<PartGroup> = Vec::new();
 
@@ -1556,8 +1597,10 @@ pub fn collect_part_drawings_with_options(
                         spec,
                         ..
                     } => {
-                        // 孔型（固定 F 圆孔 / 滑动 S 长圆孔）进指纹：不同孔型自动拆独立图号
-                        let hole_kind = if spec.is_sliding { "S" } else { "F" };
+                        // 滑动端判定与基础提资图同源；孔型（固定 F 圆孔 / 滑动 S 长圆孔）
+                        // 进指纹：不同孔型自动拆独立图号，不吞并滑动端
+                        let sliding_end = spec.is_sliding || sliding_saddle_ids.contains(&att.id);
+                        let hole_kind = if sliding_end { "S" } else { "F" };
                         let st = if spec.saddle_type.trim().is_empty() {
                             "BI"
                         } else {
@@ -1573,6 +1616,27 @@ pub fn collect_part_drawings_with_options(
                             fmt(*width_mm),
                             att.material.trim()
                         );
+                        // 底板下料尺寸与基础提资图同源：优先查 NB/T 47065.1-2018 原表
+                        // （轴向长 × 切向宽 × 板厚），查表 DN 用名义内径（与 foundation
+                        // 的 end_diameter_mm 同口径），表外鞍座回退包角包络自算口径
+                        let wrap_u32 = wrap_angle_deg.round() as u32;
+                        let dn_u32 = mc.kind.end_diameter_mm().round() as u32;
+                        let sad_rec = StandardsCatalog::find_saddle(st, wrap_u32, dn_u32);
+                        let (base_cutting, base_len_mm) = match sad_rec {
+                            Some(rec) => (
+                                format!(
+                                    "底板 {}×{}×{}",
+                                    fmt(rec.base_plate_width_b2),
+                                    fmt(rec.base_plate_len_b1),
+                                    fmt(rec.base_thickness_s2)
+                                ),
+                                rec.base_plate_width_b2,
+                            ),
+                            None => (
+                                format!("底板 {}×{}×10", fmt(parent_od * 0.85), fmt(*width_mm)),
+                                parent_od * 0.85,
+                            ),
+                        };
                         push_group(
                             &mut groups,
                             fp,
@@ -1581,7 +1645,7 @@ pub fn collect_part_drawings_with_options(
                             format!("{}（鞍式支座部件图·{}端）", att.name, hole_kind),
                             att.material.clone(),
                             att_wt,
-                            format!("底板 {}×{}×10", fmt(parent_od * 0.85), fmt(*width_mm)),
+                            base_cutting.clone(),
                             "NB/T 47065.1-2018".to_string(),
                             1,
                             PartBuildSpec::Saddle {
@@ -1593,9 +1657,6 @@ pub fn collect_part_drawings_with_options(
                         );
                         // 非标自动加工图（鞍座，NB/T 47065.1-2018 比对）
                         let ov = doc.get_standard_override(att.id);
-                        let wrap_u32 = wrap_angle_deg.round() as u32;
-                        let dn_u32 = parent_od.round() as u32;
-                        let sad_rec = StandardsCatalog::find_saddle(st, wrap_u32, dn_u32);
                         let sad_actual = pv_standards::SaddleActual {
                             // 净高 h 与建模弹窗同口径：中心高 - 壳体外半径
                             axis_height_h_mm: Some((*center_height_mm - parent_od * 0.5).max(0.0)),
@@ -1630,7 +1691,7 @@ pub fn collect_part_drawings_with_options(
                                 format!("{}（非标鞍座加工图·{}端）", att.name, hole_kind),
                                 att.material.clone(),
                                 att_wt,
-                                format!("底板 {}×{}×10", fmt(parent_od * 0.85), fmt(*width_mm)),
+                                base_cutting.clone(),
                                 std_col,
                                 dev,
                                 1,
@@ -1639,7 +1700,7 @@ pub fn collect_part_drawings_with_options(
                                     wrap_deg: *wrap_angle_deg,
                                     height_mm: (*center_height_mm - parent_od * 0.5).max(0.0),
                                     width_mm: *width_mm,
-                                    base_len_mm: parent_od * 0.85,
+                                    base_len_mm,
                                 },
                             );
                         }
