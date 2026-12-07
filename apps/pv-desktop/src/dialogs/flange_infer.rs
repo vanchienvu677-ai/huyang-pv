@@ -36,9 +36,10 @@ pub(super) fn vessel_flange_type_label(ft: VesselFlangeType) -> &'static str {
 }
 
 /// 由持久化的设备法兰型式标签 / 执行标准代号反查 NB/T 47021~47023 型式
-/// （E5 二次编辑反建还原用，命中优先级：标准代号 > 中文型式名）
+/// （二次编辑原样还原的唯一真源，命中优先级：标准代号 > 中文型式名 > 英文缩写；
+/// 兼容带年份代号（如 `NB/T 47021-2012`）与旧版简写，识别不了返回 None 交由调用方回退推断）
 #[must_use]
-pub(super) fn vessel_flange_type_from_stored_label(
+pub(crate) fn vessel_flange_type_from_stored_label(
     type_label: &str,
     standard: &str,
 ) -> Option<VesselFlangeType> {
@@ -47,7 +48,11 @@ pub(super) fn vessel_flange_type_from_stored_label(
         Some(VesselFlangeType::TypeAFlatWeld)
     } else if combined.contains("47022") {
         Some(VesselFlangeType::TypeBFlatWeld)
-    } else if combined.contains("47023") || combined.contains("长颈") || combined.contains("WN") {
+    } else if combined.contains("47023")
+        || combined.contains("长颈")
+        || combined.contains("对焊")
+        || combined.contains("WN")
+    {
         Some(VesselFlangeType::LongWeldNeck)
     } else if combined.contains("甲型") || combined.contains("(A)") {
         Some(VesselFlangeType::TypeAFlatWeld)

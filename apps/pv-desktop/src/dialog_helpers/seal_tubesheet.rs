@@ -4,23 +4,27 @@
 //! 需要落行空间；本文件为新文件（硬上限 1500）。
 
 use super::skirt_and_parts::{load_dialog_std_hdr, render_conformance_banner};
+use super::{DialogAction, StandardDrivenHeaderState, render_standard_driven_header};
+#[cfg(test)]
 use super::{
-    DialogAction, DialogSheetPreviewSpec, StandardDrivenHeaderState, build_tubesheet_dialog_sheet,
-    clear_dialog_sheet_preview, dialog_sheet_toggle_ui, exact_gb150_material, extra_view_kind,
-    gh_bottom_summary_bar, gh_form_left_column_width, gh_group_box, gh_validation_banner,
-    material_picker_ui, render_dialog_sheet_preview, render_standard_driven_header,
-    sheet_params_hash,
+    DialogSheetPreviewSpec, build_tubesheet_dialog_sheet, clear_dialog_sheet_preview,
+    dialog_sheet_toggle_ui, exact_gb150_material, extra_view_kind, gh_bottom_summary_bar,
+    gh_form_left_column_width, gh_group_box, gh_validation_banner, material_picker_ui,
+    render_dialog_sheet_preview, sheet_params_hash,
 };
-use egui::{Grid, RichText, Vec2};
+#[cfg(test)]
+use egui::Vec2;
+use egui::{Grid, RichText};
 use pv_engine::EngineCommand;
 use pv_model::{MainComponentKind, NodeId, PartVisual};
 use pv_standards::{
-    CLASS_SPIRAL_GASKET_STANDARDS, DimDeviation, GASKET_STANDARDS, HUYANG_PTFE_GASKET_SPECS,
-    KAMMPROFILE_GASKET_STANDARDS, RING_JOINT_GASKET_STANDARDS, StandardConformance,
-    StandardsCatalog, VESSEL_GASKET_STANDARDS, VesselGasketActual, VesselGasketKind,
-    check_pipe_gasket_conformance, check_vessel_gasket_conformance, find_gasket_standard,
-    find_gb151_tube_pitch, find_huyang_ptfe_gasket,
+    CLASS_SPIRAL_GASKET_STANDARDS, GASKET_STANDARDS, HUYANG_PTFE_GASKET_SPECS,
+    KAMMPROFILE_GASKET_STANDARDS, RING_JOINT_GASKET_STANDARDS, StandardsCatalog,
+    VESSEL_GASKET_STANDARDS, VesselGasketActual, VesselGasketKind, check_pipe_gasket_conformance,
+    check_vessel_gasket_conformance, find_gasket_standard, find_huyang_ptfe_gasket,
 };
+#[cfg(test)]
+use pv_standards::{DimDeviation, StandardConformance, find_gb151_tube_pitch};
 use pv_ui_kit::{diagrams, theme};
 
 /// 2. 垫片参数弹窗（对齐高惠 4.3e：支持「径向扩大」快速适配非标法兰）
@@ -436,7 +440,8 @@ pub fn show_gasket_dialog(
     (action, cmd)
 }
 
-/// 3. 固定管板参数弹窗（对齐高惠 4.5a：同时显示未开孔实心毛重与开孔后净重）
+/// 3. 旧版固定管板参数弹窗（已由 `tubesheet_face_panel::show_tubesheet_three_zone_dialog` 取代，保留供回归测试）
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn show_tubesheet_dialog(
     ctx: &egui::Context,

@@ -37,6 +37,7 @@ pub(super) fn try_show_attachment_dialog(
             count,
             start_angle_deg,
             slotted_hole,
+            extra_spec,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let (act, cmd) = show_support_lug_dialog(
@@ -51,7 +52,14 @@ pub(super) fn try_show_attachment_dialog(
                 count,
                 start_angle_deg,
                 slotted_hole,
+                extra_spec,
             );
+            if cmd.is_some() && (!extra_spec.is_empty() || edit_id.is_some()) {
+                extra_cmds.push(EngineCommand::SetAttachmentExtraSpec {
+                    node_id: edit_id.unwrap_or(0),
+                    extra: extra_spec.clone(),
+                });
+            }
             submit_cmd = cmd;
             if matches!(act, DialogAction::Cancel | DialogAction::ConfirmClose) {
                 close_clicked = true;

@@ -1,7 +1,11 @@
 //! 工艺与通用附属件三段式参数对话框（支腿、吊耳、塔内件、液位计、手孔；视镜见 `attachments_sight_glass`，铭牌/接地板见 `nameplate_ground_dialogs`）
 
 use super::*;
-use crate::dialog_helpers::gh_quick_picks_row;
+use crate::dialog_helpers::{
+    LegDetailUiArgs, gh_quick_picks_row, leg_type_series_group, render_leg_pad_material_row,
+    render_leg_type_and_model_rows, render_lifting_lug_std_model_row,
+    render_lifting_lug_tangent_row, resolve_leg_support_record,
+};
 
 #[allow(unused_mut, unused_variables)]
 pub(super) fn try_show_process_attachment_dialog(
@@ -43,17 +47,18 @@ pub(super) fn try_show_process_attachment_dialog(
             axial_offset_mm,
             start_angle_deg,
             has_repad,
+            extra_spec,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
-            if *leg_type == LegType::TypeA && (name.contains("B型") || name.contains('Φ')) {
+            if extra_spec.std_model_code.trim().is_empty()
+                && *leg_type == LegType::TypeA
+                && (name.contains("B型") || name.contains('Φ'))
+            {
                 *leg_type = LegType::TypeB;
             }
-            let grp = match leg_type {
-                LegType::TypeA => "A",
-                LegType::TypeB => "B",
-                LegType::TypeC => "C",
-            };
-            let std_leg = StandardsCatalog::find_leg_support(grp, *section_size_mm);
+            let grp = leg_type_series_group(*leg_type);
+            let std_leg =
+                resolve_leg_support_record(&extra_spec.std_model_code, *leg_type, *section_size_mm);
             let std_id = egui::Id::NULL.with(("pv_leg_std_hdr", edit_id.unwrap_or(0)));
             let mut std_hdr = ctx
                 .data_mut(|d| d.get_temp::<StandardDrivenHeaderState>(std_id))
@@ -83,51 +88,17 @@ pub(super) fn try_show_process_attachment_dialog(
                             ui.set_width(gh_form_left_column_width(ui.available_width()));
                             gh_group_box(ui, "支腿选型与几何参数", |ui| {
                                 Grid::new("leg_form").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                                    ui.label("支腿型式:");
-                                    ui.horizontal(|ui| {
-                                        for lt in LegType::ALL {
-                                            if ui.radio_value(leg_type, lt, lt.label()).clicked() {
-                                                let next_grp = match lt {
-                                                    LegType::TypeA => "A",
-                                                    LegType::TypeB => "B",
-                                                    LegType::TypeC => "C",
-                                                };
-                                                if let Some(rec) = StandardsCatalog::find_leg_support(next_grp, *section_size_mm) {
-                                                    *section_size_mm = rec.section_size_mm;
-                                                    *leg_height_mm = rec.default_height_mm;
-                                                }
-                                            }
-                                        }
-                                    });
-                                    ui.end_row();
-                                    ui.label("标准型号选型:");
-                                    egui::ComboBox::from_id_salt("leg_std_cb")
-                                        .selected_text(
-                                            std_leg
-                                                .map(|l| format!("{} ({} / Q≤{:.0}kN)", l.model_code, l.section_spec, l.max_load_kn))
-                                                .unwrap_or_else(|| "选择 NB/T 47065.2 型号".to_string()),
-                                        )
-                                        .width(225.0)
-                                        .show_ui(ui, |ui| {
-                                            for l in LEG_SUPPORT_STANDARDS.iter().filter(|r| r.series_group == grp) {
-                                                let is_cur = std_leg.is_some_and(|m| m.model_code == l.model_code);
-                                                let lbl = format!(
-                                                    "{} — {} | Q≤{:.0}kN | H={:.0} | {} ({:.1}kg)",
-                                                    l.model_code,
-                                                    l.section_spec,
-                                                    l.max_load_kn,
-                                                    l.default_height_mm,
-                                                    l.anchor_bolt,
-                                                    l.unit_weight_kg,
-                                                );
-                                                if ui.selectable_label(is_cur, lbl).clicked() {
-                                                    *section_size_mm = l.section_size_mm;
-                                                    *leg_height_mm = l.default_height_mm;
-                                                    *name = format!("腿式支座 {}×{}", l.model_code, *count);
-                                                }
-                                            }
-                                        });
-                                    ui.end_row();
+                                    let _ = render_leg_type_and_model_rows(
+                                        ui,
+                                        &mut LegDetailUiArgs {
+                                            leg_type,
+                                            std_model_code: &mut extra_spec.std_model_code,
+                                            section_size_mm,
+                                            leg_height_mm,
+                                            count: *count,
+                                            name,
+                                        },
+                                    );
                                     ui.label("名称:");
                                     ui.text_edit_singleline(name);
                                     ui.end_row();
@@ -167,6 +138,7 @@ pub(super) fn try_show_process_attachment_dialog(
                                     ui.label("补强垫板:");
                                     ui.checkbox(has_repad, "附加支腿壳体补强垫板");
                                     ui.end_row();
+                                    let _ = render_leg_pad_material_row(ui, &mut extra_spec.pad_material, *has_repad, shell_mat.as_deref());
                                 });
                             });
                         });
@@ -312,6 +284,12 @@ pub(super) fn try_show_process_attachment_dialog(
                         visual: PartVisual::rgb(138, 178, 62),
                     });
                 }
+                if !extra_spec.is_empty() || edit_id.is_some() {
+                    extra_cmds.push(EngineCommand::SetAttachmentExtraSpec {
+                        node_id: edit_id.unwrap_or(0),
+                        extra: extra_spec.clone(),
+                    });
+                }
                 if act == DialogAction::ConfirmClose {
                     close_clicked = true;
                 }
@@ -395,6 +373,7 @@ pub(super) fn try_show_process_attachment_dialog(
             head_thk_mm,
             pin_shaft_dia_mm,
             head_kind_idx,
+            extra_spec,
         } => {
             let pctx = resolve_parent_context(app, *edit_id);
             let code = match lug_kind {
@@ -443,34 +422,14 @@ pub(super) fn try_show_process_attachment_dialog(
                                         }
                                     });
                                     ui.end_row();
-                                    ui.label("标准型号选型:");
-                                    egui::ComboBox::from_id_salt("lift_std_cb")
-                                        .selected_text(
-                                            std_lug
-                                                .map(|l| format!("{}-{:.0}t (外伸{:.0} / {:.1}kg)", l.lug_code, l.rated_load_ton, l.projection_mm, l.unit_weight_kg))
-                                                .unwrap_or_else(|| "选择 HG/T 21574 型号".to_string()),
-                                        )
-                                        .width(225.0)
-                                        .show_ui(ui, |ui| {
-                                            for l in LIFTING_LUG_STANDARDS.iter().filter(|r| r.lug_code == lookup_code) {
-                                                let is_cur = std_lug.is_some_and(|m| m.lug_code == l.lug_code && (m.rated_load_ton - l.rated_load_ton).abs() < 0.1);
-                                                let hole_str = if l.pin_hole_dia_mm > 0.0 {
-                                                    format!("销孔Φ{:.0}", l.pin_hole_dia_mm)
-                                                } else {
-                                                    format!("轴径Φ{:.0}", l.thickness_or_dia_mm)
-                                                };
-                                                let lbl = format!(
-                                                    "{}-{:.0}t — 外伸{:.0} | {} | 单重{:.1}kg",
-                                                    l.lug_code, l.rated_load_ton, l.projection_mm, hole_str, l.unit_weight_kg
-                                                );
-                                                if ui.selectable_label(is_cur, lbl).clicked() {
-                                                    *rated_load_ton = l.rated_load_ton;
-                                                    *projection_mm = l.projection_mm;
-                                                    *name = format!("{} {}-{:.0}t", lug_kind.label(), l.lug_code, l.rated_load_ton);
-                                                }
-                                            }
-                                        });
-                                    ui.end_row();
+                                    let _ = render_lifting_lug_std_model_row(
+                                        ui,
+                                        *lug_kind,
+                                        &mut extra_spec.std_model_code,
+                                        rated_load_ton,
+                                        projection_mm,
+                                        name,
+                                    );
                                     ui.label("名称:");
                                     ui.text_edit_singleline(name);
                                     ui.end_row();
@@ -537,6 +496,13 @@ pub(super) fn try_show_process_attachment_dialog(
                                         ui.add(egui::DragValue::new(projection_mm).range(100.0..=600.0).speed(10.0));
                                     });
                                     ui.end_row();
+                                    let _ = render_lifting_lug_tangent_row(
+                                        ui,
+                                        *lug_kind,
+                                        &mut extra_spec.mount_at_head_tangent,
+                                        &extra_spec.std_model_code,
+                                        *rated_load_ton,
+                                    );
                                     ui.label("吊索夹角 θ:");
                                     ui.horizontal(|ui| {
                                         ui.add(egui::DragValue::new(sling_angle_deg).range(0.0..=90.0).speed(1.0));
@@ -752,6 +718,12 @@ pub(super) fn try_show_process_attachment_dialog(
                         material: material.clone(),
                         kind,
                         visual: PartVisual::rgb(232, 162, 42),
+                    });
+                }
+                if !extra_spec.is_empty() || edit_id.is_some() {
+                    extra_cmds.push(EngineCommand::SetAttachmentExtraSpec {
+                        node_id: edit_id.unwrap_or(0),
+                        extra: extra_spec.clone(),
                     });
                 }
                 if act == DialogAction::ConfirmClose {

@@ -3,42 +3,28 @@
 use super::*;
 
 /// 将项目级默认管法兰标准代码解析为 `(标准代码, FlangeStandard, 是否 Class 体系)`
+///
+/// 精确区分 HG/T 20623A 与 20623B；模糊 `20623` 不静默回退到 A。
 fn resolve_flange_standard_from_code(raw: &str) -> (String, FlangeStandard, bool) {
-    let trimmed = raw.trim();
-    if let Some((code, _, std_enum, is_cls)) =
-        PIPE_FLANGE_STANDARD_OPTIONS.iter().find(|(code, _, _, _)| {
-            code.eq_ignore_ascii_case(trimmed)
-                || (trimmed.contains("20623") && code.contains("20623A"))
-        })
-    {
-        return ((*code).to_string(), *std_enum, *is_cls);
-    }
-    if trimmed.contains("3406") {
-        let want_cls = trimmed.to_ascii_lowercase().contains("class");
-        if let Some((code, _, std_enum, is_cls)) = PIPE_FLANGE_STANDARD_OPTIONS
-            .iter()
-            .find(|(c, _, _, is_c)| c.contains("3406") && *is_c == want_cls)
-        {
-            return ((*code).to_string(), *std_enum, *is_cls);
+    match crate::dialog_helpers::resolve_pipe_flange_standard_strict(raw) {
+        crate::dialog_helpers::PipeFlangeStdResolution::Matched {
+            canonical_code,
+            standard,
+            is_class,
+        } => (canonical_code.to_string(), standard, is_class),
+        crate::dialog_helpers::PipeFlangeStdResolution::AmbiguousHgt20623 { raw } => {
+            (raw, FlangeStandard::Hgt20623A_2009, true)
         }
+        crate::dialog_helpers::PipeFlangeStdResolution::Unknown { raw } => (
+            if raw.is_empty() {
+                "HG/T 20592-2009".to_string()
+            } else {
+                raw
+            },
+            FlangeStandard::Hgt20592_2009,
+            false,
+        ),
     }
-    if trimmed.contains("20615") || trimmed.to_ascii_uppercase().contains("B16.5") {
-        let code = if trimmed.is_empty() {
-            "HG/T 20615-2009".to_string()
-        } else {
-            trimmed.to_string()
-        };
-        return (code, FlangeStandard::Hgt20615_2009, true);
-    }
-    (
-        if trimmed.is_empty() {
-            "HG/T 20592-2009".to_string()
-        } else {
-            trimmed.to_string()
-        },
-        FlangeStandard::Hgt20592_2009,
-        false,
-    )
 }
 
 /// 按项目默认等效 PN (MPa) 匹配最接近的 ASME / HG/T 20615 Class 等级
@@ -237,6 +223,11 @@ impl ActiveDialog {
             Self::EquipmentFlange {
                 edit_id: Some(id),
                 flange_type,
+                di_mm,
+                do_mm,
+                height_mm,
+                facing,
+                pn_mpa,
                 paired_with_gasket,
                 gasket_thickness_mm,
                 bolt_dia_mm,
@@ -251,72 +242,68 @@ impl ActiveDialog {
                 stud_length_mm,
                 ..
             } => {
-                // E5：设备法兰二次编辑须从侧表还原持久化的标准型式与配对垫片参数，
-                // 不得退化为按几何反推（反推仅作侧表缺失时的兜底）
                 let extra = doc.get_main_extra_meta(*id);
-                if let Some(ft) = vessel_flange_type_from_stored_label(
-                    &extra.flange_type_label,
-                    &extra.flange_standard,
-                ) {
-                    *flange_type = ft;
-                }
-                if let Some(v) = extra.flange_bolt_dia_mm
-                    && v > 0.0
+                let r = restore_vessel_flange_meta(&extra, *flange_type, *bolt_dia_mm);
+                *flange_type = r.flange_type;
+                *paired_with_gasket = r.paired_with_gasket;
+                *gasket_thickness_mm = r.gasket_thickness_mm;
+                *bolt_dia_mm = r.bolt_dia_mm;
+                let base = vessel_flange_detail_defaults(
+                    r.flange_type,
+                    *di_mm,
+                    *do_mm,
+                    *height_mm,
+                    facing,
+                    *pn_mpa,
+                    r.gasket_thickness_mm,
+                    r.bolt_dia_mm,
+                );
+                let d = merge_vessel_flange_details(r, base);
+                *ring_thickness_mm = d.ring_thickness_mm;
+                *neck_height_h2_mm = d.neck_height_h2_mm;
+                *straight_height_h1_mm = d.straight_height_h1_mm;
+                *fillet_r_mm = d.fillet_r_mm;
+                *facing_d_mm = d.facing_d_mm;
+                *facing_f1_mm = d.facing_f1_mm;
+                *facing_f2_mm = d.facing_f2_mm;
+                *facing_f3_mm = d.facing_f3_mm;
+                *stud_length_mm = d.stud_length_mm;
+            }
+            Self::Tubesheet {
+                edit_id: Some(id),
+                face_spec,
+                ..
+            } => {
+                *face_spec = doc.get_hx_face(*id).tubesheet_face;
+            }
+            Self::Nozzle {
+                edit_id: Some(id),
+                extra_spec,
+                ..
+            }
+            | Self::SupportLug {
+                edit_id: Some(id),
+                extra_spec,
+                ..
+            }
+            | Self::LiftingLug {
+                edit_id: Some(id),
+                extra_spec,
+                ..
+            } => {
+                *extra_spec = doc.get_attachment_extra(*id);
+            }
+            Self::SupportLeg {
+                edit_id: Some(id),
+                leg_type,
+                extra_spec,
+                ..
+            } => {
+                *extra_spec = doc.get_attachment_extra(*id);
+                if let Some(lt) =
+                    crate::dialog_helpers::leg_type_from_model_code(&extra_spec.std_model_code)
                 {
-                    *bolt_dia_mm = v;
-                }
-                if let Some(v) = extra.flange_gasket_thickness_mm
-                    && v > 0.0
-                {
-                    *gasket_thickness_mm = v;
-                }
-                if let Some(p) = extra.flange_paired_with_gasket {
-                    *paired_with_gasket = p;
-                }
-                if let Some(v) = extra.flange_ring_thickness_mm
-                    && v > 0.0
-                {
-                    *ring_thickness_mm = v;
-                }
-                if let Some(v) = extra.flange_neck_height_h2_mm
-                    && v >= 0.0
-                {
-                    *neck_height_h2_mm = v;
-                }
-                if let Some(v) = extra.flange_straight_height_h1_mm
-                    && v >= 0.0
-                {
-                    *straight_height_h1_mm = v;
-                }
-                if let Some(v) = extra.flange_fillet_r_mm
-                    && v >= 0.0
-                {
-                    *fillet_r_mm = v;
-                }
-                if let Some(v) = extra.flange_facing_d_mm
-                    && v > 0.0
-                {
-                    *facing_d_mm = v;
-                }
-                if let Some(v) = extra.flange_facing_f1_mm
-                    && v >= 0.0
-                {
-                    *facing_f1_mm = v;
-                }
-                if let Some(v) = extra.flange_facing_f2_mm
-                    && v >= 0.0
-                {
-                    *facing_f2_mm = v;
-                }
-                if let Some(v) = extra.flange_facing_f3_mm
-                    && v >= 0.0
-                {
-                    *facing_f3_mm = v;
-                }
-                if let Some(v) = extra.flange_stud_length_mm
-                    && v > 0.0
-                {
-                    *stud_length_mm = v;
+                    *leg_type = lt;
                 }
             }
             _ => {}
@@ -713,6 +700,7 @@ impl ActiveDialog {
             axial_offset_mm: 200.0,
             start_angle_deg: 45.0,
             has_repad: true,
+            extra_spec: pv_model::AttachmentExtraSpec::default(),
         }
     }
 
@@ -734,6 +722,7 @@ impl ActiveDialog {
             head_thk_mm: 16.0,
             pin_shaft_dia_mm: 0.0,
             head_kind_idx: 0,
+            extra_spec: pv_model::AttachmentExtraSpec::default(),
         }
     }
 
@@ -1064,6 +1053,9 @@ impl ActiveDialog {
             },
             manhole_facing: "RF".to_string(),
             generate_part_drawing: is_manhole,
+            pipe_series: String::new(),
+            pipe_schedule: String::new(),
+            extra_spec: pv_model::AttachmentExtraSpec::default(),
         }
     }
 
@@ -1149,6 +1141,9 @@ impl ActiveDialog {
             },
             manhole_facing: "RF".to_string(),
             generate_part_drawing: is_manhole,
+            pipe_series: String::new(),
+            pipe_schedule: String::new(),
+            extra_spec: pv_model::AttachmentExtraSpec::default(),
         }
     }
 
@@ -1199,6 +1194,7 @@ impl ActiveDialog {
             tube_od_mm: 25.0,
             tube_pitch_mm: 32.0,
             hole_count: ((di_mm / 42.0).powi(2) * 0.72).round().max(36.0) as u32,
+            face_spec: pv_model::TubesheetFaceSpec::default(),
         }
     }
 
@@ -1225,6 +1221,7 @@ impl ActiveDialog {
             count: 4,
             start_angle_deg: 45.0,
             slotted_hole: true,
+            extra_spec: pv_model::AttachmentExtraSpec::default(),
         }
     }
 

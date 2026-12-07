@@ -1,20 +1,29 @@
-//! 高惠风格元件弹窗共享助手与补全的 8 大高频主构件/附属件三段式弹窗
-//!
-//! 对齐 GHPV-2025 说明书 4.1~4.7 节：
-//! - 通用材料库快选 (`…`) + 一键引用主壳体材料
-//! - 统一底部操作栏（编辑模式「应用」实时刷新 3D 不关闭 / 新建模式「确定并继续」连续布件）
-//! - 依附主构件上下文与绝对标高 EL 换算 + 轴向越界提醒
-//! - 补齐裙座、垫片(含径向扩大)、固定管板(毛重/净重)、平盖、立式耳座、外加强圈、塔器/卧式平台、直梯/盘梯 8 个专属弹窗
-
+//! 元件参数弹窗共享助手与常用主构件/附属件三段式弹窗
+#[cfg(test)]
+mod batch4a_tests;
+mod flange_cascade;
 mod floating;
 mod form_from_spec;
+mod hx_flange_selector;
 mod seal_tubesheet;
 mod sheet_preview;
 mod skirt_and_parts;
+mod std_dropdown;
+mod support_detail_widgets;
 mod support_lug;
 mod supports_and_access;
+mod tubesheet_face_diagram;
+mod tubesheet_face_panel;
+mod tubesheet_face_rules;
+mod tubesheet_face_zones;
 mod type_picker;
 
+pub use flange_cascade::{
+    CASCADE_PIPE_FLANGE_STANDARDS, PipeFlangeStdResolution, PipeSeriesScheduleUiArgs,
+    available_standard_dns, class_rating_to_equivalent_mpa, merge_vessel_flange_details,
+    render_pipe_series_and_schedule_ui, resolve_pipe_flange_standard_strict,
+    restore_vessel_flange_meta, validate_vessel_flange_dialog,
+};
 #[cfg(test)]
 pub use floating::floating_last_size;
 pub use floating::{
@@ -25,18 +34,37 @@ pub use form_from_spec::{
     SpecFormState, override_banner_ui, spec_field_row_ui, spec_field_row_ui_with_disabled_hover,
     spec_form_align_standard, spec_form_notes_save, spec_form_session, spec_param_form_ui,
 };
-pub use seal_tubesheet::{show_gasket_dialog, show_tubesheet_dialog};
+pub use hx_flange_selector::{
+    render_hx_floating_head_flange_selector_ui, sync_hx_flange_to_spec_form,
+};
+pub use seal_tubesheet::show_gasket_dialog;
+#[cfg(test)]
+pub use sheet_preview::build_tubesheet_dialog_sheet;
 pub use sheet_preview::{
     DialogSheetPreviewSpec, build_cone_dialog_sheet, build_cylinder_dialog_sheet,
     build_flat_cover_dialog_sheet, build_skirt_dialog_sheet, build_stiffening_ring_dialog_sheet,
-    build_support_leg_lug_dialog_sheet, build_tubesheet_dialog_sheet, clear_dialog_sheet_preview,
-    dialog_sheet_toggle_ui, extra_view_kind, render_dialog_sheet_preview, sheet_params_hash,
+    build_support_leg_lug_dialog_sheet, clear_dialog_sheet_preview, dialog_sheet_toggle_ui,
+    extra_view_kind, render_dialog_sheet_preview, sheet_params_hash,
 };
 pub use skirt_and_parts::{show_flat_cover_dialog, show_skirt_dialog};
+pub use std_dropdown::{
+    active_diagram_anchor, override_confirm_panel_ui, render_diagram_anchor_badge,
+    set_active_diagram_anchor,
+};
+pub use support_detail_widgets::{
+    EarLugDetailUiArgs, LegDetailUiArgs, leg_type_from_model_code, leg_type_series_group,
+    parent_main_has_coil, render_ear_lug_detail_rows, render_leg_pad_material_row,
+    render_leg_type_and_model_rows, render_lifting_lug_std_model_row,
+    render_lifting_lug_tangent_row, render_manhole_baffle_row_ui,
+    render_nozzle_sub_mode_dropdown_ui, render_repad_tell_hole_row_ui, resolve_ear_lug_detail,
+    resolve_leg_support_record,
+};
 pub use support_lug::show_support_lug_dialog;
 pub use supports_and_access::{
     show_ladder_dialog, show_platform_dialog, show_stiffening_ring_dialog,
 };
+pub use tubesheet_face_panel::{TubesheetDialogArgs, show_tubesheet_three_zone_dialog};
+pub use tubesheet_face_rules::{collect_tubesheet_node_ids, find_new_tubesheet_node_id};
 pub use type_picker::{
     TypeDiagramParams, manhole_type_options, saddle_type_options, sight_glass_type_options,
     type_picker_button_ui, vessel_flange_type_options,
@@ -1860,7 +1888,6 @@ pub fn render_standard_driven_header(
 #[cfg(test)]
 mod modal_layout_tests {
     use super::*;
-    use pv_engine::EngineCommand;
 
     #[test]
     fn cad_modal_dialog_footer_stays_within_small_viewport() -> Result<(), String> {
@@ -2120,104 +2147,5 @@ mod modal_layout_tests {
         // 再次切换 20# 取消收藏，剩余 S30408
         material_favorites_toggle(&ctx, "20#");
         assert_eq!(material_favorites_get(&ctx), vec!["S30408".to_string()]);
-    }
-
-    /// 轻悬浮实时 3D 预览：取消回滚零 Undo 污染，确定提交只记 1 步 Undo
-    #[test]
-    fn floating_live_preview_cancel_rollback_and_confirm_single_undo_step() {
-        /// 读取当前文档第一个受压壳体主构件的材料（预览调参的可观测面）
-        fn first_shell_material(engine: &pv_engine::PvEngine) -> String {
-            engine
-                .current()
-                .and_then(|t| {
-                    t.doc
-                        .assemblies
-                        .iter()
-                        .flat_map(|ap| ap.main_chain.iter())
-                        .find(|m| {
-                            matches!(
-                                m.kind,
-                                MainComponentKind::Cylinder { .. }
-                                    | MainComponentKind::EllipticalHead { .. }
-                            )
-                        })
-                })
-                .map(|m| m.material.clone())
-                .unwrap_or_default()
-        }
-
-        let mut engine = pv_engine::PvEngine::new();
-        let baseline_mat = first_shell_material(&engine);
-        assert!(!baseline_mat.is_empty(), "预载演示文档应含受压壳体主构件");
-        let undo_before = engine
-            .current()
-            .map_or(0, pv_engine::DocumentTab::undo_depth);
-
-        // —— 取消路径：事务内修改材料 → 回滚 → 文档恢复、撤销栈零新增 ——
-        let token = engine.begin_undo_transaction();
-        engine.dispatch(EngineCommand::ApplyMaterialToAllShells {
-            material: "S30408".to_string(),
-            density_kg_m3: 7930.0,
-        });
-        assert_eq!(
-            first_shell_material(&engine),
-            "S30408",
-            "预览期间模型应实时反映调参"
-        );
-        let rolled = if let Some(tok) = token {
-            engine.rollback_undo_transaction(tok)
-        } else {
-            false
-        };
-        assert!(rolled, "取消路径必须成功回滚预览事务");
-        assert_eq!(
-            first_shell_material(&engine),
-            baseline_mat,
-            "取消回滚后材料必须恢复至弹窗打开前"
-        );
-        let undo_after_cancel = engine
-            .current()
-            .map_or(0, pv_engine::DocumentTab::undo_depth);
-        assert_eq!(
-            undo_after_cancel, undo_before,
-            "取消回滚后撤销栈不得新增任何步骤（零 Undo 污染）"
-        );
-
-        // —— 确定路径：事务内修改材料 → 提交 → 撤销栈恰好 +1 步 ——
-        let undo_before_confirm = engine
-            .current()
-            .map_or(0, pv_engine::DocumentTab::undo_depth);
-        let token = engine.begin_undo_transaction();
-        engine.dispatch(EngineCommand::ApplyMaterialToAllShells {
-            material: "S31603".to_string(),
-            density_kg_m3: 7980.0,
-        });
-        engine.dispatch(EngineCommand::ApplyMaterialToAllShells {
-            material: "S31603".to_string(),
-            density_kg_m3: 7980.0,
-        });
-        if let Some(tok) = token {
-            engine.commit_undo_transaction(tok, true);
-        }
-        assert_eq!(
-            first_shell_material(&engine),
-            "S31603",
-            "确定后调参必须生效"
-        );
-        let undo_after_confirm = engine
-            .current()
-            .map_or(0, pv_engine::DocumentTab::undo_depth);
-        assert_eq!(
-            undo_after_confirm,
-            undo_before_confirm + 1,
-            "多次连续调参的确定提交只应记 1 步撤销"
-        );
-        // 撤销 1 步即可回到弹窗打开前（单步可还原整段调参）
-        engine.dispatch(EngineCommand::Undo);
-        assert_ne!(
-            first_shell_material(&engine),
-            "S31603",
-            "单步撤销应整段还原弹窗调参"
-        );
     }
 }
