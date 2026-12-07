@@ -1,6 +1,9 @@
 //! 双轨 2D 单一矢量 IR 左侧全品类导航、跨页件号/焊缝高亮与画布联动子模块
 
 use crate::drawing_2d_preview::Drawing2DPreviewState;
+use crate::drawing_2d_preview::view_cache::{
+    HIT_TEST_TOLERANCE_PX, ViewCacheKey, ViewCacheKeyContext,
+};
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Stroke, Ui};
 use pv_engine::DrawingSheet;
 use pv_export::layout_ir::{CrossRefKind, DrawingTrack, DualTrackBundle, DualTrackSheet};
@@ -97,6 +100,13 @@ pub(super) fn show_dual_track_workspace(
                     Color32::from_rgb(196, 86, 16)
                 }),
             );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(state.view_cache.stats_line())
+                        .size(10.0)
+                        .color(theme::TEXT_SECONDARY),
+                );
+            });
         });
     }
 }
@@ -309,6 +319,29 @@ fn draw_dual_track_canvas_with_highlight(
     drawing: &DrawingSheet,
 ) {
     let canvas_rect = ui.available_rect_before_wrap();
+    // 逐帧离散缓存：同键（图纸指纹+轨道页签页码+缩放/视口档位+图层掩码+主题）直接复用
+    let view_transform =
+        CanvasTransform2D::fit(&drawing.extents, canvas_rect, 18.0, state.zoom, state.pan);
+    let cache_key = ViewCacheKey::build(
+        drawing,
+        ViewCacheKeyContext {
+            track: state.active_track,
+            sheet_idx: state.selected_dual_sheet_idx,
+            page_idx: state.selected_dual_page_idx,
+            zoom: state.zoom,
+            viewport: canvas_rect,
+            layer_mask: state.layer_mask,
+            dark_bg: state.dark_cad_bg,
+            monochrome: state.monochrome_print,
+        },
+    );
+    let view_frame = state.view_cache.frame_for(
+        cache_key,
+        drawing,
+        view_transform,
+        canvas_rect,
+        state.layer_mask,
+    );
     canvas_2d::draw_drawing_sheet_canvas(
         ui,
         drawing,
@@ -320,6 +353,7 @@ fn draw_dual_track_canvas_with_highlight(
             layer_mask: state.layer_mask,
         },
     );
+    show_hover_hit_overlay(ui, canvas_rect, &view_frame);
 
     // 若存在高亮锚点，使用与 `canvas_2d` 完全同源的 `CanvasTransform2D::fit` 叠加高亮框
     if let Some(hi_rect) = state.highlighted_rect {
@@ -356,4 +390,59 @@ fn draw_dual_track_canvas_with_highlight(
             }
         }
     }
+}
+
+/// 悬停命中叠加：基于逐帧离散缓存反查指针处图元，标注图层与世界坐标（拖曳时不显示）
+fn show_hover_hit_overlay(
+    ui: &mut Ui,
+    canvas_rect: Rect,
+    view_frame: &crate::drawing_2d_preview::view_cache::CachedViewFrame,
+) {
+    let (hover_pos, dragging) = ui.input(|i| {
+        (
+            i.pointer.hover_pos(),
+            i.pointer.button_down(egui::PointerButton::Primary)
+                || i.pointer.button_down(egui::PointerButton::Secondary),
+        )
+    });
+    let Some(hover) = hover_pos else {
+        return;
+    };
+    if dragging || !canvas_rect.contains(hover) {
+        return;
+    }
+    let Some(hit) = view_frame.hit_test(hover, HIT_TEST_TOLERANCE_PX) else {
+        return;
+    };
+    let painter = ui.painter_at(canvas_rect);
+    painter.circle_filled(hover, 2.5, Color32::from_rgb(240, 120, 16));
+    let [wx, wy] = hit.world;
+    let mut label = format!("{} · {} · ({wx:.1}, {wy:.1}) mm", hit.kind, hit.layer);
+    if let Some(content) = &hit.content {
+        label.push_str(&format!(" · 「{content}」"));
+    }
+    let label_pos = Pos2::new(hover.x + 10.0, hover.y - 18.0);
+    let galley = painter.layout_no_wrap(
+        label,
+        egui::FontId::proportional(11.0),
+        Color32::from_rgb(28, 28, 30),
+    );
+    let label_rect =
+        Rect::from_min_size(label_pos, galley.size() + egui::vec2(8.0, 5.0)).intersect(canvas_rect);
+    painter.rect_filled(
+        label_rect,
+        CornerRadius::same(2),
+        Color32::from_rgba_unmultiplied(255, 244, 224, 235),
+    );
+    painter.rect_stroke(
+        label_rect,
+        CornerRadius::same(2),
+        Stroke::new(1.0, Color32::from_rgb(214, 138, 42)),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(
+        Pos2::new(label_rect.left() + 4.0, label_rect.top() + 2.5),
+        galley,
+        Color32::from_rgb(28, 28, 30),
+    );
 }

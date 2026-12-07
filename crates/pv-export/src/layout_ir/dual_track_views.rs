@@ -13,6 +13,9 @@ use crate::layout_ir::dual_track_shop_views::{
     draw_shop_nozzle_saddle_view, draw_shop_plate_unfold_view, draw_shop_weld_ndt_view,
 };
 use crate::layout_ir::paper::{PlacedBlock, PlannedPage, Rect2D, ZoneKind};
+use crate::layout_ir::paper_gaps::{
+    CENTERLINE_OVERSHOOT_MM, apply_paper_gap_relief, extend_centerline_overshoot,
+};
 
 /// 主视图保护区内安全留白（mm），防止任何矢量图元碰触或越出区块边界
 const VIEW_INNER_PAD_MM: f64 = 10.0;
@@ -55,6 +58,10 @@ pub(crate) fn render_planned_page_sheet(
             ZoneKind::TechNotes | ZoneKind::DetailViews => {}
         }
     }
+
+    // 纸面避让打断收口：中心线/剖切线穿过标注文字框与交叉尺寸线处自动断开留白，
+    // 预览、DXF、矢量 PDF 与 PNG 四端消费同一份断开后的图元（消除穿字压线）。
+    apply_paper_gap_relief(&mut sheet);
 
     sheet
 }
@@ -309,12 +316,14 @@ fn draw_assembly_views(
         )
     };
 
-    let half_l = total_len * 0.5 * scale + 6.0;
-    if snap.is_horizontal {
-        sheet.add_line("PV_CENTER", cx - half_l, cy, cx + half_l, cy);
+    // 中心线延出规范：GB/T 4458.4 中心线伸出轮廓，统一取 CENTERLINE_OVERSHOOT_MM
+    let half_l = total_len * 0.5 * scale;
+    let (cl_x1, cl_y1, cl_x2, cl_y2) = if snap.is_horizontal {
+        extend_centerline_overshoot(cx - half_l, cy, cx + half_l, cy, CENTERLINE_OVERSHOOT_MM)
     } else {
-        sheet.add_line("PV_CENTER", cx, cy - half_l, cx, cy + half_l);
-    }
+        extend_centerline_overshoot(cx, cy - half_l, cx, cy + half_l, CENTERLINE_OVERSHOOT_MM)
+    };
+    sheet.add_line("PV_CENTER", cl_x1, cl_y1, cl_x2, cl_y2);
 
     for seg in &snap.main_segments {
         let half_d = (seg.outer_diameter_mm * 0.5 * scale).max(2.0);
@@ -376,13 +385,14 @@ fn draw_assembly_views(
             let sw = (saddle.base_length_mm.max(180.0) * scale).clamp(4.0, 18.0);
             let sh = (shell_r * 0.55).clamp(6.0, 22.0);
             sheet.add_rect("PV_OUTLINE", sx - sw * 0.5, cy - shell_r - sh, sw, sh);
-            sheet.add_line(
-                "PV_CENTER",
+            let (sc_x1, sc_y1, sc_x2, sc_y2) = extend_centerline_overshoot(
                 sx,
-                cy - shell_r - sh - 3.0,
+                cy - shell_r - sh,
                 sx,
-                cy + shell_r + 3.0,
+                cy + shell_r,
+                CENTERLINE_OVERSHOOT_MM,
             );
+            sheet.add_line("PV_CENTER", sc_x1, sc_y1, sc_x2, sc_y2);
         }
     }
 
@@ -434,20 +444,22 @@ fn draw_assembly_views(
     let orient_cy = inner.y + inner.h - top_h * 0.5;
     let orient_r = (right_w.min(top_h) * 0.34).clamp(10.0, 38.0);
     sheet.add_circle("PV_OUTLINE", orient_cx, orient_cy, orient_r);
-    sheet.add_line(
-        "PV_CENTER",
-        orient_cx - orient_r - 5.0,
+    let (ox_x1, ox_y1, ox_x2, ox_y2) = extend_centerline_overshoot(
+        orient_cx - orient_r,
         orient_cy,
-        orient_cx + orient_r + 5.0,
+        orient_cx + orient_r,
         orient_cy,
+        CENTERLINE_OVERSHOOT_MM,
     );
-    sheet.add_line(
-        "PV_CENTER",
+    sheet.add_line("PV_CENTER", ox_x1, ox_y1, ox_x2, ox_y2);
+    let (oy_x1, oy_y1, oy_x2, oy_y2) = extend_centerline_overshoot(
         orient_cx,
-        orient_cy - orient_r - 5.0,
+        orient_cy - orient_r,
         orient_cx,
-        orient_cy + orient_r + 5.0,
+        orient_cy + orient_r,
+        CENTERLINE_OVERSHOOT_MM,
     );
+    sheet.add_line("PV_CENTER", oy_x1, oy_y1, oy_x2, oy_y2);
     sheet.add_text(
         "PV_TEXT",
         orient_cx - 10.0,
@@ -483,20 +495,22 @@ fn draw_assembly_views(
     let side_r = orient_r * 0.82;
     sheet.add_circle("PV_OUTLINE", orient_cx, bot_cy, side_r);
     sheet.add_circle("PV_HIDDEN", orient_cx, bot_cy, (side_r * 0.92).max(2.0));
-    sheet.add_line(
-        "PV_CENTER",
-        orient_cx - side_r - 4.0,
+    let (sv_x1, sv_y1, sv_x2, sv_y2) = extend_centerline_overshoot(
+        orient_cx - side_r,
         bot_cy,
-        orient_cx + side_r + 4.0,
+        orient_cx + side_r,
         bot_cy,
+        CENTERLINE_OVERSHOOT_MM,
     );
-    sheet.add_line(
-        "PV_CENTER",
+    sheet.add_line("PV_CENTER", sv_x1, sv_y1, sv_x2, sv_y2);
+    let (sh_x1, sh_y1, sh_x2, sh_y2) = extend_centerline_overshoot(
         orient_cx,
-        bot_cy - side_r - 4.0,
+        bot_cy - side_r,
         orient_cx,
-        bot_cy + side_r + 4.0,
+        bot_cy + side_r,
+        CENTERLINE_OVERSHOOT_MM,
     );
+    sheet.add_line("PV_CENTER", sh_x1, sh_y1, sh_x2, sh_y2);
     sheet.add_text(
         "PV_TEXT",
         orient_cx - 12.0,
@@ -544,13 +558,14 @@ fn draw_foundation_plan_view(
             let bw = (s.base_length_mm.max(200.0) * scale).clamp(10.0, 32.0);
             let bh = (s.width_mm.max(500.0) * scale).clamp(24.0, inner.h * 0.52);
             sheet.add_rect("PV_OUTLINE", sx - bw * 0.5, cy - bh * 0.5, bw, bh);
-            sheet.add_line(
-                "PV_CENTER",
+            let (bc_x1, bc_y1, bc_x2, bc_y2) = extend_centerline_overshoot(
                 sx,
-                cy - bh * 0.5 - 5.0,
+                cy - bh * 0.5,
                 sx,
-                cy + bh * 0.5 + 5.0,
+                cy + bh * 0.5,
+                CENTERLINE_OVERSHOOT_MM,
             );
+            sheet.add_line("PV_CENTER", bc_x1, bc_y1, bc_x2, bc_y2);
             let bolt_half = bh * 0.36;
             for sign in [-1.0_f64, 1.0] {
                 let by = cy + sign * bolt_half;
@@ -608,8 +623,12 @@ fn draw_foundation_plan_view(
     sheet.add_circle("PV_OUTLINE", cx, cy, r_outer);
     sheet.add_circle("PV_CENTER", cx, cy, r_bcd);
     sheet.add_circle("PV_OUTLINE", cx, cy, r_inner);
-    sheet.add_line("PV_CENTER", cx - r_outer - 6.0, cy, cx + r_outer + 6.0, cy);
-    sheet.add_line("PV_CENTER", cx, cy - r_outer - 6.0, cx, cy + r_outer + 6.0);
+    let (fc_x1, fc_y1, fc_x2, fc_y2) =
+        extend_centerline_overshoot(cx - r_outer, cy, cx + r_outer, cy, CENTERLINE_OVERSHOOT_MM);
+    sheet.add_line("PV_CENTER", fc_x1, fc_y1, fc_x2, fc_y2);
+    let (fr_x1, fr_y1, fr_x2, fr_y2) =
+        extend_centerline_overshoot(cx, cy - r_outer, cx, cy + r_outer, CENTERLINE_OVERSHOOT_MM);
+    sheet.add_line("PV_CENTER", fr_x1, fr_y1, fr_x2, fr_y2);
     let n = fnd.anchor_bolt_count.clamp(4, 48);
     let start_deg = 180.0 / f64::from(n);
     for i in 0..n {
