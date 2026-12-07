@@ -319,9 +319,23 @@ fn draw_dual_track_canvas_with_highlight(
     drawing: &DrawingSheet,
 ) {
     let canvas_rect = ui.available_rect_before_wrap();
-    // 逐帧离散缓存：同键（图纸指纹+轨道页签页码+缩放/视口档位+图层掩码+主题）直接复用
+    // 先绘制画布（滚轮/拖拽可能就地更新 zoom/pan），随后用实况视图态做缓存取帧，
+    // 命中叠加与绘制帧共用同源变换，保证悬停反查与所见完全一致
+    canvas_2d::draw_drawing_sheet_canvas(
+        ui,
+        drawing,
+        &mut state.zoom,
+        &mut state.pan,
+        &DrawingCanvasOptions {
+            dark_bg: state.dark_cad_bg,
+            monochrome_print: state.monochrome_print,
+            layer_mask: state.layer_mask,
+        },
+    );
     let view_transform =
         CanvasTransform2D::fit(&drawing.extents, canvas_rect, 18.0, state.zoom, state.pan);
+    // 逐帧离散缓存：同键（图纸指纹+轨道页签页码+缩放/视口档位+图层掩码+主题）直接复用；
+    // 命中几何为纯世界坐标，平移/挪窗/同档微缩放不改键即零重离散
     let cache_key = ViewCacheKey::build(
         drawing,
         ViewCacheKeyContext {
@@ -335,25 +349,10 @@ fn draw_dual_track_canvas_with_highlight(
             monochrome: state.monochrome_print,
         },
     );
-    let view_frame = state.view_cache.frame_for(
-        cache_key,
-        drawing,
-        view_transform,
-        canvas_rect,
-        state.layer_mask,
-    );
-    canvas_2d::draw_drawing_sheet_canvas(
-        ui,
-        drawing,
-        &mut state.zoom,
-        &mut state.pan,
-        &DrawingCanvasOptions {
-            dark_bg: state.dark_cad_bg,
-            monochrome_print: state.monochrome_print,
-            layer_mask: state.layer_mask,
-        },
-    );
-    show_hover_hit_overlay(ui, canvas_rect, &view_frame);
+    let view_frame = state
+        .view_cache
+        .frame_for(cache_key, drawing, state.layer_mask);
+    show_hover_hit_overlay(ui, canvas_rect, &view_frame, &view_transform);
 
     // 若存在高亮锚点，使用与 `canvas_2d` 完全同源的 `CanvasTransform2D::fit` 叠加高亮框
     if let Some(hi_rect) = state.highlighted_rect {
@@ -392,11 +391,13 @@ fn draw_dual_track_canvas_with_highlight(
     }
 }
 
-/// 悬停命中叠加：基于逐帧离散缓存反查指针处图元，标注图层与世界坐标（拖曳时不显示）
+/// 悬停命中叠加：基于逐帧离散缓存反查指针处图元，标注图层与世界坐标（拖曳时不显示）。
+/// 命中判定经当前帧实况变换换算世界坐标，与绘制帧同源，平移/缩放下零偏移。
 fn show_hover_hit_overlay(
     ui: &mut Ui,
     canvas_rect: Rect,
     view_frame: &crate::drawing_2d_preview::view_cache::CachedViewFrame,
+    view_transform: &CanvasTransform2D,
 ) {
     let (hover_pos, dragging) = ui.input(|i| {
         (
@@ -411,7 +412,8 @@ fn show_hover_hit_overlay(
     if dragging || !canvas_rect.contains(hover) {
         return;
     }
-    let Some(hit) = view_frame.hit_test(hover, HIT_TEST_TOLERANCE_PX) else {
+    let Some(hit) = view_frame.hit_test(hover, HIT_TEST_TOLERANCE_PX, view_transform, canvas_rect)
+    else {
         return;
     };
     let painter = ui.painter_at(canvas_rect);

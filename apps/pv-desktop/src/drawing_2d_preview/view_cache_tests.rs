@@ -1,6 +1,6 @@
 //! `view_cache` 双轨 2D 预览逐帧离散缓存专项单测：
 //! 同键命中复用不重离散、指纹/缩放档位/图层掩码变化失效重建、悬停命中正确性、
-//! 体量熔断截断标记与统计遥测。
+//! 体量熔断截断标记与统计遥测、平移/挪窗/同档微缩放下缓存复用且命中零偏移。
 
 use super::view_cache::*;
 use egui::{Pos2, Rect, Vec2};
@@ -53,17 +53,10 @@ fn base_ctx(viewport: Rect) -> ViewCacheKeyContext {
 #[test]
 fn same_key_reuses_frame_without_rebuild() {
     let sheet = sample_sheet();
-    let transform = sample_transform(&sheet);
     let key = ViewCacheKey::build(&sheet, base_ctx(sample_viewport()));
     let mut cache = PreviewViewCache::default();
-    let f1 = cache.frame_for(
-        key.clone(),
-        &sheet,
-        transform,
-        sample_viewport(),
-        LayerMask::all(),
-    );
-    let f2 = cache.frame_for(key, &sheet, transform, sample_viewport(), LayerMask::all());
+    let f1 = cache.frame_for(key.clone(), &sheet, LayerMask::all());
+    let f2 = cache.frame_for(key, &sheet, LayerMask::all());
     assert_eq!(cache.rebuild_count, 1, "同键不得重离散");
     assert_eq!(cache.hit_count, 1);
     assert!(std::sync::Arc::ptr_eq(&f1, &f2), "复用必须返回同一帧");
@@ -77,16 +70,15 @@ fn same_key_reuses_frame_without_rebuild() {
 #[test]
 fn fingerprint_change_invalidates() {
     let mut sheet = sample_sheet();
-    let transform = sample_transform(&sheet);
     let build_key = |s: &DrawingSheet| ViewCacheKey::build(s, base_ctx(sample_viewport()));
     let mut cache = PreviewViewCache::default();
     let k1 = build_key(&sheet);
     let fingerprint_before = k1.fingerprint;
-    cache.frame_for(k1, &sheet, transform, sample_viewport(), LayerMask::all());
+    cache.frame_for(k1, &sheet, LayerMask::all());
     sheet.add_line("PV_OUTLINE", 50.0, 50.0, 120.0, 50.0);
     let k2 = build_key(&sheet);
     assert_ne!(fingerprint_before, k2.fingerprint, "内容变化必须改变指纹");
-    cache.frame_for(k2, &sheet, transform, sample_viewport(), LayerMask::all());
+    cache.frame_for(k2, &sheet, LayerMask::all());
     assert_eq!(cache.rebuild_count, 2);
     assert_eq!(cache.hit_count, 0);
 }
@@ -116,17 +108,10 @@ fn zoom_bucket_quantization() {
 #[test]
 fn layer_mask_change_invalidates_and_filters() {
     let sheet = sample_sheet();
-    let transform = sample_transform(&sheet);
     let mut cache = PreviewViewCache::default();
     let k_all = ViewCacheKey::build(&sheet, base_ctx(sample_viewport()));
     let bits_all = k_all.layer_mask_bits;
-    let frame_all = cache.frame_for(
-        k_all,
-        &sheet,
-        transform,
-        sample_viewport(),
-        LayerMask::all(),
-    );
+    let frame_all = cache.frame_for(k_all, &sheet, LayerMask::all());
     assert!(
         frame_all
             .segments
@@ -147,7 +132,7 @@ fn layer_mask_change_invalidates_and_filters() {
         },
     );
     assert_ne!(bits_all, k_hidden.layer_mask_bits);
-    let frame_hidden = cache.frame_for(k_hidden, &sheet, transform, sample_viewport(), hide_center);
+    let frame_hidden = cache.frame_for(k_hidden, &sheet, hide_center);
     assert_eq!(cache.rebuild_count, 2, "掩码变化必须重建");
     assert!(
         !frame_hidden
@@ -163,10 +148,15 @@ fn layer_mask_change_invalidates_and_filters() {
 fn hit_test_finds_segments_and_texts() {
     let sheet = sample_sheet();
     let transform = sample_transform(&sheet);
-    let frame = CachedViewFrame::build(&sheet, transform, sample_viewport(), LayerMask::all());
+    let frame = CachedViewFrame::build(&sheet, LayerMask::all());
     // 世界点 (400, 300) 落在中心线上：屏幕坐标经同源变换求得
     let on_center = transform.world_to_screen([400.0, 300.0]);
-    let hit = frame.hit_test(on_center, HIT_TEST_TOLERANCE_PX);
+    let hit = frame.hit_test(
+        on_center,
+        HIT_TEST_TOLERANCE_PX,
+        &transform,
+        sample_viewport(),
+    );
     assert_eq!(
         hit.as_ref().map(|h| (h.kind, h.layer.as_str())),
         Some(("线段", "PV_CENTER")),
@@ -176,7 +166,12 @@ fn hit_test_finds_segments_and_texts() {
 
     // 文字锚点中心：文字框内必命中文字且优先于线段
     let on_text = transform.world_to_screen([400.0, 311.5]);
-    let text_hit = frame.hit_test(on_text, HIT_TEST_TOLERANCE_PX);
+    let text_hit = frame.hit_test(
+        on_text,
+        HIT_TEST_TOLERANCE_PX,
+        &transform,
+        sample_viewport(),
+    );
     assert_eq!(
         text_hit.as_ref().map(|h| h.kind),
         Some("文字"),
@@ -191,14 +186,25 @@ fn hit_test_finds_segments_and_texts() {
     // 远离全部图元的图纸内空白处不命中
     let blank = transform.world_to_screen([150.0, 550.0]);
     assert!(
-        frame.hit_test(blank, HIT_TEST_TOLERANCE_PX).is_none(),
+        frame
+            .hit_test(blank, HIT_TEST_TOLERANCE_PX, &transform, sample_viewport())
+            .is_none(),
         "空白处不得命中"
     );
     // 视口外指针直接拒绝
-    assert!(frame.hit_test(Pos2::new(5000.0, 5000.0), 6.0).is_none());
+    assert!(
+        frame
+            .hit_test(
+                Pos2::new(5000.0, 5000.0),
+                6.0,
+                &transform,
+                sample_viewport()
+            )
+            .is_none()
+    );
 }
 
-/// 视口档位量化：64px 内变化复用同键
+/// 视口档位量化：64px 内尺寸变化复用同键
 #[test]
 fn viewport_bucket_quantization() {
     let v1 = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));
@@ -239,11 +245,126 @@ fn truncation_fuse_on_massive_sheet() {
         let x = f64::from(i / 300) * 2.0;
         sheet.add_line("PV_OUTLINE", x, y, x + 1.5, y + 1.0);
     }
-    let transform = sample_transform(&sheet);
-    let frame = CachedViewFrame::build(&sheet, transform, sample_viewport(), LayerMask::all());
+    let frame = CachedViewFrame::build(&sheet, LayerMask::all());
     assert!(frame.truncated, "超大图必须截断");
     assert!(
         frame.segments.len() <= MAX_CACHED_SEGMENTS,
         "线段数不得超熔断上限"
+    );
+}
+
+/// 拖拽平移画布后：缓存不重建（平移不入键），命中判定经新变换在新屏幕位置
+/// 精准命中原图元且世界坐标正确，旧屏幕位置不再误命中
+#[test]
+fn pan_change_keeps_cache_and_hit_accuracy() {
+    let sheet = sample_sheet();
+    let viewport = sample_viewport();
+    let t_origin = CanvasTransform2D::fit(&sheet.extents, viewport, 18.0, 1.0, Vec2::ZERO);
+    let key = ViewCacheKey::build(&sheet, base_ctx(viewport));
+    let mut cache = PreviewViewCache::default();
+    let frame = cache.frame_for(key.clone(), &sheet, LayerMask::all());
+
+    // 拖拽平移：pan (300, 150) px——键不含 pan，同键命中复用
+    let pan = Vec2::new(300.0, 150.0);
+    let t_panned = CanvasTransform2D::fit(&sheet.extents, viewport, 18.0, 1.0, pan);
+    assert_eq!(
+        ViewCacheKey::build(&sheet, base_ctx(viewport)),
+        key,
+        "平移不得改键"
+    );
+    cache.frame_for(key, &sheet, LayerMask::all());
+    assert_eq!(cache.rebuild_count, 1, "平移后必须零重离散");
+    assert_eq!(cache.hit_count, 1, "平移后必须命中复用");
+
+    // 平移后的新屏幕位置（原世界点 (400,300) 在新变换下的屏幕坐标）精准命中
+    let new_screen = t_panned.world_to_screen([400.0, 300.0]);
+    let hit = frame.hit_test(new_screen, HIT_TEST_TOLERANCE_PX, &t_panned, viewport);
+    assert_eq!(
+        hit.as_ref().map(|h| (h.kind, h.layer.as_str())),
+        Some(("线段", "PV_CENTER")),
+        "平移后须在新屏幕位置精准命中"
+    );
+    assert!(
+        hit.as_ref().is_none_or(|h| {
+            // world_to_screen 以 f32 收尾，round-trip 误差上限为半像素的世界当量
+            let tol = 0.5 / t_panned.px_per_mm();
+            (h.world[0] - 400.0).abs() <= tol && (h.world[1] - 300.0).abs() <= tol
+        }),
+        "平移后反查世界坐标必须仍落在 (400, 300) 半像素精度内"
+    );
+
+    // 旧屏幕位置（无平移变换下的旧坐标）在新变换下映射到空白世界点，不得误命中
+    let old_screen = t_origin.world_to_screen([400.0, 300.0]);
+    let stale_world = t_panned.screen_to_world(old_screen);
+    assert!(
+        frame
+            .hit_test(old_screen, HIT_TEST_TOLERANCE_PX, &t_panned, viewport)
+            .is_none(),
+        "旧屏幕位置经新变换映射到 {stale_world:?}（空白域），不得误命中"
+    );
+}
+
+/// 同缩放档位内微调（+3%）或挪动窗口（viewport.min 平移、尺寸不变）后：
+/// 缓存照常命中零重建，命中判定在新变换下精准且世界坐标不偏移
+#[test]
+fn same_bucket_zoom_and_window_move_keep_hit_accurate() {
+    let sheet = sample_sheet();
+    let viewport = sample_viewport();
+    let key = ViewCacheKey::build(&sheet, base_ctx(viewport));
+    let mut cache = PreviewViewCache::default();
+    let frame = cache.frame_for(key.clone(), &sheet, LayerMask::all());
+
+    // +3% 缩放：同档位同键，零重建
+    let t_zoom = CanvasTransform2D::fit(&sheet.extents, viewport, 18.0, 1.03, Vec2::ZERO);
+    let key_zoomed = ViewCacheKey::build(
+        &sheet,
+        ViewCacheKeyContext {
+            zoom: 1.03,
+            ..base_ctx(viewport)
+        },
+    );
+    assert_eq!(key, key_zoomed, "+3% 缩放须同档同键");
+    cache.frame_for(key_zoomed, &sheet, LayerMask::all());
+    assert_eq!(cache.rebuild_count, 1, "同档缩放不得重离散");
+    let zoom_screen = t_zoom.world_to_screen([400.0, 300.0]);
+    let hit = frame.hit_test(zoom_screen, HIT_TEST_TOLERANCE_PX, &t_zoom, viewport);
+    assert_eq!(
+        hit.as_ref().map(|h| (h.kind, h.layer.as_str())),
+        Some(("线段", "PV_CENTER")),
+        "同档微缩放后须精准命中"
+    );
+    assert!(
+        hit.as_ref().is_none_or(|h| {
+            let tol = 0.5 / t_zoom.px_per_mm();
+            (h.world[0] - 400.0).abs() <= tol && (h.world[1] - 300.0).abs() <= tol
+        }),
+        "微缩放后世界坐标不得偏移"
+    );
+
+    // 挪动窗口：viewport.min 平移而尺寸不变，档位量化不变 → 同键零重建
+    let moved_viewport = Rect::from_min_size(Pos2::new(37.0, 11.0), Vec2::new(1200.0, 800.0));
+    let key_moved = ViewCacheKey::build(&sheet, base_ctx(moved_viewport));
+    assert_eq!(key, key_moved, "窗口挪动（尺寸不变）须同键");
+    cache.frame_for(key_moved, &sheet, LayerMask::all());
+    assert_eq!(cache.rebuild_count, 1, "窗口挪动不得重离散");
+    let t_moved = CanvasTransform2D::fit(&sheet.extents, moved_viewport, 18.0, 1.0, Vec2::ZERO);
+    let moved_screen = t_moved.world_to_screen([400.0, 300.0]);
+    let hit_moved = frame.hit_test(
+        moved_screen,
+        HIT_TEST_TOLERANCE_PX,
+        &t_moved,
+        moved_viewport,
+    );
+    assert_eq!(
+        hit_moved.as_ref().map(|h| (h.kind, h.layer.as_str())),
+        Some(("线段", "PV_CENTER")),
+        "窗口挪动后须在新屏幕位置精准命中"
+    );
+    assert!(
+        hit_moved.as_ref().is_none_or(|h| {
+            let tol = 0.5 / t_moved.px_per_mm();
+            (h.world[0] - 400.0).abs() <= tol && (h.world[1] - 300.0).abs() <= tol
+        }),
+        "窗口挪动后世界坐标不得偏移"
     );
 }

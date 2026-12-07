@@ -1,21 +1,25 @@
 //! 双轨 2D 预览逐帧离散缓存（per-frame discretization view cache）
 //!
 //! egui 即时模式每帧全量重绘图纸；本缓存不替代画布绘制（`canvas_2d` 仍为
-//! 唯一绘制通道），而是把一次 [`CanvasTransform2D`] 视口下的图元离散结果
-//! （屏幕线段 + 文字框）按 [`ViewCacheKey`] 键缓存复用，用于：
+//! 唯一绘制通道），而是把图纸图元离散结果（世界线段 + 世界文字框）按
+//! [`ViewCacheKey`] 键缓存复用，用于：
 //! - 悬停命中测试：指针处就近实体（线段/文字框）反查图层与世界坐标；
 //! - 状态栏遥测：命中/重建计数（同键逐帧零重离散）。
 //!
-//! 键覆盖全部影响离散结果的因子：图纸内容指纹（FNV-1a 摘要）、轨道/页签/页码、
-//! 缩放档位（log2 量化，约 9% 内缩放不失效）、视口档位（64px 量化）、图层掩码、
+//! 键覆盖图纸与显示态因子：图纸内容指纹（FNV-1a 摘要）、轨道/页签/页码、
+//! 缩放档位（log2 量化，约 4% 内缩放不失效）、视口档位（64px 量化）、图层掩码、
 //! 深色底与单色打印开关。任一因子变化即整体重建（单槽缓存，只保留最近一帧）。
+//!
+//! 命中几何刻意只存世界坐标（mm），不缓存任何屏幕像素：悬停判定与坐标反查
+//! 一律经由调用方传入的当前帧 [`CanvasTransform2D`] 实时换算。因此画布平移、
+//! 窗口挪动乃至同档位内微缩放都不影响命中精度，缓存照常复用零重建。
 //!
 //! 体量熔断：单帧缓存线段上限 [`MAX_CACHED_SEGMENTS`]，超大图只保留前段离散
 //! 结果并标记截断（命中测试在该帧退化为部分覆盖，不卡顿不崩溃）。
 
 use egui::{Pos2, Rect};
 use pv_engine::{DrawingSheet, Entity2D};
-use pv_export::layout_ir::{DrawingTrack, text_obstacle_rect};
+use pv_export::layout_ir::{DrawingTrack, Rect2D, text_obstacle_rect};
 use pv_ui_kit::canvas_2d::{CanvasTransform2D, LayerMask};
 
 /// 单帧离散线段缓存上限（熔断阈值，防超大图内存失控）
@@ -217,22 +221,20 @@ impl ViewCacheKey {
     }
 }
 
-/// 缓存线段（屏幕坐标用于命中距离，世界坐标用于反查汇报）
+/// 缓存线段（只存世界坐标 mm；命中判定经当前帧变换实时换算屏幕容差）
 #[derive(Debug, Clone, Copy)]
 pub struct CachedSegment {
     /// 图层名索引（驻留于 [`CachedViewFrame::layer_names`]）
     pub layer_idx: u32,
-    pub a: Pos2,
-    pub b: Pos2,
     pub world_a: [f64; 2],
     pub world_b: [f64; 2],
 }
 
-/// 缓存文字框（屏幕包围盒用于包含命中，内容用于悬停提示）
+/// 缓存文字框（世界包围盒 mm，内容用于悬停提示）
 #[derive(Debug, Clone)]
 pub struct CachedTextBox {
     pub layer_idx: u32,
-    pub screen_rect: Rect,
+    pub world_rect: Rect2D,
     pub content: String,
 }
 
@@ -249,11 +251,11 @@ pub struct CacheHit {
     pub content: Option<String>,
 }
 
-/// 单帧离散结果：屏幕线段 + 文字框（含图层名驻留表与截断标记）
+/// 单帧离散结果：世界线段 + 世界文字框（含图层名驻留表与截断标记）。
+/// 刻意不持有任何视口/变换状态：命中判定所需的屏幕↔世界换算一律由调用方
+/// 在当前帧传入，保证平移/挪窗/同档微缩放下缓存照常复用且命中零偏移。
 #[derive(Debug, Clone)]
 pub struct CachedViewFrame {
-    pub viewport: Rect,
-    pub transform: CanvasTransform2D,
     pub layer_names: Vec<String>,
     pub segments: Vec<CachedSegment>,
     pub texts: Vec<CachedTextBox>,
@@ -262,14 +264,10 @@ pub struct CachedViewFrame {
 }
 
 impl CachedViewFrame {
-    /// 按给定视口变换离散整张图纸（跳过掩码隐藏图层，超量熔断截断）
+    /// 离散整张图纸为世界几何（跳过掩码隐藏图层，超量熔断截断）。
+    /// 离散结果与视口变换无关，天然可跨平移/缩放复用。
     #[must_use]
-    pub fn build(
-        sheet: &DrawingSheet,
-        transform: CanvasTransform2D,
-        viewport: Rect,
-        mask: LayerMask,
-    ) -> Self {
+    pub fn build(sheet: &DrawingSheet, mask: LayerMask) -> Self {
         let mut layer_names: Vec<String> = Vec::new();
         let mut segments: Vec<CachedSegment> = Vec::new();
         let mut texts: Vec<CachedTextBox> = Vec::new();
@@ -296,8 +294,6 @@ impl CachedViewFrame {
                     let idx = layer_idx(&mut layer_names, layer);
                     segments.push(CachedSegment {
                         layer_idx: idx,
-                        a: transform.world_to_screen([*x1, *y1]),
-                        b: transform.world_to_screen([*x2, *y2]),
                         world_a: [*x1, *y1],
                         world_b: [*x2, *y2],
                     });
@@ -330,8 +326,6 @@ impl CachedViewFrame {
                         }
                         segments.push(CachedSegment {
                             layer_idx: idx,
-                            a: transform.world_to_screen(prev),
-                            b: transform.world_to_screen(next),
                             world_a: prev,
                             world_b: next,
                         });
@@ -353,8 +347,6 @@ impl CachedViewFrame {
                         let next = arc_point(*cx, *cy, *radius, ang);
                         segments.push(CachedSegment {
                             layer_idx: idx,
-                            a: transform.world_to_screen(prev),
-                            b: transform.world_to_screen(next),
                             world_a: prev,
                             world_b: next,
                         });
@@ -373,8 +365,6 @@ impl CachedViewFrame {
                         let (bx, by) = win[1];
                         segments.push(CachedSegment {
                             layer_idx: idx,
-                            a: transform.world_to_screen([ax, ay]),
-                            b: transform.world_to_screen([bx, by]),
                             world_a: [ax, ay],
                             world_b: [bx, by],
                         });
@@ -394,23 +384,16 @@ impl CachedViewFrame {
                     }
                     let world_rect =
                         text_obstacle_rect(*x, *y, *height, *rotation_deg, *align, content);
-                    let p_bl = transform.world_to_screen([world_rect.x, world_rect.y]);
-                    let p_tr = transform.world_to_screen([
-                        world_rect.x + world_rect.w,
-                        world_rect.y + world_rect.h,
-                    ]);
                     let idx = layer_idx(&mut layer_names, layer);
                     texts.push(CachedTextBox {
                         layer_idx: idx,
-                        screen_rect: Rect::from_two_pos(p_bl, p_tr),
+                        world_rect,
                         content: content.clone(),
                     });
                 }
             }
         }
         Self {
-            viewport,
-            transform,
             layer_names,
             segments,
             texts,
@@ -418,15 +401,26 @@ impl CachedViewFrame {
         }
     }
 
-    /// 悬停命中测试：文字框优先（包含判定），其次最近线段（距离 ≤ 容差）。
+    /// 悬停命中测试（世界域，随帧精准）：文字框优先（包含判定），其次最近
+    /// 线段（世界距离 ≤ 像素容差经当前帧像素比换算的世界容差）。
     /// 文字按绘制次序后者优先（叠字时命中最上层）。
+    ///
+    /// `current_transform`/`current_viewport` 必须为**当前帧**实况：即便缓存帧
+    /// 来自旧缩放档位，命中判定与坐标反查仍按当前视口计算，平移/挪窗不偏移。
     #[must_use]
-    pub fn hit_test(&self, pos: Pos2, tolerance_px: f32) -> Option<CacheHit> {
-        if !self.viewport.contains(pos) {
+    pub fn hit_test(
+        &self,
+        pos: Pos2,
+        tolerance_px: f32,
+        current_transform: &CanvasTransform2D,
+        current_viewport: Rect,
+    ) -> Option<CacheHit> {
+        if !current_viewport.contains(pos) {
             return None;
         }
+        let [wx, wy] = current_transform.screen_to_world(pos);
         for box_hit in self.texts.iter().rev() {
-            if box_hit.screen_rect.contains(pos) {
+            if box_hit.world_rect.contains_point(wx, wy) {
                 return Some(CacheHit {
                     kind: "文字",
                     layer: self
@@ -434,15 +428,16 @@ impl CachedViewFrame {
                         .get(box_hit.layer_idx as usize)
                         .cloned()
                         .unwrap_or_default(),
-                    world: self.transform.screen_to_world(pos),
+                    world: [wx, wy],
                     content: Some(box_hit.content.clone()),
                 });
             }
         }
-        let t2 = f64::from(tolerance_px * tolerance_px);
+        let world_tol = f64::from(tolerance_px) / current_transform.px_per_mm();
+        let t2 = world_tol * world_tol;
         let mut best: Option<(f64, &CachedSegment)> = None;
         for seg in &self.segments {
-            let d2 = point_segment_distance_sq(pos, seg.a, seg.b);
+            let d2 = point_segment_distance_sq([wx, wy], seg.world_a, seg.world_b);
             if d2 <= t2 && best.is_none_or(|(bd, _)| d2 < bd) {
                 best = Some((d2, seg));
             }
@@ -454,7 +449,7 @@ impl CachedViewFrame {
                 .get(seg.layer_idx as usize)
                 .cloned()
                 .unwrap_or_default(),
-            world: self.transform.screen_to_world(pos),
+            world: [wx, wy],
             content: None,
         })
     }
@@ -467,17 +462,17 @@ fn arc_point(cx: f64, cy: f64, radius: f64, angle_deg: f64) -> [f64; 2] {
     [cx + radius * rad.cos(), cy + radius * rad.sin()]
 }
 
-/// 点到线段距离平方（屏幕像素域）
+/// 点到线段距离平方（世界坐标 mm 域，距离对屏幕 Y 翻转不变）
 #[must_use]
-fn point_segment_distance_sq(p: Pos2, a: Pos2, b: Pos2) -> f64 {
-    let (px, py) = (f64::from(p.x), f64::from(p.y));
-    let (ax, ay) = (f64::from(a.x), f64::from(a.y));
-    let (bx, by) = (f64::from(b.x), f64::from(b.y));
+fn point_segment_distance_sq(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (px, py) = (p[0], p[1]);
+    let (ax, ay) = (a[0], a[1]);
+    let (bx, by) = (b[0], b[1]);
     let dx = bx - ax;
     let dy = by - ay;
     let len2 = dx * dx + dy * dy;
     if len2 < 1e-12 {
-        return (px - ax).hypot(py - ay) * (px - ax).hypot(py - ay);
+        return (px - ax) * (px - ax) + (py - ay) * (py - ay);
     }
     let t = (((px - ax) * dx + (py - ay) * dy) / len2).clamp(0.0, 1.0);
     let (cx, cy) = (ax + dx * t, ay + dy * t);
@@ -497,13 +492,12 @@ pub struct PreviewViewCache {
 }
 
 impl PreviewViewCache {
-    /// 取当前键的离散帧：命中则直接复用，未命中才按图元重离散并入库
+    /// 取当前键的离散帧：命中则直接复用，未命中才按图元重离散并入库。
+    /// 离散结果为纯世界几何，平移/挪窗/同档微缩放不改键即复用零重离散。
     pub fn frame_for(
         &mut self,
         key: ViewCacheKey,
         sheet: &DrawingSheet,
-        transform: CanvasTransform2D,
-        viewport: Rect,
         mask: LayerMask,
     ) -> std::sync::Arc<CachedViewFrame> {
         if let Some((cached_key, frame)) = &self.entry
@@ -512,7 +506,7 @@ impl PreviewViewCache {
             self.hit_count += 1;
             return std::sync::Arc::clone(frame);
         }
-        let frame = std::sync::Arc::new(CachedViewFrame::build(sheet, transform, viewport, mask));
+        let frame = std::sync::Arc::new(CachedViewFrame::build(sheet, mask));
         self.last_rebuild_entities = sheet.entities.len();
         self.rebuild_count += 1;
         self.entry = Some((key, std::sync::Arc::clone(&frame)));
