@@ -1029,15 +1029,20 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                 width_mm,
                                 spec,
                             } => {
-                                let dn = tab
+                                let (dn, shell_thk_mm) = tab
                                     .doc
                                     .assemblies
                                     .iter()
                                     .flat_map(|a| a.main_chain.iter())
                                     .find(|m| m.attachments.iter().any(|x| x.id == att.id))
-                                    .map(|m| m.kind.end_diameter_mm().round() as u32)
-                                    .filter(|&d| d > 0)
-                                    .unwrap_or(1200);
+                                    .map(|m| {
+                                        (
+                                            m.kind.end_diameter_mm().round() as u32,
+                                            m.kind.nominal_thickness_mm(),
+                                        )
+                                    })
+                                    .filter(|&(d, _)| d > 0)
+                                    .unwrap_or((1200, None));
                                 let stype = if spec.saddle_type.trim().is_empty() {
                                     "BI"
                                 } else {
@@ -1074,6 +1079,24 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     ak,
                                     hovered_hint,
                                 );
+                                // 净高双值对照：实际（H−壳体外径/2，随项目几何）与
+                                // 标准原表 h 分列，禁止把表列参考值当项目实际值
+                                if let Some(rec) = rec {
+                                    let vessel_od_mm =
+                                        dn as f64 + 2.0 * shell_thk_mm.unwrap_or(0.0);
+                                    let actual_h_mm =
+                                        (*center_height_mm - vessel_od_mm * 0.5).max(0.0);
+                                    glossary_prop_row(
+                                        ui,
+                                        "净高 实际 h′ / 标准 h",
+                                        &format!(
+                                            "{actual_h_mm:.0} / {:.0} mm（NB/T 47065.1 原表）",
+                                            rec.axis_height_h
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
                                 glossary_prop_row(
                                     ui,
                                     "轴向定位 / 方位角",

@@ -195,7 +195,9 @@ pub(super) fn build_manhole_part_sheet(
         r.dn_mm == requested_dn
             && (!is_handhole || (f64::from(requested_dn) - dn_mm).abs() <= 1e-6)
             && (r.pn_mpa - pn_mpa).abs() <= 1e-6
-            && std_opt.is_some_and(|standard| {
+            // 用户显式指定人孔标准时强制一致；未指定（查表降级链按 DN/PN/密封面
+            // 精确命中）时放行，避免「无 hint 即作废命中」误入尺寸待定兜底图
+            && std_opt.is_none_or(|standard| {
                 r.standard.eq_ignore_ascii_case(standard)
                     || r.series_code.eq_ignore_ascii_case(standard)
             })
@@ -775,12 +777,15 @@ pub(super) fn build_manhole_part_sheet(
             "警告：HG/T 21526 标准表未收录 DN{dn_mm:.0} 的长圆规格，本图几何仅为占位示意，禁止用于制造。"
         )]
     } else {
+        // 规格剥离数量尾缀（库内 bolt_spec 复合「M27×20」），长度单列：
+        // 「20 套 M27×120 双头螺柱」避免「M27×20×120」数量/规格歧义
+        let bolt_thread = bolt_spec.split('×').next().unwrap_or(bolt_spec);
         vec![
             format!(
                 "本{kind_lbl}按 {std_ref} 制造与检验，公称直径 DN{dn_mm:.0}，公称压力 {pn_lbl}，型式 {mech}（{facing} 密封面）{wt_lbl}。"
             ),
             format!(
-                "紧固件：{bolt_count} 套 {bolt_spec}×{bolt_len_mm:.0} 双头螺柱及螺母，垫片按 {gasket_std} 配套供货，对角均匀紧固。"
+                "紧固件：{bolt_count} 套 {bolt_thread}×{bolt_len_mm:.0} 双头螺柱及配套螺母，垫片按 {gasket_std} 配套供货，对角均匀紧固。"
             ),
             format!(
                 "法兰密封面粗糙度 Ra3.2~6.3μm，法兰厚 C={flg_thk:.0}mm，盲盖厚 δc={cover_thk:.0}mm，接管与法兰对接焊缝 100% MT/PT 检测 I级合格。"

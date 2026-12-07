@@ -236,7 +236,8 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
         attachments: vec![
             Attachment {
                 id: saddle1_id,
-                name: "鞍座1(固定)".to_string(),
+                // 手填名不带端型尾缀：显示层（面包屑/BOM/明细）按实际 is_sliding 统一拼端型
+                name: "鞍座1".to_string(),
                 material: "Q235B".to_string(),
                 density_kg_m3: 7850.0,
                 kind: AttachmentKind::Saddle {
@@ -244,7 +245,13 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
                     center_height_mm: 1120.0,
                     wrap_angle_deg: 120.0,
                     width_mm: 260.0,
-                    spec: Default::default(),
+                    // A 型轻型带垫板（NB/T 47065.1-2018 表 2：DN1300 底板 940×170×10），
+                    // S1 为滑动端 S（长圆孔），与 S2 固定端成对布置
+                    spec: crate::SaddleDetailSpec {
+                        saddle_type: "A".to_string(),
+                        is_sliding: true,
+                        ..Default::default()
+                    },
                 },
                 visual: PartVisual::rgb(138, 184, 52),
                 mfg: MfgStatus {
@@ -385,7 +392,16 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
                     has_repad: true,
                     pn_mpa: 1.6,
                     is_manhole: true,
-                    flange_spec: Default::default(),
+                    // 回转盖带颈平焊法兰人孔（HG/T 21517-2014 表 2.0.2-3，DN450 PN1.6 RF）：
+                    // 人孔本体法兰 SO + 盖 BL，20-Φ30 M27；显式选型避免查表降级歧义
+                    flange_spec: crate::NozzleFlangeSpec {
+                        flange_type: "SO".to_string(),
+                        facing: "RF".to_string(),
+                        manhole_standard: "HG/T 21517-2014".to_string(),
+                        manhole_facing: "RF".to_string(),
+                        service_purpose: "人孔".to_string(),
+                        ..Default::default()
+                    },
                 },
                 visual: PartVisual::rgb(168, 212, 42),
                 mfg: MfgStatus::default(),
@@ -523,7 +539,7 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
         attachments: vec![
             Attachment {
                 id: saddle2_id,
-                name: "鞍座2(滑动)".to_string(),
+                name: "鞍座2".to_string(),
                 material: "Q235B".to_string(),
                 density_kg_m3: 7850.0,
                 kind: AttachmentKind::Saddle {
@@ -531,7 +547,12 @@ pub fn preset_3e_128_kettle_exchanger() -> PvDocument {
                     center_height_mm: 1120.0,
                     wrap_angle_deg: 120.0,
                     width_mm: 260.0,
-                    spec: Default::default(),
+                    // 与 S1 成对：A 型固定端 F（圆孔），一滑一固标准布置
+                    spec: crate::SaddleDetailSpec {
+                        saddle_type: "A".to_string(),
+                        is_sliding: false,
+                        ..Default::default()
+                    },
                 },
                 visual: PartVisual::rgb(46, 178, 92),
                 mfg: MfgStatus {

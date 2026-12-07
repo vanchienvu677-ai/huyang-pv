@@ -2165,6 +2165,42 @@ pub fn collect_part_drawings_with_options(
                         let wants_manhole = flange_spec.should_generate_part_drawing(*is_manhole);
                         let mh_std = flange_spec.manhole_standard.trim().to_string();
                         let mh_face = flange_spec.manhole_facing.trim().to_string();
+                        // 清单标准列/下料列：未显式指定人孔标准时按 DN/PN/密封面查
+                        // 原表回填实际命中标准（与详图同源）；常压未命中回落
+                        // HG/T 21515，压力未命中标系列区间，不再无条件硬编码 21515。
+                        // 命中时下料尺寸给筒节实际口径（Φ外径×壁厚），替代 DN×PN 码
+                        let mh_lookup = StandardsCatalog::find_manhole_handhole_exact(
+                            !*is_manhole,
+                            if mh_std.is_empty() {
+                                None
+                            } else {
+                                Some(mh_std.as_str())
+                            },
+                            if mh_face.is_empty() {
+                                let fb = flange_spec.facing.trim();
+                                (!fb.is_empty()).then_some(fb)
+                            } else {
+                                Some(mh_face.as_str())
+                            },
+                            (*dn_mm).round().max(100.0) as u32,
+                            *pn_mpa,
+                        );
+                        let mh_std_label = if !mh_std.is_empty() {
+                            mh_std.clone()
+                        } else if let Some(rec) = &mh_lookup {
+                            rec.standard.to_string()
+                        } else if *pn_mpa <= 0.0 {
+                            "HG/T 21515-2014".to_string()
+                        } else {
+                            "HG/T 21515~21526-2014".to_string()
+                        };
+                        let mh_cutting = match &mh_lookup {
+                            Some(rec) => format!(
+                                "筒节 Φ{:.0}×{:.0} / 盖 Φ{:.0}×{:.0}",
+                                rec.neck_od_mm, rec.neck_thk_mm, rec.flange_od_mm, rec.cover_thk_mm
+                            ),
+                            None => format!("DN{}×{}", fmt(*dn_mm), fmt(*pn_mpa * 10.0)),
+                        };
                         if wants_manhole {
                             let fp = format!(
                                 "{}|DN{}|PN{}|{}|{}",
@@ -2190,12 +2226,8 @@ pub fn collect_part_drawings_with_options(
                                 ),
                                 att.material.clone(),
                                 att_wt,
-                                format!("DN{}×{}", fmt(*dn_mm), fmt(*pn_mpa * 10.0)),
-                                if mh_std.is_empty() {
-                                    "HG/T 21515-2014".to_string()
-                                } else {
-                                    mh_std.clone()
-                                },
+                                mh_cutting,
+                                mh_std_label,
                                 1,
                                 PartBuildSpec::Manhole {
                                     is_handhole: !*is_manhole,

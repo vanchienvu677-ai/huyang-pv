@@ -51,6 +51,9 @@ pub const MANHOLE_MECH_DIM_STANDARDS: &[ManholeMechDimRecord] = &[
         handwheel_od_mm: 200.0,
     },
     ManholeMechDimRecord {
+        // TODO（2026-12 复核）：HG/T 21517-2014 图 2.0.1 DN450 回转盖原图销轴标注
+        // d=24（轴销，勿与螺栓孔混读；轴耳 L=250 亦为机构标注非紧固件），本表
+        // DN450 档录 20 且低于 DN500 档 22，待对机构附录原表逐档复核后统一修正。
         max_dn_mm: 450,
         hinge_ear_len_mm: 48.0,
         hinge_ear_thk_mm: 14.0,

@@ -126,6 +126,11 @@ pub(crate) const fn mh_rec(
 }
 
 /// HG/T 21515~21527-2014 基础人孔表。手孔另见 `HANDHOLE_TABLE_ROWS`。
+/// 勘误记录（2026-12 对原表复核）：PN1.6 各系列行原误录 PN10 钻孔口径
+/// （DN400 16-Φ26 M24 / DN450 20-Φ26 M24），依 HG/T 20592-2009 表 8.2.2-3 与
+/// 续表 8.2.9-4 原表（SO/BL/WN/PL DN400·DN450 PN16 均为 Φ30 M27）统一改
+/// 16-Φ30 M27×16 / 20-Φ30 M27×20；各密封面行螺栓长度与总高 H1 待对
+/// HG/T 21517-2014 表 2.0.2-3 原表逐行复核（TODO）。
 pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
     // --- HG/T 21515-2014 常压人孔 (R-A, FF) ---
     mh_rec(
@@ -467,9 +472,9 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         12.0,
         580.0,
         525.0,
-        26.0,
+        30.0,
         16,
-        "M24×16",
+        "M27×16",
         125.0,
         32.0,
         20.0,
@@ -494,9 +499,9 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         12.0,
         580.0,
         525.0,
-        26.0,
+        30.0,
         16,
-        "M24×16",
+        "M27×16",
         130.0,
         32.0,
         20.0,
@@ -508,6 +513,10 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         "HG/T 20610-2009",
         145.0,
     ),
+    // DN450 PN1.6 RF 行勘误（2026-12 对 HG/T 21517-2014 表 2.0.2-3 原表复核）：
+    // 筒节 Φ480×10（原误录 Φ478×12）、孔 20-Φ30 M27×120（原误录 PN10 钻孔口径
+    // 20-Φ26 M24×130，与 HG/T 20592-2009 表 8.2.2-3 SO/BL DN450 PN16 原表一致）、
+    // 总高 H1=240（原误录 300）。D640/K585 与 PN10 行区分无误。
     mh_rec(
         "HG/T 21517-2014",
         "回转盖带颈平焊法兰人孔",
@@ -517,17 +526,17 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         false,
         450,
         1.6,
-        478.0,
-        12.0,
+        480.0,
+        10.0,
         640.0,
         585.0,
-        26.0,
+        30.0,
         20,
-        "M24×20",
-        130.0,
+        "M27×20",
+        120.0,
         34.0,
         22.0,
-        300.0,
+        240.0,
         380.0,
         68.0,
         670.0,
@@ -535,6 +544,9 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         "HG/T 20610-2009",
         165.0,
     ),
+    // DN450 PN1.6 MFM/TG 行：D/K/孔径/筒节为同一 DN 共通件，孔径随 RF 行同步勘误
+    // （20-Φ30 M27，与 HG/T 20592 SO/BL DN450 PN16 一致）、筒节 Φ480×10；
+    // 螺栓长度与总高 H1 各密封面行原表值待对 HG/T 21517-2014 原表复核（TODO）。
     mh_rec(
         "HG/T 21517-2014",
         "回转盖带颈平焊法兰人孔",
@@ -544,13 +556,13 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         false,
         450,
         1.6,
-        478.0,
-        12.0,
+        480.0,
+        10.0,
         640.0,
         585.0,
-        26.0,
+        30.0,
         20,
-        "M24×20",
+        "M27×20",
         135.0,
         34.0,
         22.0,
@@ -571,13 +583,13 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         false,
         450,
         1.6,
-        478.0,
-        12.0,
+        480.0,
+        10.0,
         640.0,
         585.0,
-        26.0,
+        30.0,
         20,
-        "M24×20",
+        "M27×20",
         140.0,
         34.0,
         22.0,
@@ -928,9 +940,9 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         12.0,
         580.0,
         525.0,
-        26.0,
+        30.0,
         16,
-        "M24×16",
+        "M27×16",
         125.0,
         32.0,
         20.0,
@@ -955,9 +967,9 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         12.0,
         640.0,
         585.0,
-        26.0,
+        30.0,
         20,
-        "M24×20",
+        "M27×20",
         130.0,
         34.0,
         22.0,
@@ -982,9 +994,9 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         12.0,
         640.0,
         585.0,
-        26.0,
+        30.0,
         20,
-        "M24×20",
+        "M27×20",
         135.0,
         34.0,
         22.0,
@@ -1091,9 +1103,9 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         12.0,
         640.0,
         585.0,
-        26.0,
+        30.0,
         20,
-        "M24×20",
+        "M27×20",
         130.0,
         34.0,
         22.0,
@@ -1282,9 +1294,9 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         12.0,
         640.0,
         585.0,
-        26.0,
+        30.0,
         20,
-        "M24×20",
+        "M27×20",
         135.0,
         34.0,
         22.0,
@@ -1336,9 +1348,9 @@ pub const MANHOLE_HANDHOLE_STANDARDS: &[ManholeHandholeRecord] = &[
         12.0,
         640.0,
         585.0,
-        26.0,
+        30.0,
         20,
-        "M24×20",
+        "M27×20",
         135.0,
         34.0,
         22.0,
@@ -2796,5 +2808,59 @@ mod exact_fallback_tests {
         // 快开 DN200 PN1.6（新建手孔对话框默认值）：快开手孔最高 PN6，不得拿盲板手孔行顶替
         assert!(find_handhole(200, 1.6, true).is_none());
         assert!(find_handhole(150, f64::NAN, false).is_none());
+    }
+}
+
+#[cfg(test)]
+mod manhole_drilling_errata_tests {
+    use super::*;
+
+    /// 2026-12 勘误回归：PN1.6 各系列人孔/手孔行不得再录 PN10 钻孔口径
+    /// （DN400 16-Φ26 M24 / DN450 20-Φ26 M24），依 HG/T 20592-2009 表 8.2.2-3
+    /// 与续表 8.2.9-4（SO/BL/WN/PL DN400·DN450 PN16 均为 Φ30 M27）必须为 Φ30 M27；
+    /// PN1.0 行保留 26/M24（与 20592 PN10 原表一致），不得误伤。
+    #[test]
+    fn pn16_manhole_rows_use_pn16_drilling_from_hgt20592() {
+        for r in MANHOLE_HANDHOLE_STANDARDS.iter() {
+            if r.pn_mpa == 1.6 && matches!(r.dn_mm, 400 | 450) {
+                assert_eq!(
+                    r.bolt_hole_dia_mm, 30.0,
+                    "{} DN{} PN1.6 钻孔口径应为 Φ30（HG/T 20592 PN16 原表）",
+                    r.standard, r.dn_mm
+                );
+                assert!(
+                    r.bolt_spec.starts_with("M27"),
+                    "{} DN{} PN1.6 螺栓应为 M27，实际 {}",
+                    r.standard,
+                    r.dn_mm,
+                    r.bolt_spec
+                );
+            }
+            if r.pn_mpa == 1.0 && matches!(r.dn_mm, 400 | 450) {
+                assert_eq!(
+                    r.bolt_hole_dia_mm, 26.0,
+                    "{} DN{} PN1.0 钻孔口径应为 Φ26（PN10 原表），不得被 PN1.6 勘误误伤",
+                    r.standard, r.dn_mm
+                );
+            }
+        }
+    }
+
+    /// 3E-128 C1（DN450 PN1.6 RF）勘误值钉死：D640/K585/20-Φ30 M27×120、
+    /// 筒节 Φ480×10、总高 H1=240（HG/T 21517-2014 表 2.0.2-3 原表复核）。
+    #[test]
+    fn hgt21517_dn450_pn16_rf_row_matches_errata() -> Result<(), Box<dyn std::error::Error>> {
+        let r = find_manhole_handhole_exact(false, Some("21517"), Some("RF"), 450, 1.6)
+            .ok_or("21517 RF 450 PN1.6 应命中")?;
+        assert_eq!(r.flange_od_mm, 640.0);
+        assert_eq!(r.bolt_circle_mm, 585.0);
+        assert_eq!(r.bolt_count, 20);
+        assert_eq!(r.bolt_hole_dia_mm, 30.0);
+        assert_eq!(r.bolt_spec, "M27×20");
+        assert_eq!(r.bolt_length_mm, 120.0);
+        assert_eq!(r.neck_od_mm, 480.0);
+        assert_eq!(r.neck_thk_mm, 10.0);
+        assert_eq!(r.total_height_mm, 240.0);
+        Ok(())
     }
 }
