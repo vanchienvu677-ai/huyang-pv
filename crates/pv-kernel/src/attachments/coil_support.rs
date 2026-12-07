@@ -139,31 +139,37 @@ pub(crate) fn build_coil_support_clips_mesh(
             as f32
             + shell_wall_thickness_mm(parent_kind) as f32;
         let coil_radius = coil_r0 + (coil_r1 - coil_r0) * fraction;
+        let clip_center = if half_pipe {
+            shell_radius + pipe_radius * 0.5
+        } else {
+            coil_radius
+        };
+        let (plate_width, arm_root_offset) = if half_pipe {
+            let radial_shift = clip_center - shell_radius - clip_width * 0.5;
+            (back_width, (radial_shift + back_width).max(0.0))
+        } else {
+            let arm_root_offset = (clip_center - arm_width * 0.5 - shell_radius).max(0.0);
+            (arm_root_offset + 0.5, arm_root_offset)
+        };
         let back = conformal_back_plate(
             parent_kind,
             parent_radius_mm,
             z,
             shell_radius,
-            back_width,
+            plate_width,
             clip_height,
         );
         let base =
             Mat4::from_rotation_z(angle) * Mat4::from_translation(Vec3::new(shell_radius, 0.0, z));
         mesh.append_transformed(&back, base);
 
-        let clip_center = if half_pipe {
-            shell_radius + pipe_radius * 0.5
-        } else {
-            coil_radius
-        };
-        let radial_shift = clip_center - shell_radius - clip_width * 0.5;
         for z_sign in [-1.0_f32, 1.0] {
             mesh.append_transformed(
                 &arm,
                 Mat4::from_rotation_z(angle)
-                    * Mat4::from_translation(Vec3::new(shell_radius + radial_shift, 0.0, z))
+                    * Mat4::from_translation(Vec3::new(shell_radius + arm_root_offset, 0.0, z))
                     * Mat4::from_translation(Vec3::new(
-                        back_width + arm_width * 0.5,
+                        arm_width * 0.5,
                         0.0,
                         z_sign * (clip_height - leg_height) * 0.5,
                     )),
@@ -201,6 +207,48 @@ mod tests {
         let shell_radius = 1012.0_f32;
         assert!(clip.vertices.iter().any(|vertex| {
             (vertex.position[0].hypot(vertex.position[1]) - shell_radius).abs() < 0.01
+        }));
+    }
+
+    #[test]
+    fn full_pipe_clip_bridges_the_shell_to_a_radially_spaced_coil() {
+        let parent = MainComponentKind::Cylinder {
+            inner_diameter_mm: 2000.0,
+            thickness_mm: 12.0,
+            length_mm: 4000.0,
+        };
+        let coil_radius = 1200.0_f32;
+        let shell_radius = 1012.0_f32;
+        let pipe_radius = 38.0_f32;
+        let clip_width = (pipe_radius * 2.0 + 12.0).clamp(56.0, 82.0);
+        let arm_width = (pipe_radius * 2.0 + 14.0).clamp(32.0, clip_width * 0.78);
+        let arm_root = coil_radius - arm_width * 0.5;
+        let clip = build_coil_support_clips_mesh(
+            &parent,
+            1000.0,
+            1000.0,
+            800.0,
+            pipe_radius,
+            &AttachmentExtraSpec {
+                coil_radius_mm: f64::from(coil_radius),
+                coil_inlet_angle_deg: 180.0,
+                sub_mode: "full_pipe".to_string(),
+                coil_support_count: 1,
+                ..Default::default()
+            },
+            160.0,
+        );
+
+        assert!(clip.vertices.iter().any(|vertex| {
+            (vertex.position[0].hypot(vertex.position[1]) - shell_radius).abs() < 0.01
+        }));
+        assert!(
+            clip.vertices
+                .iter()
+                .any(|vertex| { (vertex.position[0] - arm_root).abs() < 0.01 })
+        );
+        assert!(clip.vertices.iter().any(|vertex| {
+            vertex.position[0] >= arm_root + 0.4 && vertex.position[0] <= arm_root + 0.6
         }));
     }
 }

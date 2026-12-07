@@ -191,7 +191,7 @@ pub(crate) fn dished_head_profiles(spec: DishedHeadProfileSpec) -> HeadProfiles 
 
 /// Offset a sampled outer meridional contour inward by a constant normal distance.
 pub(crate) fn offset_profile_inward(profile: &[(f32, f32)], distance: f32) -> Vec<(f32, f32)> {
-    profile
+    let offset = profile
         .iter()
         .enumerate()
         .map(|(index, &(radius, z))| {
@@ -217,5 +217,23 @@ pub(crate) fn offset_profile_inward(profile: &[(f32, f32)], distance: f32) -> Ve
                 z - distance * outward_normal.1,
             )
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let mut clipped = Vec::with_capacity(offset.len());
+    for point in offset {
+        if point.0 > 0.0 {
+            clipped.push(point);
+            continue;
+        }
+        if let Some(&(previous_radius, previous_z)) = clipped.last()
+            && previous_radius > 0.0
+        {
+            let fraction =
+                (previous_radius / (previous_radius - point.0).max(1e-6)).clamp(0.0, 1.0);
+            clipped.push((0.0, previous_z + (point.1 - previous_z) * fraction));
+        } else if clipped.is_empty() {
+            clipped.push((0.0, point.1));
+        }
+        break;
+    }
+    clipped
 }
