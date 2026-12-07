@@ -1,5 +1,4 @@
 //! 车间制造图 / 展开排板与下料图 DXF (AC1009 R12) 生成引擎
-//!
 //! 面向下料、卷板、开孔、组对与无损检测车间，独立输出带 GB/T 14689 标准图框与标题栏的制造图：
 //! 1. 筒体 + 裙座全展开排板图（按钢板幅宽自动分圈、标注 A/B 类纵环缝与错缝距离 ≥300mm）；
 //! 2. 精确开孔展开投影（采用柱-柱相贯线 `ΔS = R·asin(r·cosφ/R), ΔZ = r·sinφ` 绘出含 DN1800 大开孔马鞍轮廓）；
@@ -374,6 +373,8 @@ struct TubesheetBlankItem {
     tube_od_mm: f64,
     tube_pitch_mm: f64,
     hole_count: u32,
+    // 共享孔表成孔明细（孔位+成孔直径；None = 无管束附件，退回示意网格口径）
+    hole_table: Option<(Vec<(f64, f64)>, f64)>,
 }
 
 /// 条料/扁钢类下料件（螺旋抗风板 / 补强扁钢）
@@ -437,11 +438,8 @@ pub fn build_fabrication_sheet(
     // 估算 2 行排板网格所需总宽高（模型空间 mm）
     let gap_x = 1200.0;
     let gap_y = 1800.0;
-    let cols_per_row = if courses.len() > 3 {
-        courses.len().div_ceil(2)
-    } else {
-        courses.len().max(1)
-    };
+    let n = courses.len();
+    let cols_per_row = if n > 3 { n.div_ceil(2) } else { n.max(1) };
     let mut row0_w = 0.0_f64;
     let mut row0_h = 0.0_f64;
     let mut row1_w = 0.0_f64;

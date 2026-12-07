@@ -10,6 +10,11 @@ use pv_kernel::EvaluatedScene;
 use pv_model::{AttachmentKind, MainComponent, MainComponentKind, PvDocument};
 use std::f64::consts::PI;
 
+/// 条件图文本便捷入口（层固定 `PV_TEXT`、旋转 0，收拢 9 参调用样板）
+fn put_text(sheet: &mut DrawingSheet, x: f64, y: f64, h: f64, s: impl Into<String>) {
+    sheet.add_text("PV_TEXT", x, y, h, 0.0, TextAlign::Center, s);
+}
+
 pub(super) fn collect_fabrication_items(
     doc: &PvDocument,
     scene: &EvaluatedScene,
@@ -293,6 +298,8 @@ pub(super) fn collect_fabrication_items(
                     tube_pitch_mm,
                     hole_count,
                 } => {
+                    // 孔位与孔径统一取共享孔表（与内核布管 / 部件图全链路同源）
+                    let ts_table = doc.first_tube_hole_table();
                     tubesheets.push(TubesheetBlankItem {
                         name: mc.name.clone(),
                         material: mc.material.clone(),
@@ -301,6 +308,7 @@ pub(super) fn collect_fabrication_items(
                         tube_od_mm: *tube_od_mm,
                         tube_pitch_mm: *tube_pitch_mm,
                         hole_count: *hole_count,
+                        hole_table: ts_table.map(|t| (t.drilled_points(), t.drilled_dia_mm)),
                     });
                 }
                 _ => {}
@@ -357,27 +365,13 @@ pub(super) fn draw_cone_sector_blank(
         );
     }
     let mid_y = cy + 0.5 * (ri + ro);
-    sheet.add_text(
-        "PV_TEXT",
-        cx,
-        mid_y + text_h * 0.5,
-        text_h * 0.82,
-        0.0,
-        TextAlign::Center,
-        format!("{} 锥壳扇形下料", cb.name),
+    let t1 = format!("{} 锥壳扇形下料", cb.name);
+    put_text(sheet, cx, mid_y + text_h * 0.5, text_h * 0.82, t1);
+    let t2 = format!(
+        "R={:.0}/r={:.0} θ={:.1}° δ={:.0} {}",
+        cb.r_out_mm, cb.r_in_mm, cb.sweep_deg, cb.thickness_mm, cb.material
     );
-    sheet.add_text(
-        "PV_TEXT",
-        cx,
-        mid_y - text_h * 1.0,
-        text_h * 0.72,
-        0.0,
-        TextAlign::Center,
-        format!(
-            "R={:.0}/r={:.0} θ={:.1}° δ={:.0} {}",
-            cb.r_out_mm, cb.r_in_mm, cb.sweep_deg, cb.thickness_mm, cb.material
-        ),
-    );
+    put_text(sheet, cx, mid_y - text_h * 1.0, text_h * 0.72, t2);
 }
 
 pub(super) fn draw_tubesheet_layout_blank(
@@ -396,55 +390,60 @@ pub(super) fn draw_tubesheet_layout_blank(
     sheet.add_line("PV_CENTER", cx - ro - 80.0, cy, cx + ro + 80.0, cy);
     sheet.add_line("PV_CENTER", cx, cy - ro - 80.0, cx, cy + ro + 80.0);
 
-    let pitch = tb.tube_pitch_mm.max(16.0);
-    let hole_r = (tb.tube_od_mm * 0.5).clamp(4.0, pitch * 0.42);
-    let row_dy = pitch * 0.866_025_4;
-    let max_rows = ((dl_r / row_dy).floor() as i32).min(12);
-    let mut drawn = 0_usize;
-    'holes: for ry_idx in -max_rows..=max_rows {
-        let y = (ry_idx as f64) * row_dy;
-        let x_off = if ry_idx.rem_euclid(2) != 0 {
-            pitch * 0.5
-        } else {
-            0.0
-        };
-        let max_cols = ((dl_r / pitch).floor() as i32).min(12);
-        for rx_idx in -max_cols..=max_cols {
-            let x = (rx_idx as f64) * pitch + x_off;
-            if x.hypot(y) + hole_r <= dl_r {
-                sheet.add_circle("PV_HIDDEN", cx + x, cy + y, hole_r);
-                drawn += 1;
-                if drawn >= 96 {
-                    break 'holes;
+    // 管孔：优先按共享孔表全量绘制（与内核布管 / 部件图同源，无 96 孔截断）；
+    // 无管束附件时退回 30° 正三角示意网格
+    if let Some((points, drilled_dia)) = tb
+        .hole_table
+        .as_ref()
+        .filter(|(points, _)| !points.is_empty())
+    {
+        let hole_r = (drilled_dia * 0.5).max(2.0);
+        for &(hx, hy) in points {
+            sheet.add_circle("PV_HIDDEN", cx + hx, cy + hy, hole_r);
+        }
+    } else {
+        let pitch = tb.tube_pitch_mm.max(16.0);
+        let hole_r = (tb.tube_od_mm * 0.5).clamp(4.0, pitch * 0.42);
+        let row_dy = pitch * 0.866_025_4;
+        let max_rows = ((dl_r / row_dy).floor() as i32).min(12);
+        let mut drawn = 0_usize;
+        'holes: for ry_idx in -max_rows..=max_rows {
+            let y = (ry_idx as f64) * row_dy;
+            let x_off = if ry_idx.rem_euclid(2) != 0 {
+                pitch * 0.5
+            } else {
+                0.0
+            };
+            let max_cols = ((dl_r / pitch).floor() as i32).min(12);
+            for rx_idx in -max_cols..=max_cols {
+                let x = (rx_idx as f64) * pitch + x_off;
+                if x.hypot(y) + hole_r <= dl_r {
+                    sheet.add_circle("PV_HIDDEN", cx + x, cy + y, hole_r);
+                    drawn += 1;
+                    if drawn >= 96 {
+                        break 'holes;
+                    }
                 }
             }
         }
     }
 
-    sheet.add_text(
-        "PV_TEXT",
-        cx,
-        cy - ro - text_h * 1.8,
-        text_h * 0.82,
-        0.0,
-        TextAlign::Center,
-        format!(
-            "{} 管板布管下料 Φ{:.0}×δ{:.0}",
-            tb.name, tb.outer_diameter_mm, tb.thickness_mm
-        ),
+    let t1 = format!(
+        "{} 管板布管下料 Φ{:.0}×δ{:.0}",
+        tb.name, tb.outer_diameter_mm, tb.thickness_mm
     );
-    sheet.add_text(
-        "PV_TEXT",
-        cx,
-        cy - ro - text_h * 3.4,
-        text_h * 0.72,
-        0.0,
-        TextAlign::Center,
-        format!(
-            "管孔Φ{:.0} 管距{:.0} 共{}孔 {}",
-            tb.tube_od_mm, tb.tube_pitch_mm, tb.hole_count, tb.material
-        ),
+    put_text(sheet, cx, cy - ro - text_h * 1.8, text_h * 0.82, t1);
+    let (drilled_lbl, hole_total) = tb
+        .hole_table
+        .as_ref()
+        .map_or((tb.tube_od_mm, tb.hole_count), |(pts, dia)| {
+            (*dia, pts.len() as u32)
+        });
+    let t2 = format!(
+        "管孔Φ{drilled_lbl:.1} 管距{:.0} 共{hole_total}孔 {}",
+        tb.tube_pitch_mm, tb.material
     );
+    put_text(sheet, cx, cy - ro - text_h * 3.4, text_h * 0.72, t2);
 }
 
 pub(super) fn draw_strip_blank(
@@ -465,27 +464,12 @@ pub(super) fn draw_strip_blank(
     sheet.add_line("PV_OUTLINE", bx + w, by + h, bx, by + h);
     sheet.add_line("PV_OUTLINE", bx, by + h, bx, by);
 
-    sheet.add_text(
-        "PV_TEXT",
-        cx,
-        cy + text_h * 0.4,
-        text_h * 0.82,
-        0.0,
-        TextAlign::Center,
-        &sb.name,
+    put_text(sheet, cx, cy + text_h * 0.4, text_h * 0.82, &sb.name);
+    let lbl = format!(
+        "{}条 {:.0}×{:.0} L={:.0}mm {} ({})",
+        sb.count, sb.width_mm, sb.thickness_mm, sb.length_mm, sb.material, sb.process_note
     );
-    sheet.add_text(
-        "PV_TEXT",
-        cx,
-        cy - text_h * 1.1,
-        text_h * 0.76,
-        0.0,
-        TextAlign::Center,
-        format!(
-            "{}条 {:.0}×{:.0} L={:.0}mm {} ({})",
-            sb.count, sb.width_mm, sb.thickness_mm, sb.length_mm, sb.material, sb.process_note
-        ),
-    );
+    put_text(sheet, cx, cy - text_h * 1.1, text_h * 0.76, lbl);
 }
 
 pub(super) fn collect_course_openings(

@@ -73,21 +73,31 @@ pub struct TubeBundleSpec {
 pub fn solve_tube_layout(spec: &TubeBundleSpec) -> TubeLayoutResult {
     let r_limit = (spec.outer_limit_dia_mm * 0.5).max(10.0) as f32;
     let tube_r = (spec.tube_od_mm * 0.5).max(1.0) as f32;
-    let pitch = (spec.pitch_mm as f32).max(tube_r * 2.0 + 0.5);
-    let max_center_r = (r_limit - tube_r).max(0.0);
-    let max_center_r2 = max_center_r * max_center_r;
 
-    // 分程槽道半宽：U 形管强制满足 GB/T 151-2014 最小弯曲半径 R_min >= 2 * d_o
-    let min_u_radius = (spec.u_bend_min_radius_mm.max(2.0 * spec.tube_od_mm)) as f32;
-    let lane_half_y: f32 = match spec.bundle_kind {
-        TubeBundleKind::UTube => min_u_radius.max(pitch * 0.6),
-        TubeBundleKind::FixedTubesheet => {
-            if spec.pass_partition_lanes > 0 {
-                (pitch * 0.45).max(tube_r + 6.0)
-            } else {
-                0.0
-            }
-        }
+    // 分程槽道半宽与基准网格：统一消费 pv-model 共享孔表生成器（全链路唯一口径，
+    // 与部件图 / 下料展开图 / 正式 BOM 逐位一致）
+    let lane_half_y = pv_model::pass_lane_half_width_mm(
+        spec.bundle_kind,
+        spec.pitch_mm,
+        spec.tube_od_mm,
+        spec.pass_partition_lanes,
+        spec.u_bend_min_radius_mm,
+    ) as f32;
+    let grid_points = |pass_lanes: u32| -> Vec<TubeCenter> {
+        pv_model::generate_grid_points(&pv_model::TubeGridSpec {
+            pattern: spec.layout_pattern,
+            pitch_mm: spec.pitch_mm,
+            outer_limit_dia_mm: spec.outer_limit_dia_mm,
+            tube_od_mm: spec.tube_od_mm,
+            lane_half_y_mm: f64::from(lane_half_y),
+            pass_lanes,
+        })
+        .into_iter()
+        .map(|p| TubeCenter {
+            x_mm: p.x_mm as f32,
+            y_mm: p.y_mm as f32,
+        })
+        .collect()
     };
 
     let mut straight_tubes = Vec::new();
@@ -95,28 +105,11 @@ pub fn solve_tube_layout(spec: &TubeBundleSpec) -> TubeLayoutResult {
 
     match spec.bundle_kind {
         TubeBundleKind::FixedTubesheet => {
-            generate_grid_points(
-                spec.layout_pattern,
-                pitch,
-                max_center_r,
-                max_center_r2,
-                lane_half_y,
-                spec.pass_partition_lanes,
-                &mut straight_tubes,
-            );
+            straight_tubes = grid_points(spec.pass_partition_lanes);
         }
         TubeBundleKind::UTube => {
             // U 形管关于 Y=0 对称布管：先在上半平面（y >= lane_half_y）布点，再镜像到下半平面成对
-            let mut upper = Vec::new();
-            generate_grid_points(
-                spec.layout_pattern,
-                pitch,
-                max_center_r,
-                max_center_r2,
-                lane_half_y,
-                1,
-                &mut upper,
-            );
+            let upper = grid_points(1);
             for pt in upper {
                 if pt.y_mm >= lane_half_y - 1e-3 {
                     straight_tubes.push(TubeCenter {
@@ -243,112 +236,6 @@ pub fn compute_pass_balance_and_groove_area(
         per_pass_counts,
         max_imbalance_pct,
         partition_groove_area_mm2: groove_area,
-    }
-}
-
-fn generate_grid_points(
-    pattern: TubeLayoutPattern,
-    pitch: f32,
-    max_center_r: f32,
-    max_center_r2: f32,
-    lane_half_y: f32,
-    pass_lanes: u32,
-    out: &mut Vec<TubeCenter>,
-) {
-    let cos30 = 0.866_025_4_f32;
-    let inv_sqrt2 = std::f32::consts::FRAC_1_SQRT_2;
-
-    match pattern {
-        TubeLayoutPattern::Triangular30 => {
-            let dy = pitch * cos30;
-            let max_rows = (max_center_r / dy).ceil() as i32;
-            let max_cols = (max_center_r / pitch).ceil() as i32;
-            for row in -max_rows..=max_rows {
-                let y = row as f32 * dy;
-                if lane_half_y > 0.0 && y.abs() < lane_half_y {
-                    continue;
-                }
-                let shift = if row.rem_euclid(2) == 1 {
-                    pitch * 0.5
-                } else {
-                    0.0
-                };
-                for col in -max_cols..=max_cols {
-                    let x = col as f32 * pitch + shift;
-                    if pass_lanes >= 2 && lane_half_y > 0.0 && x.abs() < lane_half_y {
-                        continue;
-                    }
-                    if x * x + y * y <= max_center_r2 {
-                        out.push(TubeCenter { x_mm: x, y_mm: y });
-                    }
-                }
-            }
-        }
-        TubeLayoutPattern::RotatedTriangular60 => {
-            let dx = pitch * cos30;
-            let max_cols = (max_center_r / dx).ceil() as i32;
-            let max_rows = (max_center_r / pitch).ceil() as i32;
-            for col in -max_cols..=max_cols {
-                let x = col as f32 * dx;
-                if pass_lanes >= 2 && lane_half_y > 0.0 && x.abs() < lane_half_y {
-                    continue;
-                }
-                let shift = if col.rem_euclid(2) == 1 {
-                    pitch * 0.5
-                } else {
-                    0.0
-                };
-                for row in -max_rows..=max_rows {
-                    let y = row as f32 * pitch + shift;
-                    if lane_half_y > 0.0 && y.abs() < lane_half_y {
-                        continue;
-                    }
-                    if x * x + y * y <= max_center_r2 {
-                        out.push(TubeCenter { x_mm: x, y_mm: y });
-                    }
-                }
-            }
-        }
-        TubeLayoutPattern::Square90 => {
-            let max_n = (max_center_r / pitch).ceil() as i32;
-            for row in -max_n..=max_n {
-                let y = row as f32 * pitch;
-                if lane_half_y > 0.0 && y.abs() < lane_half_y {
-                    continue;
-                }
-                for col in -max_n..=max_n {
-                    let x = col as f32 * pitch;
-                    if pass_lanes >= 2 && lane_half_y > 0.0 && x.abs() < lane_half_y {
-                        continue;
-                    }
-                    if x * x + y * y <= max_center_r2 {
-                        out.push(TubeCenter { x_mm: x, y_mm: y });
-                    }
-                }
-            }
-        }
-        TubeLayoutPattern::RotatedSquare45 => {
-            let step = pitch * inv_sqrt2;
-            let max_n = (max_center_r / step).ceil() as i32;
-            for row in -max_n..=max_n {
-                let y = row as f32 * step;
-                if lane_half_y > 0.0 && y.abs() < lane_half_y {
-                    continue;
-                }
-                for col in -max_n..=max_n {
-                    if (row + col).rem_euclid(2) != 0 {
-                        continue;
-                    }
-                    let x = col as f32 * step;
-                    if pass_lanes >= 2 && lane_half_y > 0.0 && x.abs() < lane_half_y {
-                        continue;
-                    }
-                    if x * x + y * y <= max_center_r2 {
-                        out.push(TubeCenter { x_mm: x, y_mm: y });
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -991,18 +878,17 @@ mod tests {
                 (193.0, 25.0),
                 (687.8, 48.0),
             ] {
+                // 与 solve_tube_layout 同口径：管心距下限 = od + 0.5（共享生成器内部钳制）
+                let pitch = pitch.max(25.0 + 0.5);
                 let max_center_r = limit_dia * 0.5 - 25.0 * 0.5;
-                let max_center_r2 = max_center_r * max_center_r;
-                let mut out = Vec::new();
-                generate_grid_points(
+                let out = pv_model::generate_grid_points(&pv_model::TubeGridSpec {
                     pattern,
-                    pitch,
-                    max_center_r,
-                    max_center_r2,
-                    0.0,
-                    0,
-                    &mut out,
-                );
+                    pitch_mm: f64::from(pitch),
+                    outer_limit_dia_mm: f64::from(limit_dia),
+                    tube_od_mm: 25.0,
+                    lane_half_y_mm: 0.0,
+                    pass_lanes: 0,
+                });
                 let counted = pv_model::count_holes_within(
                     f64::from(max_center_r),
                     pattern,

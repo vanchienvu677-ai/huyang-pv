@@ -1,5 +1,4 @@
 //! L3 工业数字化交付导出引擎（STEP AP214 & AutoCAD R12 AC1009 DXF）
-//!
 //! 严格遵循 HuyangPV L0→L5 分层门禁：
 //! - 仅依赖 L0~L2（`pv-geom` / `pv-standards` / `pv-model` / `pv-lining` / `pv-kernel` / `pv-calc`）
 //! - 严禁依赖同层 L3 crate（`pv-fab-quote` / `pv-viewport` / `pv-storage`）与任何 GUI/GPU 库
@@ -57,6 +56,7 @@ pub use dxf::{
     export_selected_part_drawings, export_selected_part_drawings_with_compliance,
     export_visible_projection_dxf_to_file, export_visible_projection_dxf_to_string,
     extract_foundation_load_summary, extract_welding_detail_params, roman_detail_index,
+    saddle_anchor_bolt_holes, saddle_moment_reactions_kn,
 };
 pub use error::ExportError;
 pub use excel::{export_tech_spec_xlsx_to_bytes, export_tech_spec_xlsx_to_file};

@@ -1,5 +1,7 @@
 //! 卧式鞍座三段式参数对话框（NB/T 47065.1-2018；表驱动骨架 + 型式选择器试点件）
 
+mod pair;
+
 use super::*;
 use crate::dialog_helpers::{
     TypeDiagramParams, gh_conformance_banner_ui, gh_validation_banner, override_banner_ui,
@@ -8,113 +10,21 @@ use crate::dialog_helpers::{
 };
 use pv_standards::{SaddleActual, check_saddle_conformance, saddle_field_spec_group};
 
-/// 纯函数：根据父筒体长与首座鞍座轴向位置计算对侧对称位置（避免右端定位时反推回同侧）
-#[must_use]
-pub(crate) fn compute_symmetric_saddle_axial(parent_length_mm: f64, axial_offset_mm: f64) -> f64 {
-    let len = if parent_length_mm > 100.0 {
-        parent_length_mm
-    } else {
-        4000.0
-    };
-    let sym = (len - axial_offset_mm).clamp(0.0, len);
-    if (sym - axial_offset_mm).abs() < 400.0 {
-        if axial_offset_mm <= len * 0.5 {
-            (axial_offset_mm + 400.0).min(len)
-        } else {
-            (axial_offset_mm - 400.0).max(0.0)
-        }
-    } else {
-        sym
-    }
-}
-
-/// 纯函数：根据鞍座弹窗参数生成提交命令；若勾选对称成对，在新建态同时生成配对固定端(F)/滑动端(S)鞍座
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_saddle_submit_commands(
-    parent_id: NodeId,
-    parent_length_mm: f64,
-    edit_id: Option<NodeId>,
-    name: &str,
-    material: &str,
-    axial_offset_mm: f64,
-    center_height_mm: f64,
-    wrap_angle_deg: f64,
-    width_mm: f64,
-    spec: &SaddleDetailSpec,
-    symmetric_pair: bool,
-) -> (Option<EngineCommand>, Vec<EngineCommand>) {
-    let kind = AttachmentKind::Saddle {
-        axial_offset_mm,
-        center_height_mm,
-        wrap_angle_deg,
-        width_mm,
-        spec: spec.clone(),
-    };
-    if let Some(id) = edit_id {
-        return (
-            Some(EngineCommand::UpdateAttachment {
-                node_id: id,
-                name: name.to_string(),
-                material: material.to_string(),
-                kind,
-            }),
-            Vec::new(),
-        );
-    }
-    if !symmetric_pair {
-        return (
-            Some(EngineCommand::AttachToMain {
-                parent_main_id: parent_id,
-                name: name.to_string(),
-                material: material.to_string(),
-                kind,
-                visual: PartVisual::rgb(138, 184, 52),
-            }),
-            Vec::new(),
-        );
-    }
-    let strip_suffix = name
-        .trim()
-        .trim_end_matches("-F")
-        .trim_end_matches("-S")
-        .trim_end_matches("(F)")
-        .trim_end_matches("(S)")
-        .trim();
-    let first_name = if spec.is_sliding {
-        format!("{strip_suffix}-S")
-    } else {
-        format!("{strip_suffix}-F")
-    };
-    let mut mirror_spec = spec.clone();
-    mirror_spec.is_sliding = !spec.is_sliding;
-    let second_name = if mirror_spec.is_sliding {
-        format!("{strip_suffix}-S")
-    } else {
-        format!("{strip_suffix}-F")
-    };
-    let mirror_axial = compute_symmetric_saddle_axial(parent_length_mm, axial_offset_mm);
-    let mirror_kind = AttachmentKind::Saddle {
-        axial_offset_mm: mirror_axial,
-        center_height_mm,
-        wrap_angle_deg,
-        width_mm,
-        spec: mirror_spec,
-    };
-    let cmd1 = EngineCommand::AttachToMain {
-        parent_main_id: parent_id,
-        name: first_name,
-        material: material.to_string(),
-        kind,
-        visual: PartVisual::rgb(138, 184, 52),
-    };
-    let cmd2 = EngineCommand::AttachToMain {
-        parent_main_id: parent_id,
-        name: second_name,
-        material: material.to_string(),
-        kind: mirror_kind,
-        visual: PartVisual::rgb(138, 184, 52),
-    };
-    (Some(cmd1), vec![cmd2])
+/// 母壳筒体壁厚 δ（鞍座轴线高 H 以含壁厚外径 Do=Di+2δ 为口径；非筒体段回退 14mm）
+fn parent_shell_thickness_mm(
+    app: &PvStudioApp,
+    pctx: Option<&crate::dialog_helpers::ParentMountContext>,
+) -> f64 {
+    pctx.and_then(|p| {
+        app.engine
+            .current()
+            .and_then(|t| t.doc.find_main(p.parent_id))
+    })
+    .and_then(|mc| match mc.kind {
+        MainComponentKind::Cylinder { thickness_mm, .. } => Some(thickness_mm),
+        _ => None,
+    })
+    .unwrap_or(14.0)
 }
 
 #[allow(unused_mut, unused_variables)]
@@ -163,6 +73,8 @@ pub(super) fn try_show_saddle_dialog(
             .as_ref()
             .map(|p| p.parent_di_mm)
             .unwrap_or_else(|| app.suggested_diameter_mm());
+        // 鞍座轴线高 H 的核对口径：含壁厚外径 Do = Di + 2δ（H = Do/2 + h，非 Di/2 + h）
+        let init_shell_thk = parent_shell_thickness_mm(app, pctx.as_ref());
         let init_ang = if *wrap_angle_deg >= 135.0 { 150 } else { 120 };
         let init_std_sad = StandardsCatalog::find_saddle(
             spec.saddle_type.trim(),
@@ -172,7 +84,9 @@ pub(super) fn try_show_saddle_dialog(
         let init_sad_dev = check_saddle_conformance(
             init_std_sad,
             SaddleActual {
-                axis_height_h_mm: Some((*center_height_mm - init_di * 0.5).max(0.0)),
+                axis_height_h_mm: Some(
+                    (*center_height_mm - (init_di + 2.0 * init_shell_thk) * 0.5).max(0.0),
+                ),
                 wrap_angle_deg: Some(*wrap_angle_deg),
                 base_plate_len_b1_mm: Some(*width_mm),
                 base_plate_width_b2_mm: None,
@@ -243,7 +157,9 @@ pub(super) fn try_show_saddle_dialog(
                     let sad_conf = check_saddle_conformance(
                         std_sad,
                         SaddleActual {
-                            axis_height_h_mm: Some((*center_height_mm - parent_di * 0.5).max(0.0)),
+                            axis_height_h_mm: Some(
+                                (*center_height_mm - (parent_di + 2.0 * shell_thk) * 0.5).max(0.0),
+                            ),
                             wrap_angle_deg: Some(*wrap_angle_deg),
                             base_plate_len_b1_mm: Some(*width_mm),
                             base_plate_width_b2_mm: None,
@@ -295,7 +211,7 @@ pub(super) fn try_show_saddle_dialog(
                                         .on_hover_text("按当前筒体内径与包角一键填充 NB/T 47065.1 标准鞍座尺寸")
                                         .clicked()
                                 {
-                                    *center_height_mm = parent_di * 0.5 + rec.axis_height_h;
+                                    *center_height_mm = (parent_di + 2.0 * shell_thk) * 0.5 + rec.axis_height_h;
                                     *width_mm = rec.base_plate_len_b1;
                                     let end_code = if spec.is_sliding { "S" } else { "F" };
                                     *name = format!("{} {}-{}", rec.saddle_type.as_str(), rec.dn_mm, end_code);
@@ -366,7 +282,8 @@ pub(super) fn try_show_saddle_dialog(
                             if show_std_sheet {
                                 let tab_uid = app.engine.current().map_or(0, |t| t.tab_uid);
                                 let vessel_od_mm = parent_di + 2.0 * shell_thk;
-                                let saddle_height_mm = (*center_height_mm - parent_di * 0.5).max(100.0);
+                                let saddle_height_mm =
+                                    (*center_height_mm - vessel_od_mm * 0.5).max(100.0);
                                 let base_plate_width_b2_mm = std_sad
                                     .map(|s| s.base_plate_width_b2)
                                     .unwrap_or((parent_di * 0.85).max(*width_mm + 120.0));
@@ -532,7 +449,7 @@ pub(super) fn try_show_saddle_dialog(
                                             .map(|p| p.parent_length_mm)
                                             .filter(|l| *l > 100.0)
                                             .unwrap_or(4000.0);
-                                        let mirror_x = compute_symmetric_saddle_axial(
+                                        let mirror_x = pair::compute_symmetric_saddle_axial(
                                             parent_len_show,
                                             *axial_offset_mm,
                                         );
@@ -542,6 +459,16 @@ pub(super) fn try_show_saddle_dialog(
                                             format!(
                                                 "同步生成对称鞍座（自动配 F+S，对侧切线端 X={mirror_x:.0}mm）"
                                             ),
+                                        );
+                                        ui.end_row();
+                                    } else if let Some(gid) = spec.pair_group_id.as_deref() {
+                                        ui.label("成组联动:");
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "已绑定对组 {gid}（保存时共享 H/b1/α/型式/材质原子同步）"
+                                            ))
+                                            .size(10.5)
+                                            .color(theme::WORKSHOP_GREEN),
                                         );
                                         ui.end_row();
                                     }
@@ -673,21 +600,38 @@ pub(super) fn try_show_saddle_dialog(
                     .map(|p| p.parent_length_mm)
                     .filter(|l| *l > 100.0)
                     .unwrap_or(4000.0);
-                let (first_cmd, more_cmds) = build_saddle_submit_commands(
-                    pid,
-                    p_len,
-                    *edit_id,
-                    name,
-                    material,
-                    *axial_offset_mm,
-                    *center_height_mm,
-                    *wrap_angle_deg,
-                    *width_mm,
-                    spec,
-                    symmetric_pair,
-                );
-                submit_cmd = first_cmd;
-                extra_cmds.extend(more_cmds);
+                // 编辑态优先尝试成组联动事务（同组配对鞍座共享字段原子同步）
+                let pair_tx = (*edit_id).and_then(|eid| {
+                    app.engine.current().and_then(|t| {
+                        let kind_new = AttachmentKind::Saddle {
+                            axial_offset_mm: *axial_offset_mm,
+                            center_height_mm: *center_height_mm,
+                            wrap_angle_deg: *wrap_angle_deg,
+                            width_mm: *width_mm,
+                            spec: spec.clone(),
+                        };
+                        pair::build_pair_edit_transaction(&t.doc, eid, name, material, &kind_new)
+                    })
+                });
+                if let Some(tx) = pair_tx {
+                    submit_cmd = Some(tx);
+                } else {
+                    let (first_cmd, more_cmds) = pair::build_saddle_submit_commands(
+                        pid,
+                        p_len,
+                        *edit_id,
+                        name,
+                        material,
+                        *axial_offset_mm,
+                        *center_height_mm,
+                        *wrap_angle_deg,
+                        *width_mm,
+                        spec,
+                        symmetric_pair,
+                    );
+                    submit_cmd = first_cmd;
+                    extra_cmds.extend(more_cmds);
+                }
             }
             if act == DialogAction::ConfirmAndContinue {
                 *axial_offset_mm += 2000.0;
@@ -822,90 +766,5 @@ mod route_claim_tests {
         out.textures_delta.clear();
         assert!(claimed, "鞍座弹窗打开时处理器必须认领路由（返回 true）");
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod t2c_saddle_tests {
-    use super::*;
-
-    #[test]
-    fn test_saddle_symmetric_pair_generates_fixed_and_sliding() {
-        let spec = SaddleDetailSpec {
-            saddle_type: "BI".to_string(),
-            is_sliding: false,
-            ..Default::default()
-        };
-
-        let (first, extra) = build_saddle_submit_commands(
-            100,
-            5000.0,
-            None,
-            "BI 1600-F",
-            "Q235B",
-            800.0,
-            1100.0,
-            120.0,
-            250.0,
-            &spec,
-            true,
-        );
-        assert!(first.is_some());
-        assert_eq!(
-            extra.len(),
-            1,
-            "勾选对称生成时应同时生成固定端与滑动端两台鞍座"
-        );
-
-        let is_valid_pair = matches!(
-            (&first, extra.first()),
-            (
-                Some(EngineCommand::AttachToMain { .. }),
-                Some(EngineCommand::AttachToMain { .. }),
-            )
-        );
-        assert!(is_valid_pair, "返回的不是对称 Saddle AttachToMain 命令对");
-        if let (
-            Some(EngineCommand::AttachToMain {
-                name: n1,
-                kind:
-                    AttachmentKind::Saddle {
-                        axial_offset_mm: ax1,
-                        spec: s1,
-                        ..
-                    },
-                ..
-            }),
-            Some(EngineCommand::AttachToMain {
-                name: n2,
-                kind:
-                    AttachmentKind::Saddle {
-                        axial_offset_mm: ax2,
-                        spec: s2,
-                        ..
-                    },
-                ..
-            }),
-        ) = (first, extra.first())
-        {
-            assert!(!s1.is_sliding, "首座应为固定端 (F)");
-            assert!(s2.is_sliding, "对称鞍座应自动配为滑动端 (S)");
-            assert!(
-                n1.ends_with("-F") && n2.ends_with("-S"),
-                "命名须含 -F/-S：{n1} vs {n2}"
-            );
-            assert!((ax1 - 800.0).abs() < 1e-6);
-            assert!(
-                (*ax2 - 4200.0).abs() < 1e-6,
-                "对称端距另一端切线应等于 A=800mm (即 L-A=4200mm)，实际 {ax2}"
-            );
-        }
-
-        // 右半侧定位（L=5000, X=4200）时对称鞍座应落回左端 X=800
-        let right_sym = compute_symmetric_saddle_axial(5000.0, 4200.0);
-        assert!(
-            (right_sym - 800.0).abs() < 1e-6,
-            "右端定位 X=4200 时对侧鞍座应位于 800mm，实际 {right_sym}"
-        );
     }
 }

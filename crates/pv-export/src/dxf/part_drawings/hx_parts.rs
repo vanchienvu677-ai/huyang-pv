@@ -87,44 +87,44 @@ pub(super) fn build_tubesheet_part_sheet(
             )
         })
         .unwrap_or((25.0, 32.0, true));
-
-    // TI 级整支独立判定（main 引入的换热器等级分支），其余级别走精确匹配核
+    // 布管孔位：统一消费共享孔表（与内核布管 / 下料展开 / 正式 BOM 全链路同源，
+    // 消灭部件图自带网格的 220 孔截断与排列口径分歧）；无管束附件时退回局部网格
+    // TI 级整支独立判定 → I 级精确核 → 其余 II 级：统一消费 pv-model 共享级别解析
     // （历史 contains("I级") 会把 II级/III级 误判为 I级）
-    let grade_upper = ts_meta.tubesheet_grade.trim().to_ascii_uppercase();
-    let grade = if matches!(grade_upper.as_str(), "TI" | "TI级" | "TI 级") {
-        TubeBundleGrade::GradeTI
-    } else if pv_model::tubesheet_grade_label_is_first_class(&ts_meta.tubesheet_grade) {
-        TubeBundleGrade::GradeI
-    } else {
-        TubeBundleGrade::GradeII
-    };
+    let grade = pv_model::bundle_grade_from_label(&ts_meta.tubesheet_grade);
     let hole = bundle
         .filter(|_| standard == GB151_CURRENT_STANDARD)
         .and_then(|_| find_gb151_tubesheet_hole_tolerance(tube_od, grade));
-
-    let dy = if is_tri { pitch * 0.866_025_4 } else { pitch };
-    let max_rows = ((r_otl / dy).ceil() as i32).min(12);
-    let max_cols = ((r_otl / pitch).ceil() as i32).min(12);
+    let hole_table = doc.first_tube_hole_table();
     let hole_r = hole.map_or(tube_od, |t| t.tubesheet_hole_dia_mm) * 0.5;
-    let mut drawn_holes = 0_usize;
-    for row in -max_rows..=max_rows {
-        let hy = (row as f64) * dy;
-        if hy.abs() < pitch * 0.65 {
-            continue;
+    if let Some(tbl) = &hole_table {
+        for e in &tbl.entries {
+            sheet.add_circle(
+                "PV_OUTLINE",
+                cx + e.x_mm,
+                cy + e.y_mm,
+                e.drilled_dia_mm * 0.5,
+            );
         }
-        let x_shift = if is_tri && row.rem_euclid(2) == 1 {
-            pitch * 0.5
-        } else {
-            0.0
-        };
-        for col in -max_cols..=max_cols {
-            if drawn_holes >= 220 {
-                break;
+    } else {
+        let dy = if is_tri { pitch * 0.866_025_4 } else { pitch };
+        let max_rows = ((r_otl / dy).ceil() as i32).min(12);
+        let max_cols = ((r_otl / pitch).ceil() as i32).min(12);
+        for row in -max_rows..=max_rows {
+            let hy = (row as f64) * dy;
+            if hy.abs() < pitch * 0.65 {
+                continue;
             }
-            let hx = (col as f64) * pitch + x_shift;
-            if hx.hypot(hy) + hole_r <= r_otl {
-                sheet.add_circle("PV_OUTLINE", cx + hx, cy + hy, hole_r);
-                drawn_holes += 1;
+            let x_shift = if is_tri && row.rem_euclid(2) == 1 {
+                pitch * 0.5
+            } else {
+                0.0
+            };
+            for col in -max_cols..=max_cols {
+                let hx = (col as f64) * pitch + x_shift;
+                if hx.hypot(hy) + hole_r <= r_otl {
+                    sheet.add_circle("PV_OUTLINE", cx + hx, cy + hy, hole_r);
+                }
             }
         }
     }

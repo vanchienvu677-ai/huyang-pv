@@ -6,6 +6,7 @@ use super::lining_bolt_source::{
     push_nozzle_fastener_bom_item,
 };
 use super::net_length::{self, NozzleNetLengthInput};
+use super::saddle_pad::push_saddle_bom;
 use super::std_attachments_bom::{
     push_coil_supports_bom, push_lifting_lug_bom, push_manhole_baffle_bom, push_support_leg_bom,
     push_support_lug_bom,
@@ -19,10 +20,9 @@ use pv_model::{
     SafetyReliefKind, SightGlassKind, TowerInternalKind,
 };
 use pv_standards::{
-    FlangeStandard, FlangeType, ManholeHandholeActual, SaddleActual, SightGlassActual,
-    StandardConformance, StandardsCatalog, check_elbow_conformance,
-    check_manhole_handhole_conformance, check_pipe_flange_conformance,
-    check_pipe_gasket_conformance, check_saddle_conformance, check_sight_glass_conformance,
+    FlangeStandard, FlangeType, ManholeHandholeActual, SightGlassActual, StandardConformance,
+    StandardsCatalog, check_elbow_conformance, check_manhole_handhole_conformance,
+    check_pipe_flange_conformance, check_pipe_gasket_conformance, check_sight_glass_conformance,
     check_stiffening_ring_conformance, find_elbow, find_gasket_standard, find_structural_section,
 };
 use std::collections::BTreeSet;
@@ -47,8 +47,6 @@ pub(super) struct AttachmentBomCtx<'a> {
 pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut AttachmentBomCtx<'_>) {
     let doc = ctx.doc;
     let scene = ctx.scene;
-    let parent_dn = ctx.parent_dn;
-    let saddle_use_solid_weight_override = ctx.saddle_use_solid_weight_override;
     let extend_bolts = ctx.extend_bolts;
     let att_std_ov = doc.get_standard_override(att.id);
     let att_props = scene.props_by_id.get(&att.id).copied().unwrap_or_default();
@@ -690,10 +688,7 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
                     let elbow_std_str = if flange_spec.elbow_standard.trim().is_empty() {
                         format!("GB/T 12459-2017 {elbow_desc} DN{dn_mm:.0}")
                     } else {
-                        format!(
-                            "{} {elbow_desc} DN{dn_mm:.0}",
-                            flange_spec.elbow_standard.trim()
-                        )
+                        flange_spec.elbow_standard.trim().to_string()
                     };
                     let elbow_std_ov = doc.get_sub_standard_override(att.id, "elbow");
                     let elbow_conf = check_elbow_conformance(
@@ -743,119 +738,9 @@ pub(super) fn append_attachment_bom_items(att: &Attachment, ctx: &mut Attachment
             }
             push_manhole_baffle_bom(ctx, att, *dn_mm, att_cls_for_baffle);
         }
-        AttachmentKind::Saddle {
-            wrap_angle_deg,
-            center_height_mm,
-            width_mm,
-            spec,
-            ..
-        } => {
-            let angle = wrap_angle_deg.round().max(0.0) as u32;
-            let req_type = spec.saddle_type.trim();
-            let srec_opt = (!saddle_use_solid_weight_override)
-                .then(|| StandardsCatalog::find_saddle(req_type, angle, parent_dn))
-                .flatten();
-            let saddle_ref = srec_opt;
-            let axis_h = (*center_height_mm - f64::from(parent_dn) * 0.5).max(0.0);
-            let saddle_conf = if saddle_ref.is_none()
-                && parent_dn > 2000
-                && !pv_standards::SADDLE_TRANSCRIPTION_REVIEWED
-            {
-                StandardConformance::CustomNonStandard {
-                    reason: format!(
-                        "NB/T 47065.1-2018 鞍座 DN{parent_dn} 表项待原文签核，当前规格按设计输入待核"
-                    ),
-                    custom_drawing_no: att_std_ov
-                        .as_ref()
-                        .and_then(|override_spec| override_spec.custom_drawing_no.clone()),
-                }
-            } else {
-                check_saddle_conformance(
-                    saddle_ref,
-                    SaddleActual {
-                        axis_height_h_mm: (axis_h > 0.0).then_some(axis_h),
-                        wrap_angle_deg: (*wrap_angle_deg > 0.0).then_some(*wrap_angle_deg),
-                        base_plate_len_b1_mm: (*width_mm > 0.0).then_some(*width_mm),
-                        base_plate_width_b2_mm: None,
-                    },
-                    att_std_ov.as_ref(),
-                )
-            };
-            let (wt, mut src) = if let Some(srec) = srec_opt {
-                (
-                    srec.weight_kg,
-                    WeightSource::StandardTable {
-                        standard: format!("{} {}", srec.full_standard(), srec.model_key),
-                    },
-                )
-            } else {
-                (att_props.weight_kg, WeightSource::GeometricFallback)
-            };
-            let type_label = if req_type.is_empty() {
-                "型式待选"
-            } else {
-                req_type
-            };
-            let end_lbl = if spec.is_sliding {
-                "S滑动端"
-            } else {
-                "F固定端"
-            };
-            let pad_note = if spec.repad_material.trim().is_empty() {
-                String::new()
-            } else {
-                format!(" 垫板:{}", spec.repad_material.trim())
-            };
-            let mut saddle_remarks = if spec.is_transport_saddle {
-                "运输鞍座(临时)".to_string()
-            } else {
-                String::new()
-            };
-            // 第 2A 批：临时工装标记唯一真源是模型侧显式字段（SaddleDetailSpec.is_transport_saddle），
-            // 备注串仅作序列化兼容展示；标记后行名追加「(临时)」便于树/采购表显式辨识。
-            let is_temp_marker = spec.is_transport_saddle;
-            apply_conformance_mark(
-                &saddle_conf,
-                &mut src,
-                &mut saddle_remarks,
-                saddle_use_solid_weight_override || saddle_ref.is_none(),
-            );
-            ctx.items.push(BomItem {
-                node_id: att.id,
-                name: if is_temp_marker {
-                    format!("{}(临时)", att.name)
-                } else {
-                    att.name.clone()
-                },
-                category: BomCategory::Saddle,
-                material: att_cls.normalized_grade,
-                material_group: att_cls.group,
-                spec: att.kind.spec_description(),
-                cutting_size: format!(
-                    "{type_label}型({end_lbl}) 宽{width_mm:.0} H={center_height_mm:.0} {wrap_angle_deg:.0}°{pad_note}"
-                ),
-                quantity: 1,
-                pipe_section_mm: None,
-                net_length_mm: None,
-                spare_quantity: 0,
-                unit_weight_kg: wt,
-                total_weight_kg: wt,
-                weight_source: src,
-                outer_area_m2: att_props.outer_area_m2,
-                inner_area_m2: 0.0,
-                internal_volume_m3: 0.0,
-                process_route: if is_temp_marker {
-                    "临时工装→交付前拆除".to_string()
-                } else {
-                    "下料→组焊→消应力".to_string()
-                },
-                nozzle_group: None,
-                is_standard_purchased: false,
-                bolt_count: None,
-                extended_bolt_length_mm: None,
-                remarks: saddle_remarks,
-                standard_status: saddle_conf,
-            });
+        AttachmentKind::Saddle { .. } => {
+            // 鞍座主行 + 垫板拆行 + 外购标志统一在 saddle_pad 模块（NB/T 47065.1-2018）
+            push_saddle_bom(ctx, att, &att_props, &att_cls, att_std_ov.as_ref());
         }
         AttachmentKind::TubeBundle { .. } => {
             tube_bundle_gate::append_tube_bundle_bom_item(ctx, att, &att_props, att_cls);
