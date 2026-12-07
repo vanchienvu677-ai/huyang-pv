@@ -1049,6 +1049,11 @@ fn batch_nozzles_preset_rows_carry_no_default_or_inferred_flags() -> Result<(), 
 
 /// 回归测试：筒体与锥壳弹窗关闭/提交清理 `clear_dialog_sheet_preview` 不得在
 /// `ctx.data_mut` 闭包内重入 `ctx.data_mut` 锁导致主线程死锁
+///
+/// 通道等待阈值取 30 秒：本测试单线程内需完成引擎预载 4 套演示文档、egui 首帧
+/// 字体图集初始化及两弹窗各开/关两帧（含国标图纸预览生成），均为 CPU 密集操作，
+/// 在 CI 高并发调度下 5 秒极易误报；真死锁（同线程重入写锁永不返回）仍会在
+/// 30 秒超时后以明确错误失败，检测能力不受影响。
 #[test]
 fn closing_cylinder_and_cone_dialogs_never_deadlock_ctx_data_lock() -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
@@ -1075,6 +1080,6 @@ fn closing_cylinder_and_cone_dialogs_never_deadlock_ctx_data_lock() -> Result<()
         }
         let _ = tx.send(Ok(()));
     });
-    rx.recv_timeout(std::time::Duration::from_secs(5))
+    rx.recv_timeout(std::time::Duration::from_secs(30))
         .map_err(|e| format!("弹窗关闭帧发生超时（疑似 ctx.data_mut 同线程重入死锁）: {e}"))?
 }
