@@ -92,7 +92,7 @@ pub enum AttachmentKind {
         /// 管程分程隔板槽道数（0=单管程，1=双管程，2=四管程）
         #[serde(default)]
         pass_partition_lanes: u32,
-        /// U 形管最小弯曲半径（mm，GB/T 151-2014 要求 >= 2 * d_o）
+        /// U 形管最小弯曲半径（mm，GB/T 151-2026 要求 >= 2 * d_o）
         #[serde(default)]
         u_bend_min_radius_mm: f64,
         /// 轴向起点偏移（mm）
@@ -1061,7 +1061,7 @@ const fn default_tie_rod_dia_mm() -> f64 {
     12.0
 }
 
-/// 按 GB/T 151-2014 推导换热管有效壁厚（mm）
+/// 按 GB/T 151-2026 推导换热管有效壁厚（mm）
 ///
 /// 当 `wall_thickness_mm > 0.0` 时采用用户指定壁厚并限制在 `[0.5, tube_od_mm * 0.4]`；
 /// 当 `wall_thickness_mm <= 0.0`（如旧版 `.pvdoc` 未记录该字段）时自动回退默认壁厚：

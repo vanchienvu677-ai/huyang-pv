@@ -392,7 +392,7 @@ fn exact_meaning(key: &str) -> Option<&'static str> {
         }
         "建设单位" => Some("工程项目所属业主或使用单位名称（输出至技术特性表与图纸标题栏）。"),
         "设计规范" => Some(
-            "整台设备遵循的核心压力容器/热交换器/储罐设计制造规范（如 GB/T 150-2024、GB/T 151-2014）。",
+            "整台设备遵循的核心压力容器/热交换器/储罐设计制造规范（如 GB/T 150-2024、GB/T 151-2026）。",
         ),
         "壳/管压力(MPa)" => Some(
             "壳程 (A) 与管程 (B) 的设计压力，作为壁厚强度校核、TSG 21 划类与法兰选型基准，单位 MPa。",
@@ -963,7 +963,7 @@ fn build_attachment_sub_part_rows(
                 pv_model::effective_tube_wall_thickness_mm(*tube_od_mm, *tube_wall_thickness_mm);
             push_row(&mut rows, "子件名称", sub_name);
             push_row(&mut rows, "所属管束", &att.name);
-            push_row(&mut rows, "执行标准", "GB/T 151-2014");
+            push_row(&mut rows, "执行标准", "GB/T 151-2026");
             push_row(&mut rows, "材料", &att.material);
             if sub_name.contains("折流板") {
                 push_row(
@@ -1384,7 +1384,7 @@ fn build_main_sub_part_rows(
             tube_pitch_mm,
             hole_count,
         } => {
-            push_row(&mut rows, "执行标准", "GB/T 151-2014");
+            push_row(&mut rows, "执行标准", "GB/T 151-2026");
             if sub_name.contains("管孔") {
                 push_row(
                     &mut rows,
@@ -1521,25 +1521,25 @@ fn classify_sub_part(sub_name: &str) -> (&'static str, &'static str, &'static st
     } else if sub_name.contains("折流板") {
         (
             "壳程弓形折流板组",
-            "GB/T 151-2014",
+            "GB/T 151-2026",
             "支撑换热管束防流体诱导振动，并引导壳程介质横向折流冲刷管束以提高传热系数。",
         )
     } else if sub_name.contains("换热管组") {
         (
             "传热管束阵列",
-            "GB/T 151-2014",
+            "GB/T 151-2026",
             "构成换热器核心传热面积的无缝换热管群，其管径、壁厚与管间距决定传热与压降。",
         )
     } else if sub_name.contains("拉杆") {
         (
             "拉杆与定距管组件",
-            "GB/T 151-2014",
+            "GB/T 151-2026",
             "串联固定所有弓形折流板并保持轴向等间距的拉杆、定距套管及锁紧螺母组。",
         )
     } else if sub_name.contains("管板") || sub_name.contains("管孔") {
         (
             "换热器管板组件",
-            "GB/T 151-2014",
+            "GB/T 151-2026",
             "分隔管/壳程介质并固定全部换热管端部的圆盘锻件及精密钻削管孔阵列。",
         )
     } else if sub_name.contains("螺栓座") {

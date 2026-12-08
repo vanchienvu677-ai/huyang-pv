@@ -217,7 +217,11 @@ pub fn show_tubesheet_three_zone_dialog(
                 &[
                     ("实心毛重", format!("{gross_kg:.1} kg"), false),
                     ("开孔净重", format!("{net_kg:.1} kg"), true),
-                    ("管桥宽", format!("{min_bridge:.1} mm"), min_bridge < 4.5),
+                    (
+                        "名义孔桥净距 (P−dₒ)",
+                        format!("{min_bridge:.1} mm"),
+                        min_bridge < 4.5,
+                    ),
                     ("盲孔余厚", rem_str, val.blind_hole_penetrates),
                 ],
             );
