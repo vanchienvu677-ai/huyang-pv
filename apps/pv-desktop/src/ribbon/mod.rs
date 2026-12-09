@@ -520,8 +520,15 @@ fn build_viewport_breadcrumb_segments(
                         label: mc.name.clone(),
                         node_id: Some(mc.id),
                     });
+                    // 鞍座面包屑清洗手填名旧端型尾缀并显示实际端型（防「鞍座1(固定)」实为滑动端）
+                    let att_label = if let pv_model::AttachmentKind::Saddle { spec, .. } = &att.kind
+                    {
+                        pv_model::saddle_display_name(&att.name, spec.is_sliding)
+                    } else {
+                        att.name.clone()
+                    };
                     segs.push(pv_viewport_egui::ViewportBreadcrumbSegment {
-                        label: att.name.clone(),
+                        label: att_label,
                         node_id: Some(att.id),
                     });
                     if let Some((sub_id, _, sub_label)) = &app.ui.selected_sub_part

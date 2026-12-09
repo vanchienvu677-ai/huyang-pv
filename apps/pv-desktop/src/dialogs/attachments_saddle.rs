@@ -483,7 +483,21 @@ pub(super) fn try_show_saddle_dialog(
                                         gh_group_box(ui, "底板与腹板 (NB/T 47065.1)", |ui| {
                                             gh_kv_chip(ui, "底板长 L1×宽 b1", &format!("{:.0} × {:.0} mm", sad.base_plate_width_b2, sad.base_plate_len_b1), false);
                                             gh_kv_chip(ui, "底板厚 t1 / 腹板厚 t2", &format!("{:.0} / {:.0} mm", sad.base_thickness_s2, sad.web_thickness_s1), false);
-                                            gh_kv_chip(ui, "鞍座净高 h", &format!("{:.0} mm", sad.axis_height_h), true);
+                                            // 实际净高（H−壳体外径/2）与标准原表净高分列对照，禁止把标准参考当实际值
+                                            let vessel_od_mm = parent_di + 2.0 * shell_thk;
+                                            let actual_h_mm = (*center_height_mm - vessel_od_mm * 0.5).max(0.0);
+                                            gh_kv_chip(ui, "实际净高 h′ (H−Do/2)", &format!("{:.0} mm", actual_h_mm), true);
+                                            gh_kv_chip(ui, "标准净高 h (NB/T 47065.1 原表)", &format!("{:.0} mm", sad.axis_height_h), false);
+                                            if (actual_h_mm - sad.axis_height_h).abs() > 0.5 {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "实际净高与标准原表差 {:+.0} mm；标准值仅作选型参考，明细与校核按实际值。",
+                                                        actual_h_mm - sad.axis_height_h
+                                                    ))
+                                                    .size(10.0)
+                                                    .color(theme::TEXT_SECONDARY),
+                                                );
+                                            }
                                         });
                                     });
                                     ui.vertical(|ui| {

@@ -634,7 +634,11 @@ pub fn show_tubesheet_dialog(
                 &[
                     ("实心毛重", format!("{gross_kg:.1} kg"), false),
                     ("开孔净重", format!("{net_kg:.1} kg"), true),
-                    ("管桥宽", format!("{min_bridge:.1} mm"), min_bridge < 4.5),
+                    (
+                        "名义孔桥净距 (P−dₒ)",
+                        format!("{min_bridge:.1} mm"),
+                        min_bridge < 4.5,
+                    ),
                 ],
             );
             let mut errors = Vec::new();
@@ -647,7 +651,7 @@ pub fn show_tubesheet_dialog(
             let mut warnings = Vec::new();
             if *tube_pitch_mm > *tube_od_mm && min_bridge < 4.5 {
                 warnings.push(format!(
-                    "管桥宽 {min_bridge:.1} mm 偏窄，注意 GB/T 151 最小管桥要求"
+                    "名义孔桥净距 {min_bridge:.1} mm 偏窄，注意 GB/T 151 最小管桥要求"
                 ));
             }
             let can_confirm = gh_validation_banner(ui, &errors, &warnings);

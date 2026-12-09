@@ -132,7 +132,7 @@ pub fn validate_tubesheet_face(
         out.errors.push("管心距必须大于换热管外径".to_string());
     } else if tube_pitch_mm - tube_od_mm < 4.5 {
         out.warnings.push(format!(
-            "管桥宽 {:.1} mm 偏窄，注意 GB/T 151 最小管桥要求",
+            "名义孔桥净距 {:.1} mm 偏窄，注意 GB/T 151 最小管桥要求",
             tube_pitch_mm - tube_od_mm
         ));
     }

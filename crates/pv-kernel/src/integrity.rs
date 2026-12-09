@@ -342,6 +342,7 @@ pub(crate) fn check_document_geometry_integrity(
     let mut warnings = Vec::new();
 
     for ap in &doc.assemblies {
+        check_tubesheet_bundle_consistency(ap, &mut warnings);
         for (idx, mc) in ap.main_chain.iter().enumerate() {
             check_main_component_dimensions(mc, &mut warnings);
             check_nozzle_bounds_on_parent(mc, &mut warnings);
@@ -417,6 +418,104 @@ pub(crate) fn check_document_geometry_integrity(
     warnings
 }
 
+/// Checks persisted tubesheet fields against the generated tube-hole table in the same chain.
+fn check_tubesheet_bundle_consistency(
+    assembly: &pv_model::AssemblyPoint,
+    warnings: &mut Vec<ModelingWarning>,
+) {
+    let bundles: Vec<_> = assembly
+        .main_chain
+        .iter()
+        .flat_map(|component| component.attachments.iter())
+        .filter_map(|attachment| {
+            let spec = pv_model::tube_hole_table::TubeHoleTableSpec::from_bundle(&attachment.kind)?;
+            let table = pv_model::tube_hole_table::build_tube_hole_table(&spec);
+            Some((attachment, spec, table))
+        })
+        .collect();
+
+    for tubesheet in &assembly.main_chain {
+        let MainComponentKind::Tubesheet {
+            tube_od_mm,
+            tube_pitch_mm,
+            hole_count,
+            ..
+        } = &tubesheet.kind
+        else {
+            continue;
+        };
+        let Some((bundle, spec, table)) = bundles.first() else {
+            continue;
+        };
+
+        let od_mismatch = (tube_od_mm - spec.tube_od_mm).abs() > 1e-6;
+        let pitch_mismatch = (tube_pitch_mm - spec.pitch_mm).abs() > 1e-6;
+        let count_mismatch = *hole_count as usize != table.tube_pass_count();
+        if od_mismatch || pitch_mismatch || count_mismatch {
+            let mut conflicts = Vec::new();
+            if od_mismatch {
+                conflicts.push(format!(
+                    "管外径管板 {:.2} mm / 管束 {:.2} mm",
+                    tube_od_mm, spec.tube_od_mm
+                ));
+            }
+            if pitch_mismatch {
+                conflicts.push(format!(
+                    "管心距管板 {:.2} mm / 管束 {:.2} mm",
+                    tube_pitch_mm, spec.pitch_mm
+                ));
+            }
+            if count_mismatch {
+                conflicts.push(format!(
+                    "孔数管板 {} / 孔表 {}",
+                    hole_count,
+                    table.tube_pass_count()
+                ));
+            }
+            warnings.push(ModelingWarning {
+                node_id: Some(tubesheet.id),
+                part_name: tubesheet.name.clone(),
+                code: "TUBESHEET_BUNDLE_MISMATCH",
+                message: format!(
+                    "管板「{}」与同装配链管束「{}」数据不一致：{}。请依据批准图核定后统一节点参数",
+                    tubesheet.name,
+                    bundle.name,
+                    conflicts.join("；")
+                ),
+                severity: ModelingWarningSeverity::Error,
+            });
+        }
+        if table.has_negative_ligament() {
+            warnings.push(ModelingWarning {
+                node_id: Some(tubesheet.id),
+                part_name: tubesheet.name.clone(),
+                code: "TUBESHEET_HOLE_LIGAMENT_INVALID",
+                message: format!(
+                    "管板「{}」共享孔表最小孔桥为 {:.2} mm，成孔直径 Φ{:.2} mm 与孔位布局发生重叠",
+                    tubesheet.name, table.min_ligament_mm, table.drilled_dia_mm
+                ),
+                severity: ModelingWarningSeverity::Error,
+            });
+        }
+        let limit_r = spec.outer_limit_dia_mm.max(0.0) * 0.5;
+        let outside_layout = table.entries.iter().any(|entry| {
+            entry.x_mm.hypot(entry.y_mm) + entry.drilled_dia_mm * 0.5 > limit_r + 1e-6
+        });
+        if outside_layout {
+            warnings.push(ModelingWarning {
+                node_id: Some(tubesheet.id),
+                part_name: tubesheet.name.clone(),
+                code: "TUBESHEET_HOLE_LAYOUT_OUTSIDE_LIMIT",
+                message: format!(
+                    "管板「{}」共享孔表存在超出布管限定圆 {:.2} mm 的孔位",
+                    tubesheet.name, spec.outer_limit_dia_mm
+                ),
+                severity: ModelingWarningSeverity::Error,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,21 +524,54 @@ mod tests {
 
     #[test]
     fn builtin_presets_have_no_geometry_integrity_errors() {
-        for doc in [
-            preset_v1101_vertical_ptfe_tank(),
-            preset_3e_128_kettle_exchanger(),
-        ] {
-            let scene = evaluate_document(&doc);
-            let errors: Vec<&ModelingWarning> = scene
-                .modeling_warnings
-                .iter()
-                .filter(|w| w.severity == ModelingWarningSeverity::Error)
-                .collect();
+        let doc = preset_v1101_vertical_ptfe_tank();
+        let scene = evaluate_document(&doc);
+        let errors: Vec<&ModelingWarning> = scene
+            .modeling_warnings
+            .iter()
+            .filter(|w| w.severity == ModelingWarningSeverity::Error)
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "预设 {} 不应出现 Error 级几何缺陷，实际：{errors:?}",
+            doc.title
+        );
+    }
+
+    #[test]
+    fn detects_tubesheet_bundle_pitch_and_hole_count_mismatch() {
+        let mut doc = preset_3e_128_kettle_exchanger();
+        for component in doc
+            .assemblies
+            .iter_mut()
+            .flat_map(|assembly| assembly.main_chain.iter_mut())
+        {
+            if let MainComponentKind::Tubesheet {
+                tube_pitch_mm,
+                hole_count,
+                ..
+            } = &mut component.kind
+            {
+                *tube_pitch_mm = 36.0;
+                *hole_count = 680;
+            }
+        }
+        let scene = evaluate_document(&doc);
+        let warnings: Vec<_> = scene
+            .modeling_warnings
+            .iter()
+            .filter(|warning| warning.code == "TUBESHEET_BUNDLE_MISMATCH")
+            .collect();
+
+        assert_eq!(warnings.len(), 2, "TS1 和 TS2 均应发现管板与管束参数冲突");
+        for warning in warnings {
+            assert_eq!(warning.severity, ModelingWarningSeverity::Error);
             assert!(
-                errors.is_empty(),
-                "预设 {} 不应出现 Error 级几何缺陷，实际：{errors:?}",
-                doc.title
+                warning
+                    .message
+                    .contains("管心距管板 36.00 mm / 管束 44.00 mm")
             );
+            assert!(warning.message.contains("孔数管板 680 / 孔表 637"));
         }
     }
 

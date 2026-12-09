@@ -506,14 +506,12 @@ pub(crate) fn resolve_model_snapshot(
                         });
                     }
                     AttachmentKind::Saddle { spec, width_mm, .. } => {
-                        let role = if spec.is_sliding {
-                            "滑动端S"
-                        } else {
-                            "固定端F"
-                        };
+                        // 显示名清洗手填名旧端型尾缀，按实际端型重拼（防「鞍座1(固定) (滑动端S)」矛盾标注）
+                        let display_name =
+                            pv_model::saddle_display_name(&att.name, spec.is_sliding);
                         bom_rows.push(BomItemInfo {
                             item_no: format!("ITEM-{bom_seq:02}"),
-                            name: format!("{} ({role})", att.name),
+                            name: display_name,
                             spec: format!("{} 宽{width_mm:.0}", spec.saddle_type),
                             material: att.material.clone(),
                             qty: 1,

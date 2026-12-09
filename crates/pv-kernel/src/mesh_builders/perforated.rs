@@ -372,21 +372,82 @@ pub(crate) fn build_revolved_shell_with_openings(
                 }
             };
         emit_revolve(&mut mesh, outer_profile, false, true);
+        // 内壁始终发射：无极孔封头同样需要内壁面，缺失会导致实体非水密
+        emit_revolve(&mut mesh, inner_profile, true, false);
+        // 底部直边端面环形封口（外/内剖面首点连线，参照 build_closed_revolved_cladding）：
+        // 非翻转法线朝 -Z、翻转朝 +Z，使外/内壁底环边界边成对闭合
+        {
+            let (outer_r, outer_z) = outer_profile.first().copied().unwrap_or((0.0, 0.0));
+            let (inner_r, inner_z) = inner_profile.first().copied().unwrap_or((0.0, 0.0));
+            if (outer_r - inner_r).abs() > 1e-3 {
+                let z_out = map_z(outer_z);
+                let z_in = map_z(inner_z);
+                let annulus_normal = Vec3::new(0.0, 0.0, if flipped { 1.0 } else { -1.0 });
+                for i in 0..u_segs {
+                    let a0 = (i as f32 / u_segs as f32) * TAU;
+                    let a1 = ((i + 1) as f32 / u_segs as f32) * TAU;
+                    let (c0, s0) = (a0.cos(), a0.sin());
+                    let (c1, s1) = (a1.cos(), a1.sin());
+                    let p00 = Vec3::new(inner_r * c0, inner_r * s0, z_in);
+                    let p01 = Vec3::new(inner_r * c1, inner_r * s1, z_in);
+                    let p11 = Vec3::new(outer_r * c1, outer_r * s1, z_out);
+                    let p10 = Vec3::new(outer_r * c0, outer_r * s0, z_out);
+                    if flipped {
+                        push_quad(
+                            &mut mesh,
+                            p00,
+                            p10,
+                            p11,
+                            p01,
+                            annulus_normal,
+                            annulus_normal,
+                            annulus_normal,
+                            annulus_normal,
+                        );
+                    } else {
+                        push_quad(
+                            &mut mesh,
+                            p00,
+                            p01,
+                            p11,
+                            p10,
+                            annulus_normal,
+                            annulus_normal,
+                            annulus_normal,
+                            annulus_normal,
+                        );
+                    }
+                }
+            }
+        }
         if has_polar {
-            emit_revolve(&mut mesh, inner_profile, true, false);
             let z_out_rim = map_z(outer_profile.last().map(|p| p.1).unwrap_or(total_h));
             let z_in_rim = map_z(inner_profile.last().map(|p| p.1).unwrap_or(total_h));
             let z_lo = z_out_rim.min(z_in_rim);
             let z_hi = z_out_rim.max(z_in_rim);
+            // 孔壁半径取外/内剖面末端实际值（与壁面切口环逐位一致，保证边界边成对）；
+            // 衬里等内壁偏移轮廓的孔缘半径可能略小于名义孔径，同样能闭合
+            let lo_rim_r = if z_out_rim <= z_in_rim {
+                outer_profile.last().map(|p| p.0)
+            } else {
+                inner_profile.last().map(|p| p.0)
+            }
+            .unwrap_or(polar_hole_r);
+            let hi_rim_r = if z_out_rim <= z_in_rim {
+                inner_profile.last().map(|p| p.0)
+            } else {
+                outer_profile.last().map(|p| p.0)
+            }
+            .unwrap_or(polar_hole_r);
             for i in 0..u_segs {
                 let a0 = (i as f32 / u_segs as f32) * TAU;
                 let a1 = ((i + 1) as f32 / u_segs as f32) * TAU;
                 let (c0, s0) = (a0.cos(), a0.sin());
                 let (c1, s1) = (a1.cos(), a1.sin());
-                let p00 = Vec3::new(polar_hole_r * c0, polar_hole_r * s0, z_lo);
-                let p01 = Vec3::new(polar_hole_r * c1, polar_hole_r * s1, z_lo);
-                let p11 = Vec3::new(polar_hole_r * c1, polar_hole_r * s1, z_hi);
-                let p10 = Vec3::new(polar_hole_r * c0, polar_hole_r * s0, z_hi);
+                let p00 = Vec3::new(lo_rim_r * c0, lo_rim_r * s0, z_lo);
+                let p01 = Vec3::new(lo_rim_r * c1, lo_rim_r * s1, z_lo);
+                let p11 = Vec3::new(hi_rim_r * c1, hi_rim_r * s1, z_hi);
+                let p10 = Vec3::new(hi_rim_r * c0, hi_rim_r * s0, z_hi);
                 let n0 = Vec3::new(-c0, -s0, 0.0);
                 let n1 = Vec3::new(-c1, -s1, 0.0);
                 push_quad(&mut mesh, p00, p10, p11, p01, n0, n0, n1, n1);

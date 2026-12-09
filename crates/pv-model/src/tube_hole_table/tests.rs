@@ -235,6 +235,30 @@ fn min_ligament_equals_pitch_minus_drilled_dia() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn p44_tubesheet_geometry_reports_18_7_mm_actual_hole_ligament() -> Result<(), String> {
+    let mut kind = bundle_kind_sample(TubeLayoutPattern::Triangular30, 0.0, Vec::new(), Vec::new());
+    let AttachmentKind::TubeBundle {
+        pitch_mm,
+        outer_limit_dia_mm,
+        pass_partition_lanes,
+        ..
+    } = &mut kind
+    else {
+        return Err("样本应为管束".to_string());
+    };
+    *pitch_mm = 44.0;
+    *outer_limit_dia_mm = 1180.0;
+    *pass_partition_lanes = 0;
+    let spec = TubeHoleTableSpec::from_bundle(&kind).ok_or("样本应为管束")?;
+    let table = build_tube_hole_table(&spec);
+
+    assert_eq!(table.entries.len(), 637);
+    assert!((table.drilled_dia_mm - 25.3).abs() < 1e-6);
+    assert!((table.min_ligament_mm - 18.7).abs() < 1e-3);
+    Ok(())
+}
+
 /// 成孔直径溯源：Φ25 命中 GB/T 151 表（来源=查表、上偏差>0）；表外规格标记待核且不编造偏差
 #[test]
 fn hole_dia_source_is_traceable() -> Result<(), String> {

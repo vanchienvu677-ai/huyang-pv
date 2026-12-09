@@ -943,18 +943,69 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     ak,
                                     hovered_hint,
                                 );
-                                glossary_prop_row(
-                                    ui,
-                                    "法兰标准与型式",
-                                    &format!(
-                                        "{}  {} {}",
-                                        flange_spec.short_standard_label(),
-                                        flange_spec.pressure_display(*pn_mpa),
-                                        flange_spec.facing
-                                    ),
-                                    ak,
-                                    hovered_hint,
-                                );
+                                // 成套人孔命中原表：属性面板按人孔标准原表显示实际紧固件口径
+                                // （与 3D 模型 / BOM / 详图同源），接管法兰标准降为独立模式备查
+                                let mh_prop = if *is_manhole && !flange_spec.is_class_series() {
+                                    let std_f = (!flange_spec.manhole_standard.trim().is_empty())
+                                        .then_some(flange_spec.manhole_standard.as_str());
+                                    let face_f = if !flange_spec.manhole_facing.trim().is_empty() {
+                                        Some(flange_spec.manhole_facing.as_str())
+                                    } else {
+                                        (!flange_spec.facing.trim().is_empty())
+                                            .then_some(flange_spec.facing.as_str())
+                                    };
+                                    pv_standards::StandardsCatalog::find_manhole_handhole_exact(
+                                        false,
+                                        std_f,
+                                        face_f,
+                                        (*dn_mm).round().max(100.0) as u32,
+                                        *pn_mpa,
+                                    )
+                                } else {
+                                    None
+                                };
+                                if let Some(mh) = mh_prop {
+                                    glossary_prop_row(
+                                        ui,
+                                        "人孔成套标准 / 型式",
+                                        &format!(
+                                            "{} ({}) [{}] {}-Φ{:.0} ({})",
+                                            mh.standard,
+                                            mh.kind_label,
+                                            mh.open_mechanism,
+                                            mh.bolt_count,
+                                            mh.bolt_hole_dia_mm,
+                                            mh.bolt_spec
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                    glossary_prop_row(
+                                        ui,
+                                        "接管法兰 (独立模式备查)",
+                                        &format!(
+                                            "{}  {} {}",
+                                            flange_spec.short_standard_label(),
+                                            flange_spec.pressure_display(*pn_mpa),
+                                            flange_spec.facing
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                } else {
+                                    glossary_prop_row(
+                                        ui,
+                                        "法兰标准与型式",
+                                        &format!(
+                                            "{}  {} {}",
+                                            flange_spec.short_standard_label(),
+                                            flange_spec.pressure_display(*pn_mpa),
+                                            flange_spec.facing
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
                                 glossary_prop_row(
                                     ui,
                                     "法兰材质 / 补强圈",
@@ -978,15 +1029,20 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                 width_mm,
                                 spec,
                             } => {
-                                let dn = tab
+                                let (dn, shell_thk_mm) = tab
                                     .doc
                                     .assemblies
                                     .iter()
                                     .flat_map(|a| a.main_chain.iter())
                                     .find(|m| m.attachments.iter().any(|x| x.id == att.id))
-                                    .map(|m| m.kind.end_diameter_mm().round() as u32)
-                                    .filter(|&d| d > 0)
-                                    .unwrap_or(1200);
+                                    .map(|m| {
+                                        (
+                                            m.kind.end_diameter_mm().round() as u32,
+                                            m.kind.nominal_thickness_mm(),
+                                        )
+                                    })
+                                    .filter(|&(d, _)| d > 0)
+                                    .unwrap_or((1200, None));
                                 let stype = if spec.saddle_type.trim().is_empty() {
                                     "BI"
                                 } else {
@@ -1023,6 +1079,24 @@ pub(super) fn render_properties_tab(app: &mut PvStudioApp, ui: &mut Ui) {
                                     ak,
                                     hovered_hint,
                                 );
+                                // 净高双值对照：实际（H−壳体外径/2，随项目几何）与
+                                // 标准原表 h 分列，禁止把表列参考值当项目实际值
+                                if let Some(rec) = rec {
+                                    let vessel_od_mm =
+                                        dn as f64 + 2.0 * shell_thk_mm.unwrap_or(0.0);
+                                    let actual_h_mm =
+                                        (*center_height_mm - vessel_od_mm * 0.5).max(0.0);
+                                    glossary_prop_row(
+                                        ui,
+                                        "净高 实际 h′ / 标准 h",
+                                        &format!(
+                                            "{actual_h_mm:.0} / {:.0} mm（NB/T 47065.1 原表）",
+                                            rec.axis_height_h
+                                        ),
+                                        ak,
+                                        hovered_hint,
+                                    );
+                                }
                                 glossary_prop_row(
                                     ui,
                                     "轴向定位 / 方位角",
